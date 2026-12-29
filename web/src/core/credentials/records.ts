@@ -935,7 +935,8 @@ async function putOnce(
     body: await withKept(context, kind, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
-  // only over the record that was read: one deleted and created again may have its ID and its version
+  // only over the record that was read: one deleted and created again may have its ID and its version; a hub that does
+  // not compare the signature stores nothing (`putKnown`), a first login names none and is stored there
   const signed = isSubscriptionKind(kind) && isRecord(stored) ? { expected_sig: stored.sig } : {};
   const put = { record, expected_version: expected, ...signed, ...address };
   const answer = await putKnown(context, `/v1/me/credentials/${kind}`, put);
