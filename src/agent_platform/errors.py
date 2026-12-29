@@ -873,9 +873,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "this write changed nothing. Run the command again once the platform is updated."
     ),
     ("hub_refused", "addresses_incomplete"): (
-        "The change is stored, but the address of the subscription did not reach all of your organizations (`orgs`; "
-        "`cause` says why; a move names both for each subscription in `addresses_incomplete`): run `agent-platform "
-        "subscriptions addresses`, which stores the ones still due; for `no_key` once the member key is here."
+        "The change is stored, and this answer names its result; only the address of the subscription did not reach "
+        "all of your organizations (`addresses_incomplete`: for each `cause` the subscription's `id` and its `orgs`). "
+        "Run `agent-platform subscriptions addresses`, which stores the ones still due; for `no_key` once the member "
+        "key is here."
     ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "

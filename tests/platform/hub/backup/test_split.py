@@ -358,13 +358,29 @@ def hub_state(database: HubDatabase) -> dict[str, list[tuple[Any, ...]]]:
     return {**{name: table_rows(database, name) for name in names}, "pg_sequences": sequences}
 
 
+def carried_sequences(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The state of the sequence of every table a backup carries (`RULES`), which the restore sets to the backup's last
+    number. A derived table no backup carries is computed by the restoring hub with statements of its own, or later
+    (`hub.cost_day_delta`), so its sequence need not stand where the source's does."""
+    with database.admin() as admin:
+        return admin.execute(
+            "SELECT t.relname::text, s.relname::text, q.last_value FROM pg_catalog.pg_class s"
+            " JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = s.oid"
+            " AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.deptype IN ('a', 'i')"
+            " JOIN pg_catalog.pg_class t ON t.oid = d.refobjid"
+            " JOIN pg_catalog.pg_sequences q ON q.schemaname = 'hub' AND q.sequencename = s.relname"
+            " WHERE s.relkind = 'S' AND s.relnamespace = 'hub'::regnamespace AND t.relname = ANY(%s) ORDER BY 1, 2",
+            ([rule.table for rule in RULES],),
+        ).fetchall()
+
+
 def test_a_split_backup_restores_exactly_what_the_self_contained_files_restore(
     estate: Estate, backup: tuple[bytes, bytes, bytes], migrated_db: HubDatabase, target: HubDatabase
 ) -> None:
     """The round trip: the split backup and the self-contained files of the same state, each restored into an empty
-    database, give the same content of every hub table and the same state of every sequence; the archives hold their
-    rows with their numbers, their guards still refuse a change, and the next archived row gets the same number in both
-    databases."""
+    database, give the same content of every hub table and the same state of every sequence, those of the carried tables
+    as in the source; the archives hold their rows with their numbers, their guards still refuse a change, and the next
+    archived row gets the same number in both databases."""
     first, second, shared = backup
     assert run(target, [shared, first, second]).startswith("restored ")
     with fresh_database() as other:
@@ -374,8 +390,9 @@ def test_a_split_backup_restores_exactly_what_the_self_contained_files_restore(
         assert split == single
         assert split["context_object_removed"] != []
         assert split["request_nonce_removed"] != []
-        source = hub_state(migrated_db)
-        assert split["pg_sequences"] == source["pg_sequences"]
+        kept = carried_sequences(migrated_db)
+        assert carried_sequences(target) == kept
+        assert {"context_object_removed", "metric_rollup_removed", "request_nonce_removed"} <= {row[0] for row in kept}
         numbers: list[list[tuple[Any, ...]]] = []
         for database in (target, other):
             with database.admin() as admin, pytest.raises(psycopg.errors.RaiseException, match="append-only"):

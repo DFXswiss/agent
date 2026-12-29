@@ -39,8 +39,9 @@ measure only). The token is created on the device and never printed here.
   provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
   asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
-  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
-  selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true`; the selection skips the own login on a device
+  that opens the organization's one for the session, and elsewhere it still serves.
+  Apart from them, under `shared` (ADR-703): every subscription of another owner the
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
@@ -197,7 +198,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -237,7 +238,7 @@ from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
+from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
@@ -1221,14 +1222,18 @@ def _seal_put(
     named: dict[str, Any] | None = None,
     primary: bool = False,
     same_login: bool = False,
+    logout: bool = False,
+    after: object = None,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
-    so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
+    so there is a stored version. The write says whether its login is the stored one or ended (`same_login`, `logout`,
+    `sublist.store`).
     The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use.
+    `after` is the `ts` of the version it replaces, before which it is never signed (`sublist.signed_at`).
     The answer is the hub's with the signature of the record written (`sig`)."""
     latest = max(keys)
     fields = new_header(
@@ -1238,14 +1243,14 @@ def _seal_put(
         version=version + 1,
         epoch=latest,
         author=account.actor,
-        ts=format_time(datetime.now(UTC)),
+        ts=sublist.signed_at(kind, after),
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
     own_kind = kind if primary and org is None else None
     if own_kind is None and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login)
+    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login, logout=logout)
     return {**stored, "sig": record["sig"]}
 
 
@@ -1788,20 +1793,30 @@ def _released(
     return subaddresses.org_fields(account, str(header["id"]), email, [item for item in new if item in members], new)
 
 
-def _new_login(
-    account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]
-) -> tuple[str, dict[str, Any]]:
+class Addressed(NamedTuple):
+    """What a write says of its record's account: the address `email` (None: nobody names it, or it is not asked for),
+    the fields the write brings of it (`named`), and the organizations of the user that address still has to reach once
+    the write is stored, read before it (`orgs`; `subaddresses.store_beyond`)."""
+
+    email: str | None
+    named: dict[str, Any]
+    orgs: list[str]
+
+
+def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> Addressed:
     """The account of a write that changes the login of the user's own primary record of either provider - a logout -,
-    and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores only
-    with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or names
-    since, else the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
+    and its `address` and `addresses`: a hub from before the word `logout` takes the write for a new login
+    (`sublist.store`), and none stores it without its account's address (ADR-1892 section 6e). `email` is the one the
+    record named before the change or names since, else the stored one is read; a record whose account nobody names is
+    refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
         raise PlatformError("invalid_argument", reason=subaddresses.UNKNOWN, subscription_id=record_id)
     latest = max(keys)
     sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
-    return email, subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
+    further = subaddresses.own_orgs(account)
+    return Addressed(email, subaddresses.address_fields(account, sealed_for, email, further=further), further)
 
 
 def _own_addresses(
@@ -1814,7 +1829,7 @@ def _own_addresses(
     email: str | None,
     named: dict[str, Any],
     new_login: bool,
-) -> tuple[str | None, dict[str, Any]]:
+) -> Addressed:
     """The account a write of the user's own record names and the address fields it brings, from `named`, those of its
     release (`_released`). `email` is the address the record named before the edit; `new_login`: the hub takes the write
     for a new login (`_new_login`).
@@ -1822,14 +1837,15 @@ def _own_addresses(
     An edit that gives an address to a record that named none ends no stored one before the write is committed (ADR-1892
     section 6e). When the hub already keeps this address beside the opened record (`sig`), only the missing ones are
     stored before the write, which then names none, so the hub keeps every stored one; a refusal is raised and nothing
-    is replaced. When it keeps another address or none, nothing is written before: the write brings the address itself,
+    is replaced. The organizations that step had to leave out are the ones the address still has to reach after the
+    write. When the hub keeps another address or none, nothing is written before: the write brings the address itself,
     and the hub ends the earlier ones together with the login they belong to."""
     record_id, version = str(header["id"]), int(str(header["version"]))
     given = None if email is not None else subaddresses.body_address(str(header["kind"]), body)
     if new_login:
         return _new_login(account, header, email or given, keys)
     if given is None:
-        return email, named
+        return Addressed(email, named, [])
     latest, owner = max(keys), subaddresses.Owner(account.user_id, keys)
     sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
     entry = subaddresses.stored_entries(sublist.mine(account), "own_addresses").get(record_id)
@@ -1837,9 +1853,9 @@ def _own_addresses(
     if entry is None or stored is None or stored.lower() != given.lower():
         released = [str(item["org_id"]) for item in named.get("addresses", [])]
         further = subaddresses.own_orgs(account)
-        return given, subaddresses.address_fields(account, sealed_for, given, released, further)
-    subaddresses.store_missing(account, sealed_for, (version, sig), stored, entry)
-    return None, named
+        return Addressed(given, subaddresses.address_fields(account, sealed_for, given, released, further), further)
+    left = subaddresses.store_missing(account, sealed_for, (version, sig), stored, entry)
+    return Addressed(stored, named, left)
 
 
 REPLACED = "subscription_replaced"
@@ -1942,6 +1958,7 @@ def change(
     released: bool = False,
     only: sublist.Seen | None = None,
     compared: sublist.Compared | None = None,
+    ends: bool = False,
 ) -> dict[str, Any]:
     """Open the own subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1956,7 +1973,8 @@ def change(
     that, and only over a later version of the record it opened first (`continues`); another record under the ID is
     never changed (`REPLACED`). `only`: the change is made to the record in this state alone, in every attempt;
     `compared`: and only while that other record is in its state (`sublist.Compared`). `_own_addresses` decides how the
-    address an edit gives to a record that named none is stored."""
+    address an edit gives to a record that named none is stored. `ends`: the edit ends the login (`logout`), which the
+    hub is told."""
     opened: ReadRecord | None = None
     for _attempt in range(2):
         answer = fetch(account, record_id)
@@ -1985,13 +2003,13 @@ def change(
         try:
             if primary and org is None:
                 _first_words(account, kind, fields, body)
-            named = _released(account, header, body, before, org)
+            said = Addressed(email, _released(account, header, body, before, org), [])
             if org is None:
                 new_login = primary and not same
-                email, named = _own_addresses(
-                    account, header, body, keys, sig=sig, email=email, named=named, new_login=new_login
+                said = _own_addresses(
+                    account, header, body, keys, sig=sig, email=email, named=said.named, new_login=new_login
                 )
-            named = {**named, "expected_sig": sig, **_comparing(compared)}
+            named = {**said.named, "expected_sig": sig, **_comparing(compared)}
             stored = _seal_put(
                 account,
                 record_id,
@@ -2003,6 +2021,8 @@ def change(
                 named=named,
                 primary=primary,
                 same_login=same,
+                logout=ends,
+                after=header["ts"],
             )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
@@ -2012,8 +2032,10 @@ def change(
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
-        subaddresses.store_beyond(account, record_id, (version + 1, stored["sig"]), email, named)
-        return {"subscription_id": record_id, "version": stored.get("version")}
+        result, after = {"subscription_id": record_id, "version": stored.get("version")}, (version + 1, stored["sig"])
+        return subaddresses.store_beyond(
+            account, record_id, after, said.email, orgs=said.orgs, named=said.named, result=result
+        )
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
@@ -2061,11 +2083,10 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         revoke_at[0] = PROGRAM_REVOKE_AT
 
     try:
-        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit, ends=True)
     except PlatformError as error:
-        if error.fields.get("reason") == subaddresses.INCOMPLETE:
-            # the logout is stored: where its login is revoked is said all the same
-            error.fields.update(status="not_logged_in", revoke_at=revoke_at[0], **fallback)
+        # the logout is stored when only addresses are due: where its login is revoked is said all the same
+        subaddresses.add_stored(error, status="not_logged_in", revoke_at=revoke_at[0], **fallback)
         raise
     return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0], **fallback}
 

@@ -84,7 +84,7 @@ from dataclasses import dataclass
 from dataclasses import replace as replaced
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -468,6 +468,7 @@ def _into(
     except PlatformError as error:
         if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
             return None
+        subaddresses.add_stored(error, stored=True, email=email, use=held.use)
         raise
     return {"stored": True, **stored, "email": email, **_whom(held.id, held.use)}
 
@@ -507,7 +508,8 @@ def store(
     `subscription_duplicate_account` when the hub refuses the account, or when it is the account of `refused` (then the
     hub is not asked). Without a primary record a login one of the user's own records holds goes into that one
     (`_into`), compared again when that one changed meanwhile. The answer names the record that holds the login and
-    whom it serves (`_whom`)."""
+    whom it serves (`_whom`); so does the `addresses_incomplete` of a login that is stored while its address is still
+    due for an organization (`subaddresses.add_stored`), whose `next` is the command that stores it."""
     kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
@@ -565,6 +567,7 @@ def store(
                 continue
             return written
         except PlatformError as error:
+            subaddresses.add_stored(error, subscription_id=target[0], email=body["email"], use=OWN_SESSIONS)
             if error.fields.get("hub_error") != DUPLICATE:
                 raise
             raise _duplicate(token, named[-1]) from None
@@ -591,17 +594,22 @@ def connect(
         raise _duplicate(token, refused.account_ref)  # the same token again: neither the provider nor the hub is asked
     local = local_account(environ)
     body = login_body(token, expires, local.email)
-    result = store(
-        account,
-        body,
-        environ,
-        replace=replace,
-        only_changed=only_changed,
-        refused=refused,
-        local=local,
-        profiles=profiles,
-    )
-    return {**result, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
+    login = {"kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
+    try:
+        result = store(
+            account,
+            body,
+            environ,
+            replace=replace,
+            only_changed=only_changed,
+            refused=refused,
+            local=local,
+            profiles=profiles,
+        )
+    except PlatformError as error:
+        subaddresses.add_stored(error, **login)
+        raise
+    return {**result, **login}
 
 
 def preflight(account: Account, environ: Mapping[str, str]) -> None:
@@ -629,6 +637,23 @@ def _reported(result: Mapping[str, Any], reported: bool) -> bool:
     return waits
 
 
+def _sync_failed(error: PlatformError) -> bool:
+    """Says on stderr why a round of `watch` failed; whether the login is stored all the same, because only its address
+    is still due for an organization (`addresses_incomplete`)."""
+    if not subaddresses.add_stored(error):
+        reason = f" ({error.fields['reason']})" if "reason" in error.fields else ""
+        print(f"agent-platform: claude sync failed: {error.code}{reason}", file=sys.stderr)
+        return False
+    entries = cast(list[dict[str, Any]], error.fields[subaddresses.INCOMPLETE])
+    count, causes = sum(len(item["orgs"]) for item in entries), ", ".join(str(item["cause"]) for item in entries)
+    print(
+        f"agent-platform: claude sync stored the login; only its address is still due for {count} of your"
+        f" organizations ({causes}): `agent-platform subscriptions addresses` stores it",
+        file=sys.stderr,
+    )
+    return True
+
+
 def watch(
     open_account: Callable[[], Account],
     environ: Mapping[str, str],
@@ -639,7 +664,8 @@ def watch(
     sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
-    than a lost pairing are reported on stderr (codes only). An account the hub refused as a duplicate is reported
+    than a lost pairing are reported on stderr (codes only); a login stored while only its address is still due counts
+    as stored (`_sync_failed`). An account the hub refused as a duplicate is reported
     once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring). `own_unreadable`
     is reported once as well (`_reported`), and the provider is not asked in every round (`Profiles`)."""
     runs = stored = asked = 0
@@ -666,8 +692,8 @@ def watch(
             if error.code in ("agent_revoked", "not_paired", "state_damaged"):
                 raise
             if error.code != DUPLICATE:
-                reason = f" ({error.fields['reason']})" if "reason" in error.fields else ""
-                print(f"agent-platform: claude sync failed: {error.code}{reason}", file=sys.stderr)
+                if _sync_failed(error):
+                    stored, reported, refused = stored + 1, False, None
                 continue
             found = error.detail["refusal"]
             assert isinstance(found, Refusal)
@@ -804,5 +830,9 @@ def setup_token(account: Account, environ: Mapping[str, str], home: Home, email:
     home.ensure_dir()
     token = asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
     body = {"token": token, "email": email, "kind": SETUP_TOKEN}
-    result = store(account, body, environ, replace=True, given=email)
+    try:
+        result = store(account, body, environ, replace=True, given=email)
+    except PlatformError as error:
+        subaddresses.add_stored(error, kind=SETUP_TOKEN)
+        raise
     return {**result, "kind": SETUP_TOKEN}

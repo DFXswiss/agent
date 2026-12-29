@@ -697,14 +697,20 @@ commands and options as `agent-platform <group> --help` lists them):
     A write by the kind, one that brings another address and a move back to a person bring the first 50 themselves, and the others follow right after it.
     An organization that did not get it then - a refused request, also after a rename or a re-seal in between, a missing member key, a log that cannot be read - is compared with what the hub names due of the record.
     This holds for every number of organizations; a write that named every one asks nothing more.
-    What is still due is `hub_refused` with `addresses_incomplete`, the organizations in `orgs` and why in `cause` (`no_key` for a missing key); a record that is gone, or whose later write stored them, is complete.
-    The change is stored all the same: a `logout` that ends this way still names `status` and `revoke_at`.
-    A move back moves the other subscriptions first and then names in `addresses_incomplete` each one concerned with its `id`, `orgs` and `cause`, and in `failed` the items that ended failed with their reason.
+    It holds as well for one the step before the login had to leave out, when the write itself names no address.
+    The organizations are read before the write, and whatever fails after it - a log, a key, a refused request - ends in this comparison, never as an ordinary failure; when the hub does not say what is due, every one left out counts as due.
+    What is still due is `hub_refused` with `addresses_incomplete`; a record that is gone, or whose later write stored them, is complete.
+    The list `addresses_incomplete` has one entry per subscription and cause, with its `id`, its `orgs` and the `cause`: `no_key` for a missing member key, else the code of the log, of the address or of the refused request.
+    The change is stored all the same, and the refusal names the fields of its result: a `logout` its `status` and `revoke_at`, `claude connect`, `sync` and `setup-token` `stored`, `subscription_id`, `version`, `email` and `use`.
+    A move back moves the other subscriptions first; its refusal names in `addresses_incomplete` those concerned, in `moved` the ones that moved and in `failed` the items that ended failed with their reason.
     When the user left an organization or its epoch was raised just before a record is replaced, organizations and keys are read again and the addresses sent once more.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
     A hub that does not know `expected_sig` stores nothing over a stored record (`hub_refused` with `signature_hub_outdated`), by its ID as by its kind, and so for every change of a subscription (`rename`, `note`, `use`, `mailbox`, `logout`): the hub must be updated first.
     Such a change is repeated once after `version_conflict`, and only over a later version of the record it opened first: a higher version with the same login, or with the same address and no two different accounts.
     Any other record under the ID may be one deleted and created again: the change ends as `hub_refused` with `subscription_replaced`, and nothing is written into it.
+    The same holds for the one repetition of a login stored by its kind (`claude connect`, `sync`, `setup-token`, `credentials set-subscription`); a record that did not open is repeated only over the same state.
+    A new version of a subscription is signed at the own time, but never before the `ts` of the version it replaces, by every command that seals one: a login, a change, a move, the rotation of a credential key and the re-seal after it.
+    A device refuses what was signed before the login that was stored again, so after a version of a clock that ran ahead a withdrawn release would else never reach it; a new record has the own time, as every record of another kind.
     A first login, over no stored record, names no signature and is stored there as before.
     A record that names no address is known by the one the hub keeps beside it, as long as its signature is the same before and after that one is read; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
     The own records are those the hub lists and those only `own_addresses` names (a record before its first measurement, or one whose account nobody names).
@@ -713,6 +719,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
     It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`)
+    A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
   - Effect: run `claude setup-token` locally (browser approval only), store as `setup_token`
     A setup token names no account at the profile endpoint, so the user names its address: without `--email` the command is `invalid_argument` `email_required` before the program starts, and the record carries that address (ADR-1892 §6e)
@@ -851,6 +858,8 @@ commands and options as `agent-platform <group> --help` lists them):
     a job takes 200 subscriptions of both providers together, so more matches of `transfer --domain` move in several jobs one after another: the answer names every job in `transfers` (`transfer` is the first), `moved` and `items` hold those of all, and a failure names its job in `transfer_id` and the IDs of the ones before it in `transfers`; the same command moves the rest;
     `transfer --id` compares it in the same way for either program: one of an account the organization already holds is refused before any job (`same_account` with the other's `subscription_id`; the dry run names it in `same_account_as`);
     `transfer --id` moves exactly one own subscription, of either program, the one of the own sessions included, with its sealed use and its mirror, and `--back --id` one of the organization's that the caller moved there with any client; another one is `hub_refused` with `not_moved_by_you` (ADR-1882, amendment of 2026-12-25);
+    a record with a name or a note that comes back holds the caller's permission for the own sessions in its sealed use, but not one that stays a further one beside the caller's primary record or because of an older device;
+    an entry of a way back says `own_sessions` false when the caller's own sessions have no login of that program afterwards: the record serves others, or it is one of the first program with a name or a note and a device of the caller lacks `subscriptions.own_words` (ADR-1882 as amended on 2026-12-29);
     a hub that does not know `expected_sig` moves nothing (`hub_refused` with `signature_hub_outdated`): it could take the record of another account created again under the same ID;
     a record that is no later version of the one the move read is not moved: its item ends `failed` with `subscription_replaced`, so no later `--job` moves it, and the others go on;
     `transfer --program` moves the caller's own subscription login of the second program (its one primary `openai_subscription` record) to the organization by the same job, the same record sealed again, never two copies (ADR-1882 as amended on 2026-12-23);
@@ -964,6 +973,7 @@ commands and options as `agent-platform <group> --help` lists them):
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and the login goes only to a device of the purpose `program_parallel`, because an older runner stores it without a mailbox the record holds;
     `claude login` goes the same way to a device of `subscription_parallel` whose runner keeps the stored name, note, use and mailbox (`subscriptions.own_words`), and either one's automatic login waits for the person at a check for humans (ADR-1882 as amended on 2026-12-29);
+    either one's `done` says `own_sessions` false, with `next`, when the record's stored use does not name the user, or when the first program's has a name or a note and no use: the login keeps the use, so the user's own sessions do not run on it until the user chooses the use again (ADR-1882 as amended on 2026-12-29);
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
@@ -1009,6 +1019,7 @@ commands and options as `agent-platform <group> --help` lists them):
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and the login goes only to a device of the purpose `program_parallel`, because an older runner stores it without a mailbox the record holds;
     `claude login` goes the same way to a device of `subscription_parallel` whose runner keeps the stored name, note, use and mailbox (`subscriptions.own_words`), and either one's automatic login waits for the person at a check for humans (ADR-1882 as amended on 2026-12-29);
+    either one's `done` says `own_sessions` false, with `next`, when the record's stored use does not name the user, or when the first program's has a name or a note and no use: the login keeps the use, so the user's own sessions do not run on it until the user chooses the use again (ADR-1882 as amended on 2026-12-29);
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;

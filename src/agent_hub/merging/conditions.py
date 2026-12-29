@@ -42,22 +42,23 @@ from agent_hub.records.lists import DECIDING
 
 Connection = psycopg.Connection[Any]
 READ_AUDIT = "read.workgroup.merge_conditions"
+VIEWED = ("approvals", "head_at", "check_details", check_rules.ROWS, hubfacts.EVIDENCE_CHECK)
+"""The keys of the kept facts `PULL` reads, each exactly as the facts have it (Review 2 of #4245): the view shows the
+approvals, the time of the head and the details of the checks, and judges the facts by what `constraints.fact_states`
+reads of them (`hubfacts.fresh`: the state of the rows and the mark of the judged evidence). A JSON null stays null,
+since the enforcement reads a key with null as present: dropped, facts with a mark of null read as facts without one
+and the view showed constraints as held that the enforcement refuses."""
 
 PULL = (
     "SELECT r.id, r.org_id, p.state, p.base, p.head_sha,"
     " CASE WHEN p.mergeable_current THEN p.mergeable END, p.read_at, p.created_at,"
-    # what the view shows of the kept facts and what `hubfacts.fresh` reads of them (the state of the rows, the mark of
-    # the judged evidence and whether the repository owes it); a key the facts lack stays absent
-    " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_strip_nulls(jsonb_build_object('approvals',"
-    " f.facts -> 'approvals', 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details', '"
-    + check_rules.ROWS
-    + "', f.facts -> '"
-    + check_rules.ROWS
-    + "', '"
-    + hubfacts.EVIDENCE_CHECK
-    + "', f.facts -> '"
-    + hubfacts.EVIDENCE_CHECK
-    + "')) || jsonb_build_object('"
+    # what the view shows of the kept facts and what `hubfacts.fresh` and `constraints.fact_states` read of them (the
+    # state of the rows, the mark of the judged evidence, the approvals, and whether the repository owes the mark), each
+    # key exactly as the facts have it: absent where they lack it, a JSON null as null (`VIEWED`)
+    " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL WHEN jsonb_typeof(f.facts) <> 'object' THEN f.facts ELSE"
+    " (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(f.facts) e WHERE e.key IN ("
+    + ", ".join(f"'{key}'" for key in VIEWED)
+    + ")) || jsonb_build_object('"
     + mergerules.NOTICE_OWED
     + "', "
     + mergerules.owes_notice("f.repo_id")
