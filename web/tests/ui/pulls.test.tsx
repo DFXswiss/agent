@@ -2288,6 +2288,34 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // as above: longer than the default bound in jsdom
   }, 30_000);
 
+  it("says a failed further page above the rows of the task's list page and reads the list again", async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!target.includes('cursor=')) return { items: items.slice(0, 6), next_cursor: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: items.slice(6), next_cursor: null };
+    });
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+      `/o/${t.org}/t/${TASK}/pulls/linked`,
+    );
+    await waitFor(() => expect(shown()).toHaveLength(6));
+    await waitFor(() => readOn('task.pulls.page.rows'));
+    const failed = await screen.findByTestId('pulls.error.list');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(shown()).toHaveLength(6);
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('pulls.reload'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
+    await waitFor(() => expect(shown()).toHaveLength(6));
+    await waitFor(() => readOn('task.pulls.page.rows'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+  });
+
   it('reads every page for "Oldest first"', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
