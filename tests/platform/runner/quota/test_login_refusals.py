@@ -885,6 +885,43 @@ def test_a_restart_keeps_the_blocker_and_the_next_try_of_a_failed_own_login(
 
 
 @OWN_LOGIN
+@pytest.mark.parametrize("replaced", [False, True], ids=["own", "another"])
+def test_an_own_login_refused_again_after_its_renewal_has_failed_and_another_login_has_not(
+    store_dsn: str, kind: str, owner: str, replaced: bool
+) -> None:
+    """The renewal after a `401` moves an own login to one more version, and only a `401` for that one settles: it is
+    the failure of the own login, so the next one waits. A login somebody stored after it is renewed alike, and its
+    refusal holds no own login back."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(DENIED)
+        provider.refused |= {"access-own", "access-other", "access-1"}
+        started: list[int] = []
+
+        async def login(_context: Any, item: Any) -> str:
+            started.append(item.version)
+            if len(started) > 1:
+                return unattended.HUMAN_CHECK
+            for version, label in enumerate(["own", *(["other"] if replaced else [])], start=2):
+                scene.store_login({**login_of(kind, label), "mailbox": MAILBOX}, version)
+            await scene.notice()
+            return unattended.RENEWED
+
+        own_logins(scene).login = login
+        await login_ticks(scene, NOW, 1800)
+        assert provider.asked == 2  # the renewal of the first login, and the one of the login stored last
+        last = 4 if replaced else 3
+        assert provider.reads[-1] == "access-1"
+        assert scene.hub.served[scene.id].record["header"]["version"] == last
+        assert started == ([1, last] if replaced else [1])
+        blocker = unattended.HUMAN_CHECK if replaced else unattended.LOGIN_FAILED
+        assert await scene.env.rows(FAILED) == [(last, blocker)]
+        assert await named_need(scene) == {"cause": "renewal_failed", "blocker": blocker}
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
+
+
+@OWN_LOGIN
 def test_a_failed_own_login_outlives_windows_of_its_version_and_ends_with_those_of_a_newer_one(
     store_dsn: str, kind: str, owner: str
 ) -> None:

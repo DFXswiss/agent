@@ -584,7 +584,7 @@ class SubscriptionPoller(OwnLogins):
             await refusals.settled(self.context, known[1], version, now, refused=refused)
             current = await self._cached(owner) if known[1] in self.relogged else None
             if current is not None and self._same(current.login, state, version):  # else the refusal is not its own
-                await self.login_refused(current, now)
+                await self.login_refused(current, now, before.renewed)
         self.line(f"quota_unavailable owner={owner} status={status}")
         await self.unavailable(owner, state, now, version, refused=refused)
 
