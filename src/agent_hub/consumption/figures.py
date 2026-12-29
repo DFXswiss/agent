@@ -174,6 +174,9 @@ _ENDED = (
 )
 """The task of each session that runs, and of each that ended since a time, per workgroup on the index
 `session_wg_ended`: a task once per session, because sorting them would read all of them for the first portion."""
+_IN_ORDER = "SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off"
+"""The cursors walk their index row by row: a bitmap or a scan of the table reads all matches, or all sessions, for one
+portion, and the planner chooses them when many sessions match."""
 _NEXT_AT_WORK = f"FETCH {AT_WORK} FROM at_work"
 """The next `AT_WORK` sessions of one of the two cursors, which ends with its transaction."""
 
@@ -305,6 +308,7 @@ def at_work(connection: Connection, now: datetime) -> list[UUID]:
     for declare, values in ((_RUNNING, None), (_ENDED, (now - SETTLED,))):
         with connection.transaction():
             _no_jit(connection)
+            connection.execute(_IN_ORDER, prepare=False)
             connection.execute(declare, values, prepare=False)
             while some := connection.execute(_NEXT_AT_WORK, prepare=False).fetchall():
                 found.update(row[0] for row in some)
