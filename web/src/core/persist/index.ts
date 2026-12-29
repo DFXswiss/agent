@@ -64,6 +64,10 @@ function isPinned(value: unknown): value is Pinned {
   return isRecord(value) && isText(value.founder) && (value.head === null || isHead(value.head));
 }
 
+/** The `seq` of a stored head; -1 for none and for a malformed one, which any head replaces. */
+const headSeq = (value: unknown): number => (isHead(value) ? value.seq : -1);
+const pinnedSeq = (value: unknown): number => (isPinned(value) ? headSeq(value.head) : -1);
+
 function isCursors(value: unknown): value is CursorMap {
   return isRecord(value) && Object.values(value).every(isSeq);
 }
@@ -120,6 +124,20 @@ export class Persist {
     await committed(transaction);
   }
 
+  /**
+   * Stores a head unless the stored one is newer. Both happen in one transaction, so two tabs that save at the same
+   * time never set the head back.
+   */
+  async #putHead(store: string, key: string, value: Head | Pinned, seqOf: (stored: unknown) => number): Promise<void> {
+    const transaction = this.#db.transaction(store, 'readwrite');
+    const target = transaction.objectStore(store);
+    const read = target.get(key);
+    read.onsuccess = () => {
+      if (seqOf(read.result) <= seqOf(value)) target.put(value, key);
+    };
+    await committed(transaction);
+  }
+
   /** Stores the session; an extractable private key is refused (it must never be persisted). */
   async saveSession(session: StoredSession): Promise<void> {
     if (!isSession(session)) throw new Error('refusing to store an invalid or extractable session key');
@@ -139,11 +157,10 @@ export class Persist {
     await committed(transaction);
   }
 
+  /** Pins founder and head of an org; a newer pinned head (another tab verified more) stays. */
   async savePinned(org: string, pinned: Pinned): Promise<void> {
-    await this.#put(HEADS, org, {
-      founder: pinned.founder,
-      head: pinned.head && { seq: pinned.head.seq, hash: pinned.head.hash },
-    });
+    const head = pinned.head && { seq: pinned.head.seq, hash: pinned.head.hash };
+    await this.#putHead(HEADS, org, { founder: pinned.founder, head }, pinnedSeq);
   }
 
   async loadPinned(org: string): Promise<Pinned | null> {
@@ -151,8 +168,9 @@ export class Persist {
     return isPinned(value) ? value : null;
   }
 
+  /** Stores the verified head of the platform log; a newer stored one stays. */
   async savePlatformHead(head: Head): Promise<void> {
-    await this.#put(PLATFORM, CURRENT, { seq: head.seq, hash: head.hash });
+    await this.#putHead(PLATFORM, CURRENT, { seq: head.seq, hash: head.hash }, headSeq);
   }
 
   async loadPlatformHead(): Promise<Head | null> {
