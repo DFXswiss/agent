@@ -254,6 +254,21 @@ describe('a move to an organization', () => {
     },
   );
 
+  it.each([
+    ['claude', SEAT],
+    ['openai', MINE],
+  ] as const)('brings one of %s back without `own_words`, never without the signature', async (provider, id) => {
+    const w = await filled();
+    await compared(w.t.context, w.t.org, { provider, id });
+    const sent = writes(w).length;
+    w.fail.item = [new HubError('request_invalid', 400, { pointers: [''] })];
+    await moveBack(w.t.context, w.t.org, provider, id);
+    expect(w.owner(id)).toBe('me');
+    const asked = writes(w).slice(sent);
+    const fields = asked.map((call) => ['own_words', 'expected_sig'].filter((name) => name in (call.body as object)));
+    expect(fields).toEqual([['own_words', 'expected_sig'], ['expected_sig']]);
+  });
+
   it("leaves the first provider's login of the own sessions at the person when an older hub refuses it", async () => {
     const w = await filled({ older: true });
     await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });

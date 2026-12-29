@@ -97,6 +97,8 @@ class Hub:
         """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
         self.further: dict[str, Json] = {}
         """The user's further records of that kind, which only a hub with the one list names."""
+        self.knows_words = True
+        """False: a hub from before `own_words`, which refuses that field of an item."""
         self.first_primary = self.older_device = False
         """The user holds a primary record of the first program's kind; the user's one device has not announced
         `subscriptions.own_words`."""
@@ -323,8 +325,10 @@ class Hub:
         header = body["record"]["header"]
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
         to_org = item["to_owner"] == self.org
-        assert to_org or not self.knows_signature or isinstance(body.get("own_words"), bool)
-        if "expected_sig" in body and not self.knows_signature:
+        known = self.knows_signature and self.knows_words
+        assert to_org or not known or isinstance(body.get("own_words"), bool)
+        unknown = {"expected_sig": not self.knows_signature, "own_words": not self.knows_words}
+        if any(refuses and field in body for field, refuses in unknown.items()):
             refused = PlatformError("hub_refused", hub_error="request_invalid", status=400)
             refused.detail = {"pointers": _older_pointers(body)}
             raise refused
@@ -791,6 +795,19 @@ def test_the_way_back_says_whether_the_record_holds_words_of_its_owner(account: 
     assert account.hub.said == [None, bool(words)]
     assert "own_sessions" not in moved["moved"][0]
     assert back["moved"][0].get("own_sessions") is (False if words else None)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_hub_from_before_the_word_of_the_way_back_still_moves_the_record(account: Account, kind: str) -> None:
+    """`own_words` is left out for it, the signature never (`sublist.put_over`)."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    rid = account.own("seat@example.com", kind)
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    account.hub.knows_words = False
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert (back["moved"][0]["state"], account.hub.said) == ("done", [None, None])
 
 
 def test_a_move_back_stores_the_address_for_every_organization_of_the_person(

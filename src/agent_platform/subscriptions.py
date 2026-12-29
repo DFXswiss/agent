@@ -39,8 +39,9 @@ measure only). The token is created on the device and never printed here.
   provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
   asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
-  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
-  selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true`; the selection skips the own login on a device
+  that opens the organization's one for the session, and elsewhere it still serves.
+  Apart from them, under `shared` (ADR-703): every subscription of another owner the
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
