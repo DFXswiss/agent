@@ -73,6 +73,7 @@ Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR
 whose run on that head ended `error` when a new comment names it - never a light check that ended `failure` or
 `success`, also after a restart of the controller, whether the command is read before or after the head is followed
 again.
-Within one run of the controller that holds for a heavy check as well; after a restart a new command runs a heavy
+Within one run of the controller a new command also runs a heavy check that ended `failure` again (ADR-889, addendum
+of 2026-12-29, point 7), never one that ended `success`; after a restart it runs a heavy
 check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge).
 A handled comment is never applied again, and nothing runs again by itself except by the retry schedule.
