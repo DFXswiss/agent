@@ -752,7 +752,7 @@ def counted_within_its_bound(watch: Watch, history: walk.Asked, mode: str) -> No
     of each range at most one more than it needs."""
     run = every_run(watch, history)[0]
     assert {kind for kind, _values in run} == {walk.TARGET, walk.OWN_TARGET}
-    count = walk.count_statement(history, run, [], query.HISTORY_SCAN, query.HISTORY_MAX)
+    count = walk.count_statement(history, run, query.HISTORY_SCAN, query.HISTORY_MAX)
     counted = explain(watch, walk.PINNED, count, mode)
     assert {used for used, _read in counted} == {"audit_org_target_wg", "audit_own_target"}, (mode, counted)
     # an own action in the workgroup is an entry of both ranges, passed once
@@ -1195,12 +1195,17 @@ def test_own_actions_newer_than_an_old_window_are_passed_in_a_few_steps(
     assert len(steps) <= most, len(steps)
 
 
-def test_the_total_of_a_history_counts_from_its_newest_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """A member of 100 workgroups; the first has 5,001 old rows of the history, the last 1,001 new ones, all of
+@pytest.mark.parametrize("workgroups", [100, 1000])
+def test_the_total_of_a_history_counts_from_its_newest_rows(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, workgroups: int
+) -> None:
+    """A member of 100 or more workgroups; the first has 5,001 old rows of the history, the last 1,001 new ones, all of
     somebody else. The window holds the new ones alone: the total is named, since the newest 5,000 rows settle it, and
-    the count reads no more than these and the next entry of each range."""
-    wgs, now = sorted(UUID(new_id()) for _ in range(walk.RANGES - 1)), watch.now()
+    one statement counts no more than these and the next entry of each range."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    wgs, now = [UUID(new_id()) for _ in range(workgroups - 1)], watch.now()
     admit(watch, owner, wgs, wgs)
+    wgs = sorted([*wgs, UUID(watch.mine.default_wg)])
     owner.execute(
         "INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, target_id, detail,"
         "  prev_hash, hash) SELECT 1000000 + n, CASE WHEN n <= 5001 THEN %(now)s - interval '10 days' ELSE %(now)s END,"
@@ -1229,19 +1234,48 @@ def test_the_total_of_a_history_counts_from_its_newest_rows(watch: Watch, owner:
         assert read[0] <= query.HISTORY_SCAN + walk.RANGES + 2
 
 
+@pytest.mark.usefixtures("crowded")
+def test_a_history_over_too_many_workgroups_for_one_statement_is_counted_from_its_newest_rows(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """20 workgroups with a row each in turns, where one statement merges five: the total is right while the newest rows
+    settle it, whichever workgroups hold them, and missing only when they do not."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    wgs, now = [UUID(new_id()) for _ in range(20)], watch.now().replace(microsecond=0)
+    admit(watch, owner, wgs, wgs)
+    with owner.cursor() as cursor:
+        for n in range(60):  # a row an hour, the newest last
+            at, where = now - timedelta(hours=59 - n), (None, None, None, "T", "{}")
+            cursor.execute(SEED, (BASE + n, at, None, "user", query.HISTORY, watch.mine.id, wgs[n * 7 % 20], *where))
+    asked, member, found = {"action": query.HISTORY, "target": "T"}, UUID(watch.member.id), dict[int, int | None]()
+    for hours in (5, 12, 15, 16, 24, 60):
+        window = Window(since=now - timedelta(hours=hours - 1))
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            org = UUID(watch.mine.id)
+            page = list_audit(
+                connection, org, member, filters=asked, before=None, limit=1, window=window, paged=True
+            )
+        found[hours] = page.get("total")
+    assert (query.HISTORY_SCAN, query.HISTORY_MAX) == (25, 15)
+    assert {found[hours] for hours in (16, 24, 60)} == {16}  # more than a total says are among the newest rows
+    assert all(found[hours] in (None, hours) for hours in (5, 12, 15)), found  # the newest 25 of 60 do not settle these
+
+
 def test_a_row_found_in_a_cut_day_is_not_looked_for_again(
     watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One row in the window on its first day, and on its last day more rows behind it than two searches pass: only the
-    last day is searched again."""
-    for name, value in {"PAGE_SECONDS": 60, "EDGE": 4}.items():
-        monkeypatch.setattr(walk, name, value)
+    """One row in the window on its first day, and 5,000 newer ones behind it on its last day, as many as one search
+    passes: only the last day is searched again."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     noon = watch.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=3)
     org, searched, jump = UUID(new_id()), list[list[date]](), walk.jump_statement
-    with owner.cursor() as cursor:
-        for n in range(11):
-            at = noon + (timedelta(hours=1) if n == 0 else timedelta(days=1, minutes=n))
-            cursor.execute(SEED, (BASE + n, at, None, "user", "task.close", org, None, None, None, None, None, "{}"))
+    owner.execute(
+        "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, detail, prev_hash, hash)"
+        " SELECT 1000000 + n, %(noon)s + CASE WHEN n = 0 THEN interval '1 hour'"
+        "   ELSE interval '1 day' + n * interval '1 second' END, 'user', 'task.close', 'ok', %(org)s, '{}',"
+        "   repeat('a', 64), repeat('b', 64) FROM generate_series(0, 5000) n",
+        {"noon": noon, "org": org},
+    )
 
     def jumped(
         asked: walk.Asked, first: date, last: date, at: int, cut: dict[date, int], *known: Any
@@ -1255,7 +1289,7 @@ def test_a_row_found_in_a_cut_day_is_not_looked_for_again(
         page = walk.page(connection, asked, at=SEQ_MAX, limit=10, columns=COLUMNS)
     assert [record[0] for record in page.records] == [BASE]
     days = [noon.date(), noon.date() + timedelta(days=1)]
-    assert searched == [days, days[1:], days[1:]]
+    assert searched == [days, days[1:]]
 
 
 def test_the_total_of_a_task_over_a_thousand_workgroups_keeps_its_budget(

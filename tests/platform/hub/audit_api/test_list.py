@@ -162,15 +162,34 @@ def test_a_revoked_grant_hides_the_workgroup_rows(watch: Watch) -> None:
     assert readable not in seqs(rows(watch, watch.member))
 
 
-@pytest.mark.parametrize("asked", [{}, {"target": "operation.accepted"}, {"action": "operation.accepted"}])
+WRITTEN_MEANWHILE = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, target_id,
+  detail, prev_hash, hash)
+SELECT s.base + n, date_trunc('milliseconds', now()), %(actor)s, 'user', 'operation.accepted', 'ok', %(org)s, %(wg)s,
+  %(task)s, %(session)s, 'operation.accepted', '{}', repeat('a', 64), repeat('b', 64)
+  FROM (SELECT max(seq) AS base FROM hub.audit) s, generate_series(1, 1000) n RETURNING seq
+"""
+
+
+@pytest.mark.parametrize("limit", [{}, {"limit": "2"}])
+@pytest.mark.parametrize("asked", ["", "target", "action", "task", "session", "wg", "from"])
 def test_a_right_withdrawn_during_a_request_shows_in_no_cursor(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch, asked: dict[str, str]
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    limit: dict[str, str],
 ) -> None:
-    """The right is withdrawn between the request's look at the workgroups and its page, and others go on writing in the
-    workgroup: the request answers as of its beginning, so neither a row nor the cursor names one written after."""
+    """The right is withdrawn between the request's look at the workgroups and its page, and others write 1,000 rows in
+    the workgroup before it reads on: a request that ends after one step answers as of its beginning, whatever its
+    filter, so neither a row nor the cursor names one written after."""
     default, found = watch.mine.default_wg, query._workgroups
-    before = [add(watch, "operation.accepted", watch.admin, wg=default) for _ in range(3)]
+    task, session = watch.session(watch.own, default)
+    before = [
+        add(watch, "operation.accepted", watch.admin, wg=default, task=task, session=session) for _ in range(3)
+    ]
     monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    ids = {"actor": watch.admin.id, "org": watch.mine.id, "wg": default, "task": task, "session": session}
     withdrawn = list[int]()
 
     def workgroups(connection: Any, org: UUID, member: UUID) -> frozenset[UUID]:
@@ -179,18 +198,24 @@ def test_a_right_withdrawn_during_a_request_shows_in_no_cursor(
             watch.desk.execute(
                 "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s AND user_id = %s", default, watch.member.id
             )
-            more = range(walk.ROWS_MIN + 5)  # more than the first step reads
-            withdrawn.extend(add(watch, "operation.accepted", watch.admin, wg=default) for _ in more)
+            withdrawn.extend(row[0] for row in owner.execute(WRITTEN_MEANWHILE, ids).fetchall())
         return readable
 
     monkeypatch.setattr(query, "_workgroups", workgroups)
-    params = {"limit": "2", **asked}
+    values = {
+        "target": "operation.accepted",
+        "action": "operation.accepted",
+        "task": task,
+        "session": session,
+        "wg": default,
+        "from": format_time(watch.now() - timedelta(days=1)),
+    }
+    params = {**limit, **({asked: values[asked]} if asked else {})}
     page = watch.member.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params).json()
-    assert withdrawn
+    assert len(withdrawn) == 1000
     assert max(before) in seqs(page["rows"])
-    assert max(seqs(page["rows"])) < withdrawn[0]
-    assert page["next_before"] is not None
-    assert decode_before(page["next_before"]) < withdrawn[0]
+    assert max(seqs(page["rows"])) < min(withdrawn)
+    assert page["next_before"] is None or decode_before(page["next_before"]) < min(withdrawn)
 
 
 def test_filters(watch: Watch) -> None:
@@ -416,7 +441,7 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
             with watch.hub.pool.connection() as connection:
                 run = walk.narrow_run(connection, asked, "target")
             assert run is not None
-            member = scans(*walk.count_statement(asked, run, [], 5000, 1000), walk.PINNED)
+            member = scans(*walk.count_statement(asked, run, 5000, 1000), walk.PINNED)
             own = ["Index Only Scan using audit_own_target"] * (0 if extra else 1)
             assert sorted(member) == ["Index Only Scan using audit_org_target_wg", *own]
 

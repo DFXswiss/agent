@@ -4489,7 +4489,7 @@ Follow-up requests
     a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
     it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them; it does not depend on the cursor, but may change between two requests;
     for a member only the rows of the target this member may read count for these 5000, so rows of others never take the `total` away;
-    for a member of more than 100 workgroups they are counted by workgroup, at most 5000 together, and it is also absent when the request has no time left to count them;
+    for a member of more than 100 workgroups it is also absent when the request has no time left to count them, and may be when more than 100 of these hold rows of the target;
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
   - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
     Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.

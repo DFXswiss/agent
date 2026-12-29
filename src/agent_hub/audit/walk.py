@@ -104,6 +104,8 @@ of more actions (`read`) is most of what an organization writes: its rows are fo
 or the workgroup."""
 OPENED = 250
 """The most ranges one statement opens over all runs of a page; for many workgroups it is `RANGES`."""
+ENDLESS = 1 << 53
+"""A place above every row (`agent_hub.audit.query.SEQ_MAX`)."""
 PINNED = f"{totals.PINNED}; SET LOCAL enable_incremental_sort = off"
 RELEASED = f"{totals.RELEASED}; SET LOCAL enable_incremental_sort TO DEFAULT"
 """Around the statements of the indexes: each asks for an order only its own index yields (`scan_statement`). A table
@@ -623,6 +625,11 @@ class Entries:
         """The newest place a row of the ranges searched can have, 0 for none."""
         return max((low - (place in self._bounded) for place, low in enumerate(self._low) if low), default=0)
 
+    def holding(self) -> dict[Range, int]:
+        """The ranges that have an entry, each with the newest one (`heads`), the newest first."""
+        places = sorted((place for place, low in enumerate(self._low) if low), key=lambda place: -self._low[place])
+        return {self.ranges[place]: self._low[place] for place in places}
+
     def _highest(self) -> list[int]:
         """The ranges a step reads: those known the least far, and only those above the first one whose place comes
         from the counts. That one has no entry above it, so it would take its part of the step from the others, such as
@@ -982,37 +989,33 @@ def page(
 
 
 def count_statement(
-    asked: Asked, run: Sequence[Range], elsewhere: Sequence[UUID], entries: int, most: int
+    asked: Asked, run: Sequence[Range], entries: int, most: int, *, above: int = 0
 ) -> tuple[str, dict[str, Any]]:
     """The statement that counts in at most `RANGES` + 1 ranges of a member's run of a target (`narrow_run`), and its
-    parameters. It merges them, newest first, and passes at most `entries` + 1 of their entries, from the indexes alone.
-    It answers the first `most` + 1 of these that meet the filters and the window, how many entries it passed, null when
-    more than `most` fit, and how many of them are own actions in one of the workgroups `elsewhere`, whose ranges
-    another statement counts. An own action in one of this statement's own workgroups is an entry of two ranges and
-    passed once.
+    parameters. It merges them, newest first, and passes at most `entries` + 1 of their entries above the place `above`,
+    from the indexes alone. It answers the first `most` + 1 of these that meet the filters and the window, how many
+    entries it passed and the oldest of them, both null when more than `most` fit. An own action in a readable workgroup
+    is an entry of two ranges and passed once.
 
     Each range is an arm that names its one key and its order: so each is read by the one index that returns this order
     for the key and only as far as the merge gets. A search per key of a list, as in `scan_statement`, would have to end
     each range by itself and read `entries` of each."""
-    params = _named(asked) | {"entries": entries, "most": most, "elsewhere": list(elsewhere)}
-    arms = list[str]()
+    params = _named(asked) | {"entries": entries, "most": most, "above": above}
+    arms, further = list[str](), " AND (- seq) < - %(above)s::bigint" if above else ""
     for number, (kind, values) in enumerate(run):
-        key = {f"key{number}_{column}": value for column, value in zip(kind.key, values, strict=True)}
-        params |= key
+        params |= {f"key{number}_{column}": value for column, value in zip(kind.key, values, strict=True)}
         named = " AND ".join(f"{column} = %(key{number}_{column})s" for column in kind.key)
-        twice = kind is OWN_TARGET and bool(elsewhere)
-        repeated = "coalesce(wg_id = ANY(%(elsewhere)s::uuid[]), false)" if twice else "false"
+        only = f" AND {kind.only}" if kind.only else ""
         arms.append(
-            f"(SELECT (- seq) AS place, {_fits(kind, asked)} AS fits, {repeated} AS repeated FROM hub.audit"
-            f" WHERE org_id = %(org)s AND {named}{f' AND {kind.only}' if kind.only else ''} ORDER BY (- seq))"
+            f"(SELECT (- seq) AS place, {_fits(kind, asked)} AS fits FROM hub.audit"
+            f" WHERE org_id = %(org)s AND {named}{only}{further} ORDER BY (- seq))"
         )
+    unsettled = "CASE WHEN coalesce(cardinality(f.seqs), 0) <= %(most)s::bigint THEN"
     return (
-        "WITH passed AS MATERIALIZED (SELECT DISTINCT ON (u.place) u.place, u.fits, u.repeated"
+        "WITH passed AS MATERIALIZED (SELECT DISTINCT ON (u.place) u.place, u.fits"
         f" FROM ({' UNION ALL '.join(arms)}) AS u ORDER BY u.place LIMIT %(entries)s::bigint + 1)"
-        " SELECT f.seqs, CASE WHEN coalesce(cardinality(f.seqs), 0) <= %(most)s::bigint THEN"
-        " (SELECT count(*) FROM passed) END, CASE WHEN coalesce(cardinality(f.seqs), 0) <= %(most)s::bigint THEN"
-        " (SELECT count(*) FROM passed WHERE repeated) END"
-        " FROM (SELECT array_agg(- h.place) AS seqs FROM"
+        f" SELECT f.seqs, {unsettled} (SELECT count(*) FROM passed) END, {unsettled}"
+        " (SELECT - max(place) FROM passed) END FROM (SELECT array_agg(- h.place) AS seqs FROM"
         " (SELECT place FROM passed WHERE fits LIMIT %(most)s::bigint + 1) AS h) AS f",
         params,
     )
@@ -1022,27 +1025,36 @@ def counted(
     connection: Connection, asked: Asked, run: Run, entries: int, most: int, *, until: float = math.inf
 ) -> int | None:
     """The number of rows of a member's run of a target that meet the filters and the window, at most `most` + 1; None
-    when the newest `entries` do not settle it: there are more, and at most `most` of these fit. A run of more than
-    `RANGES` workgroups is counted in parts, together at most that many entries as well, and only while a further part
-    would end before `until` (`clock`). So only rows the member may read decide whether a number is named, and for these
-    many workgroups the time."""
-    every = [values[1] for kind, values in run if kind is TARGET]
-    fitting, longest = set[int](), 0.0
-    for number, part in enumerate(_parts(run, RANGES + 1)):
-        begun = clock()
-        if number and begun + 2 * longest >= until:
+    when the newest `entries` over all ranges do not settle it: there are more, and at most `most` of these fit. So only
+    rows the member may read decide whether a number is named.
+
+    Of more ranges than one statement merges those that hold an entry are found first, one probe each. Mostly these few
+    are then merged at once. When they are too many as well, those with the newest entries come first, and a further
+    part is read only above the place an earlier one ended at. Only then, and when the time `until` (`clock`) passes
+    before, may a number be missing that the newest `entries` would settle: all parts together pass at most twice as
+    many."""
+    heads: Mapping[Range, int] = {}
+    if len(run) > RANGES + 1:
+        search = Entries(connection, every_entry(asked))
+        if not search.heads(search.enter(run, ENDLESS), until=until):
             return None
-        here = {values[1] for kind, values in part if kind is TARGET}
-        statement = count_statement(asked, part, [wg for wg in every if wg not in here], entries, most)
-        seqs, passed, repeated = connection.execute(*statement).fetchall()[0]
+        heads = search.holding()
+        run = tuple(heads)
+    fitting, whole, above, left = set[int](), True, 0, 2 * entries
+    while run:
+        part, run = run[: RANGES + 1], run[RANGES + 1 :]
+        statement = count_statement(asked, part, min(entries, left), most, above=above)
+        seqs, passed, last = connection.execute(*statement).fetchall()[0]
         fitting.update(seqs or ())
         if len(fitting) > most:
             return most + 1
-        if passed > entries:
+        if passed > min(entries, left):
+            whole, above = False, max(above, last)
+        left -= passed
+        run = tuple(of for of in run if heads[of] > above)
+        if run and (left <= 0 or clock() >= until):
             return None
-        entries -= passed - repeated
-        longest = max(longest, clock() - begun)
-    return len(fitting)
+    return len(fitting) if whole else None
 
 
 def task_run(connection: Connection, asked: Asked) -> Run | None:

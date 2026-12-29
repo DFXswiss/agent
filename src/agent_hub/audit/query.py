@@ -378,8 +378,8 @@ def _readable(org: UUID, member: UUID) -> tuple[str, list[Any]]:
 
 def _member_total(connection: Connection, asked: walk.Asked, *, until: float) -> dict[str, int]:
     """The `total` of a history for a member who is no admin (module docstring, "Total of a history"), counted from the
-    ranges the member may read; empty when `HISTORY_SCAN` entries of them do not settle it or those of many workgroups
-    are not counted before `until`. `HIDDEN` names another action."""
+    ranges the member may read; empty when the newest `HISTORY_SCAN` entries of them do not settle it or those of many
+    workgroups are not counted before `until`. `HIDDEN` names another action."""
     with connection.transaction():
         connection.execute(walk.PINNED)
         run = walk.narrow_run(connection, asked, "target")
