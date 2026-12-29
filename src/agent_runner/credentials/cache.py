@@ -420,16 +420,16 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
     The version guard holds for one record: a fetched record of the cached record's ID that is older is refused
-    (`version_conflict`, no rollback). For a subscription of either kind, which its owner deletes and creates anew and
-    a transfer moves between owners, a verified record under **another ID** is another record of the owner's
-    kind - the cached one was moved away or deleted and this device missed its `404` (a move of the organization's
-    login back and another login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its
-    version, in one transaction under the cached row's lock (`_take`, the step of `replace`); every other kind keeps
-    the guard by version alone (the Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
-    owner's list proved that it is the primary record no more (`subscriptions.read_primary`; `quota.renewal`, step 7).
-    The fetches of one record run one after the other on this device (`_fetch_lock`: the read of the hub and the
-    change of the cache under one lock), so the answer of an earlier read never replaces that of a later one; the purge
-    of a `404` is decided under it as well, its listeners run after it."""
+    (`version_conflict`, no rollback). For a subscription of either kind, which its owner deletes and creates anew and a
+    transfer moves between owners, a verified record under **another ID** is another record of the owner's kind - the
+    cached one was moved away or deleted and this device missed its `404` (a move of the organization's login back and
+    another login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one
+    transaction under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by
+    version alone (the Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record
+    as `gone`: the owner's list proved that it is the primary record no more (`subscriptions.read_primary`;
+    `quota.renewal`, step 7). The fetches of one record run one after the other on this device (`_fetch_lock`: the read
+    of the hub and the change of the cache under one lock), so the answer of an earlier read never replaces that of a
+    later one; the purge of a `404` is decided under it as well, its listeners run after it."""
     sync = _sync(context)
     purged: Gone | None = None
     record: dict[str, Any] | None = None
