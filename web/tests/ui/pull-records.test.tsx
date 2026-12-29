@@ -634,7 +634,10 @@ describe('the stored decision', () => {
   });
 
   it.each([
-    ['the first ten and their number', (codes: string[]) => decision('blocked', codes.slice(0, 10), { blockers_total: 12 })],
+    [
+      'the first ten and their number',
+      (codes: string[]) => decision('blocked', codes.slice(0, 10), { blockers_total: 12 }),
+    ],
     ['every one, as before', (codes: string[]) => decision('blocked', codes)],
   ])('shows ten blockers and leads to the page of all of them when the hub answers %s', async (_name, answer) => {
     const t = await taskWorld();

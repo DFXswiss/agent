@@ -217,7 +217,11 @@ describe('who is responsible (readPull, responsibleOf)', () => {
       [taskRow(t, OTHER, { title: null, assignee_id: null, opened: [opened] })],
     );
     const pushed = await responsible(t);
-    expect([pushed.linked, pushed.task, pushed.others.tasks.map((task) => task.taskId)]).toEqual([false, null, [OTHER]]);
+    expect([pushed.linked, pushed.task, pushed.others.tasks.map((task) => task.taskId)]).toEqual([
+      false,
+      null,
+      [OTHER],
+    ]);
     // a device's link without a creating row names its task; a person's link too
     answer(t, link.tag, link, [], [taskRow(t, TASK, { title: null, assignee_id: null, opened: [] })]);
     expect((await responsible(t)).task!.taskId).toBe(TASK);
@@ -585,10 +589,13 @@ describe('the creating task', () => {
   it('leads before the task a person linked the pull request to, which follows', async () => {
     const t = await taskWorld();
     const personLink = await sealedRow(t, { task: OTHER, ref: REF, linkedBy: t.ada.id });
-    answer(t, personLink.tag, personLink, [await involved(t, personLink.tag, TASK, 'adopted')], [
-      { task_id: TASK },
-      { task_id: OTHER },
-    ]);
+    answer(
+      t,
+      personLink.tag,
+      personLink,
+      [await involved(t, personLink.tag, TASK, 'adopted')],
+      [{ task_id: TASK }, { task_id: OTHER }],
+    );
     const found = await responsible(t);
     expect([found.task?.taskId, found.others.tasks.map((task) => task.taskId)]).toEqual([TASK, [OTHER]]);
   });

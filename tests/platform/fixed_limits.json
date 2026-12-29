@@ -2334,7 +2334,6 @@
   },
   "src/agent_hub/contexts/who.py": {
    "PLACES_MAX": "answer",
-   "PLACES_POSTED": "answer",
    "OPENED_MAX": "answer"
   },
   "src/agent_hub/webhooks/deliveries.py": {

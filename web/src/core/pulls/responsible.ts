@@ -172,12 +172,7 @@ async function titleOf(context: TasksContext, org: string, task: string, item: u
 
 /** The pull request's tag under every held epoch of every workgroup of `org` the user reads, but for `without`. The
  *  newest epochs of every workgroup lead, so a request that cannot take them all leaves none of the workgroups out. */
-async function everyPlace(
-  context: TasksContext,
-  org: string,
-  ref: PullRef,
-  without: string | null,
-): Promise<Place[]> {
+async function everyPlace(context: TasksContext, org: string, ref: PullRef, without: string | null): Promise<Place[]> {
   const { store } = context;
   const { log } = orgEntry(store.getState().orgs, org);
   const user = store.getState().me.userId;
@@ -315,10 +310,7 @@ export interface PullLookup {
  * workgroup of the view and all others, so each list has its own order and total.
  */
 export async function lookupPull(context: TasksContext, org: string, wg: string, ref: PullRef): Promise<PullLookup> {
-  const [own, rest] = await Promise.all([
-    placesOf(context, org, wg, { ref }),
-    everyPlace(context, org, ref, wg),
-  ]);
+  const [own, rest] = await Promise.all([placesOf(context, org, wg, { ref }), everyPlace(context, org, ref, wg)]);
   const [mine, theirs] = await Promise.all([
     readTookPart(context, own, null, true),
     readTookPart(context, rest, null, true),

@@ -403,7 +403,11 @@ describe('the lookup of the deep link (findPull)', () => {
     const link = await sealedRow(t, { task: TASK, ref: EXAMPLE });
     t.client.on('GET /v1/me/pr-involvement', (_body, target) => {
       if (target.includes(second.defaultWg)) throw new HubError('unavailable', 503);
-      return { places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link } }], tasks: [], ...PAGE };
+      return {
+        places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link } }],
+        tasks: [],
+        ...PAGE,
+      };
     });
     const failing = await idOf('failing org');
     t.context.refreshLog.mockImplementationOnce(async () => {

@@ -1,8 +1,9 @@
 """U-HUB-contexts (LISTS-TOOK-PART, LISTS-TOOK-PART-MADE, LISTS-CI-RUNS, timing; ADR-1191 section 6): one page of the
 tasks that took part in a pull request, also of one with more reviews than the hub numbers, and one page of the CI runs
 of a task answer within 100 ms at a volume above production's (`tests/platform/hub/contexts/lists_volume.py`), every
-single call of them and every statement: the bound is the slowest call, not a percentile. Each call is a member's signed request through the hub app; the client's contract validation is
-not part of the measured time."""
+single call of them and every statement: the bound is the slowest call, not a percentile.
+Each call is a member's signed request through the hub app; the client's contract validation is not part of the
+measured time."""
 
 from __future__ import annotations
 
