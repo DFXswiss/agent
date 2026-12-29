@@ -27,18 +27,17 @@
 //   same ID.
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
-//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
+//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of either provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
-//   what the person changed, onto the use the record holds then) build on it. Of the first provider's primary record
-//   the use alone is changed here (else `invalid_argument`). A primary record of either provider whose use is set is
+//   what the person changed, onto the use the record holds then) build on it. A primary record whose use is set is
 //   written by its ID with that use, and the hub ends its mark: it is a subscription like any other from then on
 //   (ADR-1882, amendment of 2026-12-28).
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
 //   new one is stored by the device that ran its complete login, with the address the account itself names, never a
 //   typed one. A new use brings the address sealed for the organizations it is released to; a changed login of the
-//   user's primary record of the second provider (a logout) brings the account's address again, because the hub takes
+//   user's primary record (a logout) brings the account's address again, because the hub takes
 //   it for a new login; every other change keeps the stored ones. Without an address, or without the key of such an
 //   organization, nothing is sent (`address_required`, `address_key_missing`). A record from before whose body names
 //   none is written with the stored one; one without any is in no list (`holdsNone`).
@@ -119,7 +118,7 @@ import {
   readById,
   removeById,
   writeById,
-  writeSecond,
+  writePrimary,
 } from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
@@ -1069,7 +1068,6 @@ async function changeOnce(
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
   const primary = (answer as Record<string, unknown>).primary !== false && !released;
-  if (provider === 'claude' && primary) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
   const owner = org ?? userId;
@@ -1091,11 +1089,11 @@ async function changeOnce(
   const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
-  // the user's primary record of the second provider: a changed login is a new one to the hub (`writeSecond`)
-  const second = org === undefined && primary;
+  // the user's primary record of either provider: a changed login is a new one to the hub (`writePrimary`)
+  const byKind = org === undefined && primary;
   const same = loginOf(body) === login;
   const addresses =
-    second && !same
+    byKind && !same
       ? await addressFields(state, { id, owner, epoch: latest.epoch, key: latest.key }, email, [], ownOrgs(state))
       : await orgAddresses(state, id, email, added, kept);
   const header = newHeader({
@@ -1112,7 +1110,7 @@ async function changeOnce(
   try {
     // only over the record that was opened: one deleted and created again may have its ID and its version
     const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
-    if (second) await writeSecond(context, kindOfProvider(provider), put, sig, same);
+    if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, same);
     else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, { version, sig, ...compared(only) });
     return true;
   } catch (error) {

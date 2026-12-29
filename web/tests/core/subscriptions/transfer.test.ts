@@ -77,6 +77,8 @@ describe('a move to an organization', () => {
     ['openai', programBody, true],
   ] as const)('moves a further one of %s both ways with whom it serves', async (provider, login, second) => {
     const w = await filled();
+    // beside a login of the own sessions, else the one that comes back becomes it
+    await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
     const use = { pool: false, orgs: [w.t.org, ELSEWHERE] };
     const own = { pool: false, orgs: [w.t.org] };
     const nobody = { pool: false, orgs: [] };
@@ -123,13 +125,16 @@ describe('a move to an organization', () => {
   });
 
   it.each([
-    ['further', 'claude', SEAT, body],
+    ['further', 'claude', FURTHER, body],
     ['further', 'openai', FURTHER, programBody],
+    ['primary', 'claude', SEAT, body],
     ['primary', 'openai', MINE, programBody],
   ] as const)(
     'writes the item of a %s one of %s without the signature and then the use for a hub that does not know them',
     async (place, provider, id, login) => {
       const w = await filled();
+      // both own primary ones are held, so a further one comes back as one
+      await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
       const use = { pool: false, orgs: [ELSEWHERE] };
       const primary = place === 'primary';
       await w.put(id, login({ email: 'retry@example.com', use }), {
@@ -155,14 +160,32 @@ describe('a move to an organization', () => {
     },
   );
 
-  it('moves no primary one of the first provider, which a hub of any age refuses before a write', async () => {
-    for (const older of [false, true]) {
-      const w = await filled({ older });
-      await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
-      const move = moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
-      await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
-      expect([w.owner(SEAT), w.jobs.size, writes(w)]).toEqual(['me', 0, []]);
-    }
+  it.each([
+    { provider: 'claude', id: SEAT, login: body },
+    { provider: 'openai', id: MINE, login: programBody },
+  ] as const)('moves the $provider login of the own sessions, and back', async ({ provider, id, login }) => {
+    const w = await filled();
+    await w.put(id, login({ email: 'own@example.com' }), { program: id === MINE, own: true, primary: true });
+    const before = await w.opened(id);
+    expect(await compared(w.t.context, w.t.org, { provider, id })).toEqual([]);
+    // a further one there: beside the primary one of the second provider, and always of the first
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['org', false]);
+    await moveBack(w.t.context, w.t.org, provider, id);
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', true]);
+    expect(await w.opened(id)).toEqual(before);
+    // one that comes back beside a login of the own sessions is a further one
+    await compared(w.t.context, w.t.org, { provider, id });
+    await w.put(FURTHER, login({ email: 'newer@example.com' }), { program: id === MINE, own: true, primary: true });
+    await moveBack(w.t.context, w.t.org, provider, id);
+    expect([w.hub.rows.get(id)!.primary, w.hub.rows.get(FURTHER)!.primary]).toEqual([false, true]);
+  });
+
+  it("leaves the first provider's login of the own sessions at the person when an older hub refuses it", async () => {
+    const w = await filled({ older: true });
+    await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
+    const move = moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
+    await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
+    expect([w.owner(SEAT), w.jobs.size, writes(w)]).toEqual(['me', 0, []]);
   });
 
   it.each([
@@ -343,16 +366,31 @@ describe('a move to an organization', () => {
     },
   );
 
-  it('starts nothing for a login renewed in the next minutes', async () => {
-    const w = await filled();
-    const mine = (extra: Record<string, unknown>) =>
-      w.put(MINE, programBody(extra), { program: true, own: true, primary: true });
-    for (const ms of [RENEW_BEFORE_MS + MOVE_MARGIN_MS, 0, -1000]) {
-      await mine({ email: 'mine@example.com', expires_at: w.at(ms) });
-      await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'renewal_due' });
-    }
-    expect([starts(w), w.owner(MINE)]).toEqual([[], 'me']);
-  });
+  it.each([
+    { provider: 'claude', id: SEAT, primary: true },
+    { provider: 'claude', id: SEAT, primary: false },
+    { provider: 'openai', id: MINE, primary: true },
+    { provider: 'openai', id: MINE, primary: false },
+  ] as const)(
+    'starts nothing for a $provider login renewed in the next minutes (primary: $primary)',
+    async ({ provider, id, primary }) => {
+      const w = await filled();
+      const login = { token: 'double-token-not-real', kind: 'oauth_login', email: 'mine@example.com' };
+      const store = (extra: Record<string, unknown>) =>
+        w.put(id, { ...login, ...extra }, { program: id === MINE, own: true, primary });
+      const renewed = { refresh_token: 'double-refresh-not-real' };
+      for (const ms of [RENEW_BEFORE_MS + MOVE_MARGIN_MS, 0, -1000]) {
+        await store({ ...renewed, expires_at: w.at(ms) });
+        const move = moveToOrg(w.t.context, w.t.org, { provider, id });
+        await expect(move).rejects.toMatchObject({ code: 'renewal_due' });
+      }
+      expect([starts(w), w.owner(id)]).toEqual([[], 'me']);
+      // without a refresh token no device renews it, so it moves whatever its expiry is
+      await store({ expires_at: w.at(0) });
+      await moveToOrg(w.t.context, w.t.org, { provider, id });
+      expect(w.owner(id)).toBe('org');
+    },
+  );
 
   it('starts nothing for a record that is gone, does not open or is not the asked one', async () => {
     const w = await manageWorld();

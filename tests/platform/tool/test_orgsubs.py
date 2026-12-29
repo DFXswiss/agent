@@ -737,15 +737,55 @@ def test_a_further_record_is_opened_by_its_own_kind_where_it_lies(account: Accou
         assert refused.value.code == "not_found"
 
 
-def test_a_further_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
-    if account.hub.older:
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_further_login_whose_renewal_is_due_is_not_moved(account: Account, kind: str) -> None:
+    """Either program: the provider rotates the refresh token with the renewal. A login without one is never renewed,
+    so it moves whatever its expiry is."""
+    if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
-    login = {name: value for name, value in _login(expires_in=60).items() if name not in ("kind", "email")}
-    rid = account.own("seat@example.com", PROGRAM, **login)
+    soon = _expiry(60)
+    renewed: Json = {"refresh_token": "r1", "expires_at": soon}
+    rid = account.own("seat@example.com", kind, **renewed)
+    [planned] = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)["subscriptions"]  # type: ignore[arg-type]
+    assert (planned["renewal_due"], isinstance(planned["retry_after"], str)) == (True, True)
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert (refused.value.fields["reason"], account.hub.jobs) == ("renewal_due", {})
+    kept = account.own("kept@example.com", kind, expires_at=soon)
+    moved = orgsubs.transfer(account, _one_args(account, kept), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(kept, "done")]
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_the_login_of_the_own_sessions_moves_by_its_id_and_back(
+    account: Account, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """ADR-1882 as amended on 2026-12-29: `--id` of the primary record is no refusal for either program."""
+    _with_key(account)
+    if kind == PROGRAM:
+        account.hub.own_program = _own_program(account, _login())
+        rid = str(account.hub.own_program["header"]["id"])
+    else:
+        rid = account.own("mine@example.com")
+    call = account.hub.call
+
+    def primary(method: str, path: str, body: Any = None) -> Json:
+        answer = call(method, path, body)
+        mine = path == f"/v1/subscriptions/{rid}" and answer["owner_id"] == account.user_id
+        return {**answer, "primary": True} if mine else answer
+
+    monkeypatch.setattr(account.hub, "call", primary)
+    planned = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)  # type: ignore[arg-type]
+    assert ([item["id"] for item in planned["subscriptions"]], account.hub.jobs) == ([rid], {})
+    moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
+    assert (_held(account), rid in _own_ids(account)) == (None, False)
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
+    held = account.hub.own_program if kind == PROGRAM else account.hub.records[rid]
+    assert held is not None
+    assert (held["header"]["owner"], held["header"]["version"]) == (account.user_id, 3)
 
 
 def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -758,15 +798,6 @@ def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypat
         orgsubs.transfer(account, _one_args(account, uuid7()), None)  # type: ignore[arg-type]
     assert gone.value.code == "not_found"
     call = account.hub.call
-
-    def primary(method: str, path: str, body: Any = None) -> Json:
-        answer = call(method, path, body)
-        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
-
-    monkeypatch.setattr(account.hub, "call", primary)
-    with pytest.raises(PlatformError) as own:
-        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
-    assert own.value.fields["reason"] == "primary"
 
     def refusing(method: str, path: str, body: Any = None) -> Json:
         if method != "POST":
@@ -1455,13 +1486,15 @@ def test_the_expiry_of_a_login_that_names_none_or_a_malformed_one_is_no_renewal_
     expires_at: Any, due: str | None
 ) -> None:
     """`_expires` / `_renewal_due`: an absent, non-text or malformed `expires_at` names no expiry, so nothing is due; a
-    past expiry is due with that time."""
+    past expiry is due with that time, but only of a login with a refresh token: no other one is renewed."""
     from datetime import datetime  # noqa: PLC0415
 
     body: Json = {} if expires_at is None else {"expires_at": expires_at}
     now = datetime.fromisoformat("2026-12-21T12:00:00+00:00").timestamp()
     expected = None if due is None else datetime.fromisoformat(due).timestamp()
-    assert orgsubs._renewal_due(body, now) == expected
+    assert orgsubs._renewal_due({**body, "refresh_token": "r1"}, now) == expected
+    for unrenewed in (body, {**body, "refresh_token": None}):
+        assert orgsubs._renewal_due(unrenewed, now) is None
 
 
 def _sealed_own(
@@ -1720,26 +1753,28 @@ def test_a_move_compares_no_record_without_a_login(account: Account, kind: str) 
 
 
 def test_a_transfer_by_domain_leaves_out_a_login_whose_renewal_is_due(account: Account) -> None:
-    """Only a login of the second provider is renewed with a new refresh token: a match whose renewal is due stays with
-    the time after which it moves, instead of stopping the job, and the others move."""
+    """A match of either provider whose renewal is due stays with the time after which it moves, instead of stopping the
+    job, and the others move; a login without a refresh token is never renewed and moves."""
     if account.hub.older:
         return
     _with_key(account)
     soon = _expiry(orgsubs.RENEW_BEFORE_S + 60)
-    due = account.own("due@example.com", PROGRAM, expires_at=soon)
-    ready = account.own("ready@example.com", PROGRAM, expires_at=_expiry(6 * 3600))
-    first = account.own("first@example.com", expires_at=soon)
+    renewed: Json = {"refresh_token": "r1"}
+    due, ready, kept = set(), set(), set()
+    for kind in (KIND, PROGRAM):
+        due.add(account.own("due@example.com", kind, expires_at=soon, **renewed))
+        ready.add(account.own("ready@example.com", kind, expires_at=_expiry(6 * 3600), **renewed))
+        kept.add(account.own("kept@example.com", kind, expires_at=soon))
     planned = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
     assert {item["id"]: item.get("renewal_due") for item in planned["subscriptions"]} == {
-        due: True,
-        ready: None,
-        first: None,
+        **dict.fromkeys(due, True),
+        **dict.fromkeys(ready | kept),
     }
     moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
-    assert {item["id"]: item["state"] for item in moved["moved"]} == {ready: "done", first: "done"}
-    [left] = moved["left_out"]
-    assert (left["id"], left["reason"], isinstance(left["retry_after"], str)) == (due, "renewal_due", True)
-    assert _own_ids(account) == {due}
+    assert {item["id"]: item["state"] for item in moved["moved"]} == dict.fromkeys(ready | kept, "done")
+    left = {item["id"]: (item["reason"], isinstance(item["retry_after"], str)) for item in moved["left_out"]}
+    assert left == dict.fromkeys(due, ("renewal_due", True))
+    assert _own_ids(account) == due
 
 
 def test_a_transfer_by_domain_of_more_than_one_job_holds_names_every_job(account: Account) -> None:

@@ -43,15 +43,14 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   organization's records that were not compared are named (`not_compared`), as for `--id` of either program. It is
   opened with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest
   epoch with the same ID and the next version, one record - never two live copies of the login. A login whose access
-  token is renewed within
-  `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved (`renewal_due` with `retry_after`; the dry run names it), and a
-  renewal stored before the item's write is opened and sealed again (`version_conflict`, `_move`). `--job <id>` goes
-  on with it, `--back --job <id>` moves it back to the caller.
+  token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved (`renewal_due` with `retry_after`; the dry
+  run names it), and a renewal stored before the item's write is opened and sealed again (`version_conflict`,
+  `_move`). `--job <id>` goes on with it, `--back --job <id>` moves it back to the caller.
 - `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
-  one of the caller's own subscriptions moves, of either program - a further one of the first program by the job above,
-  the own login or a further one of the second one as `--program` moves it. `--back --id <subscription>` moves one of
-  the organization's back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any
-  other).
+  one of the caller's own subscriptions moves, of either program, the login of the own sessions or a further one
+  (amendment of 2026-12-29), with the same comparison and the same wait for a renewal. `--back --id <subscription>`
+  moves one of the organization's back that the caller moved there, whatever job or client moved it
+  (`not_moved_by_you` for any other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - An entry of `moved` says `use_not_taken` when the hub is older and did not take whom the moved record serves: the
@@ -198,8 +197,9 @@ def _expires(body: dict[str, Any]) -> float | None:
 
 
 def _renewal_due(body: dict[str, Any], now: float) -> float | None:
-    """When the login may be moved again (seconds), None when it may be moved now (`MOVE_MARGIN_S`)."""
-    expiry = _expires(body)
+    """When the login may be moved again (seconds), None when it may be moved now (`MOVE_MARGIN_S`). Only a login that
+    holds a refresh token is renewed, of either program (`agent_runner.quota.renewal.renewable`)."""
+    expiry = _expires(body) if isinstance(body.get("refresh_token"), str) else None
     if expiry is None or now < expiry - RENEW_BEFORE_S - MOVE_MARGIN_S:
         return None
     return expiry
@@ -722,7 +722,7 @@ def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict
             continue
         email, name = _address(kind, body), body.get("name")
         login = _account_of(body, kind) if _holds_login(body) else None
-        due = _renewal_due(body, datetime.now(UTC).timestamp()) if kind == PROGRAM_KIND else None
+        due = _renewal_due(body, datetime.now(UTC).timestamp())
         body.pop("mailbox", {}).clear()
         body.clear()
         if isinstance(email, str) and email.lower().endswith(f"@{domain}"):
@@ -832,8 +832,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             if answer.get("state") == "done":
                 return {"id": record_id, "state": "done"}
             return {"id": record_id, "state": "failed", "reason": error.code}
-        program = kind == PROGRAM_KIND
-        due = _renewal_due(body, datetime.now(UTC).timestamp()) if program else None
+        due = _renewal_due(body, datetime.now(UTC).timestamp())
         if due is not None:
             # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
             # (the next step names that, `renewal_due_job`: a new forward job would be refused `duplicate`)
@@ -1010,11 +1009,10 @@ def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, A
 def _transfer_one(
     account: Account, org: str, record_id: str, answer: dict[str, Any], *, dry_run: bool
 ) -> dict[str, Any]:
-    """`subscriptions transfer --id` of the own further subscription `answer` of the first provider (module docstring).
-    The primary one is `primary`, one that does not open names its code, and one of an account the organization already
-    holds is `same_account`, as for the second provider (`_compared`); each before any job."""
-    if answer.get("primary") is True:
-        raise PlatformError("invalid_argument", reason="primary")
+    """`subscriptions transfer --id` of the own subscription `answer` of the first provider, the one of the own sessions
+    too (module docstring). One that does not open names its code, one of an account the organization already holds is
+    `same_account` (`_compared`) and one that is renewed soon `renewal_due`, as for the second provider; each before any
+    job."""
     try:
         _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:
@@ -1023,6 +1021,9 @@ def _transfer_one(
     entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
     entry.update(name=body.get("name"), email=body.get("email"))
     try:
+        due = _renewal_due(body, datetime.now(UTC).timestamp())
+        if due is not None:
+            entry.update(renewal_due=True, retry_after=format_time(datetime.fromtimestamp(due, UTC)))
         named = _compared(account, org, entry, body, sublist.kind_of(answer))
     finally:
         body.pop("mailbox", {}).clear()
@@ -1030,6 +1031,8 @@ def _transfer_one(
     if dry_run:
         return {"org_id": org, "dry_run": True, "subscriptions": [entry]}
     _refuse_held(entry)
+    if due is not None:
+        raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
     return _one_job(account, org, record_id, f"id={record_id}", named)
 
 

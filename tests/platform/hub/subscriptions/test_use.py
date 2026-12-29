@@ -17,11 +17,13 @@ from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.models import limits
+from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import store
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions import test_org_program_manage as second_program
 from tests.platform.hub.subscriptions.outcome_support import seen
@@ -306,14 +308,25 @@ def test_a_login_of_a_new_first_program_record_is_mirrored_for_a_runner_that_sea
 @both_programs
 def test_no_login_of_the_organization_brings_back_what_a_person_removed(desk: Any, kind: str) -> None:
     """The record moved back to the person, who removed it: its deletion is in no audit of the organization, but in the
-    history of the removed rows. A login of the first program that was open all the time stores nothing; an open one of
-    the second program holds the move up (`in_use`), and a new one cannot name the record."""
+    history of the removed rows. An open login of the organization holds the move up (`in_use`) for either program
+    (`test_org_program_subscription.py`), and once it ended it stores nothing; a new one of the second program cannot
+    name the record."""
     studio = second_program._studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
     record_id = _created(studio, kind)
     _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2)
     request_id = _login(studio, record_id) if kind == KIND else ""
-    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3)
+    if request_id:
+        job, started = second_program._transfer(studio, admin, "to_user", record_id)
+        assert started.status_code == 200, started.text
+        returned = _own(studio, kind, record_id, 3)
+        held = second_program._item(studio, admin, job, returned, 2)
+        assert (held.status_code, held.json()["detail"]) == (409, {"reason": "in_use"})
+        with storing(studio.hub.pool) as connection:
+            assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(admin.id)) == 1
+        assert second_program._item(studio, admin, job, returned, 2).json() == {"state": "done", "version": 3}
+    else:
+        _move(studio, "to_user", _own(studio, kind, record_id, 3), 3)
     assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     with studio.hub.pool.connection() as connection:
         assert records.removed(connection, records.Owner(UUID(studio.org), records.ORG), UUID(record_id))

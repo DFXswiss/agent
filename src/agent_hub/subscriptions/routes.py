@@ -1782,10 +1782,9 @@ async def put_subscription_transfer_item(
             _moved_use(connection, owner, body.use, now)
         if change.stored:
             _decide_again(connection, effects, owner.owner.id, record_id, now, kind=owner.kind)
-        if change.stored and owner.kind != KIND:
-            # a login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) may be or
-            # become the person's primary record, which serves the person's own sessions: they are decided again as
-            # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
+            # a login of either program may be or become the person's primary record, which serves the person's own
+            # sessions: they are decided again as after any change of an own record (the job's starter is that person,
+            # `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
         return change, owner.owner.id, effects
 

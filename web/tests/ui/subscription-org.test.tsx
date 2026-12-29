@@ -926,8 +926,7 @@ describe("the actions of the organization's subscriptions", () => {
   });
 
   // the plain login of the second provider keeps nothing of the primary record, so it is taken only when it surely has
-  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case, here a further
-  // one, as a primary one of that provider takes none of them (`changeSubscription` refuses it)
+  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case
   it.each(
     [
       { provider: 'openai', id: P1 },
@@ -1945,6 +1944,27 @@ describe('moving a subscription', () => {
     await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
     await waitFor(() => expect(rows('orgmanage.list')).not.toContain(SEAT));
     expect(owner(SEAT)).toBe('me');
+  });
+
+  it.each([
+    { provider: 'claude', id: SEAT, other: MINE },
+    { provider: 'openai', id: MINE, other: SEAT },
+  ])('moves the $provider login of the own sessions from its card, and back', async ({ provider, id, other }) => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      if (provider === 'claude') await world.put(id, body({ email: 'mine@example.com' }), { own: true, primary: true });
+    });
+    const found = await act(id, 'move');
+    expect(found.getByTestId('submove.text')).toHaveTextContent('no longer have it as your login');
+    fireEvent.click(found.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('orgmanage.list')).toContain(id));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([other]));
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['org', false]);
+    const back = await act(id, 'move');
+    fireEvent.click(back.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', true]);
+    expect(within(await card(id)).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
   });
 
   it('says why it did not move, and goes on when it is pressed again', async () => {

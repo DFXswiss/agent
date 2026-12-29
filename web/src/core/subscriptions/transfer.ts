@@ -2,7 +2,7 @@
 // section 4, ADR-1882 as amended on 2026-12-25 and 2026-12-27; the twin of `agent-platform subscriptions transfer`, one
 // subscription at a time):
 //
-// - `moveToOrg`: a subscription of the user of either provider - of the first one a further one - moves
+// - `moveToOrg`: a subscription of the user of either provider, the one of the own sessions too, moves
 //   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
@@ -13,9 +13,10 @@
 // - The same write stores the account's address for the new owner and for the members of the organizations that may see
 //   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
 //   not move: `address_required`, before any job is started.
-// - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
-//   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
-//   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
+// - A login that holds a refresh token and whose access token is renewed within the next minutes does not move
+//   (`renewal_due`), of either provider: the provider rotates the refresh token with every renewal, and one written to
+//   the former owner after the move would leave the moved record with a dead one. A newer version stored before
+//   the write is opened and sealed again, once.
 // - One account, one record: a login of either provider whose account the organization already holds is refused before
 //   any job (`same_account`), since both would share one quota. The organization's records of the provider that do not
 //   open here cannot be compared, nor two logins of which one names no address: the move goes on and names them
@@ -108,9 +109,9 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
   return { id, version, sig, body: { ...found.body }, email };
 }
 
-/** `renewal_due` for a login of the second provider that is renewed within the next minutes (module comment). */
-function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin): void {
-  if (move.provider !== 'openai' || typeof login.body.expires_at !== 'string') return;
+/** `renewal_due` for a login that is renewed within the next minutes (module comment). */
+function checkRenewal(context: RequestsContext, login: OpenedLogin): void {
+  if (typeof login.body.refresh_token !== 'string' || typeof login.body.expires_at !== 'string') return;
   const expiry = Date.parse(login.body.expires_at);
   if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
@@ -271,7 +272,7 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
   if (stored === 'outdated') {
     // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
     const newest = await open(context, move, login.id);
-    checkRenewal(context, move, newest);
+    checkRenewal(context, newest);
     stored = await store(context, move, job, newest);
   }
   if (stored === 'outdated') throw new RequestError('version_conflict');
@@ -291,7 +292,7 @@ export interface Moved {
 export async function moveToOrg(context: RequestsContext, org: string, target: MoveTarget): Promise<Moved> {
   const move = moveOf(context, org, target.provider, 'to_org');
   const login = await open(context, move, target.id);
-  checkRenewal(context, move, login);
+  checkRenewal(context, login);
   const notCompared = await checkAccount(context, move, login);
   return { notCompared, useNotTaken: await run(context, move, login) };
 }
@@ -301,6 +302,6 @@ export async function moveToOrg(context: RequestsContext, org: string, target: M
 export async function moveBack(context: RequestsContext, org: string, provider: Program, id: string): Promise<Moved> {
   const move = moveOf(context, org, provider, 'to_user');
   const login = await open(context, move, id);
-  checkRenewal(context, move, login);
+  checkRenewal(context, login);
   return { notCompared: [], useNotTaken: await run(context, move, login) };
 }
