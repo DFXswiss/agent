@@ -160,7 +160,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
     "auto-release-pr.yaml": "0e76bd7b7517b42f8dca3bf59a1d43b757e1031fd6da71cbb8f1fa77473f8641",
-    "platform-release-source.yml": "dd292199057fd751db05d62328845da772e0df94e6025535a0b869281399bc88",
+    "platform-release-source.yml": "34e01827838debcfc69b66daaabcc6fa8eaa6298e86e252ec5536cde6afd9bd2",
     RELEASE_GATE_FILE: "298743aabc5970518fbe3c715ea4d3b06706d69c7a35a843747e9ee886f8a731",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
@@ -203,7 +203,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "7fc27e464eba89072bf1729ddb700960e38a6ac482a08658351c133053841767",
+    f"{WF}platform-release-source.yml": "77898d66da2418732660c5fc5a4d1ebb915f5e294814ac6c140c067f0133e899",
     f"{WF}{RELEASE_GATE_FILE}": "e78a715ce01dc385a1cb38f2d5b25229a7a4ce7c44d625e0218a429fdf8d1cb3",
     f"{WF}{HEAVY_CHECK_FILE}": "cb1d1198956d4be02634dabaf6795049661b8bf6405b0df288fbbdbd28947482",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
