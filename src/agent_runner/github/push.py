@@ -84,7 +84,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
     if routed is None and (named := ops.repo_id(info)) is not None:
-        data["repo_id"] = named  # the repository's GitHub ID, the result's `repo_id`
+        data["repo_id"] = named  # the repository's GitHub ID, the result's `head_repo_id`
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
 
 
