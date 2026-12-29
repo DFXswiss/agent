@@ -1,0 +1,86 @@
+# PULLS-OVERVIEW-FIGURES – the open pull requests answer stored facts and figures only
+
+The owner's order of 2026-12-29: the page "Pull Requests" is a correct overview, every figure is a link to a list that shows exactly the rows it counts, and state, blockers and next actor never contradict each other.
+The decision is recorded in [ADR-1516](../../docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13 and [ADR-3368](../../docs/platform/adr/3368-every-open-pull-request-shows-its-next-step.md).
+It carries out KONZEPT E-101 for the four reads below: the hub works every value out in the background and stores it, and a request selects and sorts stored rows.
+
+There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as they are.
+
+## Words
+
+- Age class: the largest bound a pull request is open for longer than, `24h`, `3d` or `7d`; null within the first 24 hours.
+  The filter `age=24h` holds the classes `24h`, `3d` and `7d`.
+- Kind: `feature`, `release` (the head branch is `develop` or `staging`) or `all` (both).
+- Scope: the whole setting of the organization; a workgroup (`wg`: the responsible task lies in it); a workgroup and a person (`wg` and `person`: that task's responsible person).
+- Counted: open, of a repository of the setting whose read is current.
+  A row a list shows and a pull request a figure counts are the same stored fact, written in one transaction.
+
+## Queries
+
+| Query | Reads | Values |
+|---|---|---|
+| `wg` (new) | all four | a workgroup ID the caller reads; any other is `404 not_found` |
+| `person` | all four | as before; now always within one workgroup |
+| `kind` | `open-all` | `feature` (default), `release`, new `all` |
+| `state` | `open-all` | the states below |
+| `next` (new) | `open-all` | the next actors below |
+
+- `person` without `wg` means the default workgroup of the organization, as the page's address does; a caller who does not read it gets `404 not_found`.
+- `person=none` (`open-all`) is not combined with `wg`: `400 request_invalid` at `/person`.
+- `person=mine` (`open-history`) stays.
+
+## `GET /v1/orgs/{org}/pulls/open-all`
+
+- `pulls[].state`: `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready`, in this order of precedence, which is also the order of `sort=state`.
+  `review` is gone: `review_defects` says that Review 1 or Review 2 found defects at the head, `review_missing` that none did and one is missing.
+- `pulls[].blockers`: the same words as before, now stored.
+- `pulls[].next`: `session`, `person`, `author`, `merge`, `ci`, `hub` or `release`; the hub derives it together with `state` and `work`, so the three cannot contradict each other.
+  - `session` (new): the responsible task has the work, for example a missing review, defects, red checks or a conflict.
+  - `person`: only a person can go on: the owner's merge, or a finished pull request that waits for a person.
+  - `author`: no task is responsible, so the author has it.
+  - `merge`: it is ready, or its merge is queued or runs.
+  - `ci`: checks run, or GitHub computes the merge state.
+  - `hub` (new): the hub has the step itself, for example the auto-fix of a conflict or its next look at a new head.
+  - `release`: an agent merges it into `staging`, a person into `main`.
+  - It is the same for every reader and names no session, task or person.
+- `pulls[].age` (new): `24h`, `3d`, `7d` or null, the age class.
+- `total`: integer or null.
+  It is the stored figure with exactly the filters of the request, and null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, and before the hub counted the organization for the first time.
+  A page without a total goes on by `more` and `next`.
+- `uncounted`: integer, stored.
+- `counted_at` (new): time or null, when the hub last checked the figures against its rows.
+
+A total is stored for each scope, each age (none, `24h`, `3d`, `7d`; `day` and `week` read those of `24h` and `7d`) and each kind, alone or with one of `state`, `next`, `repo` and `person=none`.
+
+## `GET /v1/orgs/{org}/pulls/open-counts`
+
+- `repos[].open`, `total`, `uncounted`, `repos_total`: as before, now stored; `total` counts both kinds.
+- `figures` (new): null exactly while `total` is null, else `{all, feature, release}`, each of them:
+  - `open`: integer.
+  - `states`: an object with every state above as a key and an integer.
+  - `next`: an object with every next actor above as a key and an integer.
+  - `no_task`: integer, the ones without a responsible task (0 within a workgroup).
+- `counted_at` (new): as above.
+
+Each figure is the `total` of `open-all` with the same scope, age and kind and that one filter.
+
+## `GET /v1/orgs/{org}/pulls/open-list`
+
+- `open`: the stored figure of the repository, null while its read is not current; the rows are the stored counted ones.
+- `counted_at` (new): as above.
+
+## `GET /v1/orgs/{org}/pulls/open-history`
+
+- `counts` (new): `{wg, person, age}`, each null or the value the points count: what the chart's title says.
+- `slots` (new): integer, the time slots of the window, the length of `points`.
+- `complete` (new): integer, the slots with a count.
+- `gaps` (new): integer, the slots without one.
+- `absent` (new): integer, those of the gaps that are older than the figures by age; 0 without an age.
+- `stale` (new): boolean, the newest snapshot is older than two slots.
+- `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap.
+- `person`, `age`, `age_since`, `first_at`, `latest_at` stay.
+
+## Clients
+
+- The web client of this change reads the new states and actors and a null `total`; it shows no new figure.
+- The page itself is rebuilt on these fields by a pull request of its own.
