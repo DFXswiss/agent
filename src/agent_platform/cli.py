@@ -27,7 +27,6 @@ from agent_platform import (
     automerge,
     claude,
     coordinatordefault,
-    creds,
     diagnose,
     grouping,
     handling,
@@ -67,7 +66,7 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import ReadFirst, is_email, put_record, valid_body
+from agent_platform.credentials import ReadFirst, Told, is_email, put_record, valid_body
 from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
@@ -412,8 +411,8 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
     (`email_required`, ADR-1892 section 6e). The account the token names goes with it (`account_ref`,
     `agent_runner.quota.program_account.ref_of`), so the hub refuses one that already is a subscription of the user's
     organization, as for the first program; a hub from before 2026-12-27 takes the field for the first program alone,
-    and the token is then stored without it. The answer says when the use kept in the record leaves the own sessions
-    out (`creds.left_out`), as the first program's does."""
+    and the token is then stored without it. The answer names the record and whom it serves by the body this write
+    sealed (`credentials.Told`), as the one of every other provider."""
     kind = "openai_subscription"
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
@@ -427,26 +426,29 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
             raise PlatformError("invalid_argument", reason="email_required")
         body["email"] = args.email
     ref = program_account.ref_of(body)
-    named = {} if ref is None else {"account_ref": ref}
+    named, told = {} if ref is None else {"account_ref": ref}, Told()
     try:
-        return {**_store_program(account, kind, body, named), **creds.left_out(account, kind)}
+        stored = _store_program(account, kind, body, named, told)
     except PlatformError as error:
-        creds.add_incomplete(account, error, kind)
+        told.add_incomplete(error)
         raise
+    return {**told.answer(), **stored}
 
 
-def _store_program(account: Account, kind: str, body: dict[str, Any], named: dict[str, str]) -> dict[str, Any]:
+def _store_program(
+    account: Account, kind: str, body: dict[str, Any], named: dict[str, str], told: Told
+) -> dict[str, Any]:
     """The write of `_set_program_token` with the account reference `named`, repeated without it at a hub that does not
     know the field."""
     first = ReadFirst()  # both writes are over the one record the first of them read
     try:
-        return put_record(account, kind, body, plain=lambda: named, first=first)
+        return put_record(account, kind, body, plain=lambda: named, first=first, told=told)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
         if not named or error.fields.get("hub_error") != "params_invalid":
             raise
-    return put_record(account, kind, body, first=first)
+    return put_record(account, kind, body, first=first, told=told)
 
 
 TOKEN_WRITERS: dict[str, Work] = {"claude": _set_long_token, "openai": _set_program_token}

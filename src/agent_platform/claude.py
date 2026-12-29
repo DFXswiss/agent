@@ -26,9 +26,9 @@ start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. When 
 one of them is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`,
 which `watch` reports once), because nobody asked for a second record; `connect` and `setup-token`, which a person asks
 for, create one then. The answer names the record that holds the login, whom it serves (`use`) and the command that
-changes that (`_whom`), because a record that is only measured serves no session. The address the hub keeps beside a
-record counts only for the record of the same signature (`_stored_addresses`), and a hub that does not compare the
-signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and created again
+changes that (`credentials.whom`), because a record that is only measured serves no session. The address the hub keeps
+beside a record counts only for the record of the same signature (`_stored_addresses`), and a hub that does not compare
+the signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and created again
 under the same ID could lose the login of another account. A record that names no address gets one with the login: the
 address the provider named for the token, else the one the hub keeps beside the record, else the local one (`_into`).
 Until the login is stored no address the hub keeps is written over: only missing ones are added, with the address it
@@ -90,7 +90,7 @@ import httpx
 
 from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
-from agent_platform.credentials import Guard, ReadFirst, is_email, put_record
+from agent_platform.credentials import Guard, ReadFirst, Told, is_email, put_record, said_use, whom
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
@@ -315,8 +315,6 @@ class _Skipped(Exception):
 
 
 OWN_UNREADABLE = "own_unreadable"
-OWN_SESSIONS = "own_sessions"
-"""The use an answer names for a record without a chosen one (`subscriptions.OWN_SESSIONS`)."""
 COMPARISONS = 3
 """How often `store` compares a login with the own records while the one that holds it changes before the write."""
 
@@ -397,19 +395,6 @@ def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
     return found, unknown or any(item.address is None for item in found)
 
 
-def _whom(record_id: str, use: object) -> dict[str, Any]:
-    """What an answer says of the record that holds the login: its ID, whom it serves and the command that changes
-    that."""
-    step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
-    return {"subscription_id": record_id, "use": use, "next": step}
-
-
-def _id_of(record: object) -> str:
-    """The ID the header of a stored record names, empty without a record."""
-    header = record.get("header") if isinstance(record, dict) else None
-    return str(header.get("id") or "") if isinstance(header, dict) else ""
-
-
 def _holding(logins: list[OwnLogin], token: str, email: str | None, kind: str) -> OwnLogin | None:
     """The record that holds this token, else one of the same address: first one of the same `kind` of login, and a
     full login, which renews itself, only when no other names that address."""
@@ -424,7 +409,7 @@ def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, 
     if replace or login["kind"] != LOGIN_TOKEN or held.kind == LOGIN_TOKEN:
         return None
     answer = {"stored": False, "reason": "setup_token_kept", "email": held.address}
-    return {**answer, **_whom(held.id, held.use)}
+    return {**answer, **whom(held.id, held.use)}
 
 
 def _settled(
@@ -437,16 +422,16 @@ def _settled(
     if held is None:
         return None
     if only_changed and (held.email is not None or login["email"] is None):
-        return {"stored": False, "reason": "unchanged", "email": held.address, **_whom(held.id, held.use)}
+        return {"stored": False, "reason": "unchanged", "email": held.address, **whom(held.id, held.use)}
     return _kept(held, login, replace)
 
 
 def _into(
-    account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace: bool, verified: bool
+    account: Account, kind: str, held: OwnLogin, login: Mapping[str, Any], *, replace: bool, verified: bool
 ) -> dict[str, Any] | None:
-    """Write `login` into the own record `held` by its ID, with everything its owner set on it (module docstring); None
-    when the record is not in the state it was compared in any more, or gone: nothing is written then. `verified`: the
-    provider named the account of the login's address."""
+    """Write `login` into the own record `held` of `kind` by its ID, with everything its owner set on it (module
+    docstring); None when the record is not in the state it was compared in any more, or gone: nothing is written then.
+    `verified`: the provider named the account of the login's address."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     kept_login = _kept(held, login, replace)
@@ -457,48 +442,35 @@ def _into(
     # which counts for more than an unverified local one, and that only without either
     named = login["email"] if verified else None
     email = held.email or named or held.address or login["email"]
+    use: dict[str, Any] = {}
 
     def edit(body: dict[str, Any]) -> None:
         kept = {name: body[name] for name in subscriptions.KEPT if name in body}
         body.clear()
-        body.update({**login, **kept, "email": email})
+        body.update(said_use(kind, account.user_id, {**login, **kept, "email": email}))
+        # a further record that seals no use serves nobody, and the write tells the hub so (`subscriptions.change`)
+        use.clear()
+        use.update(subscriptions.shown_use(account, body.get("use", {"pool": False, "orgs": []})))
 
     try:
         stored = subscriptions.change(account, held.id, edit, only=held.seen)
     except PlatformError as error:
         if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
             return None
-        subaddresses.add_stored(error, stored=True, email=email, use=held.use)
+        subaddresses.add_stored(error, stored=True, email=email, use=use)
         raise
-    return {"stored": True, **stored, "email": email, **_whom(held.id, held.use)}
+    return {"stored": True, **stored, "email": email, **whom(held.id, use)}
 
 
-def _primary(account: Account, kind: str, record_id: str) -> dict[str, Any]:
-    """`_whom` of the primary record of `kind`, which serves the own sessions unless the use kept in it, or a name
-    without a use, leaves them out: the answer says that then, as a login on a device does (`creds.left_out`), and
-    names no `use`."""
-    from agent_platform import creds  # noqa: PLC0415 - it reads the modules that import this one
-
-    left_out = creds.left_out(account, kind)
-    return {"subscription_id": record_id, **left_out} if left_out else _whom(record_id, OWN_SESSIONS)
-
-
-def _incomplete(account: Account, error: PlatformError, kind: str, record_id: str, email: object) -> None:
-    """Names the stored login in the `addresses_incomplete` of its write, by the same rule as `_primary`."""
-    from agent_platform import creds  # noqa: PLC0415 - it reads the modules that import this one
-
-    creds.add_incomplete(account, error, kind, subscription_id=record_id, email=email, use=OWN_SESSIONS)
-
-
-def _nothing_stored(account: Account, kind: str, reason: str, holder: OwnLogin | None, primary: str) -> dict[str, Any]:
+def _nothing_stored(reason: str, holder: OwnLogin | None, told: Told) -> dict[str, Any]:
     """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
-    command that changes that (`_whom`), as every other answer about it: the own record `holder`, else the primary one
-    with the ID `primary`. With `OWN_UNREADABLE` no record is known to hold the login, so none is named."""
+    command that changes that (`credentials.whom`), as every other answer about it: the own record `holder`, else the
+    primary one (`told`). With `OWN_UNREADABLE` no record is known to hold the login, so none is named."""
     if reason != "unchanged":
         return {"stored": False, "reason": reason, "email": None}
     if holder is None:
-        return {"stored": False, "reason": reason, "email": None, **_primary(account, kind, primary)}
-    return {"stored": False, "reason": reason, "email": holder.address, **_whom(holder.id, holder.use)}
+        return {"stored": False, "reason": reason, **told.answer()}
+    return {"stored": False, "reason": reason, "email": holder.address, **whom(holder.id, holder.use)}
 
 
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
@@ -525,20 +497,19 @@ def store(
     `subscription_duplicate_account` when the hub refuses the account, or when it is the account of `refused` (then the
     hub is not asked). Without a primary record a login one of the user's own records holds goes into that one
     (`_into`), compared again when that one changed meanwhile. The answer names the record that holds the login and
-    whom it serves (`_whom`, the primary one's by the use stored in it, `_primary`); so does the `addresses_incomplete`
-    of a login that is stored while its address is still due for an organization (`subaddresses.add_stored`), whose
-    `next` is the command that stores it."""
+    whom it serves, the primary one's by the body this write sealed (`credentials.Told`); so does the
+    `addresses_incomplete` of a login that is stored while its address is still due for an organization
+    (`subaddresses.add_stored`), whose `next` is the command that stores it."""
     kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
     own: list[OwnLogin] = []
     fresh = uuid7()  # the ID of the record when none is stored
     # `first`: every comparison writes over the one record the first of them read
-    refill, unknown, target, first = [False], [False], [fresh], ReadFirst()
+    refill, unknown, told, first = [False], [False], Told(), ReadFirst()
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
         own[:], unknown[0] = [], False
-        target[0] = _id_of(record) or fresh
         if record is None:
             own[:], unknown[0] = _own_logins(account, kind)
             settled = _settled(own, new, replace=replace, only_changed=only_changed)
@@ -575,25 +546,23 @@ def store(
 
     for _attempt in range(COMPARISONS):
         try:
-            result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first)
+            result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first, told=told)
         except _Skipped as skipped:
-            return _nothing_stored(
-                account, kind, skipped.reason, _holding(own, token, None, str(body["kind"])), target[0]
-            )
+            return _nothing_stored(skipped.reason, _holding(own, token, None, str(body["kind"])), told)
         except _Moved:
             continue
         except _Held as held:
-            written = _into(account, held.login, body, replace=replace, verified=held.verified)
+            written = _into(account, kind, held.login, body, replace=replace, verified=held.verified)
             if written is None:
                 continue
             return written
         except PlatformError as error:
-            _incomplete(account, error, kind, target[0], body["email"])
+            told.add_incomplete(error)
             if error.fields.get("hub_error") != DUPLICATE:
                 raise
             raise _duplicate(token, named[-1]) from None
         # an answer about one of the own records names that one already
-        return {"email": body["email"], **_primary(account, kind, target[0]), **result}
+        return {**told.answer(), **result}
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 

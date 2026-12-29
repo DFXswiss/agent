@@ -62,7 +62,7 @@ def stored_body(hub: HubFake, user: User, kind: str = claude.KIND) -> dict[str, 
 
 
 def _told(record_id: str, use: object = "own_sessions") -> dict[str, Any]:
-    """What an answer says of the record that holds the login (`claude._whom`)."""
+    """What an answer says of the record that holds the login (`credentials.whom`)."""
     step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
     return {"subscription_id": record_id, "use": use, "next": step}
 

@@ -2,7 +2,7 @@
 // its API key and its subscription login are records under the user's `CK` in the same list and flow as the first
 // program's - sealed in the browser (`core/crypto/credential.ts`), stored with `PUT /v1/me/credentials/{kind}`, listed
 // with version and "Delete", never shown again - and offered only while the hub has `multi_agent` on.
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import {
@@ -160,6 +160,7 @@ describe('the second agent program’s subscription login', () => {
       expires_at: EXPIRY,
     };
     const t = await shown(true, { ...login, ...words, email: 'seat@example.com' });
+    const use = { pool: false, orgs: [t.me.id] }; // whom the login served without one, said from now on
     const save = async (token: string) => {
       fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: token } });
       fireEvent.click(screen.getByTestId('openai-subscription.save'));
@@ -167,7 +168,7 @@ describe('the second agent program’s subscription login', () => {
     };
     await save(TOKEN);
     // the login before goes as a whole, and with it its address: the new token names its own
-    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
+    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, use, token: TOKEN, email: EMAIL });
     expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
     noSecrets();
   });
@@ -351,34 +352,112 @@ describe.each([
   { provider: 'openai', kind: 'openai_subscription', token: TOKEN },
 ] as const)('the use a token of $provider entered by hand keeps', ({ provider, kind, token }) => {
   const at = (part: string) => `${provider}-subscription.${part}`;
+  const PUT = `PUT /v1/me/credentials/${kind}`;
+  const login = { token: 'test-login-before', email: EMAIL, ...(provider === 'claude' && { kind: 'setup_token' }) };
+  const keptUse = (t: CredWorld, own: boolean) => ({ pool: false, orgs: own ? [t.me.id] : [] });
 
-  it.each([
-    { state: 'leaves the own sessions out', own: false, named: false },
-    { state: 'names the own sessions', own: true, named: false },
-    // a runner gives the own sessions no named login of the first provider without a use
-    { state: 'is missing beside a name', own: kind === 'openai_subscription', named: true },
-  ])('is to be chosen again when it $state', async ({ own, named }) => {
+  /** The section of a user whose hub holds `login` with `kept` beside it. */
+  async function page(kept: (t: CredWorld) => object, locale: 'en' | 'de' = 'en'): Promise<CredWorld> {
     const t = await programWorld();
-    const login = { token: 'test-login-before', email: EMAIL, ...(provider === 'claude' && { kind: 'setup_token' }) };
-    const kept = named ? { name: 'Mine' } : { use: { pool: false, orgs: own ? [t.me.id] : [] } };
-    await seed(t, kind, { ...login, ...kept });
+    await seed(t, kind, { ...login, ...kept(t) });
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
     setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig);
-    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings', locale);
     fireEvent.change(await screen.findByTestId(at('input')), { target: { value: token } });
-    if (provider === 'claude') fireEvent.change(screen.getByTestId(at('email')), { target: { value: EMAIL } });
-    // nothing is said before a token is saved
-    expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+    const email = screen.queryByTestId(at('email')); // only where the token names no address
+    if (email !== null) fireEvent.change(email, { target: { value: EMAIL } });
+    return t;
+  }
+
+  async function save(): Promise<void> {
     fireEvent.click(screen.getByTestId(at('save')));
     expect(await screen.findByTestId(at('saved'))).toBeVisible();
-    expect(await opened(t, kind)).toMatchObject({ ...kept, token });
-    if (own) expect(screen.queryByTestId(at('choose-use'))).toBeNull();
-    else
-      expect(await screen.findByTestId(at('choose-use'))).toHaveTextContent(
-        'Your own sessions do not use this subscription yet',
-      );
+  }
+
+  /** What the page says of a saved token whose record serves the own sessions (`own`) or not. */
+  function says(own: boolean): void {
+    const notice = screen.queryByTestId(at('choose-use'));
+    if (own) expect(notice).toBeNull();
+    else expect(notice).toHaveTextContent('Your own sessions do not use this subscription yet');
+  }
+
+  /** Whether the stored record serves the own sessions, as the list of the credentials says it. */
+  async function serves(t: CredWorld): Promise<boolean> {
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    return !('ownSessions' in (await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys)).summary);
+  }
+
+  it.each([
+    { state: 'names nobody', kept: () => ({ use: { pool: false, orgs: [] } }) },
+    { state: 'names the pool', kept: () => ({ use: { pool: true, orgs: [] } }) },
+    { state: 'names the own sessions', kept: (t: CredWorld) => ({ use: keptUse(t, true) }) },
+    { state: 'is missing beside a name', kept: () => ({ name: 'Mine' }) },
+    { state: 'is missing', kept: () => ({}) },
+  ])('says whom the login served before, and the page says it too, when it $state', async ({ kept }) => {
+    const t = await page(kept);
+    const [before, words] = [await serves(t), kept(t)];
+    // nothing is said before a token is saved
+    expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+    await save();
+    const said = 'name' in words ? { use: keptUse(t, before) } : {};
+    expect(await opened(t, kind)).toMatchObject({ ...words, ...said, token });
+    expect('use' in ((await opened(t, kind)) as object)).toBe('use' in words || 'name' in words);
+    expect(await serves(t)).toBe(before);
+    says(before);
     expect(document.body.innerHTML).not.toContain(token);
+  });
+
+  it('is to be chosen again in German as well', async () => {
+    await page((t) => ({ use: keptUse(t, false) }), 'de');
+    await save();
+    expect(screen.getByTestId(at('choose-use'))).toHaveTextContent('Deine eigenen Sitzungen');
+  });
+
+  it.each([true, false])('is said of the saved token when the records cannot be read again (own: %s)', async (own) => {
+    const t = await page((world) => ({ use: keptUse(world, own) }));
+    let fail = false;
+    t.client.on(PUT, (body) => {
+      fail = true;
+      return t.hub.put(kind, body as never);
+    });
+    t.client.on('GET /v1/me/credentials', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return t.hub.list();
+    });
+    await save();
+    expect(await screen.findByTestId('credentials.refresh-failed')).toBeVisible();
+    expect(screen.getByTestId(at('saved'))).toBeVisible();
+    says(own);
+  });
+
+  it.each([true, false])('is said of the saved token when another login replaces it at once (own: %s)', async (own) => {
+    const t = await page((world) => ({ use: keptUse(world, own) }));
+    t.client.on(PUT, async (body) => {
+      const answer = t.hub.put(kind, body as never);
+      const other = { ...login, token: 'test-login-other', email: 'other@example.com', use: keptUse(t, !own) };
+      await seed(t, kind, other, { version: 3 });
+      return answer;
+    });
+    await save();
+    await waitFor(() => expect(screen.getByTestId(`credentials.item.${kind}`)).toHaveTextContent('other@example.com'));
+    says(own);
+  });
+
+  it.each([true, false])('is the one of the last attempt after a conflict (own: %s)', async (own) => {
+    const t = await page((world) => ({ use: keptUse(world, !own) }));
+    let puts = 0;
+    t.client.on(PUT, async (body) => {
+      puts += 1;
+      if (puts > 1) return t.hub.put(kind, body as never);
+      // the owner chose another use since the page read the login
+      await seed(t, kind, { ...login, use: keptUse(t, own) }, { version: 2 });
+      throw new HubError('version_conflict', 409);
+    });
+    await save();
+    expect(puts).toBe(2);
+    expect(await opened(t, kind)).toMatchObject({ token, use: keptUse(t, own) });
+    says(own);
   });
 });
 

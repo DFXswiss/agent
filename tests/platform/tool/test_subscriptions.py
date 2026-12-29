@@ -1224,7 +1224,8 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
     """Review 2 of #4258: the first write meets `version_conflict`. A renewal of the login is written over with the
     owner's words kept; a record created again under the same ID for another account, and one that does not open, stay
     as they are, although their ID and signature are the ones the hub holds by then."""
-    own_login(hub, account, kind, name="Seat")
+    words: Json = {"name": "Seat", "use": {"pool": False, "orgs": [account.id]}}
+    own_login(hub, account, kind, **words)
     row = hub.credentials[(account.id, kind)]
     login, rid = held(hub, account, kind), row["record"]["header"]["id"]
     version = 1 if meanwhile == "created-again" else 2
@@ -1243,7 +1244,7 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
         return 409, {"error": "version_conflict"}
 
     hub.hooks[("PUT", f"/v1/me/credentials/{kind}")] = conflict
-    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name != "name"}
+    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name not in words}
     writer = Account.open(Home.from_env(tool.env))
     try:
         if meanwhile == "renewed":
@@ -1255,7 +1256,7 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
     finally:
         writer.close()
     if meanwhile == "renewed":
-        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, "name": "Seat"})
+        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, **words})
     else:
         assert (len(sent), hub.credentials[(account.id, kind)]["record"]) == (1, again)
 
