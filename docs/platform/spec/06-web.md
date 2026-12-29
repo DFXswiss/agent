@@ -5723,6 +5723,7 @@ read names no source and says so).
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
   The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
+  Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
 - "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or
