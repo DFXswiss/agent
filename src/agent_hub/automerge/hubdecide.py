@@ -151,9 +151,11 @@ class Waiting(NamedTuple):
     """The workgroups of the links a pass decided of it (`again` with `wg`); none: it had none to decide."""
     decided: frozenset[Key] = frozenset()
     """The links of it the last pass decided on `built` in `generation` while it did not go through it in full (it split
-    the pull request at `DECIDE_PER_PASS`, a lock or `HAND_OVERS_PER_PASS` ended it): the next pass skips them while
+    the pull request at `DECIDE_PER_PASS`, a lock or `HAND_OVERS_PER_PASS` ended it): the next sweep skips them while
     the build and the generation are the same (`_candidates`), so no link is decided twice on the same state (Review 1
-    of #4209 at 0d8224c9)."""
+    of #4209 at 0d8224c9). A build's own pass (`decide_finished` with `pulls`) skips nothing and starts them anew with
+    what it decided: a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready,
+    which calls no `again`; Review 1 of #4209 at 229a75d0)."""
     generation: int = -1
     """The generation (`_GENERATION`) of the pass that decided `decided`."""
 
@@ -298,7 +300,8 @@ order of the list and goes through the first of them in full (at most `ROWS_PER_
 decides D links not decided before on the same state, it hands `HAND_OVERS_PER_PASS` (10) attempts over, or it goes
 through every pull request it took in full (at most `SCAN_LIMIT`, 40), each of which then waits or is asked for its
 live attempt. The pull request a pass splits keeps its place with the links the pass decided of it (`Waiting.decided`),
-and the next pass skips them while the build and the generation are the same, so no link counts twice (the split one
+and the next sweep skips them while the build and the generation are the same, so no link counts twice (a build's own
+pass skips nothing and starts them anew: its build may carry new facts under the same build time; the split one
 heads the next sweep: of the `SCAN_LIMIT` links read at most `ROWS_PER_PULL` - 1 are skipped, D others remain). A
 pull request due now
 never loses its place: every one that becomes due later gets a later turn, and the bound of the list drops a due one
@@ -764,7 +767,7 @@ class Read:
     """Those of `examined` with a link whose attempt is live (`_LIVE_OF`)."""
     before: dict[Pull, set[Key]] = field(default_factory=dict)
     """The links `_LINKS_OF` read that a pass decided before on the same build and generation (`Waiting.decided`): left
-    out of `found`, and counted as decided when the pass settles (`_settle`)."""
+    out of `found`, and counted as decided when the pass settles (`_settle`). Always empty in a build's own pass."""
 
 
 def _candidates(connection: Connection, now: datetime, pulls: Collection[Pull] | None) -> Read:
@@ -797,7 +800,8 @@ def _candidates(connection: Connection, now: datetime, pulls: Collection[Pull] |
             read.examined[pull].add(key)
     with _WAITING_LOCK:
         generation = _GENERATION[0]
-        entries = {pull: WAITING.get(pull) for pull in order}
+        # a build's own pass skips nothing: a build may carry new facts under the same build time (`hubfacts._carry`)
+        entries = {pull: WAITING.get(pull) if pulls is None else None for pull in order}
     for key, _turn, pull in found:
         entry = entries[pull]
         same = entry is not None and (entry.generation, entry.built) == (generation, read.pulled[pull])

@@ -47,6 +47,7 @@ WAITING = range(1000, 1100)
 LIVE = range(900, 940)
 READY = 1100
 NEW = 1200
+SPLIT = 1300
 LINKS = 7
 SIZE = 140
 """`hubdecide.WAITING_MAX` in the simulation: fewer than its finished pull requests."""
@@ -245,6 +246,35 @@ def test_every_ready_pull_request_is_decided_within_the_bound(
         clock.advance(hubdecide.SWEEP_SECONDS)
     late = reported(model)
     assert not late, late
+
+
+def test_a_builds_pass_skips_no_link_a_sweep_decided(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4209 at 229a75d0: a sweep decided the first two links of a pull request (the hub's Ready) and split
+    it (`hubdecide.Waiting.decided`); the Ready is written and its facts carried under the same build time
+    (`hubfacts._carry`), which calls no `again`. The build's own pass skips nothing: the first link orders at once."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    [(repo,)] = desk.rows("SELECT repo_id FROM hub.core_pull WHERE number = %s", NUMBER)
+    wg = str(checkpoints.scene.wg)
+    values = {"repo": UUID(str(repo)), "template": NUMBER, "task": task, "wg": wg, "now": desk.hub.clock()}
+    model = Model(owner, wg)
+    seed(owner, model, {**values, "user": checkpoints.scene.reader.id}, [SPLIT], 3)
+    monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
+    monkeypatch.setattr(hubdecide, "_decided", model.decide)
+    restarted()
+    pull = (UUID(str(repo)), SPLIT)
+    [(built,)] = desk.rows("SELECT built_at FROM hub.core_pull_facts WHERE number = %s", SPLIT)
+    first, second, _third = model.tags_of[SPLIT]
+    split = frozenset((wg, 1, tag) for tag in (first, second))
+    hubdecide.WAITING[pull] = hubdecide.Waiting(built, 1, decided=split, generation=hubdecide._generation())
+    model.kinds[first] = "ready"  # the Ready is written, the facts carried: the first link may order now
+    assert hub_pass(checkpoints, pulls=[pull]) == 1
+    assert model.kinds[first] == "ordered"
+    assert hubdecide.WAITING[pull].decided == frozenset()
 
 
 def before(model: Model, values: dict[str, Any], everything: list[int], clock: Any) -> None:
