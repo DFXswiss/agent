@@ -260,11 +260,13 @@ def test_a_copy_that_is_behind_lets_no_report_about_the_former_login_through(
 
 
 @pytest.mark.parametrize("version", [3, 2, 1], ids=["next-version", "same-version", "lower-version"])
+@pytest.mark.parametrize("left", [False, True], ids=["held", "left"])
 def test_a_reading_of_the_owners_copy_is_dropped_once_the_copy_by_id_is_newer(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, version: int
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, version: int, left: bool
 ) -> None:
     """The first program caches its primary record twice. Right before the reading is stored only the copy by ID gets
-    the login that replaced the measured one: the hub would count the reading for that one, so it is not sent."""
+    the login that replaced the measured one, and it may have left that cache again: the hub would count the reading
+    for that one, so it is not sent."""
     stores = SubscriptionPoller.enqueue
 
     async def body(scene: Scene, provider: Provider) -> None:
@@ -276,6 +278,8 @@ def test_a_reading_of_the_owners_copy_is_dropped_once_the_copy_by_id_is_newer(
             new = login_of(PRIMARY, "new")
             scene.hub.add(new, owner=ALICE, primary=True, version=version, record_id=scene.id, ts=WALL + 1)
             await subscriptions.fetch(context, scene.id)
+            if left:
+                assert await subscriptions.purge(context, scene.id)
             return await stores(poller, item, read)
 
         with monkeypatch.context() as patch:
@@ -292,6 +296,30 @@ def test_a_reading_of_the_owners_copy_is_dropped_once_the_copy_by_id_is_newer(
         assert (provider.reads, await scene.items()) == (["access-0", "access-new"], [(True, None)])
 
     run(store_dsn, PRIMARY, ALICE, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("at", [-10.0, 0.0], ids=["clock-behind", "same-millisecond"])
+def test_a_login_stored_again_after_a_seen_removal_is_measured_whatever_clock_signed_it(
+    store_dsn: str, kind: str, owner: str, at: float
+) -> None:
+    """The device read the removal of version 2. Then the owner stores the record again, on a device whose clock is
+    behind: the login is valid, so its reading is sent and not dropped until its next version."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.store_login(login_of(kind, "0"), 2)
+        await scene.notice()
+        del scene.hub.served[scene.id]
+        scene.env.hub.records.pop((owner, scene.record_kind), None)
+        await scene.notice()
+        again: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + at, **again)
+        await scene.notice()
+        await scene.tick(NOW)
+        assert (provider.reads, await scene.items()) == (["access-new"], [(True, None)])
+
+    run(store_dsn, kind, owner, body)
 
 
 @EVERY_LOGIN

@@ -413,8 +413,9 @@ def test_an_earlier_login_answered_uncached_is_refused_as_well(store_dsn: str) -
 
 @EITHER_KIND
 @EITHER_CACHE
+@pytest.mark.parametrize("at", [-10.0, 0.0], ids=["clock-behind", "same-millisecond"])
 def test_a_login_served_after_a_seen_removal_stands_whatever_clock_signed_it(
-    store_dsn: str, kind: str, primary: bool
+    store_dsn: str, kind: str, primary: bool, at: float
 ) -> None:
     """The device held none of the record any more, so what the hub serves then is the present login, and every report
     about it is stored, although its author's clock is behind the one of the login that left."""
@@ -427,9 +428,34 @@ def test_a_login_served_after_a_seen_removal_stands_whatever_clock_signed_it(
         del hub.served[record]
         env.hub.records.pop((ALICE, kind), None)
         assert await _read(env, record, kind, primary=primary) is None
-        _offer(hub, record, kind, 1, at=-10, primary=primary)
-        assert await _read(env, record, kind, primary=primary) == 1
-        assert await _stands(env, (record, 1, hub.served[record].record["sig"]), primary=primary)
+        for _read_again in range(2):
+            _offer(hub, record, kind, 1, at=at, primary=primary)
+            assert await _read(env, record, kind, primary=primary) == 1
+            assert await _stands(env, (record, 1, hub.served[record].record["sig"]), primary=primary)
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@pytest.mark.parametrize("first", [True, False], ids=["owner-first", "id-first"])
+def test_of_two_logins_signed_at_the_same_time_the_higher_version_is_kept_in_mind(
+    store_dsn: str, kind: str, first: bool
+) -> None:
+    """The two caches hold versions 5 and 6 of one record, signed in the same millisecond, and both leave."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        for version, primary in ((5, True), (6, False)):
+            _offer(hub, record, kind, version, at=0, primary=primary)
+            assert await _read(env, record, kind, primary=primary) == version
+        for primary in (first, not first):
+            if primary:
+                assert await cache.purge(env.context, ALICE, kind)
+            else:
+                assert await subscriptions.purge(env.context, record, kind)
+        found = await env.rows("SELECT gone_version, gone_ts FROM runner.subscription_generation")
+        assert found == [(6, ms(WALL))]
 
     run(store_dsn, body)
 
@@ -601,18 +627,20 @@ def test_a_write_knows_the_time_of_a_login_that_left_the_cache(
     run(store_dsn, body)
 
 
+@EITHER_KIND
 @pytest.mark.parametrize("first", [True, False], ids=["owner-first", "id-first"])
-def test_a_write_knows_the_later_login_of_the_other_cache(store_dsn: str, first: bool) -> None:
-    """The primary record of the first program is kept in both; only one of them holds the login signed last."""
+def test_a_write_knows_the_later_login_of_the_other_cache(store_dsn: str, kind: str, first: bool) -> None:
+    """The primary record of the first program is kept in both, one of the second only while its use changes; only one
+    of them holds the login signed last."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         record, login = uuid7(), subscription_body("double-subscription-token-own")
         for version, at, primary in ((5, 0.0, first), (6, 60.0, not first)):
-            _offer(hub, record, KIND, version, at=at, primary=True)
-            assert await _read(env, record, KIND, primary=primary) == version
+            _offer(hub, record, kind, version, at=at, primary=primary or kind == KIND)
+            assert await _read(env, record, kind, primary=primary) == version
         for version, signed in ((6, ms(WALL + 60)), (5, ms(WALL + 60.001))):
-            sealed = await cache.seal(env.context, ALICE, KIND, record, version=version, body=login)
+            sealed = await cache.seal(env.context, ALICE, kind, record, version=version, body=login)
             assert sealed["header"]["ts"] == signed
 
     run(store_dsn, body)

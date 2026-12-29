@@ -701,9 +701,13 @@ def test_a_former_version_is_overwritten_by_no_other_login_that_names_its_record
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
 @pytest.mark.parametrize("seen", [True, False], ids=["copy-seen", "copy-missed"])
-def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(store_dsn: str, seen: bool) -> None:
-    """The first program keeps its primary record under its owner and by its ID, and only the copy by ID saw the reset.
+def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(
+    store_dsn: str, kind: str, seen: bool
+) -> None:
+    """The first program keeps its primary record under its owner and by its ID, the second one while the record was a
+    further one in between, and only the copy by ID saw the reset.
     The owner's copy is of the ended generation, so its words, a release among them, are not signed anew: the login
     keeps those of the copy by ID, and none once that one is gone."""
 
@@ -711,38 +715,39 @@ def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(stor
         env.hub.renewers.add(ALICE)
         released = login("former", name="Former", use={"pool": True, "orgs": [ORG_A, ALICE]})
         present = login("present", name="Present", use={"pool": False, "orgs": [ALICE]})
-        record = hub.add(released, owner=ALICE, kind=KIND, primary=True, version=5)
-        await cache.fetch(env.context, ALICE, KIND)
-        hub.add(present, owner=ALICE, kind=KIND, primary=True, record_id=record, ts=WALL + 10)
-        assert await subscriptions.fetch(env.context, record, KIND) is not None
+        record = hub.add(released, owner=ALICE, kind=kind, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(present, owner=ALICE, kind=kind, primary=kind == KIND, record_id=record, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
         if not seen:
             async with env.pool.connection() as conn:
                 await conn.execute("DELETE FROM runner.subscription_cache")
-        hub.add(released, owner=ALICE, kind=KIND, primary=True, record_id=record, version=4, ts=WALL - 10)
+        hub.add(released, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
         fresh = login("fresh")
-        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=KIND) == 5
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
         words = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}} if seen else {}
         assert hub.opened(record) == {**fresh, **words}
 
     run(store_dsn, body)
 
 
-def test_a_login_keeps_no_words_of_one_whose_successor_left_the_cache(store_dsn: str) -> None:
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_login_keeps_no_words_of_one_whose_successor_left_the_cache(store_dsn: str, kind: str) -> None:
     """The owner withdrew the release with version 6, which only the copy by ID saw before it was removed. The hub
     serves version 4: neither that one nor the owner's copy, version 5, still says what the owner wants."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(ALICE)
         released = login("former", name="Former", use={"pool": True, "orgs": [ORG_A, ALICE]})
-        record = hub.add(released, owner=ALICE, kind=KIND, primary=True, version=5)
-        await cache.fetch(env.context, ALICE, KIND)
+        record = hub.add(released, owner=ALICE, kind=kind, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, kind)
         withdrawn = login("present", use={"pool": False, "orgs": []})
-        hub.add(withdrawn, owner=ALICE, kind=KIND, primary=True, record_id=record, version=6, ts=WALL + 10)
-        assert await subscriptions.fetch(env.context, record, KIND) is not None
-        assert await subscriptions.purge(env.context, record, KIND)
-        hub.add(released, owner=ALICE, kind=KIND, primary=True, record_id=record, version=4, ts=WALL - 10)
+        hub.add(withdrawn, owner=ALICE, kind=kind, primary=kind == KIND, record_id=record, version=6, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        assert await subscriptions.purge(env.context, record, kind)
+        hub.add(released, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
         fresh = login("fresh")
-        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=KIND) == 5
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
         assert hub.opened(record) == fresh
 
     run(store_dsn, body)
