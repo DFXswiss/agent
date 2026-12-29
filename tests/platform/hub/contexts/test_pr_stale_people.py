@@ -214,8 +214,6 @@ def test_one_answer_is_the_state_of_one_moment(checkpoints: Checkpoints) -> None
             task_id=None,
             cursor=None,
             limit=1,
-            now=hub.clock(),
-            online_seconds=60,
             choice=store.Choice(state="open"),
             by_person=True,
         )

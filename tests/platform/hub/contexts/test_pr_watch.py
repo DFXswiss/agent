@@ -28,7 +28,7 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import contracts_registry
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, shown_now
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
@@ -103,7 +103,9 @@ def failed(checkpoints: Checkpoints, session: str, reason: str) -> None:
 
 
 def links(checkpoints: Checkpoints) -> list[dict[str, Any]]:
-    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
+    """The workgroup's links as the list shows them once what a row shows is stored anew (`shown_now`)."""
+    shown_now(checkpoints)
+    path =f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
     status, body = error(checkpoints.scene.reader.browser.get(path))
     assert status == 200, body
     return list(body["items"])

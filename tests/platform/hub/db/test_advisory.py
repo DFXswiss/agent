@@ -84,7 +84,7 @@ class On:
 
 
 def _context(pool: Any, clock: FixedClock) -> SimpleNamespace:
-    return SimpleNamespace(pool=pool, clock=clock, config=SimpleNamespace(features=On()))
+    return SimpleNamespace(pool=pool, clock=clock, config=SimpleNamespace(features=On(), device_online_seconds=90))
 
 
 def _fleet(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -118,6 +118,12 @@ def _states(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatc
     return linkstates.LinkStates()(_context(pool, clock))
 
 
+def _states_fill(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
+    left = iter([{(None, 1, "a")}, set()])  # filled by another process while this one waited for the lock
+    monkeypatch.setattr(linkstates, "_unfilled", lambda connection: next(left, set()))
+    return linkstates.fill(_context(pool, clock))
+
+
 def _reset(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(projection, "_begin", lambda connection, now: None)
     monkeypatch.setattr(projection, "_finish", lambda connection: None)
@@ -145,6 +151,7 @@ PLACES: dict[str, tuple[Place, str, tuple[Any, ...], str, Any]] = {
     "release.overview": (_overview, ONE_KEY, (overview.LOCK_KEY,), "release.overview", 0),
     "pr_outcomes_compare": (_outcomes, ONE_KEY, (hub_outcomes.LOCK_KEY,), hub_outcomes.JOB, WALKED),
     "contexts.link_states": (_states, ONE_KEY, (linkstates.LOCK_KEY,), linkstates.JOB, 0),
+    "contexts.link_states_fill": (_states_fill, ONE_KEY, (linkstates.LOCK_KEY,), linkstates.FILL_JOB, 0),
     "reports.reset": (_reset, ONE_KEY, (projection.RESET_LOCK,), "reports.reset", 0),
     "prflow.ready": (
         _ready,

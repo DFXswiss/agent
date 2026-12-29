@@ -78,7 +78,6 @@ from agent_hub.records import contained, device_local_ci, outside
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -675,17 +674,14 @@ async def get_task_log_chunk(
 
 
 def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         found = store.pr_link(connection, wg, epoch, tag)
-        # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
-        now, online = context.clock(), context.config.device_online_seconds
+        # the stored state and what the platform keeps of the link; the device route of CI-02 answers the row without it
         found.update(store.states(connection, wg, [(epoch, tag)])[(epoch, tag)])
-        found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
-        found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
-        found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
-        found["obligation"] = obligations.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-1153 decision 8
         return found
+
+    return snapshot.read(context.pool, work)  # a link removed between the two reads is not_found, not half a row
 
 
 def _link_path(wg: str, epoch: str, tag: str) -> tuple[UUID, int, str]:
@@ -729,8 +725,6 @@ def _pr_links(
             task_id=None if task is None else UUID(task),
             cursor=cursor,
             limit=limit,
-            now=context.clock(),
-            online_seconds=context.config.device_online_seconds,
             choice=choice,
             by_person=_by_person(context),
             open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),

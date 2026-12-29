@@ -111,8 +111,9 @@ number, title, URL) is. The list and the single read carry `watch`; the row a pe
 The list (`list_links`) also carries per row, for the pull-request pages of a workgroup (calm pages WP-6, the owner's
 order of 2026-12-14): `assignee_id`, the responsible person a member set for the link by hand (null: the responsible
 person of its task, which the client takes from the task as for a task - its `assignee_id`, else who opened it), and
-the state the job `contexts.link_states` stored (`states`; `agent_hub.contexts.linkstates` holds its rules): whether the
-hub holds the pull request as open, ended or unknown, why, and its age class. The lists by state (`state=open`,
+what the job `contexts.link_states` stored (`states`; `agent_hub.contexts.linkstates` holds its rules): whether the
+hub holds the pull request as open, ended or unknown, why, its age class, and the kept merge state, `untold`, the
+auto-merge and the obligation of the link. The lists by state (`state=open`,
 `unknown` or `obligation`), their figures (`counts`), persons and totals are those stored rows, selected and sorted; no
 request counts a link or compares its age with a clock (KONZEPT E-101).
 A pull request linked under several key epochs of the workgroup is one row of these lists and counts once in each
@@ -147,7 +148,6 @@ import psycopg
 
 from agent_hub.audit import pieces, recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit, append_audits
-from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
@@ -158,7 +158,6 @@ from agent_hub.events.read import stored_json
 from agent_hub.pulls import age
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -1041,14 +1040,17 @@ def _linked(
 
 _AGE_NAMES = {hours: name for name, hours in age.AGES.items()}
 _STATES = (
-    "SELECT s.epoch, s.tag, s.state, s.reason, s.opened_at, s.age_hours FROM hub.pr_link_state s WHERE s.wg_id = %s"
-    " AND (s.epoch, s.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
+    "SELECT s.epoch, s.tag, s.state, s.reason, s.opened_at, s.age_hours, s.stale, s.shown FROM hub.pr_link_state s"
+    " WHERE s.wg_id = %s AND (s.epoch, s.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
 )
+_NOT_SHOWN = {"watch": None, "untold": None, "obligation": None}
 
 
 def states(connection: Connection, wg_id: UUID, keys: list[tuple[int, str]]) -> dict[tuple[int, str], dict[str, Any]]:
-    """The stored state of each link `(epoch, tag)` of the workgroup as a row shows it (contracts/changes/
-    PULLS-LINK-STATES.md): `state`, `state_reason`, `opened_at`, `age` and `stale`. Nothing is compared with a clock."""
+    """What the job `contexts.link_states` stored of each link `(epoch, tag)` of the workgroup, as a row shows it
+    (contracts/changes/PULLS-LINK-STATES.md): `state`, `state_reason`, `opened_at`, `age`, `stale`, `watch`, `untold`,
+    `auto_merge` and `obligation`. Nothing is worked out or compared with a clock. A link the job has not looked at yet
+    has no `auto_merge`, and the other three are null."""
     found = connection.execute(_STATES, (wg_id, [key[0] for key in keys], [key[1] for key in keys])).fetchall()
     return {
         (row[0], row[1]): {
@@ -1056,38 +1058,24 @@ def states(connection: Connection, wg_id: UUID, keys: list[tuple[int, str]]) -> 
             "state_reason": row[3],
             "opened_at": format_time(row[4]),
             "age": _AGE_NAMES.get(row[5]),
-            "stale": row[2] == "open" and row[5] > 0,
+            "stale": row[6],
+            **(row[7] or _NOT_SHOWN),
         }
         for row in found
     }
 
 
 def _items(
-    connection: Connection,
-    wg_id: UUID,
-    rows: list[Any],
-    *,
-    now: datetime,
-    online_seconds: int,
-    task_id: UUID | None,
-    by_person: bool,
+    connection: Connection, wg_id: UUID, rows: list[Any], *, task_id: UUID | None, by_person: bool
 ) -> list[dict[str, Any]]:
-    """The `pr_link_row` of each row of a page with what the hub keeps of it (`list_links`), read for the page's keys
+    """The `pr_link_row` of each row of a page with what the job stored of it (`states`), read for the page's keys
     only."""
     keys = [(row[0], row[1]) for row in rows]
     stored = states(connection, wg_id, keys)
-    found = watch.watches(connection, wg_id, keys, now=now)
-    untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
-    merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
-    owed = obligations.views(connection, wg_id, keys)  # ADR-1153
     return [
         {
             **_link_row(row),
             **stored[key],
-            "watch": found.get(key),
-            "untold": untold.get(key),
-            "auto_merge": merges[key],
-            "obligation": owed[key],
             "assignee_id": None if row[9] is None else str(row[9]),
             **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
             **({"person_id": str(row[10])} if by_person else {}),
@@ -1133,9 +1121,7 @@ def _people_of(connection: Connection, wg_id: UUID, choice: Choice, hours: int, 
     params = {"wg": wg_id, "hours": hours, "limit": limit, "person": choice.person}
     own = "" if choice.person is None else " AND person_id = %(person)s"
     rows = connection.execute(f"{_PEOPLE}{own} ORDER BY links DESC, person_id LIMIT %(limit)s", params).fetchall()
-    if choice.person is not None:
-        return rows, len(rows)
-    return rows, _figures(connection, wg_id, NOBODY, hours).get(PEOPLE, 0)
+    return rows, _figures(connection, wg_id, choice.person or NOBODY, hours).get(PEOPLE, 0)
 
 
 def people(connection: Connection, wg_id: UUID, choice: Choice, *, limit: int | None, open_too: bool) -> dict[str, Any]:
@@ -1170,8 +1156,6 @@ def list_links(
     task_id: UUID | None,
     cursor: str | None,
     limit: int,
-    now: datetime,
-    online_seconds: int,
     choice: Choice = EVERY,
     by_person: bool = False,
     open_people_too: bool = False,
@@ -1192,8 +1176,7 @@ def list_links(
     `pulls_stale_by_person`, which adds `person_id` to every row), `stale_people` and with `open_people_too` (the
     feature `pulls_one_page`) `open_people`, at most `first_people` persons each. With `total` the first page of any
     list says how many links it holds, null where no figure with exactly its filters is stored (`Choice.figure`). The
-    caller reads from one snapshot, so the rows and the figures agree. `now` and `online_seconds` decide only whether a
-    row's `watch` is current and the reason of its `untold`."""
+    caller reads from one snapshot, so the rows and the figures agree."""
     place = None if cursor is None else _place(cursor, choice.sort)
     of_workgroup = task_id is None and choice.state is not None
     connection.execute(NO_JIT)
@@ -1204,9 +1187,7 @@ def list_links(
     page = rows[:limit]
     last = page[-1] if len(rows) > limit else None
     answer: dict[str, Any] = {
-        "items": _items(
-            connection, wg_id, page, now=now, online_seconds=online_seconds, task_id=task_id, by_person=by_person
-        ),
+        "items": _items(connection, wg_id, page, task_id=task_id, by_person=by_person),
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[11]),
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in page))),
     }
@@ -1359,7 +1340,10 @@ def unlink(
     now: datetime,
     effects: Effects | None = None,
 ) -> None:
-    """Remove a person's link (module docstring)."""
+    """Remove a person's link (module docstring). Its stored state goes with it, so the workgroup's figures are stored
+    anew in this transaction: no request sees a figure that still counts the link."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
+
     # the link and the links marked with it are locked in one statement, in the key order of `same.record`, before the
     # audit lock (contracts/changes/PR-LINK-SAME.md)
     marked = same.hold(connection, wg_id, (epoch, tag))
@@ -1370,7 +1354,9 @@ def unlink(
         raise HubError("id_conflict")
     # the links marked with this one take the oldest of them as their counted link
     moved = same.detach(connection, wg_id, marked)
+    linkstates.hold(connection, wg_id)
     connection.execute("DELETE FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag))
+    linkstates.figures(connection, wg_id)
     org = _org_of(connection, wg_id)
     _user_audit(connection, user, (org, wg_id), now=now, action=UNLINKED, row=row)
     same.audit(connection, wg_id, same.Actor("user", user, org), moved, now=now)

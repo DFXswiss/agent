@@ -968,7 +968,8 @@ pr_link_outcome_compare_cycle: contexts | job:code started_at:time completed_at:
 pr_link_outcome_compare_day: contexts | day:time kind:code changes:number
 pr_link_outcome_report_day: contexts | day:time kind:code items:number
 pr_link_state: contexts | wg_id:uuid epoch:number tag:code state:code reason:code counted:flag person_id:uuid
-  opened_at:time age_hours:number kept:code untold:flag auto:code rank:number obligated:flag
+  opened_at:time age_hours:number kept:code untold:flag auto:code rank:number obligated:flag stale:flag repo_id:uuid
+  number:number shown:clear
 pr_link_figure: contexts | wg_id:uuid person_id:uuid age_hours:number figure:code links:number
 pr_link_pull: corepulls | wg_id:uuid epoch:number tag:code org_id:uuid repo:code number:number source:code
   named_by:uuid named_at:time state:code github_at:time read_at:time read_error:code tried_at:time read_reset_at:time

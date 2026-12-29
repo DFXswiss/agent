@@ -12,10 +12,12 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, Protocol
+from uuid import UUID
 
 import httpx
+from psycopg.types.json import Jsonb
 
-from agent_hub.contexts.linkstates import LinkStates
+from agent_hub.contexts.linkstates import LinkStates, shown_of
 from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
@@ -239,9 +241,24 @@ class HasOutbox(Protocol):
 
 
 def job_context(checkpoints: HasOutbox) -> Any:
-    """What the job `contexts.link_states` takes of the hub: its pool and its clock."""
+    """What the job `contexts.link_states` takes of the hub: its pool, its clock and when a device counts as online."""
     hub = checkpoints.outbox.hub
-    return SimpleNamespace(pool=hub.pool, clock=hub.clock)
+    return SimpleNamespace(pool=hub.pool, clock=hub.clock, config=hub.app.state.hub.config)
+
+
+def shown_now(checkpoints: HasOutbox) -> None:
+    """Store what a row shows of every link (its watch, `untold`, auto-merge and obligation) as the next pass would, and
+    nothing else: for the tests of the rules of these facts, which change them between two reads of a list."""
+    hub, wg = checkpoints.outbox.hub, UUID(str(checkpoints.outbox.scene.wg))
+    online = hub.app.state.hub.config.device_online_seconds
+    with hub.pool.connection() as connection:
+        found = connection.execute("SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s", (wg,)).fetchall()
+        shown = shown_of(connection, wg, [(row[0], row[1]) for row in found], hub.clock(), online)
+        for (epoch, tag), facts in shown.items():
+            connection.execute(
+                "UPDATE hub.pr_link_state SET shown = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+                (Jsonb(facts), wg, epoch, tag),
+            )
 
 
 def link_pass(checkpoints: HasOutbox) -> int:
@@ -251,14 +268,15 @@ def link_pass(checkpoints: HasOutbox) -> int:
 
 def held_open(checkpoints: HasOutbox, *, one: bool = False) -> None:
     """The hub's own read of the pull request of every link that has none yet (`hub.pr_link_pull`), as old as the link:
-    open, or the end the link reports; `one`: every link is one pull request, which a link's own `closed` does not end,
-    else each its own."""
+    open, or the end the link reports by its outcome or its watch; `one`: every link is one pull request, which a link's
+    own `closed` does not end, else each its own."""
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at, state, github_at,"
         " read_at) SELECT l.wg_id, l.epoch, l.tag, %s, 'example-org/held',"
         " CASE WHEN %s THEN 4212 ELSE (SELECT count(*) FROM hub.pr_link_pull) + row_number() OVER () END, 'device',"
-        " l.created_at, CASE WHEN %s AND l.outcome = 'closed' THEN 'open' ELSE coalesce(l.outcome, 'open') END,"
-        " l.created_at, l.created_at FROM hub.pr_link l"
+        " l.created_at, CASE WHEN %s AND l.outcome IS DISTINCT FROM 'merged' THEN 'open' ELSE coalesce(l.outcome,"
+        " (SELECT w.state FROM hub.pr_link_watch w WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+        " AND w.state IN ('merged', 'closed')), 'open') END, l.created_at, l.created_at FROM hub.pr_link l"
         " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch"
         " AND p.tag = l.tag)",
         checkpoints.outbox.scene.org,

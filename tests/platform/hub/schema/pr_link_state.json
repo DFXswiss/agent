@@ -13,15 +13,20 @@
     ["untold", "boolean"],
     ["auto", "text"],
     ["rank", "smallint"],
-    ["obligated", "boolean"]
+    ["obligated", "boolean"],
+    ["stale", "boolean"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["shown", "jsonb"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, state, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (counted AND (state <> 'ended'::text))",
     "(wg_id) WHERE ((state <> 'ended'::text) OR obligated)",
-    "(wg_id, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE obligated"
+    "(wg_id, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE obligated",
+    "(wg_id, epoch, tag) WHERE ((state = 'ended'::text) AND (reason = 'closed'::text))"
   ],
-  "writer": ["SELECT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "one row per link with what the lists filter, order and count by (migration 20261229143000_pr_link_state)"
@@ -29,7 +34,8 @@
     "indexes": [
       "the open and the unknown list of a workgroup",
       "the links the job contexts.link_states looks at in every pass",
-      "the list of the open obligations"
+      "the list of the open obligations",
+      "the closed links the job looks for one opened again in"
     ]
   }
 }

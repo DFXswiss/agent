@@ -37,7 +37,8 @@ def test_link_list_show_fix_and_unlink(real: RealHub) -> None:
     again = run_ok(ada.tool, "pr", "link", "octo-org/login.service#42", "--task", other)
     assert (again["created"], again["link"]["task_id"]) == (False, task)
     # nobody named the pull request to the hub: unknown with its reason once the job looked, never open
-    states = SimpleNamespace(pool=real.harness.pool, clock=real.harness.clock)
+    config = real.harness.app.state.hub.config
+    states = SimpleNamespace(pool=real.harness.pool, clock=real.harness.clock, config=config)
     assert LinkStates()(states) == 1
     assert run_ok(ada.tool, "pr", "list", "--wg", wg, "--no-status")["links"] == []
     listed = run_ok(ada.tool, "pr", "list", "--wg", wg, "--unknown", "--no-status")

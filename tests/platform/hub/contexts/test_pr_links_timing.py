@@ -27,7 +27,7 @@ from tests.platform.hub.quiet import quiet
 
 LINKS = 6000
 """Every link the workgroup ever had."""
-CHUNK = 1000
+CHUNK = 250
 """Links the seed writes with one statement."""
 OPEN_EVERY = 15
 """One link in `OPEN_EVERY` is open: 400 of 6000, like the open pull requests of the largest organization."""
@@ -83,14 +83,18 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
             start,
             min(start + CHUNK - 1, LINKS),
         )
-    desk.execute(
-        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
-        " SELECT wg_id, epoch, tag, s.state, CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"
-        " CASE WHEN s.state = 'conflict' THEN now() END FROM hub.pr_link,"
-        " LATERAL (SELECT CASE WHEN outcome IS NOT NULL THEN outcome WHEN linked_by IS NOT NULL THEN 'closed'"
-        " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s WHERE wg_id = %s",
-        scene.wg,
-    )
+    for part in range(4):
+        desk.execute(
+            "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+            " conflict_since) SELECT wg_id, epoch, tag, s.state,"
+            " CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"
+            " CASE WHEN s.state = 'conflict' THEN now() END FROM hub.pr_link,"
+            " LATERAL (SELECT CASE WHEN outcome IS NOT NULL THEN outcome WHEN linked_by IS NOT NULL THEN 'closed'"
+            " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s"
+            " WHERE wg_id = %s AND ascii(substr(tag, 5, 1)) %% 4 = %s",
+            scene.wg,
+            part,
+        )
     # auto-merge at its most (review 1 of #1311): every task has the working mode `auto_merge` on, so every open link
     # is wanted and the figure `waiting` has every open link to decide; a fifth of the open links carry a setting of
     # their own (`on` or `off`) and a third a stored state `waiting`

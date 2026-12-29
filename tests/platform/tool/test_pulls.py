@@ -572,8 +572,12 @@ def test_a_link_the_hub_knows_no_state_of_is_listed_apart_with_its_reason(
     assert states("--unknown") == [unknown]
     assert states("--all") == [older, unknown, opened]
     assert tool.run("pr", "list", "--wg", wg, "--unknown", "--all")[0] != 0  # one list at a time
+    assert "unknown" not in tool.run("pr", "list", "--wg", wg, "--unknown")[1]
     index(hub).older_states = True
-    assert states("--unknown") == []
+    # an older hub: nothing is listed, and the answer says why
+    empty = tool.run("pr", "list", "--wg", wg, "--unknown")[1]
+    assert (empty["links"], empty["unknown"]) == ([], pulls.NO_STATES_NOTE)
+    assert "unknown" not in tool.run("pr", "list", "--wg", wg)[1]
 
 
 STALE_PEOPLE = FIXTURES / "workgroup-pr-links.response" / "valid" / "stale-people.json"

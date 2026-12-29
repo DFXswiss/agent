@@ -897,9 +897,9 @@ The figure `waiting` of a workgroup's linked pull requests counted all of them, 
 
 It now counts a link only while the hub can act on it (contracts/changes/PULLS-LINK-STATES.md):
 
-- the hub holds its pull request as open, in a coordinated repository its reader reads;
-- the workgroup's switch is on and names a usable merge account (`agent_hub.automerge.store.ACTS_SQL`);
-- a reason is stored, and it is none of `not_tied`, `not_core` and `not_read_yet`.
+- the hub holds its pull request as open, and the link's involvement rows tie it to a pull request the reader holds in a listed, coordinated repository, the tie `agent_hub.automerge.reads` decides by;
+- no device reported its end: a link with an outcome shows no `waiting` and no `stopped`, also after its pull request was opened again;
+- the auto-merge its row shows is `waiting` with a reason other than `not_tied`, `not_core`, `not_read_yet`, `workgroup_off` and `no_merge_account`, so the workgroup's switch is on and names a usable merge account.
 
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.

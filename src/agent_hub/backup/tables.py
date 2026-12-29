@@ -1216,12 +1216,12 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "pr_link_state": (
         "the state of each linked pull request (migration 20261229143000_pr_link_state), derived from the links, their"
-        " watch rows and the pull requests the hub reads: a restore's trigger gives every link its row, and the first"
-        " pass of the job contexts.link_states works them out before a restored hub serves"
+        " watch rows and the pull requests the hub reads: a restore's trigger gives every link its row, and the job"
+        " contexts.link_states_fill works them out before a restored hub serves"
     ),
     "pr_link_figure": (
         "the figures of a workgroup's links (migration 20261229143000_pr_link_state), derived from hub.pr_link_state:"
-        " the job contexts.link_states counts them with its first pass"
+        " the job contexts.link_states_fill counts them with the rows"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"

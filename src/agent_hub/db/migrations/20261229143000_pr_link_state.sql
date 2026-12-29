@@ -13,11 +13,16 @@
 -- `hub.pr_link_figure` holds the number of links per workgroup, person (the nil ID: everybody), age bound and figure.
 --
 -- A new link gets its row from the trigger of `hub.pr_link`: unknown, not tied and not counted, so it is in no list
--- until the job worked it out. The job `contexts.link_states` (`agent_hub.contexts.linkstates`) writes both tables.
--- No writer of a link, its watch or its pull request touches them otherwise, so none waits for the job.
+-- until the job worked it out. The job `contexts.link_states` (`agent_hub.contexts.linkstates`) writes both tables; the
+-- removal of a link takes its row along and stores the figures of its workgroup anew in the same transaction.
+-- `shown` holds what a row of a list shows besides (the merge state the watch keeps, `untold`, the auto-merge and the
+-- obligation) and `repo_id` with `number` the pull request of the reader the state was read from, by which the job finds
+-- a closed one that was opened again.
 --
--- Back-fill: a row per stored link as the trigger gives it. The job's first pass runs before the hub serves its first
--- request (`at_start`) and works out every one of them: this repairs the links of ended and of unread pull requests.
+-- This migration reads and writes no stored link, so it holds the locks of its foreign key and trigger on `hub.pr_link`
+-- only for a moment. The rows of the stored links are made and worked out in short transactions by the job
+-- `contexts.link_states_fill` before the hub serves its first request (`at_start`): this repairs the links of ended and
+-- of unread pull requests. A row whose `person_id` is null, or a link without a row, is not worked out yet.
 --
 -- Both tables are derived (`agent_hub.storage.history` class 3c), no export carries them: a restore inserts the links,
 -- the trigger their rows, and the job fills them. The previous hub code runs on this schema unchanged.
@@ -38,19 +43,22 @@ CREATE TABLE hub.pr_link_state (
   auto      text        NULL CHECK (auto IN ('waiting', 'merging', 'stopped')),
   rank      smallint    NOT NULL DEFAULT 5,
   obligated boolean     NOT NULL DEFAULT false,
+  stale     boolean     NOT NULL DEFAULT false,
+  repo_id   uuid        NULL,
+  number    integer     NULL,
+  shown     jsonb       NULL,                    -- null only before the job's first look
   PRIMARY KEY (wg_id, epoch, tag),
   FOREIGN KEY (wg_id, epoch, tag) REFERENCES hub.pr_link (wg_id, epoch, tag) ON DELETE CASCADE,
   CHECK (CASE state WHEN 'open' THEN reason IS NULL WHEN 'ended' THEN reason IN ('merged', 'closed')
     ELSE reason IS NOT NULL AND reason NOT IN ('merged', 'closed') END)
 );
 
-INSERT INTO hub.pr_link_state (wg_id, epoch, tag, opened_at) SELECT wg_id, epoch, tag, created_at FROM hub.pr_link;
-
 CREATE INDEX pr_link_state_listed ON hub.pr_link_state (wg_id, state, opened_at DESC, epoch DESC, tag COLLATE "C" DESC)
   WHERE counted AND state <> 'ended';
 CREATE INDEX pr_link_state_live ON hub.pr_link_state (wg_id) WHERE state <> 'ended' OR obligated;
 CREATE INDEX pr_link_state_obligated ON hub.pr_link_state (wg_id, opened_at DESC, epoch DESC, tag COLLATE "C" DESC)
   WHERE obligated;
+CREATE INDEX pr_link_state_closed ON hub.pr_link_state (wg_id, epoch, tag) WHERE state = 'ended' AND reason = 'closed';
 
 CREATE TABLE hub.pr_link_figure (
   wg_id     uuid     NOT NULL REFERENCES hub.wg (id) ON DELETE CASCADE,
@@ -76,5 +84,5 @@ CREATE TRIGGER pr_link_state_new AFTER INSERT ON hub.pr_link
 ALTER TABLE hub.pr_link ENABLE ALWAYS TRIGGER pr_link_state_new;
 
 REVOKE ALL ON hub.pr_link_state, hub.pr_link_figure FROM PUBLIC;
-GRANT SELECT, UPDATE ON hub.pr_link_state TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.pr_link_state TO {writer};
 GRANT SELECT, INSERT, UPDATE ON hub.pr_link_figure TO {writer};

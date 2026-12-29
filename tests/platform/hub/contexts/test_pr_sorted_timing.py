@@ -29,7 +29,8 @@ from __future__ import annotations
 
 import itertools
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
@@ -186,6 +187,24 @@ def ended_obligations(owner: psycopg.Connection[Any], checkpoints: Checkpoints) 
         owner.execute(statement, {"wg": checkpoints.scene.wg, "ended": ENDED})
 
 
+@contextmanager
+def seeding(
+    owner: psycopg.Connection[Any], checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """The seed writes as the owner of the tables, outside the hub's pool: its bulk statements are no hub statements."""
+    with monkeypatch.context() as patched:
+        patched.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
+        yield
+
+
+def quiet_pass(database: HubDatabase, checkpoints: Checkpoints, *tables: str) -> None:
+    """One pass of the job between two quiet moments: its statements hold the bound as well, so the seed is written
+    back before it (four index pages took 833 ms beside that, 0.1 ms each otherwise), and its rows before the reads."""
+    quiet(database, *tables)
+    link_pass(checkpoints)
+    quiet(database, *tables)
+
+
 def reader(checkpoints: Checkpoints) -> Read:
     path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
 
@@ -260,9 +279,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # the seed writes as the owner of the tables, outside the hub's pool: its bulk statements are no hub statements
-    with monkeypatch.context() as seeding:
-        seeding.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
+    with seeding(owner, checkpoints, monkeypatch):
         task = seed(checkpoints, TAG)
     owner.execute(
         "UPDATE hub.task t SET state = 'closed', closed_at = now() FROM"
@@ -272,9 +289,8 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     )
     involve(owner, checkpoints, INVOLVED)
     facts(owner, checkpoints)
-    link_pass(checkpoints)
     tables = ("hub.pr_involvement", "hub.core_pull", "hub.core_pull_task", "hub.core_repo", "hub.auto_merge_state")
-    quiet(migrated_db, *SEEDED, *tables)  # the seed's checkpoints and autovacuum before the first timed call
+    quiet_pass(migrated_db, checkpoints, *SEEDED, *tables)
     read = reader(checkpoints)
     first, _took = read({**PREVIEW, "sort": "need"})
     assert (len(first["items"]), first["total"], first["counts"]["open"]) == (10, OPEN, OPEN)
@@ -287,9 +303,9 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     measured["of a task"] = []
     open_lists(read, persons, measured)
     beside(owner, checkpoints)
-    held_open(checkpoints)
-    link_pass(checkpoints)
-    quiet(migrated_db, *SEEDED, *tables)
+    with seeding(owner, checkpoints, monkeypatch):
+        held_open(checkpoints)
+    quiet_pass(migrated_db, checkpoints, *SEEDED, *tables)
     open_lists(read, persons, measured)
     ended(owner, checkpoints)
     quiet(migrated_db, "hub.pr_link")
@@ -298,8 +314,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
         assert answer["total"] is None  # no figure of every link is stored, and none is counted (KONZEPT E-101)
         measured["every"].append(ms)
     task_links(owner, checkpoints, task)
-    link_pass(checkpoints)
-    quiet(migrated_db, "hub.pr_link", "hub.pr_involvement")
+    quiet_pass(migrated_db, checkpoints, "hub.pr_link", "hub.pr_involvement")
     for query, least in (({"task": task}, 2 * OWN + ADOPTED), ({"task": task, "state": "open"}, OWN + ADOPTED)):
         count, took = pages(read, query)
         assert count >= least > LIMIT, query
@@ -330,9 +345,9 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
         " WHERE wg_id = %s AND ascii(tag) %% 2 = 0",
         (checkpoints.outbox.hub.clock(), scene.wg),
     )
-    held_open(checkpoints)
-    link_pass(checkpoints)
-    quiet(migrated_db, *OBLIGATIONS_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    with seeding(owner, checkpoints, monkeypatch):
+        held_open(checkpoints)
+    quiet_pass(migrated_db, checkpoints, *OBLIGATIONS_SEEDED)
     read = reader(checkpoints)
     preview = {"state": "obligation", "limit": "10", "total": "true"}
     owed = (LINKS // 2) // OPEN_EVERY
@@ -361,7 +376,6 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
 
     lists()
     ended_obligations(owner, checkpoints)
-    link_pass(checkpoints)
-    quiet(migrated_db, *OBLIGATIONS_SEEDED)
+    quiet_pass(migrated_db, checkpoints, *OBLIGATIONS_SEEDED)
     lists()
     hold(figures, measured)

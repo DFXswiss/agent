@@ -293,6 +293,8 @@ A link the hub cannot read is `unknown`, whatever its watch row keeps, and a lin
 with a kept `conflict`; the figures `conflict` and `untold` count open links alone.
 A third job, `contexts.link_states`, writes the end of a closed task's link that no open task watches on its watch row
 where the first two do not reach it, with the same columns, no outcome and no notice.
+It works the end out anew under the locks of the link, its name and its watch row, so a link renamed since its look keeps
+no end of the pull request it named before.
 
 ### 5. Visibility
 

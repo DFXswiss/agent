@@ -23,9 +23,10 @@ also when no report arrives after its agent went idle (`completion.pulls_ended`)
 and keeps it beside the booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books only while `pr_outcomes_book` is on
 (second slice, `agent_hub.tasks.hub_booking`).
 
-`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS`, after a member's change of
-a link and once before the hub serves requests, stores the state of each linked pull request and the figures of each
-workgroup's links (`agent_hub.contexts.linkstates`)."""
+`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS` and after a member's change
+of a link, stores the state of each linked pull request and the figures of each workgroup's links
+(`agent_hub.contexts.linkstates`). `contexts.link_states_fill` works out the links nobody looked at yet, once before the
+hub serves requests: it fails, and the hub does not start, while some stay without a state."""
 
 from __future__ import annotations
 
@@ -156,5 +157,6 @@ JOBS = (
     Job("contexts.pr_watch_outcomes", UNTOLD_INTERVAL_SECONDS, pr_watch_outcomes),
     Job("contexts.pulls_done", UNTOLD_INTERVAL_SECONDS, pulls_done),
     Job("contexts.pr_outcomes_compare", hub_outcomes.INTERVAL_SECONDS, hub_outcomes.sweep),
-    Job(linkstates.JOB, linkstates.SECONDS, linkstates.LinkStates(), at_start=True, wakeable=True),
+    Job(linkstates.JOB, linkstates.SECONDS, linkstates.LinkStates(), wakeable=True),
+    Job(linkstates.FILL_JOB, linkstates.FILL_SECONDS, linkstates.fill, at_start=True),
 )

@@ -30,6 +30,7 @@ from tests.platform.hub.contexts.support import (
     error,
     link_pass,
     merge_account,
+    shown_now,
     stored_states,
     tied,
     waits,
@@ -82,9 +83,11 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     }
     found["watch"] = None
     found["untold"] = None  # ADR-608 amendment 2026-12-12: within the bound
-    found["auto_merge"] = DEFAULT_AUTO_MERGE  # every link is a candidate by default (owner decision of 2026-12-14)
     found["obligation"] = None  # ADR-1153 decision 8: no merge left anything open
     found.update(unread(at))
+    assert error(scene.writer.browser.get(path)) == (200, found)  # nobody looked at it yet: no `auto_merge`
+    shown_now(checkpoints)
+    found["auto_merge"] = DEFAULT_AUTO_MERGE  # every link is a candidate by default (owner decision of 2026-12-14)
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -172,6 +175,7 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         **OPEN,
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
+    shown_now(checkpoints)
     # the single read names what a merge left open too (ADR-1153 decision 8), null without an obligation
     assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (
         200,
@@ -356,6 +360,7 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     single["auto_merge"] = DEFAULT_AUTO_MERGE
     single["obligation"] = None  # ADR-1153 decision 8
     single.update(unread(format_time(hub.clock() - timedelta(seconds=5))))  # the first link's time until the next pass
+    shown_now(checkpoints)
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})
@@ -574,8 +579,9 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
         }
         for item in expected
     ]
-    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the stored state, here of links the job
-    # has not looked at; the shared fixture keeps the form without them, which the clients read as an older hub's
+    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the stored state, here of links nobody
+    # read; the shared fixture keeps the form without them, which the clients read as an older hub's
+    shown_now(checkpoints)
     listed = [
         {
             **item,
@@ -836,7 +842,9 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
         ).fetchall()
     ]
     kept = watch.watches(owner, wg, every, now=now)
-    untold = watch.untold(owner, wg, every, now=now, online_seconds=90)
+    untold = watch.untold(
+        owner, wg, every, now=now, online_seconds=checkpoints.outbox.hub.app.state.hub.config.device_online_seconds
+    )
     merges = automerge.views(owner, wg, every)
     old = {f"c{number:041d}A" for number, kind in enumerate(kinds) if kind[2] == "2 days"}
     read = {
@@ -853,14 +861,14 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 3, "stale": 6}
     figures = store.counts(owner, wg, store.Choice(state="open"))
     assert {name: figures[name] for name in read} == read
-    # `waiting` in SQL (`automerge.WAITING_SQL`) decides every open link as `view` does, not only the total
-    waiting = (
-        f"SELECT pr_link.epoch, pr_link.tag FROM hub.pr_link{automerge.WAITING_JOINS}"
-        f" WHERE pr_link.wg_id = %s AND {automerge.WAITING_SQL}"
-    ).format(link="pr_link")
-    assert {(row[0], row[1]) for row in owner.execute(waiting, (wg,)).fetchall()} & set(every) == {
-        key for key in every if merges[key]["state"] == "waiting"
-    }
+    # and each row stores exactly what these reads give, so it never contradicts the figure it is counted in
+    stored_rows = store.states(owner, wg, every)
+    for key in every:
+        assert {name: stored_rows[key][name] for name in ("watch", "untold", "auto_merge")} == {
+            "watch": kept.get(key),
+            "untold": untold.get(key),
+            "auto_merge": merges[key],
+        }
 
 
 def assignee(checkpoints: Checkpoints, value: str | None, client: Any = None, tag: str = TAG) -> tuple[int, Any]:

@@ -13,7 +13,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.contexts import linkstates, same, store
 from agent_hub.crypto import context
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -976,3 +977,47 @@ def test_the_job_reads_the_links_of_a_pull_request_by_their_key_without_statisti
     [condition] = [value for alias, value in read.items() if alias.startswith("m")]
     assert "(COALESCE(same_epoch, epoch) = " in condition, read
     assert "(COALESCE(same_tag, tag) = " in condition, read
+
+
+def test_the_job_reads_a_workgroup_newer_than_the_statistics_by_the_keys_of_its_links(
+    ops: Ops, migrated_db: HubDatabase
+) -> None:
+    """The statistics know another workgroup only, so the planner takes a new one for empty. Each statement of the job
+    that looks links up must use their whole key all the same (`linkstates._WG`), never read every link of the workgroup
+    (ADR-1191; docs/platform/hub-call-inventory/V36.PR4393.md)."""
+    task, _session = ops.session()
+    new, now = uuid7(), datetime.now(UTC)
+    insert = (
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+        " SELECT %s, 1, lpad(i::text, 42, '0') || 'A', %s, %s, now() FROM generate_series(1, %s) i"
+    )
+    with migrated_db.admin() as admin:
+        for table in ("pr_link", "pr_link_state"):
+            admin.execute(f"ALTER TABLE hub.{table} SET (autovacuum_enabled = off)")
+        admin.execute(insert, (ops.scene.wg, task, ops.scene.writer.id, OPEN))
+        admin.execute("ANALYZE hub.pr_link, hub.pr_link_state")
+        admin.execute(insert, (new, task, ops.scene.writer.id, 20_000))  # too many for a plan that reads them all
+    keys = [(1, f"{number:042d}A") for number in range(1, linkstates.BATCH + 1)]
+    params = {**linkstates._params(UUID(new), keys), "now": now, "states": ["closed"] * len(keys)}
+    with ops.hub.pool.connection() as connection:
+        rows, _ends = linkstates._work_out(connection, UUID(new), keys, now, 90)
+        assert {(row.epoch, row.tag) for row in rows} == set(keys)
+        values = {"wg": new, **{name: [getattr(row, name) for row in rows] for name in linkstates.COLUMNS}}
+        for name, sql, given in (
+            ("facts", linkstates._facts_sql(), params),
+            ("groups", linkstates._GROUPS, params),
+            ("make", linkstates._MAKE, params),
+            ("lock", linkstates._LOCK.format(table="pr_link"), params),
+            ("keep", linkstates._KEEP, values),
+            ("settle", linkstates._settle_sql(), params),
+        ):
+            ((plan,),) = connection.execute("EXPLAIN (FORMAT JSON) " + sql, given, prepare=False).fetchall()
+            nodes, conditions = [plan[0]["Plan"]], []
+            while nodes:
+                node = nodes.pop()
+                nodes += node.get("Plans", [])
+                looked_up = node.get("Relation Name") in ("pr_link", "pr_link_state") and "Scan" in node["Node Type"]
+                if looked_up and node["Alias"].split("_")[0] in ("p", "s", "l", "x"):
+                    conditions.append(node.get("Index Cond") or node.get("Recheck Cond") or "")
+            assert conditions, name
+            assert all("(tag = " in condition for condition in conditions), (name, conditions)

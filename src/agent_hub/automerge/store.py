@@ -518,8 +518,8 @@ PULL_OFF = (
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     + ")"
 )
-"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
-`WAITING_SQL`): the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
+"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
+the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
 `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
@@ -683,45 +683,10 @@ def view(link: Link) -> dict[str, Any]:
 
 
 def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> dict[tuple[int, str], Any]:
-    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists."""
+    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists. The job `contexts.link_states`
+    (`agent_hub.contexts.linkstates`) stores it for the lists and counts by it which open links wait."""
     found = links(connection, ((str(wg_id), epoch, tag) for epoch, tag in keys))
     return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
-
-
-WAITING_JOINS = (
-    " JOIN hub.task wt ON wt.id = {link}.task_id"
-    " LEFT JOIN LATERAL (SELECT ws.setting FROM hub.pr_link_auto_merge ws"
-    " WHERE ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag LIMIT 1) ws ON true"
-    " LEFT JOIN LATERAL (SELECT wa.state FROM hub.auto_merge_state wa"
-    " WHERE wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag LIMIT 1) wa ON true"
-)
-"""The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
-setting `ws` and its stored state `wa`. The setting and the state are each one lookup of their table's primary key
-`(wg_id, epoch, tag)` per link (`LIMIT 1` keeps the planner from flattening the subquery into a join, and changes
-nothing: the key holds at most one row): as plain joins, a planner that expected one link read every stored state of the
-workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,329 rows dropped for 400 open links,
-22-30 ms of the first page of `GET .../pr-links?state=open`)."""
-ACTS_SQL = (
-    "EXISTS (SELECT 1 FROM hub.auto_merge_release wr JOIN hub.credential wc ON wc.id = wr.identity_id"
-    " AND wc.kind = 'github' AND wc.owner_kind = 'org' AND wc.owner_id = wt.org_id"
-    " JOIN hub.github_enablement we ON we.identity_id = wc.id AND we.wg_id = wr.wg_id"
-    " WHERE wr.wg_id = {link}.wg_id AND wr.enabled)"
-)
-"""SQL that holds when nothing of the workgroup of `hub.pr_link {link}` holds its auto-merge (`Link.blocker` None: the
-switch on and a merge account the workgroup may use), with `WAITING_JOINS`."""
-WAITING_SQL = (
-    f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
-    f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
-)
-"""SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off`, neither the link's
-own nor that of any other link of its pull request (`PULL_OFF`) (else `gone`: the
-setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
-(a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
-a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
-nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
-The job `contexts.link_states` (`agent_hub.contexts.linkstates`) stores by it which open links wait, less those the hub
-can never act on, so no request reads `view` of every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:

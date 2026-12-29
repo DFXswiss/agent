@@ -36,6 +36,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.automerge import hubdecide, mergerules, orders, owners, store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.models import LinkRequest, MergeOwnerRequest, MergeRuleRequest, OrderRequest, ReleaseRequest
+from agent_hub.contexts import linkstates
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
@@ -114,6 +115,7 @@ def _set_link(
     # the links be decided again at once - of every workgroup, since an `off` and a person's wait hold the pull request
     # for the links of every workgroup (`store.PULL_OFF`, `personwaits`)
     hubdecide.again(every=True)
+    linkstates.wake()  # the lists show the stored auto-merge of the link (`agent_hub.contexts.linkstates`)
     return answer
 
 

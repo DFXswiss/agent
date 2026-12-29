@@ -521,8 +521,8 @@ def _pages(
     """The rows of the workgroup's list, page by page; `listed` `OPEN`: only the links the hub keeps as open
     (`state=open`, PR-LIST-OPEN; of a workgroup the counted link of each pull request, PR-LINK-SAME), or every link
     from a hub before it; `UNKNOWN`: only those whose state the hub does not know (PULLS-LINK-STATES), none from a hub
-    before it, whose open list holds them; `OBLIGATION`: only the links whose merge obligation is open
-    (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every page (the newest
+    before it, whose open list holds them (`titles` gets the mark `NO_STATES`); `OBLIGATION`: only the links whose merge
+    obligation is open (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every page (the newest
     stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has none (a hub before
     it)."""
     cursor: str | None = None
@@ -533,6 +533,7 @@ def _pages(
             answer = _page(account, wg, query)
         except PlatformError as error:
             if listed == UNKNOWN and error.fields.get("hub_error") == "request_invalid":
+                titles[NO_STATES] = None
                 return
             if listed != OPEN or not state or not _older_hub(error):
                 raise
@@ -552,6 +553,10 @@ def _pages(
 
 OLDER = ""
 """The mark in the collected titles of a list page without `titles` (a hub before PR-LIST-OPEN)."""
+NO_STATES = "no-states"
+"""The mark in the collected titles of a hub that refuses `state=unknown` (one before PULLS-LINK-STATES)."""
+NO_STATES_NOTE = "this hub does not store the state of a link yet: `pr list` shows every link without a known end"
+"""Why `pr list --unknown` lists nothing there."""
 
 
 def title_key(task_id: str, stored: dict[str, Any]) -> str:
@@ -637,13 +642,15 @@ def wg_links(
     *,
     lists: tuple[str | None, ...] = (None,),
     fresh: bool = False,
+    collected: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """The opened links of a workgroup (of one task) in `lists` (`_pages`; without it every link) and the number of rows
-    left out, each with its task's title (`_titled`)."""
+    left out, each with its task's title (`_titled`). `collected`, an empty dictionary of the caller, takes the titles
+    and marks of the pages (`_pages`)."""
     ring = account.keys(org)
     items: list[dict[str, Any]] = []
     skipped = 0
-    sent: dict[str, Any] = {}
+    sent: dict[str, Any] = {} if collected is None else collected
     for row in _rows(account, wg, task, lists, sent):
         opened = open_row(org, wg, row.get("epoch"), row.get("tag"), row, ring=ring)
         if opened is None or (task is not None and opened["task_id"] != task):
@@ -785,7 +792,7 @@ def pr_list(
     whose state the hub does not know, each with its reason (`link_state_reason`), `OBLIGATION` the merged ones whose
     merge obligation is open (`state=obligation`, ADR-1153: "merged, review pending" or "merged, fix pending", the open
     work a merge left). The state is the hub's row of each pull request (module docstring); `fresh`
-    verifies every title again and adds the note `fresh`."""
+    verifies every title again and adds the note `fresh`; the note `unknown` says that a hub stores no states yet."""
     wg, task, org = where
     if task is not None:
         row = _task_row(account, task)
@@ -793,16 +800,20 @@ def pr_list(
     else:
         groups = _groups(account, wg, org)
     links: list[dict[str, Any]] = []
-    skipped = 0
+    skipped, stateless = 0, False
     for place_org, place_wg in groups:
-        items, left_out = wg_links(account, place_org, place_wg, task, lists=(listed,), fresh=fresh)
+        sent: dict[str, Any] = {}
+        items, left_out = wg_links(account, place_org, place_wg, task, lists=(listed,), fresh=fresh, collected=sent)
         links.extend(items)
         skipped += left_out
+        stateless = stateless or NO_STATES in sent
     if status:
         _with_states(Hub(account), links)
     # the auto-fix fields first: `_with_urls` copies each link
     fix = _with_auto_fix(account, links)
     noted = {"fresh": FRESH_NOTE} if fresh and status else {}
+    if stateless:
+        noted["unknown"] = NO_STATES_NOTE
     return {"links": _with_urls(account, links), "unverified": skipped, **fix, **noted}
 
 

@@ -12,8 +12,9 @@ of other workgroups lie in `OTHER_WORKGROUPS` workgroups and `MARKED` open links
 their pull request, as in production: the planner's estimate of a workgroup's links rests on both.
 
 Measured, each call asserted below 100 ms (ADR-1191 section 1): the facts of a batch of open links
-(`contexts.linkstates._facts_sql` with `WAITING_SQL`, the statement of the job `contexts.link_states`; the open list
-reads the rows it stores), the links of a report of 50 links (`store.links`, `_LINKS`
+(`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
+stores) and what the rows show of their auto-merge (`store.views`), the links of a report of 50 links (`store.links`,
+`_LINKS`
 with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
 (`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
 after each call), and a new involvement row with its task link of a link with a setting row, whose trigger
@@ -26,6 +27,7 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -233,6 +235,10 @@ def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
         }
         measured["the facts of a batch of open links"] = timed(
             lambda: connection.execute(linkstates._facts_sql(), of_open, prepare=False).fetchall()
+        )
+        shown = [(epoch, tag) for _wg, epoch, tag in batch]
+        measured["the auto-merge of a batch of open links"] = timed(
+            lambda: store.views(connection, UUID(str(scene.wg)), shown)
         )
         measured["the links of a report of 50"] = timed(lambda: store.links(connection, keys))
         found = iter(range(10**6))

@@ -1,14 +1,16 @@
 """The stored state of each linked pull request and the figures of a workgroup's links (contracts/changes/
 PULLS-LINK-STATES.md, KONZEPT E-101; migration `20261229143000_pr_link_state`).
 
-The job `contexts.link_states` (`run`) is the only writer of `hub.pr_link_state` and `hub.pr_link_figure`; the lists of
-`agent_hub.contexts.store` select and sort these rows and work nothing out.
+The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state` and
+`hub.pr_link_figure`; the lists of `agent_hub.contexts.store` select and sort these rows and work nothing out. A row
+also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge and the obligation), read in the
+same snapshot as the values it is filtered and counted by, so a row never contradicts the figure it is counted in.
 
 **The state** (`_state_of`), of all links of one pull request together (`agent_hub.contexts.same`, one root), the first
 that applies:
 
-1. `ended`/`merged`: the hub holds the pull request as merged, a device reported the merge, or the conflict watch kept
-   it. A merge is final.
+1. `ended`/`merged`: the hub holds the pull request as merged in any of its rows, a device reported the merge, or the
+   conflict watch kept it. A merge is final, so no newer or better row that still says open hides it.
 2. `open`, or `ended`/`closed`: what the hub holds, in the row of its reader (`hub.core_pull`) of a listed repository it
    can read, else in its own read of the named pull request (`hub.pr_link_pull`) while that read did not fail. An end in
    the row of a repository the reader no longer keeps stays true until the hub's own read says otherwise. A device that
@@ -33,22 +35,36 @@ that has, a watched one before another, then the newest. It alone is in a list a
 **The age** counts from GitHub's opening (`hub.core_pull.created_at`), else from the oldest link that has not ended. The
 class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is open for longer than.
 
-**A pass** works out, workgroup by workgroup, every link that has not ended or owes an obligation, and `WALK` links of a
-walk over all others, which finds one opened again. It reads in batches of whole pull requests, at most about `BATCH`
-links a statement, and writes only rows that changed, with the workgroup's figures, in one short transaction: a list and
-its figures always agree. No request and no writer of a link waits for it but the removal of a link of that workgroup.
-One process passes at a time (`LOCK_KEY`). A failure of one workgroup is logged and leaves the others.
+**A pass** works out, workgroup by workgroup, every link that has not ended or owes an obligation, every link stored as
+closed whose pull request the hub holds as open again (`_REOPENED`), and `WALK` links of a walk over all others, which
+brings what an ended link shows up to date. It reads in batches of whole pull requests, at most about `BATCH` links a
+statement, each batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait. A
+failure of one workgroup is logged and leaves the others.
 
-**Settling** (`_SETTLE`): a closed task's link that no open task watches, whose pull request the hub holds as ended
+**A list and its figures agree** in every snapshot: whoever changes a counted row writes the workgroup's figures in the
+same transaction, under one lock per workgroup (`hold`). The job does it for `CHUNK` links at a time, so its
+transactions are short; the removal of a link (`store.unlink`) does it for its own. A new link is counted by nothing
+until a pass worked it out, and a changed person, state or age moves row and figures together in a pass.
+
+**The first fill** (`fill`): a link without a row (one of before the migration) or with a row nobody worked out
+(`person_id` null) is unfilled; the rows are the lasting mark. Before the hub serves its first request, the job
+`contexts.link_states_fill` waits for the lock of the passes, makes and works out the rows of all unfilled links of that
+moment in short transactions and tries what failed again; when some stay unfilled it fails, and the hub does not start.
+
+**Settling** (`settle`): a closed task's link that no open task watches, whose pull request the hub holds as ended
 while its watch row does not say so, takes that end on its watch row, as `watch.reader_ended` and `pulls.linked.settle`
 do for the links they can tie. A kept conflict goes with it. No outcome is booked (ADR-1153: a merge's obligations
-stay), and an open task's link stays its device's: `tasks.hub_booking` and the device's report book it."""
+stay), and an open task's link stays its device's: `tasks.hub_booking` and the device's report book it. The end is
+worked out anew under the locks of the links, of their names and of their watch rows, taken in the order of
+`pulls.linked.settle` without waiting: a link renamed, marked or reported since is left as it is."""
 
 from __future__ import annotations
 
 import functools
+import json
 import logging
-from collections.abc import Iterator, Sequence
+import time
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -65,6 +81,7 @@ from agent_hub.jobs import wake as wake_job
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import age
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 
 LOG = logging.getLogger("agent_hub.contexts")
 Connection = psycopg.Connection[Any]
@@ -73,13 +90,28 @@ Key = tuple[int, str]
 JOB = "contexts.link_states"
 SECONDS = 10.0
 """The interval of the job; a member's change of a link wakes it (`wake`)."""
-BATCH = 100
-"""The links of one statement: whole pull requests, so a batch ends with the last link of one."""
+FILL_JOB = "contexts.link_states_fill"
+FILL_SECONDS = 3600.0
+"""The interval of the fill after its run at the start: it finds nothing unless a row was lost."""
+FILL_ROUNDS, FILL_PAUSE = 5, 1.0
+"""How often the fill tries the links that stayed unfilled, and the seconds between two rounds."""
+LOCK_WAIT, LOCK_POLL = 120.0, 0.25
+"""How long the fill waits for a pass or a fill of another process, and how often it asks, in seconds."""
+PAGE = 1000
+"""The links of one statement that looks for unfilled ones."""
+CHUNK = 100
+"""The links whose rows one transaction writes, rounded up to whole batches."""
+BATCH = 10
+"""The links of one statement: whole pull requests, so a batch ends with the last link of one. Few, because the rows of
+a link, about 20 of its involvement among them, lie anywhere in their tables and may have to come from the disk
+(docs/platform/hub-call-inventory/V36.PR4393.md)."""
 WALK = 1000
-"""The ended links a pass looks at again."""
+"""The links of the walk a pass looks at again, and the most opened again it takes."""
 LOCK_KEY = 1516_0101
 OPEN, ENDED, UNKNOWN = "open", "ended", "unknown"
 OBLIGATION = "obligation"
+HELD_REASONS = (None, "not_tied", "not_core", "not_read_yet", "workgroup_off", "no_merge_account")
+"""Why an auto-merge waits for something the hub cannot act on (`_auto`)."""
 
 
 @dataclass(frozen=True)
@@ -107,12 +139,22 @@ class Fact:
     read: str | None
     read_at: datetime | None
     read_error: str | None
-    auto: str | None
+    acts: bool
+    """Whether the hub merges here: the involvement rows name a held pull request of a listed coordinated repository
+    (the tie `agent_hub.automerge.reads` decides by)."""
     obligated: bool
+    repo_id: UUID | None
+    number: int | None
 
     @property
     def key(self) -> Key:
         return self.epoch, self.tag
+
+    @property
+    def merged(self) -> bool:
+        """Whether anything the hub holds or a device reported says merged."""
+        read = self.read == "merged" and self.read_error is None
+        return self.core == "merged" or read or self.reported == "merged"
 
     @property
     def reported(self) -> str | None:
@@ -154,6 +196,10 @@ class Row:
     auto: str | None = None
     rank: int = 5
     obligated: bool = False
+    stale: bool = False
+    repo_id: UUID | None = None
+    number: int | None = None
+    shown: str | None = None
 
 
 COLUMNS = {
@@ -170,6 +216,10 @@ COLUMNS = {
     "auto": "text",
     "rank": "smallint",
     "obligated": "boolean",
+    "stale": "boolean",
+    "repo_id": "uuid",
+    "number": "int",
+    "shown": "jsonb",
 }
 _VALUES = tuple(name for name in COLUMNS if name not in ("epoch", "tag"))
 
@@ -177,7 +227,7 @@ _VALUES = tuple(name for name in COLUMNS if name not in ("epoch", "tag"))
 @functools.cache
 def _facts_sql() -> str:
     """The facts of the links of the given keys, each by lookups of keys. Built at the first call: the parts of the
-    watch and of auto-merge reach this area through their own imports."""
+    watch reach this area through their own imports."""
     return (
         "SELECT l.epoch, l.tag, coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag), l.created_at, l.outcome,"
         f" coalesce(l.outcome_seen_at, l.outcome_at), l.sealed IS NOT NULL, {same.worked('l')},"
@@ -185,16 +235,9 @@ def _facts_sql() -> str:
         " r.id IS NOT NULL AND r.unlisted_at IS NULL,"
         " r.id IS NOT NULL AND r.read_error IS NULL AND r.reader <> 'not_configured',"
         " c.state, greatest(c.read_at, r.reconciled_at), c.created_at, p.state, p.read_at, p.read_error,"
-        f" CASE WHEN wa.state = '{automerge.MERGING}' THEN wa.state"
-        # only a link the hub can act on waits: its pull request is one of the reader, its workgroup lets the hub merge,
-        # and no missing facts hold it
-        f" WHEN {automerge.WAITING_SQL} AND {automerge.ACTS_SQL} AND r.coordinated AND c.id IS NOT NULL"
-        " AND ar.reason IS NOT NULL AND ar.reason NOT IN ('not_tied', 'not_core', 'not_read_yet')"
-        f" THEN '{automerge.WAITING}'"
-        f" WHEN wa.state = '{automerge.STOPPED}' AND wt.state <> 'closed'"
-        f" AND ws.setting IS DISTINCT FROM '{automerge.OFF}' AND NOT {automerge.PULL_OFF} THEN wa.state END,"
+        " nr.repo_id IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated IS TRUE AND c.id IS NOT NULL,"
         " EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = l.wg_id AND o.epoch = l.epoch"
-        " AND o.tag = l.tag)"
+        " AND o.tag = l.tag), r.id, coalesce(x.number, p.number)"
         f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
@@ -210,9 +253,6 @@ def _facts_sql() -> str:
         " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
-        f"{automerge.WAITING_JOINS}"
-        " LEFT JOIN LATERAL (SELECT v.reason FROM hub.auto_merge_state v WHERE v.wg_id = l.wg_id AND v.epoch = l.epoch"
-        " AND v.tag = l.tag LIMIT 1) ar ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
 
 
@@ -231,9 +271,9 @@ def _held(links: Sequence[Fact]) -> tuple[str, datetime | None] | None:
 
 def _state_of(links: Sequence[Fact]) -> tuple[str, str | None]:
     """The state of the pull request of `links` and its reason (module docstring)."""
-    held = _held(links)
-    if any(link.reported == "merged" for link in links) or (held is not None and held[0] == "merged"):
+    if any(link.merged for link in links):  # before the choice by source or time: a merge is final
         return ENDED, "merged"
+    held = _held(links)
     if held is not None:
         state, at = held
         later = [link for link in links if link.reported is not None and _after(link.reported_at, at)]
@@ -296,12 +336,23 @@ def _rank(row: Row, sealed: bool) -> int:
     return next((rank for rank, holds in ranks if holds), 4)
 
 
-def rows_of(links: Sequence[Fact], untold: set[Key], now: datetime) -> list[Row]:
-    """The rows of all links of one pull request; `untold`: the links past the bound of ADR-608."""
+def _auto(link: Fact, view: Mapping[str, Any] | None) -> str | None:
+    """The filter `auto` of an open link by the auto-merge its row shows (`automerge.view`, nothing for a link with an
+    outcome): `waiting` only for what the hub can act on."""
+    state = None if view is None else view["state"]
+    if state == automerge.WAITING:
+        return automerge.WAITING if view is not None and link.acts and view["reason"] not in HELD_REASONS else None
+    return state if state in (automerge.MERGING, automerge.STOPPED) else None
+
+
+def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: datetime) -> list[Row]:
+    """The rows of all links of one pull request; `shown`: what the list shows of each (`shown_of`)."""
     state, reason = _state_of(links)
     counted, opened = _counted(links), _opened(links)
     found = []
+    hours = age_class(opened, now)
     for link in links:
+        seen = shown.get(link.key, {})
         row = Row(
             link.epoch,
             link.tag,
@@ -310,12 +361,18 @@ def rows_of(links: Sequence[Fact], untold: set[Key], now: datetime) -> list[Row]
             link is counted,
             link.person,
             opened,
-            age_class(opened, now),
+            hours,
             obligated=link.obligated,
+            stale=state == OPEN and hours > 0,
+            repo_id=link.repo_id,
+            number=link.number,
+            shown=json.dumps(seen),
         )
         if state == OPEN and row.counted:
-            kept = link.watch if link.watch in ("conflict", "checking", "clean") else "unknown"
-            row = replace(row, kept=kept, untold=link.key in untold, auto=link.auto)
+            kept = (seen.get("watch") or {}).get("state")
+            kept = kept if kept in ("conflict", "checking", "clean") else "unknown"
+            untold = seen.get("untold") is not None
+            row = replace(row, kept=kept, untold=untold, auto=_auto(link, seen.get("auto_merge")))
             row = replace(row, rank=_rank(row, link.sealed))
         found.append(row)
     return found
@@ -333,10 +390,14 @@ _LIVE = (
     "SELECT epoch, tag FROM hub.pr_link_state WHERE wg_id = %(wg)s AND (state <> 'ended' OR obligated)"
     " UNION SELECT epoch, tag FROM hub.merge_obligation_open WHERE wg_id = %(wg)s"
 )
+_WG = "(SELECT %(wg)s::uuid)"
+"""The workgroup where its links are looked up by key. As a subquery the planner cannot compare the ID with its
+statistics: it took a workgroup newer than them for empty, read every link of it to find those of a batch and passed
+100 ms on a cold cache (docs/platform/hub-call-inventory/V36.PR4393.md)."""
 _GROUPS = (
     "SELECT DISTINCT coalesce(m.same_epoch, m.epoch), coalesce(m.same_tag, m.tag), m.epoch, m.tag"
     " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
-    " JOIN hub.pr_link s ON s.wg_id = %(wg)s AND s.epoch = k.epoch AND s.tag = k.tag"
+    f" JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
     " CROSS JOIN LATERAL (SELECT m.epoch, m.tag, m.same_epoch, m.same_tag FROM hub.pr_link m"
     " WHERE " + same.members("m", "s") + " OFFSET 0) m ORDER BY 1, 2"
 )
@@ -346,18 +407,46 @@ _NEXT = (
     " OR (wg_id, epoch, tag) > (%(after)s::uuid, %(epoch)s::int, %(tag)s::text)"
     " ORDER BY wg_id, epoch, tag LIMIT %(most)s"
 )
+_REOPENED = (
+    "SELECT s.wg_id, s.epoch, s.tag FROM hub.pr_link_state s WHERE s.state = 'ended' AND s.reason = 'closed'"
+    " AND ((s.repo_id, s.number) IN (SELECT c.repo_id, c.number FROM hub.core_pull c WHERE c.state = 'open')"
+    " OR (s.wg_id, s.epoch, s.tag) IN (SELECT p.wg_id, p.epoch, p.tag FROM hub.pr_link_pull p"
+    " WHERE p.state = 'open' AND p.read_error IS NULL)) LIMIT %(most)s"
+)
+"""The links stored as closed whose pull request a row of the hub holds as open. One whose device reported the end after
+that row was read stays closed until the row is read again, so it is looked at in the passes until then."""
+_UNFILLED = (
+    "SELECT l.wg_id, l.epoch, l.tag, s.person_id IS NULL FROM hub.pr_link l LEFT JOIN hub.pr_link_state s"
+    " ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag WHERE %(after)s::uuid IS NULL"
+    " OR (l.wg_id, l.epoch, l.tag) > (%(after)s::uuid, %(epoch)s::int, %(tag)s::text)"
+    " ORDER BY l.wg_id, l.epoch, l.tag LIMIT %(most)s"
+)
+"""A page of all links, each with whether its row is unfilled (module docstring, "The first fill")."""
+_MAKE = (
+    "INSERT INTO hub.pr_link_state (wg_id, epoch, tag, opened_at) SELECT l.wg_id, l.epoch, l.tag, l.created_at"
+    " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) g(epoch, tag) JOIN hub.pr_link l"
+    f" ON l.epoch = g.epoch AND l.tag = g.tag WHERE l.wg_id = {_WG}"
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR KEY SHARE OF l SKIP LOCKED ON CONFLICT DO NOTHING'
+)
+"""The rows of links of before the migration, as the trigger makes them. A link a writer holds is left to the next
+round, so the fill never waits for one; it holds the others only for this short transaction."""
+_LOCK = (
+    "SELECT x.epoch, x.tag FROM unnest(%(epochs)s::int[], %(tags)s::text[]) g(epoch, tag) JOIN hub.{table} x"
+    f" ON x.epoch = g.epoch AND x.tag = g.tag WHERE x.wg_id = {_WG}"
+    ' ORDER BY x.wg_id, x.epoch, x.tag COLLATE "C" FOR UPDATE OF x SKIP LOCKED'
+)
+"""The rows of the links in `{table}` that are free, locked in key order without waiting."""
 _LINKS = (
     "(SELECT p.* FROM unnest(%(epochs)s::int[], %(tags)s::text[]) g(epoch, tag)"
-    " JOIN hub.pr_link p ON p.epoch = g.epoch AND p.tag = g.tag WHERE p.wg_id = %(wg)s OFFSET 0)"
+    f" JOIN hub.pr_link p ON p.epoch = g.epoch AND p.tag = g.tag WHERE p.wg_id = {_WG} OFFSET 0)"
 )
-"""The links of the keys (each key once), read before anything is joined to them. `OFFSET 0` keeps the planner from
-moving the keys behind the joins: without statistics of a new workgroup it looked for the involvement rows of every
-open link of the workgroup first and passed 100 ms. A join and no lookup per key: without those statistics a lookup
-read every link of the workgroup for each key (docs/platform/hub-call-inventory/V36.PR4393.md)."""
+"""The links of the keys (each key once), read by their primary key (`_WG`) before anything is joined to them.
+`OFFSET 0` keeps the planner from moving the keys behind the joins: without statistics of a new workgroup it looked for
+the involvement rows of every open link of the workgroup first and passed 100 ms."""
 _KEEP = (
     f"UPDATE hub.pr_link_state s SET {', '.join(f'{name} = n.{name}' for name in _VALUES)}"
     f" FROM unnest({', '.join(f'%({name})s::{kind}[]' for name, kind in COLUMNS.items())}) AS n({', '.join(COLUMNS)})"
-    " WHERE s.wg_id = %(wg)s AND s.epoch = n.epoch AND s.tag = n.tag"
+    f" WHERE s.wg_id = {_WG} AND s.epoch = n.epoch AND s.tag = n.tag"
     f" AND ({', '.join(f's.{name}' for name in _VALUES)})"
     f" IS DISTINCT FROM ({', '.join(f'n.{name}' for name in _VALUES)})"
 )
@@ -376,7 +465,9 @@ _FIGURES = (
     f" sums AS (SELECT coalesce(person_id, '{NOBODY}') AS person_id, age_hours, figure, count(*)::int AS links"
     " FROM bounded GROUP BY GROUPING SETS ((person_id, age_hours, figure), (age_hours, figure))"
     f" UNION ALL SELECT '{NOBODY}', age_hours, '{PEOPLE}', count(DISTINCT person_id)::int FROM bounded"
-    " WHERE figure = 'open' GROUP BY age_hours),"
+    " WHERE figure = 'open' GROUP BY age_hours"
+    f" UNION ALL SELECT person_id, age_hours, '{PEOPLE}', 1 FROM bounded WHERE figure = 'open'"
+    " GROUP BY person_id, age_hours),"
     " gone AS (UPDATE hub.pr_link_figure f SET links = 0 WHERE f.wg_id = %(wg)s AND f.links > 0 AND NOT EXISTS"
     " (SELECT 1 FROM sums n WHERE (n.person_id, n.age_hours, n.figure) = (f.person_id, f.age_hours, f.figure)))"
     " INSERT INTO hub.pr_link_figure AS f (wg_id, person_id, age_hours, figure, links)"
@@ -384,15 +475,29 @@ _FIGURES = (
     " ON CONFLICT (wg_id, person_id, age_hours, figure) DO UPDATE SET links = EXCLUDED.links"
     " WHERE f.links <> EXCLUDED.links"
 )
-"""The figures of a workgroup from its stored rows, written where they changed; a figure without links falls to 0."""
+"""The figures of a workgroup from its stored rows, written where they changed; a figure without links falls to 0. The
+figure `people` is the number of persons with an open pull request, of one person 1."""
+
+
+def hold(connection: Connection, wg: UUID) -> None:
+    """Wait for the workgroup's other writers of counted rows and keep them out until the caller's transaction ends;
+    in a statement of its own, so the next one sees what the one before wrote. Taken after the locks of links and
+    before the audit lock; whoever holds it takes no lock of a link."""
+    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"pr_link_state:{wg}",))
+
+
+def figures(connection: Connection, wg: UUID) -> None:
+    """Store the figures of the workgroup by its rows as they stand in the caller's transaction, which has `hold`."""
+    connection.execute(_FIGURES, {"wg": wg}, prepare=False)
 
 
 @functools.cache
 def _settle_sql() -> str:
     return (
-        "WITH free AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, n.state FROM hub.pr_link l"
+        f"WITH free AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, n.state FROM {_LINKS} k"
         " JOIN unnest(%(epochs)s::int[], %(tags)s::text[], %(states)s::text[]) n(epoch, tag, state)"
-        " ON n.epoch = l.epoch AND n.tag = l.tag WHERE l.wg_id = %(wg)s AND l.outcome IS NULL"
+        " ON n.epoch = k.epoch AND n.tag = k.tag"
+        " JOIN hub.pr_link l ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag WHERE l.outcome IS NULL"
         f" AND NOT {same.worked('l')} AND NOT {automerge.OUTCOME_PENDING.format(link='l')}"
         ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR KEY SHARE OF l SKIP LOCKED)'
         " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
@@ -407,12 +512,18 @@ def _params(wg: UUID, keys: Sequence[Key]) -> dict[str, Any]:
     return {"wg": wg, "epochs": [key[0] for key in keys], "tags": [key[1] for key in keys]}
 
 
-def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[list[Key]]:
-    """The links of the pull requests of `keys` in batches of whole pull requests."""
+def _groups(connection: Connection, wg: UUID, keys: Sequence[Key]) -> dict[Key, list[Key]]:
+    """Every link of the pull requests of `keys`, by the root of each."""
     groups: dict[Key, list[Key]] = {}
     for start in range(0, len(keys), BATCH):
         for row in connection.execute(_GROUPS, _params(wg, keys[start : start + BATCH]), prepare=False).fetchall():
             groups.setdefault((row[0], row[1]), []).append((row[2], row[3]))
+    return groups
+
+
+def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[list[Key]]:
+    """The links of the pull requests of `keys` in batches of whole pull requests."""
+    groups = _groups(connection, wg, keys)
     batch: list[Key] = []
     for links in groups.values():
         if batch and len(batch) + len(set(links)) > BATCH:
@@ -423,20 +534,46 @@ def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[
         yield batch
 
 
-def _work_out(connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime) -> tuple[list[Row], dict[Key, str]]:
-    """The rows of a batch of whole pull requests, and the links whose end only the hub's own rows say."""
-    params = _params(wg, keys)
+def _facts(connection: Connection, wg: UUID, keys: Sequence[Key]) -> list[list[Fact]]:
+    """The facts of the links `keys`, of each pull request together."""
     groups: dict[Key, list[Fact]] = {}
-    for found in connection.execute(_facts_sql(), params, prepare=False).fetchall():
+    for found in connection.execute(_facts_sql(), _params(wg, keys), prepare=False).fetchall():
         fact = _fact(found)
         groups.setdefault(fact.root, []).append(fact)
-    params["bound"] = now - timedelta(seconds=watch.BOUND_S)
-    past = connection.execute(watch.UNTOLD_OF.format(links=_LINKS), params, prepare=False).fetchall()
-    untold = {(row[0], row[1]) for row in past}
+    return list(groups.values())
+
+
+def shown_of(
+    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
+) -> dict[Key, dict[str, Any]]:
+    """What a row of a list shows of each link `keys` besides its state: `watch` (ADR-608), `untold`, `auto_merge`
+    (ADR-695) and `obligation` (ADR-1153); `online`: the seconds a device counts as online after its last sign."""
+    links = list(keys)
+    kept = watch.watches(connection, wg, links, now=now)
+    untold = watch.untold(connection, wg, links, now=now, online_seconds=online)
+    merges = automerge.views(connection, wg, links)
+    owed = obligations.views(connection, wg, links)
+    return {
+        key: {
+            "watch": kept.get(key),
+            "untold": untold.get(key),
+            "auto_merge": merges[key],
+            "obligation": owed[key],
+        }
+        for key in links
+        if key in merges  # a link removed since the batch was read has none
+    }
+
+
+def _work_out(
+    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
+) -> tuple[list[Row], dict[Key, str]]:
+    """The rows of a batch of whole pull requests, and the links whose end only the hub's own rows say."""
+    shown = shown_of(connection, wg, keys, now, online)
     rows: list[Row] = []
     ends: dict[Key, str] = {}
-    for links in groups.values():
-        mine = rows_of(links, untold, now)
+    for links in _facts(connection, wg, keys):
+        mine = rows_of(links, shown, now)
         rows += mine
         ends.update(
             {
@@ -448,29 +585,80 @@ def _work_out(connection: Connection, wg: UUID, keys: Sequence[Key], now: dateti
     return rows, ends
 
 
-def refresh(connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime) -> tuple[int, dict[Key, str]]:
+def _write(connection: Connection, wg: UUID, rows: Sequence[Row]) -> int:
+    """Write the rows that changed and, when some did, the workgroup's figures, in one transaction; their number. A row
+    whose link was removed meanwhile is gone and stays so."""
+    values = {name: [getattr(row, name) for row in rows] for name in COLUMNS}
+    with connection.transaction():
+        connection.execute(store.NO_JIT)
+        hold(connection, wg)
+        changed = connection.execute(_KEEP, {"wg": wg, **values}, prepare=False).rowcount
+        if changed:
+            figures(connection, wg)
+    return changed
+
+
+def refresh(
+    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
+) -> tuple[int, dict[Key, str]]:
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
-    workgroup's figures: the changed rows, and the links to settle. The caller has no transaction open."""
+    workgroup's figures, `CHUNK` links at a time: the number of changed rows, and the links to settle. The caller has no
+    transaction open."""
     rows: list[Row] = []
     ends: dict[Key, str] = {}
+    changed = 0
     with connection.transaction():
         connection.execute(store.NO_JIT)
         batches = list(_batches(connection, wg, keys))
     for batch in batches:
         with connection.transaction():
+            # one snapshot: what a row shows, what it is filtered by and its state are of one moment
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             connection.execute(store.NO_JIT)
-            some, ended = _work_out(connection, wg, batch, now)
+            some, ended = _work_out(connection, wg, batch, now, online)
         rows += some
         ends.update(ended)
-    changed = 0
-    with connection.transaction():
-        connection.execute(store.NO_JIT)
-        for start in range(0, len(rows), 10 * BATCH):
-            part = rows[start : start + 10 * BATCH]
-            values = {name: [getattr(row, name) for row in part] for name in COLUMNS}
-            changed += connection.execute(_KEEP, {"wg": wg, **values}, prepare=False).rowcount
-        connection.execute(_FIGURES, {"wg": wg}, prepare=False)
+        if len(rows) >= CHUNK:
+            changed += _write(connection, wg, rows)
+            rows = []
+    if rows:
+        changed += _write(connection, wg, rows)
+    if not changed:
+        with connection.transaction():
+            connection.execute(store.NO_JIT)
+            hold(connection, wg)
+            figures(connection, wg)
     return changed, ends
+
+
+def _still_ended(connection: Connection, wg: UUID, ends: Mapping[Key, str]) -> dict[Key, str]:
+    """Those of `ends` whose pull request ends the same way under the locks this takes for the caller's transaction:
+    every link of the pull request, its names and its watch rows, in that order and each in key order without waiting
+    (`pulls.linked`, "Locks"). A pull request of which a row is held by someone else, or that has a link more since, is
+    left to the next pass."""
+    members = [key for links in _groups(connection, wg, list(ends)).values() for key in links]
+    params = _params(wg, members)
+    free, named, watched = (
+        {(row[0], row[1]) for row in connection.execute(_LOCK.format(table=table), params, prepare=False).fetchall()}
+        for table in ("pr_link", "pr_link_pull", "pr_link_watch")
+    )
+    now_members = [key for links in _groups(connection, wg, list(ends)).values() for key in links]
+    found: dict[Key, str] = {}
+    for links in _facts(connection, wg, now_members):
+        if any(
+            link.key not in free
+            or (link.named and link.key not in named)
+            or (link.watch is not None and link.key not in watched)
+            for link in links
+        ):
+            continue
+        state, reason = _state_of(links)
+        found |= {
+            link.key: ends[link.key]
+            for link in links
+            if state == ENDED and link.reported is None and reason is not None and ends.get(link.key) == reason
+        }
+    return found
 
 
 def settle(connection: Connection, wg: UUID, ends: dict[Key, str], now: datetime) -> list[Key]:
@@ -478,11 +666,21 @@ def settle(connection: Connection, wg: UUID, ends: dict[Key, str], now: datetime
     keys = sorted(ends)
     done: list[Key] = []
     for start in range(0, len(keys), BATCH):
-        some = keys[start : start + BATCH]
-        params = {**_params(wg, some), "states": [ends[key] for key in some], "now": now}
         with connection.transaction():
-            done += [(row[0], row[1]) for row in connection.execute(_settle_sql(), params, prepare=False).fetchall()]
+            connection.execute(store.NO_JIT)
+            still = _still_ended(connection, wg, {key: ends[key] for key in keys[start : start + BATCH]})
+            if still:
+                params = {**_params(wg, list(still)), "states": list(still.values()), "now": now}
+                written = connection.execute(_settle_sql(), params, prepare=False).fetchall()
+                done += [(row[0], row[1]) for row in written]
     return done
+
+
+def _by_workgroup(rows: Sequence[tuple[Any, ...]]) -> dict[UUID, list[Key]]:
+    found: dict[UUID, list[Key]] = {}
+    for row in rows:
+        found.setdefault(row[0], []).append((row[1], row[2]))
+    return found
 
 
 class LinkStates:
@@ -500,7 +698,7 @@ class LinkStates:
             if not locked[0]:
                 return 0
             try:
-                walked = self._walk(connection)
+                walked = self._ended(connection)
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 for wg in dict.fromkeys([row[0] for row in found] + list(walked)):
@@ -517,9 +715,11 @@ class LinkStates:
     def _workgroup(self, context: Any, connection: Connection, wg: UUID, walked: list[Key], now: datetime) -> int:
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
-        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + walked)), now)
+        online = context.config.device_online_seconds
+        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + walked)), now, online)
         settled = settle(connection, wg, ends, now) if ends else []
         if settled:
+            refresh(connection, wg, settled, now, online)  # an ended row shows the end its watch row says now
             LOG.info("%s settled=%d", JOB, len(settled))
             frames = Effects()
             with transaction(context.pool) as reading:
@@ -528,16 +728,80 @@ class LinkStates:
             frames.flush()
         return changed
 
-    def _walk(self, connection: Connection) -> dict[UUID, list[Key]]:
+    def _ended(self, connection: Connection) -> dict[UUID, list[Key]]:
+        """The links opened again and the next ones of the walk, by workgroup."""
+        opened = connection.execute(_REOPENED, {"most": WALK}, prepare=False).fetchall()
         after = self._after or (None, None, None)
         params = {"after": after[0], "epoch": after[1], "tag": after[2], "most": WALK}
         found = connection.execute(_NEXT, params, prepare=False).fetchall()
         connection.commit()
         self._after = tuple(found[-1]) if len(found) == WALK else None
-        walked: dict[UUID, list[Key]] = {}
-        for wg, epoch, tag in found:
-            walked.setdefault(wg, []).append((epoch, tag))
-        return walked
+        return _by_workgroup(opened + found)
+
+
+# --- the first fill --------------------------------------------------------------------------------------------------
+
+
+def _unfilled(connection: Connection) -> set[tuple[UUID, int, str]]:
+    """Every link without a worked out row (module docstring, "The first fill"), read in pages."""
+    found: set[tuple[UUID, int, str]] = set()
+    after: tuple[Any, ...] = (None, None, None)
+    while True:
+        params = {"after": after[0], "epoch": after[1], "tag": after[2], "most": PAGE}
+        rows = connection.execute(_UNFILLED, params, prepare=False).fetchall()
+        connection.commit()
+        found |= {(row[0], row[1], row[2]) for row in rows if row[3]}
+        if len(rows) < PAGE:
+            return found
+        after = rows[-1]
+
+
+def _wait_for_lock(connection: Connection) -> None:
+    ends = time.monotonic() + LOCK_WAIT
+    while True:
+        locked = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
+        connection.commit()
+        if locked[0]:
+            return
+        if time.monotonic() >= ends:
+            raise RuntimeError(f"{FILL_JOB}: another process held the lock for {LOCK_WAIT:.0f} s")
+        time.sleep(LOCK_POLL)
+
+
+def _fill(connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int) -> None:
+    for start in range(0, len(keys), CHUNK):
+        with connection.transaction():
+            connection.execute(_MAKE, _params(wg, keys[start : start + CHUNK]), prepare=False)
+    refresh(connection, wg, keys, now, online)
+
+
+def fill(context: Any) -> int:
+    """The job `contexts.link_states_fill` (module docstring, "The first fill"): the number of links filled. It raises
+    when a link of its first look stays unfilled, or when it does not get the lock."""
+    now, online = context.clock(), context.config.device_online_seconds
+    with context.pool.connection() as connection:
+        if not _unfilled(connection):
+            return 0
+        _wait_for_lock(connection)
+        try:
+            first = left = _unfilled(connection)  # another process may have filled them while this one waited
+            for turn in range(FILL_ROUNDS):
+                if turn and left:
+                    time.sleep(FILL_PAUSE)
+                for wg, keys in _by_workgroup(sorted(left)).items():
+                    try:
+                        _fill(connection, wg, keys, now, online)
+                    except Exception:
+                        connection.rollback()
+                        LOG.exception("%s workgroup %s failed", FILL_JOB, wg)
+                left = left & _unfilled(connection)  # links made since are the regular pass's
+                if not left:
+                    LOG.info("%s filled=%d", FILL_JOB, len(first))
+                    return len(first)
+            raise RuntimeError(f"{FILL_JOB}: {len(left)} links stayed without a state")
+        finally:
+            connection.rollback()
+            advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=FILL_JOB)
 
 
 def wake() -> None:
