@@ -385,7 +385,7 @@ describe('loadIdentities', () => {
     });
     expect(t.client.of('GET /v1/me/github-identities')).toHaveLength(asked);
     await loadIdentities(t.context);
-    expect(t.store.getState().githubIdentities).toMatchObject({ status: 'ready', changes: 1 });
+    expect(t.store.getState().githubIdentities).toMatchObject({ status: 'loaded', changes: 1 });
     // before any load there is nothing in flight
     const fresh = await world();
     forgetIdentities(fresh.t.context);

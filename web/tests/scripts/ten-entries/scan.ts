@@ -63,8 +63,6 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
 export const UNSHOWN: Readonly<Record<string, string>> = {
   'src/core/pulls/responsible.ts | lookupPull':
     'the one responsible task of every workgroup of the reader; the list beside it is its own read of ten',
-  'src/core/github/identities.ts | loadIdentities':
-    'the choices of a field and the names of the accounts; the list of the accounts is its own read of ten',
   'src/core/work/types.ts | loadTypes': 'the names of the task types and the choices of a field',
 };
 
