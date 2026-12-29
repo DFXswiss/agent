@@ -6,7 +6,8 @@ workgroup. Measured, each single one within 100 ms:
 
 - every request of `GET /v1/orgs/{org}/pulls/open-history` through the hub app (signature, rights, read log,
   statements, encoding): the longest window for everyone and for one person, `CALLS` times each;
-- every statement of the job's pass at that volume: the counts (`overview.counts`) and each page of `PERSONS`.
+- every statement of the job `pulls.open_history` at that volume (`agent_hub.http.timing`): the first pass, which settles
+  the 30 days of the chart a day per transaction, and one that takes the snapshot of a new slot and settles it.
 """
 
 from __future__ import annotations
@@ -16,17 +17,17 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import httpx
 import psycopg
 import pytest
 
-from agent_hub.http import limits
-from agent_hub.pulls import history, overview
+from agent_hub.http import limits, timing
+from agent_hub.pulls import history
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.routes.test_pull_overview_timing import PULLS, REPOS, SEED, SETTING
+from tests.platform.hub.pulls.routes.test_age_filter_timing import POINTS
+from tests.platform.hub.pulls.routes.test_pull_overview_timing import PULLS, REPOS, SEED, SETTING, counted
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -85,10 +86,15 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
     return durations
 
 
-def timed(connection: psycopg.Connection[Any], query: Any, params: dict[str, Any]) -> tuple[float, list[Any]]:
-    started = time.perf_counter()
-    rows = connection.execute(query, params).fetchall()
-    return time.perf_counter() - started, rows
+def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, *, written: int) -> list[float]:
+    """One pass of the job, which writes `written` snapshots: the slowest run of each of its statements."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    assert timing.owned("job", "pulls.open_history", history.run_job)(desk.hub.app.state.hub) == written
+    kept = [one for one in figures.snapshot().statements if one.owner == "job pulls.open_history"]
+    for one in sorted(kept, key=lambda one: one.largest, reverse=True)[:5]:
+        print(f"  {one.largest * 1000:5.1f} ms of {one.count}: {one.shape.text[:120]!r}")
+    return [one.largest for one in kept]
 
 
 @pytest.mark.timing
@@ -100,11 +106,16 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     run_all(owner, SEED, {"org": org, "now": now})
     run_all(owner, LINKS, {"org": org, "now": now, "wg": desk.scene.wg})
     slots = 30 * 86_400 // history.SLOT_SECONDS
-    first = history.slot_of(now) - timedelta(seconds=(slots - 1) * history.SLOT_SECONDS)
+    first = history.slot_of(now) - timedelta(seconds=slots * history.SLOT_SECONDS)
     run_all(owner, HISTORY, {"org": org, "first": first, "slots": slots, "repos": SETTING})
     quiet(migrated_db, *SEEDED)
     reader = desk.scene.reader.browser
     assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    # the first pass finds no checked figures: it takes no snapshot yet and settles the 30 days before
+    statements = {"job, the 30 days before": job(desk, monkeypatch, written=0)}
+    counted(owner, migrated_db, org, now)
+    quiet(migrated_db, *POINTS)
+    statements["job, a new slot"] = job(desk, monkeypatch, written=1)
     found = owner.execute(
         "SELECT owner_id FROM hub.task WHERE org_id = %s AND wg_id = %s LIMIT 1", (org, desk.scene.wg)
     ).fetchone()
@@ -114,36 +125,16 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     everyone = reader.get(base).json()["points"]
     assert len(everyone) == slots
     assert {point["state"] for point in everyone} == {"complete"}
-    mine = reader.get(f"{base}&person={person}").json()["points"]
+    assert everyone[-1]["open"] == REPOS * (PULLS - PULLS // 10)
+    person_query = f"{base}&wg={desk.scene.wg}&person={person}"
+    mine = reader.get(person_query).json()["points"]
     assert len(mine) == slots
-    assert {point["open"] for point in mine} == {1125}
+    assert {point["open"] for point in mine[:-1]} == {1125}
     durations = {
         "history, everyone": measure(lambda: reader.get(base)),
-        "history, one person": measure(lambda: reader.get(f"{base}&person={person}")),
+        "history, one person": measure(lambda: reader.get(person_query)),
+        **statements,
     }
-    # the job's statements at the same volume, in its transaction of REPEATABLE READ
-    statements: dict[str, list[float]] = {"counts": [], "persons page": []}
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        for _ in range(10):
-            started = time.perf_counter()
-            counted = overview.counts(connection, UUID(str(org)), now)
-            statements["counts"].append(time.perf_counter() - started)
-        assert counted["total"] == REPOS * (PULLS - PULLS // 10)
-        seen = 0
-        for (repo_id,) in connection.execute(history.REPO_IDS, {"org": org}).fetchall():
-            after = 0
-            while True:
-                seconds, page = timed(
-                    connection, history.PERSONS, {"repo": repo_id, "org": org, "after": after, "page": history.PAGE}
-                )
-                statements["persons page"].append(seconds)
-                seen += len(page)
-                if len(page) < history.PAGE:
-                    break
-                after = int(page[-1][0])
-        assert seen == counted["total"]
-    durations.update(statements)
     maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
     medians = {name: round(statistics.median(values) * 1000, 1) for name, values in durations.items()}
     over = {name: sum(value > BOUND_SECONDS for value in values) for name, values in durations.items()}

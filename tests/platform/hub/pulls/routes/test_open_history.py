@@ -1,11 +1,12 @@
 """U-HUB-open-history (ADR-1516 section 8): the history of the open pull requests of the overview setting.
 
-The job `pulls.open_history` writes at most one snapshot per organization and slot of 30 minutes, from the counts of
-`open-counts` read in the same transaction; `GET /v1/orgs/{org}/pulls/open-history` answers one point per slot - the
-stock at that time, a partial or a missing slot as null, never a zero or a line across a gap - for everyone or for one
-responsible person within the workgroups the reader reads. Checked here: open, close and reopen move the stock;
-nothing is counted twice; a missing or partial count is no point; the person of a point is the one of its time; another
-workgroup's pull requests stay out of a person's line; a complete snapshot equals the page's total at the same time."""
+The job `pulls.open_history` writes at most one snapshot per organization and slot of 30 minutes, a copy of the stored
+figures of `open-counts`, and what the chart shows of it; `GET /v1/orgs/{org}/pulls/open-history` answers the stored
+points, one per slot - the stock at that time, a partial or a missing slot as null, never a zero or a line across a gap -
+for everyone, a workgroup or a responsible person in one. Checked here: open, close and reopen move the stock; nothing
+is counted twice; a missing or partial count is no point; the person of a point is the one of its time; another
+workgroup's pull requests stay out of a person's line; a complete snapshot equals the page's total at the same time;
+the slots, gaps and points answered are the stored ones."""
 
 from __future__ import annotations
 
@@ -18,10 +19,12 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from agent_hub.pulls import history, overview
+from agent_hub.crypto.encoding import format_time
+from agent_hub.pulls import history, overview, shown
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
+from tests.platform.hub.pulls.routes.test_pull_overview import count
 
 Json = dict[str, Any]
 SLOT = history.SLOT_SECONDS
@@ -42,9 +45,15 @@ def now(desk: Desk) -> datetime:
     return desk.hub.clock()
 
 
-def run(desk: Desk) -> int:
-    """One pass of the job at the hub's time."""
+def job(desk: Desk) -> int:
+    """One pass of the job alone at the hub's time."""
     return history.run_job(SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock))
+
+
+def run(desk: Desk) -> int:
+    """One pass of the job at the hub's time, after one of the job that stores the figures."""
+    count(desk)
+    return job(desk)
 
 
 def next_slot(desk: Desk, slots: int = 1) -> None:
@@ -55,7 +64,7 @@ def next_slot(desk: Desk, slots: int = 1) -> None:
 
 def counts(desk: Desk) -> Json:
     with desk.hub.pool.connection() as connection:
-        return overview.counts(connection, UUID(str(desk.scene.org)), now(desk))
+        return overview.counts(connection, UUID(str(desk.scene.org)))
 
 
 def read_all(desk: Desk, *repos: str) -> None:
@@ -115,6 +124,7 @@ def scene_of(desk: Desk) -> Any:
         f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": ["Example-Org/App", "example-org/docs"]}
     )
     assert response.status_code == 200, response.text
+    count(desk)
     return SimpleNamespace(app=app, docs=docs, writer=writer, reader=reader, assigned=assigned, seed=seed)
 
 
@@ -139,8 +149,14 @@ def test_no_snapshot_is_an_honest_empty_history(desk: Desk) -> None:
         "slot_seconds": 1800,
         "days": 30,
         "person": None,
+        "counts": {"wg": None, "person": None, "age": None},
         "first_at": None,
         "latest_at": None,
+        "slots": 0,
+        "complete": 0,
+        "gaps": 0,
+        "absent": 0,
+        "stale": False,
         "points": [],
     }
     # a stranger reads nothing; a malformed window or person is refused
@@ -192,6 +208,7 @@ def test_open_close_and_reopen_move_the_stock_and_a_gap_stays_a_gap(desk: Desk) 
     assert run(desk) == 1  # 5 open
     answer = get(desk, "?days=1")
     assert values(answer) == [(4, "complete"), (3, "complete"), (5, "complete"), (None, "missing"), (5, "complete")]
+    assert [answer[name] for name in ("slots", "complete", "gaps", "absent", "stale")] == [5, 4, 1, 0, False]
     # the slots follow each other without a hole
     times = [datetime.fromisoformat(point["at"].replace("Z", "+00:00")) for point in answer["points"]]
     assert all(b - a == timedelta(seconds=SLOT) for a, b in itertools.pairwise(times))
@@ -204,9 +221,10 @@ def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_i
     # `docs` was read too long ago: its count is null, the page's total covers `app` alone
     desk.fleet.rows(
         "UPDATE hub.core_repo SET read_at = %s WHERE id = %s RETURNING id",
-        now(desk) - timedelta(seconds=overview.STALE_SECONDS + 1),
+        now(desk) - timedelta(seconds=shown.STALE_SECONDS + 1),
         scene.docs,
     )
+    count(desk)
     assert (counts(desk)["total"], counts(desk)["uncounted"]) == (3, 1)
     assert run(desk) == 0  # early in the slot: a later pass may find the count again
     assert rows(desk) == []
@@ -215,19 +233,30 @@ def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_i
     assert run(desk) == 1
     assert [row[1:] for row in rows(desk)] == [(False, 3, 1, None)]
     assert persons(desk) == []  # no person's figure of a partial slot either
-    for query in ("?days=1", f"?days=1&person={scene.writer}"):
-        assert values(get(desk, query)) == [(None, "partial")]
+    for query in ("?days=1", f"?days=1&wg={desk.scene.wg}&person={scene.writer}"):
+        answer = get(desk, query)
+        assert values(answer) == [(None, "partial")]
+        assert (answer["slots"], answer["complete"], answer["gaps"]) == (1, 0, 1)
 
 
-def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_reader_reads(desk: Desk) -> None:
-    scene = scene_of(desk)
-    # a task whose owner is an agent account of the reader: it is the reader's, as the page's table reads it
-    agent = scene.seed.id()
+def test_figures_nobody_checked_within_a_minute_are_no_complete_count(desk: Desk) -> None:
+    """The job that stores the figures stands still: they are the last ones, not those of this slot."""
+    scene_of(desk)
+    end = history.slot_of(now(desk)) + timedelta(seconds=SLOT - 60)
+    desk.hub.clock.advance((end - now(desk)).total_seconds())
+    assert job(desk) == 1
+    assert [row[1:] for row in rows(desk)] == [(False, 4, 0, None)]
+    assert values(get(desk, "?days=1")) == [(None, "partial")]
+
+
+def agent_of(desk: Desk, scene: Any, user: str) -> str:
+    """An agent account of the user."""
+    agent = str(scene.seed.id())
     desk.fleet.rows(
         "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, label_ct, claim_hash, created_at, expires_at,"
         " confirmed_at, revoked_at) VALUES (%s, %s, %s, %s, 'revoked', %s, %s, %s, %s, %s, %s) RETURNING id",
         agent,
-        scene.reader,
+        user,
         b"k" * 32,
         b"s" * 32,
         b"l" * 48,
@@ -237,6 +266,13 @@ def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_re
         now(desk),
         now(desk),
     )
+    return agent
+
+
+def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroup_asked(desk: Desk) -> None:
+    scene = scene_of(desk)
+    # a task whose owner is an agent account of the reader: it is the reader's, as the page's table reads it
+    agent = agent_of(desk, scene, scene.reader)
     by_agent = scene.seed.task(desk.scene.wg, agent)
     scene.seed.pull(scene.app, 7)
     scene.seed.insert(
@@ -258,79 +294,96 @@ def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_re
     desk.fleet.rows("UPDATE hub.task SET assignee_id = %s WHERE id = %s RETURNING id", scene.writer, scene.assigned)
     assert run(desk) == 1
 
-    def line(person: str, actor: Any = None) -> list[Any]:
-        return [value for value, _ in values(get(desk, f"?days=1&person={person}", actor=actor))]
+    wg = f"wg={desk.scene.wg}"
 
-    # the writer's app#1 (and app#2 from the second slot) count; docs#1 lies in a workgroup the reader does not read
+    def line(person: str, actor: Any = None) -> list[Any]:
+        return [value for value, _ in values(get(desk, f"?days=1&{wg}&person={person}", actor=actor))]
+
+    # the writer's app#1 (and app#2 from the second slot) count; docs#1 lies in another workgroup
     assert line(scene.writer) == [1, 2]
     # the reader's app#2 (first slot only) and the agent's app#7
     assert line(scene.reader) == [2, 1]
     assert line(scene.writer, actor=desk.scene.writer) == [1, 2]
     # a person without any pull request: a real zero on a complete slot, never a missing one
     assert line(scene.seed.id()) == [0, 0]
-    # everyone: the total, also the pull requests of a workgroup the reader does not read and those without a task
+    # the workgroup's own line, and everyone's: the total, also of another workgroup and those without a task
+    assert [value for value, _ in values(get(desk, f"?days=1&{wg}"))] == [3, 3]
     assert [value for value, _ in values(get(desk, "?days=1"))] == [5, 5]
-    # the answer names the person it is for
-    assert get(desk, f"?person={scene.reader}")["person"] == scene.reader
+    # the answer names whom it counts
+    answer = get(desk, f"?{wg}&person={scene.reader}")
+    assert answer["person"] == scene.reader
+    assert answer["counts"] == {"wg": str(desk.scene.wg), "person": scene.reader, "age": None}
     # "mine" of the page's filter is the caller: the reader's own line, named by the reader's ID
-    mine = get(desk, "?days=1&person=mine")
+    mine = get(desk, f"?days=1&{wg}&person=mine")
     assert mine["person"] == scene.reader
     assert [value for value, _ in values(mine)] == [2, 1]
-    assert [value for value, _ in values(get(desk, "?days=1&person=mine", actor=desk.scene.writer))] == [1, 2]
+    assert line("mine", actor=desk.scene.writer) == [1, 2]
 
 
-def test_the_attribution_reads_page_by_page_and_counts_each_pull_request_once(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scene = scene_of(desk)
-    # pages of two: app's three open pull requests take two pages, docs' one a page of its own
-    monkeypatch.setattr(history, "PAGE", 2)
-    assert run(desk) == 1
-    assert rows(desk) == [(history.slot_of(now(desk)), True, 4, 0, 1)]
-    assert sorted((person, count) for person, _, count in persons(desk)) == sorted(
-        [(scene.writer, 1), (scene.writer, 1), (scene.reader, 1)]
-    )
-
-
-def test_a_snapshot_whose_reads_disagree_with_the_count_is_refused(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    scene_of(desk)
-    real = history._attribute
-
-    def twice(
-        connection: Any,
-        org_id: UUID,
-        repo_id: UUID,
-        *,
-        now: datetime,
-        persons: dict[tuple[UUID, UUID], history.Tally],
-        every: history.Tally,
-    ) -> None:
-        # a pull request read twice: more read than the count holds
-        real(connection, org_id, repo_id, now=now, persons=persons, every=every)
-        every.open += 1
-
-    monkeypatch.setattr(history, "_attribute", twice)
-    assert run(desk) == 0
-    assert rows(desk) == []
-    assert persons(desk) == []
-    # the direct call names the disagreement
-    with (
-        desk.hub.pool.connection() as connection,
-        connection.transaction(),
-        pytest.raises(RuntimeError, match=r"read, .* attributed, 4 counted"),
-    ):
-        history.snapshot(connection, UUID(str(desk.scene.org)), now(desk))
-
-
-def test_a_reader_of_no_workgroup_sees_no_persons_count(desk: Desk) -> None:
-    scene = scene_of(desk)
-    assert run(desk) == 1
-    nobody = UUID(scene.seed.id())  # reads no workgroup of the organization
-    with desk.hub.pool.connection() as connection:
-        answer = history.history(
-            connection, UUID(str(desk.scene.org)), nobody, days=1, person=UUID(scene.writer), now=now(desk)
+def older_snapshot(desk: Desk, scene: Any, slots: int, *people: tuple[str, int]) -> None:
+    """A complete snapshot `slots` slots before the hub's, as the hub code before the stored figures wrote it, with the
+    open pull requests of each of `people` in the scene's workgroup."""
+    slot = history.slot_of(now(desk)) - timedelta(seconds=slots * SLOT)
+    older = {"older_24h": 1, "older_3d": 0, "older_7d": 0}
+    row = {"id": scene.seed.id(), "org_id": scene.seed.org, "slot": slot, "at": slot, "repos": ["example-org/app"]}
+    figures = {"total": 9, "uncounted": 0, "complete": True, "unattributed": 9 - sum(found for _, found in people)}
+    scene.seed.insert("core_pull_open_snapshot", {**row, **figures, **older})
+    for person, found in people:
+        scene.seed.insert(
+            "core_pull_open_person",
+            {
+                "snapshot_id": row["id"],
+                "org_id": scene.seed.org,
+                "slot": slot,
+                "person_id": person,
+                "wg_id": str(desk.scene.wg),
+                "open": found,
+                **older,
+            },
         )
-    assert values(answer) == [(0, "complete")]
+
+
+def test_the_snapshots_from_before_the_stored_points_are_settled_by_the_first_pass(desk: Desk) -> None:
+    """More than one transaction's slots; a row that names an agent counts for its user, beside the user's own."""
+    scene = scene_of(desk)
+    older_snapshot(desk, scene, 60, (scene.reader, 2), (agent_of(desk, scene, scene.reader), 1), (scene.writer, 4))
+    assert 60 > history.SETTLED
+    assert run(desk) == 1
+    whole = get(desk, "?days=7")
+    assert values(whole) == [(9, "complete"), *[(None, "missing")] * 59, (4, "complete")]
+    assert (whole["slots"], whole["complete"], whole["gaps"]) == (61, 2, 59)
+    assert whole["first_at"] == whole["points"][0]["at"]
+    wg = f"?days=7&wg={desk.scene.wg}"
+    assert [values(get(desk, wg + query))[0][0] for query in ("", "&person=mine", f"&person={scene.writer}")] == [
+        7,
+        3,
+        4,
+    ]
+    assert values(get(desk, wg + "&person=mine&age=24h"))[0] == (2, "complete")
+
+
+def test_the_read_answers_exactly_the_stored_points_and_window(desk: Desk) -> None:
+    """KONZEPT E-101: a point and the figures beside the line, changed in the database alone, are answered as stored.
+    Red before: the request counted the slots, gaps and points itself."""
+    scene = scene_of(desk)
+    assert run(desk) == 1
+    stranger, slot = str(desk.scene.stranger.id), history.slot_of(now(desk))
+    query = f"?days=1&wg={desk.scene.wg}&person={stranger}"
+    assert values(get(desk, query)) == [(0, "complete")]
+    scene.seed.insert(
+        "core_pull_open_point",
+        {"org_id": scene.seed.org, "wg_id": str(desk.scene.wg), "person_id": stranger, "slot": slot, "open": 40},
+    )
+    at = now(desk) - timedelta(hours=9)
+    scene.seed.run(
+        "UPDATE hub.core_pull_open_window SET slots = 48, complete = 41, gaps = 7, absent = 3, stale = true,"
+        " latest_at = %(at)s WHERE days = 1 AND age = 'all'",
+        {"at": at},
+    )
+    answer = get(desk, query)
+    assert values(answer) == [(40, "complete")]
+    assert [answer[name] for name in ("slots", "complete", "gaps", "absent", "stale")] == [48, 41, 7, 3, True]
+    assert answer["latest_at"] == format_time(at)
 
 
 def test_a_failing_organization_leaves_the_others_snapshots(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,21 +412,28 @@ def test_a_failing_organization_leaves_the_others_snapshots(desk: Desk, monkeypa
 def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> None:
     scene_of(desk)
     assert run(desk) == 1
-    later = now(desk) + timedelta(days=2)
-    user = UUID(str(desk.scene.reader.id))
-    with desk.hub.pool.connection() as connection:
-        answers = {
-            days: history.history(connection, UUID(str(desk.scene.org)), user, days=days, person=None, now=later)
-            for days in history.DAYS
-        }
-    # one day back from the newest slot: the first snapshot lies before it, every slot is missing
+    assert get(desk)["stale"] is False
+    # two days without a snapshot: the job settles each slot that is over as missing and says that the line stands
+    desk.hub.clock.advance(2 * 86400)
+    assert job(desk) == 0
+    answers = {days: get(desk, f"?days={days}") for days in history.DAYS}
+    assert [answer["stale"] for answer in answers.values()] == [True] * 3
+    # one day back from the newest settled slot: the first snapshot lies before it, every slot is missing
     assert values(answers[1]) == [(None, "missing")] * 48
+    assert (answers[1]["slots"], answers[1]["complete"], answers[1]["gaps"]) == (48, 0, 48)
     # a window that reaches back past the first snapshot starts there
     for days in (7, 30):
         assert values(answers[days])[0] == (4, "complete")
-        assert len(answers[days]["points"]) == 2 * 48 + 1
-    # the longest window holds at most 1,440 points
-    assert len(history.points(*history._window(30, later), {}, {}, False)) == 1440
+        assert len(answers[days]["points"]) == answers[days]["slots"] == 2 * 48
+
+
+def test_the_longest_window_holds_at_most_1440_points(desk: Desk) -> None:
+    scene = scene_of(desk)
+    older_snapshot(desk, scene, 31 * 48)
+    assert run(desk) == 1
+    answer = get(desk, "?days=30")
+    assert (len(answer["points"]), answer["slots"], answer["gaps"]) == (1440, 1440, 1439)
+    assert answer["first_at"] < answer["points"][0]["at"]
 
 
 def test_the_tables_are_append_only(desk: Desk) -> None:
@@ -383,6 +443,10 @@ def test_the_tables_are_append_only(desk: Desk) -> None:
         "UPDATE hub.core_pull_open_snapshot SET total = 0",
         "DELETE FROM hub.core_pull_open_snapshot",
         "DELETE FROM hub.core_pull_open_person",
+        "UPDATE hub.core_pull_open_slot SET state = 'missing'",
+        "DELETE FROM hub.core_pull_open_slot",
+        "UPDATE hub.core_pull_open_point SET open = 1",
+        "DELETE FROM hub.core_pull_open_point",
     ):
         with pytest.raises(psycopg.Error, match=r"append-only|permission denied"):
             desk.fleet.rows(statement + " RETURNING 1")

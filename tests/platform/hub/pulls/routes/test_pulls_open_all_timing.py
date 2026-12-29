@@ -7,8 +7,9 @@ held only by review rows of the source the switch `records_decide` does not coun
 the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run.
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
-the release list, the short pages of 10 rows of a preview, each state, each age of the page's age filter (`24h`, `3d`,
-`7d`) alone and with each person and `none`, each person and `none`, and each repository - every single request
+the release list, both kinds in one, a workgroup's, the short pages of 10 rows of a preview, each state, each next actor,
+each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person in the workgroup and `none`, each person
+in the workgroup and `none`, and each repository - every single request
 through the hub app as a member's signed request, from the client's call to its answer. Every request and every
 statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
 pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the
@@ -36,7 +37,7 @@ from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
-from agent_hub.pulls import every
+from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.quiet import quiet
@@ -188,6 +189,8 @@ SEEDED = (
 ANALYZE = "ANALYZE " + ", ".join(SEEDED)
 """The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
+STORED = ("hub.core_pull_next", "hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+"""What the job stores and the list reads."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 
@@ -211,11 +214,10 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
     for statement in (SEED + LED + SOURCES[records] + ";" + ANALYZE).split(";"):
         if statement.strip():
             owner.execute(statement, params)
-    assert stored(desk) == REPOS * OPEN
-    owner.execute("ANALYZE hub.core_pull_next")
-    # the seed's checkpoints and autovacuum before the first timed call
-    quiet(migrated_db, *SEEDED, "hub.core_pull_next")
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    assert stored(desk) == REPOS * OPEN
+    # the seed's checkpoints and autovacuum before the first timed call
+    quiet(migrated_db, *SEEDED, *STORED)
     return people
 
 
@@ -255,7 +257,7 @@ def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[
     keep = nextstore.keep
     written, answered, failed = threading.Event(), threading.Event(), threading.Event()
 
-    def held(*args: Any, **named: Any) -> list[UUID]:
+    def held(*args: Any, **named: Any) -> dict[UUID, UUID]:
         found = keep(*args, **named)
         if not failed.is_set():  # after a failed read nobody answers any more: the pass ends at once
             written.set()
@@ -331,20 +333,22 @@ def switch(desk: Desk, monkeypatch: pytest.MonkeyPatch, records: bool) -> None:
     monkeypatch.setattr(state, "hub", dataclasses.replace(state.hub, config=config))
 
 
-def lists(people: dict[str, str]) -> list[dict[str, str]]:
+def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
     """The queries of every list the test measures (module docstring)."""
     queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
-    queries += [{"kind": "release"}]
+    queries += [{"kind": "release"}, {"kind": "all"}, {"wg": wg}]
+    persons = [*({"wg": wg, "person": person} for person in people.values()), {"person": "none"}]
     # the previews of the page: 10 rows and the total, alone and with a person (contracts/changes/LISTS-OPEN-PULLS.md);
     # every page of 10 is read here, the deepest one included
     queries += [{"limit": "10"}, {"limit": "10", "kind": "release"}]
-    queries += [{"limit": "10", "person": person} for person in (*people.values(), "none")]
-    queries += [{"state": state} for state in every.STATES]
+    queries += [{"limit": "10", **whose} for whose in persons]
+    queries += [{"state": state} for state in shown.STATES]
+    queries += [{"next": actor} for actor in shown.NEXT]
     # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
     # alone and with each person and `none`
     queries += [{"age": age} for age in every.PAGE_AGES]
-    queries += [{"age": age, "person": person} for age in every.PAGE_AGES for person in (*people.values(), "none")]
-    queries += [{"person": person} for person in (*people.values(), "none")]
+    queries += [{"age": age, **whose} for age in every.PAGE_AGES for whose in persons]
+    queries += persons
     queries += [{"repo": repo} for repo in SETTING]
     return queries
 
@@ -359,7 +363,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     scene = desk.scene
     people = seed(desk, owner, migrated_db, records)
     pages = functools.partial(pages_of, desk)
-    queries = lists(people)
+    queries = lists(people, str(scene.wg))
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
@@ -367,7 +371,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     assert scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()["total"] == total + release_total
     # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
     # waits with both reviews or is ready to merge
-    assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
+    assert {row["state"] for row in whole} == {"draft", "conflict", "red", "review_missing"}
     # the field `work` is read for real: tasks that run a test or a session, that rest, and none at all
     assert {row["work"]["kind"] for row in whole} >= {"running", "waiting", "idle"}
     assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "idle"} >= {"fix_review"}

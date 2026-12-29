@@ -22,7 +22,7 @@ from agent_hub.http import limits, timing
 from agent_hub.pulls import age, history
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.routes.test_pull_overview_timing import CLAIMS, SEED, SEEDED, SETTING, V7
+from tests.platform.hub.pulls.routes.test_pull_overview_timing import CLAIMS, SEED, SEEDED, SETTING, V7, counted
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -30,6 +30,8 @@ CALLS = 60
 LIMIT_SECONDS = 0.100
 SLOTS = 30 * 86_400 // history.SLOT_SECONDS
 PEOPLE = 40
+POINTS = ("hub.core_pull_open_slot", "hub.core_pull_open_point", "hub.core_pull_open_window")
+"""What the chart reads: the tables the job `pulls.open_history` settles from the snapshots."""
 AGES = (
     "UPDATE hub.core_pull SET created_at = %(now)s - make_interval(hours => (number %% 400)::int)"
     " WHERE org_id = %(org)s;"
@@ -94,9 +96,13 @@ def test_every_read_of_every_age_stays_below_100_ms(
     org, reader = desk.scene.org, desk.scene.reader.browser
     admin = desk.scene.admin.browser
     assert admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    counted(owner, migrated_db, org, now)
+    # the job settles the 30 days of the chart, a day per transaction; its slot of now has its snapshot already
+    assert history.run_job(desk.hub.app.state.hub) == 0
+    quiet(migrated_db, *POINTS)
     counts, listed = f"/v1/orgs/{org}/pulls/open-counts", f"/v1/orgs/{org}/pulls/open-list"
     chart = f"/v1/orgs/{org}/pulls/open-history"
-    mine = {"person": tasks["reader"]}
+    mine = {"wg": tasks["wg"], "person": tasks["reader"]}
     # the warm-up: each age keeps fewer pull requests the older it is, and the chart has its gap and its figures
     totals = [reader.get(counts, params={"age": choice}).json()["total"] for choice in age.AGES]
     whole = reader.get(counts).json()["total"]

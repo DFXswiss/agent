@@ -18,7 +18,7 @@ from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
-from agent_hub.pulls import every, frames
+from agent_hub.pulls import every, frames, shown
 from agent_hub.tasks import people
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -106,11 +106,17 @@ def test_every_open_pull_request_with_its_state_blockers_and_who_acts_next(desk:
         1: ("draft", ["draft", "merge_state", "checks_none", "review1_missing", "review2_missing"], "author"),
         2: ("conflict", ["conflict", "review1_missing", "review2_missing"], "author"),
         3: ("red", ["checks_red", "review2_missing"], "author"),
-        4: ("review", ["review1_defects", "review2_missing"], "author"),
+        4: ("review_defects", ["review1_defects", "review2_missing"], "author"),
         5: ("waiting", ["checks_running"], "ci"),
         6: ("ready", [], "merge"),
-        7: ("review", ["review1_missing", "review2_missing", "superseded"], "author"),
+        7: ("review_missing", ["review1_missing", "review2_missing", "superseded"], "author"),
     }
+    assert {number: row["age"] for number, row in rows.items() if row["age"] is not None} == {
+        2: "24h",
+        3: "7d",
+        5: "7d",
+    }
+    assert answer["counted_at"] == format_time(seed.now)
     first = rows[1]
     assert first["repo"] == "Example-Org/App"  # as the setting names it
     assert (first["task"], first["task_hidden"], first["person_id"]) == (None, False, None)
@@ -127,11 +133,36 @@ def test_every_open_pull_request_with_its_state_blockers_and_who_acts_next(desk:
     # the total of `open-counts` is the feature and the release pull requests together
     counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
     assert counts["total"] == answer["total"] + release["total"]
+    # both kinds in one list, in the same order
+    both = read(desk, kind="all")
+    assert (both["total"], numbers(both)) == (counts["total"], [1, 8, 4, 6, 7, 2, 3, 5])
+
+
+def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Seed) -> None:
+    """ADR-1516 section 13: each figure of `open-counts` is the total of `open-all` with that one filter, and the list
+    holds exactly so many rows - of every kind, for the setting and for a workgroup, a person in it and an age."""
+    states_world(seed)
+    w = people_world(desk, seed, "example-org/other")
+    path_counts = f"/v1/orgs/{desk.scene.org}/pulls/open-counts"
+    wg = str(desk.scene.wg)
+    for scope in ({}, {"age": "24h"}, {"wg": wg}, {"wg": wg, "person": w["writer"]}, {"wg": wg, "age": "7d"}):
+        figures = desk.scene.reader.browser.get(path_counts, params=scope).json()["figures"]
+        for kind, split in figures.items():
+            asked: list[tuple[int, dict[str, str]]] = [(split["open"], {})]
+            asked += [(value, {"state": state}) for state, value in split["states"].items()]
+            asked += [(value, {"next": actor}) for actor, value in split["next"].items()]
+            if not scope.keys() & {"wg", "person"}:
+                asked.append((split["no_task"], {"person": "none"}))
+            for value, only in asked:
+                found = read(desk, kind=kind, **scope, **only)
+                assert (found["total"], len(found["pulls"])) == (value, value), (scope, kind, only)
+            assert sum(split["states"].values()) == sum(split["next"].values()) == split["open"]
+    assert figures["all"]["open"] == 0  # the last scope holds nothing: a real zero, not a dash
 
 
 def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(desk: Desk, seed: Seed) -> None:
     """An author `one_review_authors` lists (any case) still needs Review 2, as every merge does (ADR-1153): without it
-    the row is `review` with the Review 2 blocker, like any other author's; `ci` acts only while the checks run or
+    the row is `review_missing` with the Review 2 blocker, like any other author's; `ci` acts only while the checks run or
     GitHub computes the merge state, a waiting row without checks names the author."""
     now = seed.now
     app = seed.repo("example-org/app", read_at=now, reconciled_at=now, one_review_authors=["listed-author"])
@@ -142,8 +173,8 @@ def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(des
     put(desk, ["example-org/app"])
     rows = {item["number"]: item for item in read(desk)["pulls"]}
     assert {number: (row["state"], row["blockers"], row["next"]) for number, row in rows.items()} == {
-        1: ("review", ["checks_running", "review2_missing"], "author"),
-        2: ("review", ["checks_running", "review2_missing"], "author"),
+        1: ("review_missing", ["checks_running", "review2_missing"], "author"),
+        2: ("review_missing", ["checks_running", "review2_missing"], "author"),
         3: ("waiting", ["checks_none"], "author"),
         4: ("waiting", ["merge_state"], "ci"),
     }
@@ -153,9 +184,21 @@ def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(des
 def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     states_world(seed)
     put(desk, ["Example-Org/App", "example-org/unread"])
-    for state, expected in (("draft", [1]), ("review", [4, 7]), ("ready", [6]), ("waiting", [5]), ("red", [3])):
+    states = {"draft": [1], "conflict": [2], "red": [3], "review_defects": [4], "review_missing": [7], "waiting": [5]}
+    for state, expected in {**states, "ready": [6]}.items():
         found = read(desk, state=state)
         assert (numbers(found), found["total"]) == (expected, len(expected)), state
+    for actor, expected in {"author": [1, 4, 7, 2, 3], "ci": [5], "merge": [6], "session": []}.items():
+        found = read(desk, next=actor)
+        assert (numbers(found), found["total"]) == (expected, len(expected)), actor
+    # the hub keeps a figure for one of these filters at a time: with two of them the rows and no total (E-101)
+    for several, expected in (
+        ({"state": "red", "next": "author"}, [3]),
+        ({"state": "red", "repo": "example-org/app"}, [3]),
+        ({"next": "ci", "person": "none"}, [5]),
+    ):
+        found = read(desk, **several)
+        assert (numbers(found), found["total"], found["uncounted"]) == (expected, None, 1), several
     # the age is the page's age filter at the top while `pulls_age_filter` is on (the test hub's state)
     assert numbers(read(desk, age="24h")) == [2, 3, 5]
     assert numbers(read(desk, age="3d")) == [3, 5]
@@ -167,6 +210,9 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     for name, value in (
         ("kind", "other"),
         ("state", "merged"),
+        ("state", "review"),
+        ("next", "nobody"),
+        ("wg", "x"),
         ("age", "year"),
         ("age", "day"),
         ("sort", "title"),
@@ -183,6 +229,9 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     ):
         refused = read(desk, status=400, **{name: value})
         assert refused == {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}, name
+    # a pull request of a workgroup has a responsible task, so `none` goes with no workgroup
+    refused = read(desk, status=400, person="none", wg=str(desk.scene.wg))
+    assert refused == {"error": "request_invalid", "detail": {"pointers": ["/person"]}}
     # a page after a pull request that is not the organization's is no page
     other = seed.id()
     elsewhere = seed.repo("example-org/other", org=other)
@@ -238,25 +287,27 @@ def test_a_short_page_names_the_total_of_the_whole_list_and_its_next_page(desk: 
 
 def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, seed: Seed) -> None:
     w = people_world(desk, seed)
-    writer, admin = w["writer"], w["admin"]
+    writer, admin, wg = w["writer"], w["admin"], str(desk.scene.wg)
     answer = read(desk)
     rows = {(item["repo"], item["number"]): item for item in answer["pulls"]}
     assert answer["total"] == 8  # lib 1 is a draft of the writer: every open one, drafts too
     assert rows[("example-org/app", 1)]["person_id"] == writer
     assert rows[("example-org/app", 1)]["task"]["id"] == w["mine"]
-    assert rows[("example-org/app", 1)]["next"] == "person"
+    assert rows[("example-org/app", 1)]["next"] == "session"  # its task's session works
     assert rows[("example-org/app", 5)]["task"]["id"] == w["titled"]  # by its title
     assert rows[("example-org/lib", 3)]["person_id"] == admin  # the open working task before the closed creating one
     # a task of a workgroup the reader does not read: named as hidden, never with its number or person
     hidden = rows[("example-org/app", 3)]
-    assert (hidden["task"], hidden["task_hidden"], hidden["person_id"], hidden["next"]) == (None, True, None, "author")
+    assert (hidden["task"], hidden["task_hidden"], hidden["person_id"], hidden["next"]) == (None, True, None, "session")
+    assert hidden["work"]["kind"] == "hidden"
     assert rows[("example-org/app", 4)]["task"] is None
+    assert rows[("example-org/app", 4)]["next"] == "author"
     assert not rows[("example-org/app", 4)]["task_hidden"]
     # the admin reads that workgroup too
     admin_rows = {(item["repo"], item["number"]): item for item in read(desk, actor=desk.scene.admin)["pulls"]}
     assert admin_rows[("example-org/app", 3)]["person_id"] == writer
-    # the filter by person: the counts of `open-counts` with the same person, row for row
-    mine = read(desk, person=writer)
+    # the filter by workgroup and person: the counts of `open-counts` with the same scope, row for row
+    mine = read(desk, wg=wg, person=writer)
     assert sorted((item["repo"], item["number"]) for item in mine["pulls"]) == [
         ("example-org/app", 1),
         ("example-org/app", 5),
@@ -265,20 +316,23 @@ def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, see
     ]
     assert mine["total"] == 4
     counted = desk.scene.reader.browser.get(
-        f"/v1/orgs/{desk.scene.org}/pulls/open-counts", params={"person": writer}
+        f"/v1/orgs/{desk.scene.org}/pulls/open-counts", params={"wg": wg, "person": writer}
     ).json()
     assert counted["total"] == mine["total"]
     assert {item["person_id"] for item in mine["pulls"]} == {writer}
-    assert numbers(read(desk, person=admin)) == [3, 2]
-    assert read(desk, person=str(desk.scene.stranger.id))["total"] == 0
+    assert numbers(read(desk, wg=wg, person=admin)) == [3, 2]
+    assert read(desk, wg=wg, person=str(desk.scene.stranger.id))["total"] == 0
+    group = read(desk, wg=wg)
+    assert (group["total"], len(group["pulls"])) == (6, 6)
     # `none`: the open pull requests without any responsible task
     assert [(item["repo"], item["number"]) for item in read(desk, person="none")["pulls"]] == [("example-org/app", 4)]
 
 
-def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
+def work_world(desk: Desk, seed: Seed, *, counted: bool = True) -> dict[str, str]:
     """Eight open pull requests: 1, 2, 3 and 8 of the led task, whose main session has the job of 3; 4 of a task without
     the mode, 5 of a task of a workgroup the reader does not read, 6 and 7 of none, 7 with the decision that a person
-    merges it. The ids of the repository, the two tasks and the main session."""
+    merges it. The ids of the repository, the two tasks and the main session. The job had its first pass unless
+    `counted` is false."""
     now, writer = seed.now, str(desk.scene.writer.id)
     app = seed.repo("example-org/app", read_at=now, reconciled_at=now, coordinated=True)
     hidden = seed.id()
@@ -298,7 +352,7 @@ def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
     main = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s", led)[0][0])
     tasks = {1: led, 2: led, 3: led, 4: plain, 5: secret, 8: led}
     for number in range(1, 9):
-        seed.pull(app, number, changed_at=now, author=f"author-{number}")
+        seed.pull(app, number, created_at=now - timedelta(hours=2), changed_at=now, author=f"author-{number}")
         if number in tasks:
             row = {"id": seed.id(), "org_id": seed.org, "repo_id": app, "number": number, "task_id": tasks[number]}
             link = {"operation_id": seed.id(), "role": "created", "source": "operation", "at": made, "session_id": main}
@@ -336,7 +390,7 @@ def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
     )
     leads = {"wg_id": desk.scene.wg, "org_id": seed.org, "enabled": True, "set_by": writer, "set_at": now}
     seed.insert("wg_hub_leads", leads)
-    put(desk, ["example-org/app"])
+    put(desk, ["example-org/app"], counted=counted)
     return {"app": app, "led": led, "plain": plain, "main": main}
 
 
@@ -376,18 +430,43 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
     assert (found[4]["kind"], found[4]["step"]) == ("idle", "not_led")
     assert (found[6]["kind"], found[6]["step"]) == ("idle", "no_task")
     assert (found[7]["kind"], found[7]["step"], found[7]["by"]) == ("owner", "merge", {"kind": "owner", "id": None})
+    # who acts next is read off the full answer, so a caller who sees it hidden sees the same actor
+    actors = {1: "ci", 2: "session", 3: "session", 4: "session", 5: "ci", 6: "author", 7: "person", 8: "session"}
+    for caller in (desk.scene.reader, desk.scene.admin):
+        assert {item["number"]: item["next"] for item in read(desk, actor=caller)["pulls"]} == actors
+
+
+def test_a_review_with_defects_is_no_wait_for_a_person(desk: Desk, seed: Seed) -> None:
+    """Defect 8 (ADR-1516 section 13): a pull request the machine does not lead has a wait for a person and Review 1
+    found defects. Red before: the stored step was `person_wait`, beside the state `review`, though the wait holds only
+    Ready and the merge (ADR-3398). Finished, it does wait for the person."""
+    work_world(desk, seed)
+    person_waits.wait(desk.fleet, number=4)
+
+    def change(**values: Any) -> tuple[Any, ...]:
+        columns = ", ".join(f"{name} = %({name})s" for name in values)
+        seed.run(f"UPDATE hub.core_pull SET {columns} WHERE number = 4", values)
+        store(desk)
+        [row] = [item for item in read(desk)["pulls"] if item["number"] == 4]
+        return row["state"], row["next"], row["work"]["kind"], row["work"]["step"], row["blockers"]
+
+    found = change(ci="success", **CLEAN, **{**R1_OK, "review1_result": "defects"})
+    assert found == ("review_defects", "session", "idle", "not_led", ["review1_defects", "review2_missing"])
+    assert change(**R1_OK) == ("review_missing", "session", "idle", "not_led", ["review2_missing"])
+    assert change(**R2_OK) == ("waiting", "person", "idle", "person_wait", [])
 
 
 def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """KONZEPT E-101: the row says so while the hub has no answer yet, shows the stored one, and follows a change only
+    """KONZEPT E-101: the list says so while the hub has no answer yet, shows the stored one, and follows a change only
     with the next pass. Red before: the request worked the field out itself. Only a changed answer is written, and the
     browsers are told of it."""
-    world = work_world(desk, seed)
+    world = work_world(desk, seed, counted=False)
     told: list[Any] = []
     monkeypatch.setattr(frames, "send", told.extend)
-    assert set(works(desk, stored=False).values()) == {None}
+    nothing = {"total": None, "uncounted": 1, "pulls": [], "more": False, "next": None, "counted_at": None}
+    assert read(desk) == nothing
     assert store(desk) == 8
     assert {str(org) for org in told} == {seed.org}
     before = works(desk, stored=False)
@@ -407,33 +486,35 @@ def test_the_list_is_read_whole_while_a_page_of_the_job_is_written_and_not_commi
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A request beside a pass of the job (ADR-1191 section 6): with each page written in a transaction that is still
-    open, the list holds every row, those of the committed pages with their new answers and the others with none yet."""
+    open, the list holds every row, those of the committed pages with their new facts and the others with their last
+    ones, and each total is the number of the rows of its list at that moment."""
     work_world(desk, seed)
+    seed.run("UPDATE hub.core_pull SET draft = true WHERE org_id = %(org)s", {"org": seed.org})
     monkeypatch.setattr(nextstore, "PAGE", 4)
     keep = nextstore.keep
-    beside: list[Json] = []
+    beside: list[tuple[Json, Json]] = []
 
     def written(*args: Any, **named: Any) -> Any:
         found = keep(*args, **named)
-        beside.append(read(desk))  # on another connection: the job commits only after this answer
+        # on another connection: the job commits only after these answers
+        beside.append((read(desk), read(desk, state="draft")))
         return found
 
     monkeypatch.setattr(nextstore, "keep", written)
     assert store(desk) == 8
     after = read(desk)
     assert (after["total"], len(after["pulls"])) == (8, 8)
-    assert [(answer["total"], numbers(answer)) for answer in beside] == [(8, numbers(after))] * 2
-    answered = [{item["number"]: item["work"] for item in answer["pulls"] if item["work"]} for answer in beside]
-    assert [len(kept) for kept in answered] == [0, 4]
-    whole = {item["number"]: item["work"] for item in after["pulls"]}
-    assert None not in whole.values()
-    assert answered[1].items() <= whole.items()
+    assert [(whole["total"], numbers(whole)) for whole, _drafts in beside] == [(8, numbers(after))] * 2
+    assert [(drafts["total"], len(drafts["pulls"])) for _whole, drafts in beside] == [(0, 0), (4, 4)]
+    assert read(desk, state="draft")["total"] == 8
 
 
 def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    work_world(desk, seed)
+    """Such a one is missing in the list and its total alike until it was worked out once, and keeps its last answer
+    after that; `counted_at` moves only with a pass that worked out every pull request."""
+    work_world(desk, seed, counted=False)
     [(broken,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 2")
     real = nextstep.read
 
@@ -444,9 +525,17 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
 
     monkeypatch.setattr(nextstep, "read", read_but_one)
     assert store(desk) == 7
-    found = works(desk, stored=False)
-    assert [number for number, work in found.items() if work is None] == [2]
+    found = read(desk)
+    assert (found["total"], sorted(numbers(found)), found["counted_at"]) == (7, [1, 3, 4, 5, 6, 7, 8], None)
     assert f"coordinator.next_steps failed for 1 pull requests from {broken} on" in caplog.text
+    monkeypatch.setattr(nextstep, "read", real)
+    assert store(desk) == 1
+    whole, at = read(desk), format_time(desk.hub.clock())
+    assert (whole["total"], whole["counted_at"]) == (8, at)
+    monkeypatch.setattr(nextstep, "read", read_but_one)
+    desk.hub.clock.advance(5)
+    assert store(desk) == 0
+    assert read(desk) == whole
 
     def lost(*_args: Any) -> Any:
         raise psycopg.OperationalError("invented")
@@ -472,7 +561,7 @@ def test_a_page_the_database_refused_holds_back_no_other_page(
 ) -> None:
     """Red before: a deadlock of the first page ended the pass, so the pages after it kept their old answers. It is not
     asked again in the same pass; a lost connection ends the pass."""
-    work_world(desk, seed)
+    work_world(desk, seed, counted=False)
     monkeypatch.setattr(nextstore, "PAGE", 4)
     real = nextstep.read
     asked: list[int] = []
@@ -490,6 +579,30 @@ def test_a_page_the_database_refused_holds_back_no_other_page(
         assert asked == [4]
         return
     assert (store(desk), asked) == (4, [4, 4])
+
+
+@pytest.mark.parametrize("error", [ValueError("invented"), psycopg.errors.ConnectionFailure("invented")])
+def test_an_organization_whose_figures_cannot_be_settled_keeps_its_last_ones(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """The end of a pass for one organization fails alone; only a lost connection ends the pass."""
+    work_world(desk, seed)
+    before = read(desk)
+    told: list[Any] = []
+    monkeypatch.setattr(frames, "send", told.extend)
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(shown, "settle", refused)
+    desk.hub.clock.advance(5)
+    if isinstance(error, psycopg.OperationalError):
+        with pytest.raises(type(error)):
+            store(desk)
+    else:
+        assert store(desk) == 0
+        assert f"could not settle the figures of organization {seed.org}" in caplog.text
+    assert (read(desk), told) == (before, [])
 
 
 def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(desk: Desk, seed: Seed) -> None:
@@ -674,8 +787,73 @@ def test_a_pull_request_that_waits_for_a_person_says_so_until_a_person_ends_it(d
 
 
 def test_the_person_of_the_list_is_the_rule_of_the_task_list() -> None:
-    """`every.PERSON` is `agent_hub.tasks.people.PERSON_SQL` over the task `tt`."""
-    assert people.PERSON_SQL.replace("t.", "tt.") == every.PERSON
+    """`shown.PERSON` is `agent_hub.tasks.people.PERSON_SQL` over the task `tt`."""
+    assert people.PERSON_SQL.replace("t.", "tt.") == shown.PERSON
+
+
+def test_the_reads_answer_exactly_what_the_database_holds(desk: Desk, seed: Seed) -> None:
+    """KONZEPT E-101: a stored value changed in the database alone is answered as it is stored - every figure and total,
+    the state, blockers, next actor, age class, person and currency - and selects and sorts the rows. Red before: each
+    was worked out in the request. The next pass of the job puts the facts back."""
+    states_world(seed)
+    put(desk, ["Example-Org/App", "example-org/unread"])
+    counts = f"/v1/orgs/{desk.scene.org}/pulls/open-counts"
+    before = read(desk), desk.scene.reader.browser.get(counts).json()
+    seed.run(
+        "UPDATE hub.core_pull_shown SET state = 'ready', rank = 7, blockers = '{superseded}', next = 'hub',"
+        " age_hours = 168 WHERE number = 1",
+        {},
+    )
+    seed.run(
+        "UPDATE hub.core_pull_figure SET value = value + 40 WHERE org_id = %(org)s AND wg_id IS NULL",
+        {"org": seed.org},
+    )
+    at = desk.hub.clock() - timedelta(hours=3)
+    seed.run("UPDATE hub.core_pull_counted SET uncounted = 0, counted_at = %(at)s", {"at": at})
+    answer = read(desk)
+    [row] = [item for item in answer["pulls"] if item["number"] == 1]
+    assert (row["state"], row["blockers"], row["next"], row["age"]) == ("ready", ["superseded"], "hub", "7d")
+    assert (answer["total"], answer["uncounted"], answer["counted_at"]) == (47, 0, format_time(at))
+    ready = read(desk, state="ready")
+    assert (numbers(ready), ready["total"]) == ([1, 6], 41)
+    assert numbers(read(desk, sort="state"))[-2:] == [1, 6]
+    assert numbers(read(desk, age="7d")) == [1, 3, 5]
+    assert numbers(read(desk, next="hub")) == [1]
+    figures = desk.scene.reader.browser.get(counts).json()
+    assert (figures["total"], figures["uncounted"], figures["counted_at"]) == (48, 0, format_time(at))
+    assert figures["figures"]["all"]["states"]["ready"] == 42
+    assert figures["figures"]["feature"]["no_task"] == 47
+    assert [entry["open"] for entry in figures["repos"]] == [48, None]
+    listed = desk.scene.reader.browser.get(
+        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params={"repo": "example-org/app", "age": "7d"}
+    ).json()
+    assert ([item["number"] for item in listed["pulls"]], listed["open"]) == ([5, 3, 1], 42)
+    store(desk)
+    assert (read(desk), desk.scene.reader.browser.get(counts).json()) == before
+
+
+def test_the_age_class_and_the_currency_change_with_the_job_and_not_with_the_request(desk: Desk, seed: Seed) -> None:
+    """ADR-1516 section 13: a bound crossed and a read that grew too old are facts the next pass stores."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1, created_at=seed.now - timedelta(hours=24) + timedelta(seconds=30))
+    put(desk, ["example-org/app"])
+    desk.hub.clock.advance(60)
+    assert (read(desk)["pulls"][0]["age"], read(desk, age="24h")["total"]) == (None, 0)
+    assert store(desk) == 1
+    assert (read(desk)["pulls"][0]["age"], read(desk, age="24h")["total"]) == ("24h", 1)
+    desk.hub.clock.advance(shown.STALE_SECONDS)
+    assert (read(desk)["total"], read(desk)["uncounted"]) == (1, 0)
+    assert store(desk) == 0
+    gone = read(desk)
+    assert (gone["total"], gone["uncounted"], gone["pulls"]) == (None, 1, [])
+    # an ended pull request leaves the list and its figures together
+    seed.run("UPDATE hub.core_repo SET read_at = %(now)s", {"now": desk.hub.clock()})
+    store(desk)
+    assert read(desk)["total"] == 1
+    seed.run("UPDATE hub.core_pull SET state = 'closed', closed_at = %(now)s", {"now": desk.hub.clock()})
+    assert (read(desk)["total"], numbers(read(desk))) == (1, [1])
+    store(desk)
+    assert (read(desk)["total"], numbers(read(desk))) == (0, [])
 
 
 @pytest.mark.parametrize("switches", [ONE_PAGE_OFF], ids=["one-page-off"])
@@ -697,6 +875,8 @@ def test_with_the_age_filter_off_the_list_keeps_its_own_ages(desk: Desk, seed: S
     assert numbers(read(desk, age="day")) == [2, 3, 5]
     assert numbers(read(desk, age="week")) == [3, 5]
     assert numbers(read(desk, age="month")) == [5]
+    # a day and a week are ages the hub keeps figures of, 30 days is not
+    assert [read(desk, age=value)["total"] for value in every.AGES] == [3, 2, None]
     for value in every.PAGE_AGES:
         refused = read(desk, status=400, age=value)
         assert refused == {"error": "request_invalid", "detail": {"pointers": ["/age"]}}, value

@@ -13,6 +13,7 @@ import statistics
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +23,7 @@ import pytest
 
 from agent_hub import github_access
 from agent_hub.http import limits
-from agent_hub.pulls import handoff, overview, store, sync
+from agent_hub.pulls import handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
@@ -74,6 +75,27 @@ ANALYZE hub.task, hub.core_pull_task, hub.core_pull;
 SEEDED = ("hub.core_repo", "hub.core_pull", "hub.audit_read_wait", "hub.task", "hub.core_pull_task")
 """The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
+
+
+FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+"""The tables `counted` fills."""
+BATCH = 1000
+
+
+def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now: datetime) -> None:
+    """The setting `SETTING` with the stored facts and figures of the volume, as the passes of the job
+    `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor: the
+    job itself is measured at its own volume (`test_pulls_open_all_timing.py`)."""
+    ident = UUID(str(org))
+    with owner.transaction():
+        shown.lock(owner, [ident])
+        opened = "SELECT id FROM hub.core_pull WHERE org_id = %s AND state = 'open' ORDER BY id"
+        pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
+        for start in range(0, len(pulls), BATCH):
+            facts = shown.facts(owner, pulls[start : start + BATCH], records=True)
+            shown.store(owner, facts, dict.fromkeys(facts, "author"), now)
+        shown.settle(owner, ident, now, checked=True)
+    quiet(database, *FACTS)
 
 
 def measure(request: Callable[[], httpx.Response]) -> list[float]:
@@ -141,9 +163,10 @@ def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
         return admin.put(setting, json={"repos": SETTING[step:] + SETTING[:step]})
 
     listed = f"/v1/orgs/{org}/pulls/open-list"
-    mine = {"person": tasks["reader"]}
+    mine = {"wg": tasks["wg"], "person": tasks["reader"]}
     try:
         assert admin.put(setting, json={"repos": SETTING}).status_code == 200
+        counted(owner, migrated_db, org, now)
         answer = reader.get(counts).json()["repos"]
         assert [row["repo"] for row in answer] == SETTING
         assert {row["open"] for row in answer} == {PULLS - PULLS // 10}

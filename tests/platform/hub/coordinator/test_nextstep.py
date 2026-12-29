@@ -20,6 +20,7 @@ from agent_hub.coordinator.machine import State
 from agent_hub.coordinator.nextstep import Around, Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
 from agent_hub.openpulls import store as openpulls
+from agent_hub.pulls import shown as facts
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator import test_machine as cases
 
@@ -76,6 +77,45 @@ def test_the_words_are_those_of_the_contract() -> None:
     assert tuple(row["kind"]["enum"]) == nextstep.KINDS
     assert tuple(row["step"]["enum"]) == (*nextstep.STEPS, None)
     assert tuple(row["by"]["anyOf"][0]["properties"]["kind"]["enum"]) == nextstep.ACTORS
+
+
+def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> None:
+    row = json.loads(CONTRACT.read_text())["properties"]["pulls"]["items"]["properties"]
+    assert tuple(row["state"]["enum"]) == facts.STATES
+    assert tuple(row["blockers"]["items"]["enum"]) == facts.BLOCKERS
+    assert tuple(row["next"]["enum"]) == facts.NEXT
+    asked = json.loads(CONTRACT.with_name("pulls-open-all.request.json").read_text())["properties"]
+    assert tuple(asked["state"]["enum"]) == facts.STATES
+    assert tuple(asked["next"]["enum"]) == facts.NEXT
+
+
+@pytest.mark.parametrize(
+    ("found", "values", "actor"),
+    [
+        (Next("idle", "release_merge"), {"release": True, "state": "ready"}, "release"),
+        (Next("owner", "merge", "owner"), {"state": "ready"}, "person"),
+        (Next("idle", "person_wait"), {"state": "ready"}, "person"),
+        (Next("idle", "person_asked"), {}, "person"),
+        (Next("idle", "not_led"), {"state": "ready"}, "merge"),
+        (Next("waiting", "merge_pending", "hub"), {"state": "waiting", "running": True}, "merge"),
+        (Next("running", "fix_review", "session", SUB), {"state": "review_defects"}, "session"),
+        (Next("running", "review_1", "review", REVIEW), {}, "session"),
+        (Next("running", "work", "test_run", OP), {}, "session"),
+        (Next("waiting", "checks_pending", "checks"), {"state": "waiting"}, "ci"),
+        (Next("waiting", "merge_unknown", "github"), {}, "ci"),
+        (Next("idle", "no_task"), {"state": "waiting", "running": True, "task": False}, "ci"),
+        (Next("ordered", "fix_review", "hub"), {}, "hub"),
+        (Next("idle", "not_led"), {"state": "review_defects"}, "session"),
+        (Next("idle", "no_task"), {"state": "review_defects", "task": False}, "author"),
+        # the responsible task is closed, so no open task works on it
+        (Next("idle", "no_task"), {"state": "review_defects"}, "author"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+def test_who_acts_next_is_read_off_the_next_step(found: Next, values: dict[str, Any], actor: str) -> None:
+    asked = {"state": "review_missing", "release": False, "running": False, "task": True, **values}
+    assert nextstep.actor(found.json(NOW), **asked) == actor
+    assert actor in facts.NEXT
 
 
 def test_every_word_of_the_machine_and_of_the_reader_is_a_step() -> None:
@@ -451,8 +491,12 @@ def test_a_pull_request_that_waits_for_a_person_says_so_by_the_hubs_row() -> Non
         ({**state("done", since, wait_reason="person_wait"), "head": OTHER_HEAD}, "head_unread"),
     ):
         assert derive(Pull(HEAD, held=True), kept, None, NOW).step == step
-    for leads in (False, True):
-        assert derive(Pull(HEAD, held=True, task=leads, leads=False), None, None, NOW).step == "person_wait"
+    # the same without the machine: only a finished head waits for the person. Red before for an unfinished one, which
+    # then named the person though a review had found defects (defect 8 of ADR-1516 section 13)
+    for task, step in ((False, "no_task"), (True, "not_led")):
+        held = Pull(HEAD, held=True, task=task, leads=False)
+        assert derive(replace(held, finished=True), None, None, NOW).step == "person_wait"
+        assert derive(held, None, None, NOW).step == step
     # what runs or is on its way goes on, and the hub's merge and the owner's stay what they are
     assert derive(Pull(HEAD, held=True), None, LIVE, NOW).kind == "running"
     undelivered = state("review_1", since, order=order("review_1", since))

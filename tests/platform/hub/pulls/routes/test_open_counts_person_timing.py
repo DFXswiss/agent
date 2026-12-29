@@ -5,9 +5,9 @@ waiting read-log rows - 50 repositories with 1,000 pull requests each (900 open)
 tasks, the reader a person with 3,001 tasks and 4,000 open pull requests.
 
 Before the stored task the person's count ran the rule of the responsible task over every open pull request of the
-setting at each request (`overview._mine`), up to 154 ms per request on a work VM of 1 core beside that backlog. Now
-the reads take the person's open pull requests by `hub.core_pull.responsible_task` (`overview.mine_sql`, the partial
-index `core_pull_open_responsible`).
+setting at each request, up to 154 ms per request on a work VM of 1 core beside that backlog. Now the job that stores
+the figures of the page reads the stored task (`agent_hub.pulls.shown`), and the reads take the stored rows and figures of
+the person in the workgroup (ADR-1516 section 13).
 
 Measured, every single one through the hub app as a member's signed request on a real PostgreSQL: `CALLS` requests
 each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person. Every request and every
@@ -46,6 +46,7 @@ from tests.platform.hub.pulls.routes.test_pull_overview_timing import (
     SEED,
     SEEDED,
     SETTING,
+    counted,
 )
 from tests.platform.hub.quiet import quiet
 
@@ -196,9 +197,10 @@ def test_every_request_and_maintenance_of_the_person_read_stays_below_100_ms(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     org, reader = desk.scene.org, desk.scene.reader.browser
     assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    counted(owner, migrated_db, org, now)
     counts, listed = f"/v1/orgs/{org}/pulls/open-counts", f"/v1/orgs/{org}/pulls/open-list"
     every = f"/v1/orgs/{org}/pulls/open-all"
-    mine = {"person": tasks["reader"]}
+    mine = {"wg": tasks["wg"], "person": tasks["reader"]}
     half = PULLS // 2 - PULLS // 10
 
     def answered() -> list[int | None]:

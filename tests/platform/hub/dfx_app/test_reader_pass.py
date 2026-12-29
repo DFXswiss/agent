@@ -17,11 +17,12 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.coordinator import nextstore
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
 from agent_hub.dfx_app.reader_app import ReaderApp
-from agent_hub.pulls import overview, reader
+from agent_hub.pulls import overview, reader, shown
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.dfx_app.support import FULL, PRD
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - the reader tests' fixtures
@@ -242,8 +243,13 @@ def test_after_the_fix_a_refused_private_repository_gets_its_fresh_facts_and_cou
         )
 
     def counted() -> Any:
+        """What `open-counts` answers after the end of a pass of the job `coordinator.next_steps`."""
         with writer.transaction():
-            return overview.counts(writer, UUID(ORG), scene.clock())
+            pulls = [row[0] for row in writer.execute("SELECT id FROM hub.core_pull WHERE state = 'open'").fetchall()]
+            nextstore.keep(writer, pulls, scene.clock(), records=False)
+            shown.settle(writer, UUID(ORG), scene.clock(), checked=True)
+            answer = overview.counts(writer, UUID(ORG))
+        return {name: answer[name] for name in ("repos", "total", "uncounted")}
 
     before = PermissionedGitHub(scene.github)
     scene.reader = _reader(scene, before, key, _without_issues())

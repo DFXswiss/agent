@@ -11,7 +11,7 @@ end of its pass it settles each organization (`settle`). The reads of `agent_hub
   of `BLOCKERS` that keeps it from its merge; `next`, who acts next (`NEXT`, `agent_hub.coordinator.nextstep.actor`); the
   age class (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6)
   with the workgroup and the responsible person (`PERSON`). `counted` says that it is open, of a repository of the
-  setting, and that the read of that repository is current (`overview.CURRENT`).
+  setting, and that the read of that repository is current (`SETTING`).
 - `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether its read
   is current, and `counted_at`, when a complete pass last checked the figures against the rows.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
@@ -435,7 +435,7 @@ class Counted:
     @property
     def known(self) -> bool:
         """The hub counted at least one repository, so a figure without a row is a real 0."""
-        return self.counted_at is not None and self.uncounted < len(self.repos)
+        return self.uncounted < len(self.repos)
 
     def named(self, name: str) -> Mapping[str, Any] | None:
         """The repository `name` (`owner/name` in lower case), None when the setting does not name it."""
@@ -443,7 +443,8 @@ class Counted:
 
 
 def counted(connection: Connection, org_id: UUID) -> Counted:
-    """The stored state of the setting. Before the first complete pass no repository of it is counted."""
+    """The stored state of the setting. Before the end of the first pass no repository of it is counted; `counted_at`
+    stays null until a pass worked out every pull request, so one that cannot be worked out hides no other."""
     row = connection.execute(
         "SELECT o.repos, c.repos, c.uncounted, c.counted_at FROM hub.core_pull_overview o"
         " LEFT JOIN hub.core_pull_counted c ON c.org_id = o.org_id WHERE o.org_id = %s",
@@ -452,7 +453,7 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     if row is None:
         return Counted((), 0, None)
     names, repos, uncounted, at = row
-    if at is None:
+    if repos is None:
         return Counted(tuple({"name": name, "id": None, "current": False} for name in names), len(names), None)
     return Counted(tuple(repos), uncounted, at)
 
