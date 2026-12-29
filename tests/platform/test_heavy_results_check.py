@@ -1559,6 +1559,8 @@ def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
             started = selections(" ".join(committed.kinds[name].commands))
             assert all(("not timing" in text) == (name in SKIPPING) for text in chosen), name
             assert started == {re.sub(r"(?: and )?not timing", "", text) for text in chosen} - {""}, name
+    for name in SKIPPING:
+        assert "timing" not in " ".join(committed.kinds[name].commands), name
     for name in ("platform", "linux as root", "volume"):
         assert selections(" ".join(committed.kinds[name].commands)), name
     plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
