@@ -32,17 +32,17 @@ session's task.
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
 keeps: an accepted record, whose `task_todo` finding opens a to-do of the session's task (the responsible one), its
 repetition, the same verdict under a new operation ID (`duplicate`), a second record of the same run and head
-(`review_recorded`), the repetition of that refusal, an accepted Review 2 of the head without a merge blocker that
-opens the round's to-do again once it is done (marked done, not measured), which writes the Review 2 columns (defect 8
-of Review 2 of #2293), a record of an earlier head, which waits for the reader's next reconciliation (`503`, ADR-4405)
-and is `stale_head` after it, one of a pull request the hub keeps no row of (`not_kept`, accepted without a record), a Review
-1 comment of the measured pull request, which check H3b refuses while the record decides
+(`review_recorded`), the repetition of that refusal, an accepted Review 2 of the head without a merge blocker that opens
+the round's to-do again once it is done (marked done, not measured), which writes the Review 2 columns (defect 8 of
+Review 2 of #2293), a record of an earlier head, which waits for the reader's next reconciliation (`503`, ADR-4405) and
+is `stale_head` after it, one of a pull request the hub keeps no row of (`not_kept`, accepted without a record), a
+Review 1 comment of the measured pull request, which check H3b refuses while the record decides
 (`agent_hub.operations.reviews.ended`, one probe `RECORDED_PULL`), one of a pull request the workgroup does not watch,
 accepted and claimed (the probe twice) and, on a clean head of its own with fresh kept facts, an accepted Review 1
-without a merge blocker, which records the dispatch intent - every single request through the hub app from the
-client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and every statement of the route
-must hold the bound, no percentile and no second round (ADR-1191 section 2). The test prints the figures of the hub
-call inventory. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
+without a merge blocker, which records the dispatch intent - every single request through the hub app from the client's
+call to its answer, and at the hub (`agent_hub.http.timing`): every request and every statement of the route must hold
+the bound, no percentile and no second round (ADR-1191 section 2). The test prints the figures of the hub call
+inventory. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
