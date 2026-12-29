@@ -380,6 +380,32 @@ describe('the token use per hour of the workspace', () => {
     cleanup();
   });
 
+  it('shows neither the hours nor the failure of the organization before while the next one is read', async () => {
+    const t = await world(true);
+    const other = '0190f000-0000-7000-8000-0000000000f1';
+    let fail = false;
+    t.client.on(ROUTE(t.org), () => {
+      // a refusal, which the read does not ask again (`ordered`)
+      if (fail) throw new HubError('forbidden', 403);
+      return answer(t.me.id);
+    });
+    t.client.on(ROUTE(other), () => new Promise(() => undefined));
+    page(t);
+    const shown = () => within(screen.getByTestId('subscriptions.hours'));
+    expect(await screen.findByTestId('subscriptions.hours.total')).toHaveTextContent('1.3K');
+    act(() => setActiveOrg(t.store, other));
+    await waitFor(() => expect(t.client.of(ROUTE(other))).toHaveLength(1));
+    expect(shown().queryByTestId('subscriptions.hours.total')).toBeNull();
+    expect(shown().getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
+    fail = true;
+    act(() => setActiveOrg(t.store, t.org));
+    expect(await screen.findByTestId('subscriptions.hours.failed')).toHaveAttribute('data-code', 'forbidden');
+    act(() => setActiveOrg(t.store, other));
+    expect(shown().queryByTestId('subscriptions.hours.failed')).toBeNull();
+    expect(shown().getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
+    cleanup();
+  });
+
   it('is the chart of the listed subscriptions while the hub has the feature off or no organization is active', async () => {
     for (const [on, org] of [
       [false, 'active'],

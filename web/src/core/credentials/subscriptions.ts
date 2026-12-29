@@ -53,8 +53,9 @@
 //   (`addSubscriptions`: one login per entry, all at once, each with its own outcome). The organizations a new one is
 //   for are set once its login is done, by `setSubscriptionUse`. Every login root to such a device says
 //   `extended: true` (this client reads `verify`, `reason` and the new stages). `setSubscriptionMailbox` sets or
-//   removes the mailbox of an existing one. A login that needs the new path (own mailbox, registration) is refused for
-//   an older device (`no_device_available`); otherwise the single login of KOR-69 stays (no slot).
+//   removes the mailbox of an existing one. A login that needs the new path (own mailbox, registration, a stored record,
+//   whose mailbox an older device would drop) is refused for an older device (`no_device_available`); otherwise the
+//   single login of KOR-69 stays (no slot).
 // - ADR-106 (section 3a): an automatic login on a parallel device that can also show its screen
 //   (`subscriptionDevices().screen`) says `vnc: true`, so the person can take a waiting check for humans over.
 // - ADR-1892: an active admin manages the organization's subscriptions like its own. `openSubscription`,
@@ -69,12 +70,10 @@ import { newHeader, openCredential, sealCredential, verifyCredential } from '../
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
-  fetchRecord,
   isHeaderTime,
   isOwnMailbox,
   isProgramSubscriptionBody,
   listOwnKeys,
-  openRecord,
   type OwnKey,
   ownKeys,
   sealingKey,
@@ -114,11 +113,11 @@ import {
   NEED_LOADING,
   type NeedFound,
   needIn,
+  type Only,
   ownFirst,
   ownList,
   readById,
   removeById,
-  type Seen,
   writeById,
   writeSecond,
 } from '../subscriptions/onelist';
@@ -754,64 +753,17 @@ export async function loginDevices(
   return { ...found, cause };
 }
 
-/** The devices of the user's primary login of the second program (`loginDevices`): when the one the hub prefers would
- *  lose the record's mailbox (`losesMailbox`), those that keep it, as the agent tool chooses. */
-export async function primaryProgramDevices(context: TasksContext): ReturnType<typeof loginDevices> {
-  const found = await loginDevices(context, 'openai');
-  if (found.preselected === null || found.parallel || !(await losesMailbox(await primaryRecord(context)))) return found;
-  return loginDevices(context, 'openai', true);
-}
-
-/** Opens a record that is read, with the keys that are read. */
-type Opening = () => Promise<{ readonly body: unknown }>;
-
-/** Whether a login on a device without the options would lose a mailbox: its runner stores the login of the second
- *  program without the one the record holds. The record holds one, or whether it does is not known, because it does not
- *  open here; `null`: there is no record. A record or a key that cannot be read is no answer: whoever reads it
- *  (`storedRecord`, `primaryRecord`) fails with that error. */
-async function losesMailbox(open: Opening | null): Promise<boolean> {
-  if (open === null) return false;
-  try {
-    const { body } = await open();
-    return isRecord(body) && body.mailbox !== undefined;
-  } catch {
-    return true;
-  }
-}
-
-/** The subscription `id` of the user, or of `org`; null when there is no such record. */
-async function storedRecord(context: RequestsContext, id: string, org: string | undefined): Promise<Opening | null> {
-  const answer = await fetchSubscription(context, id, org === undefined);
-  if (answer === null) return null;
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) refuse('unauthorized');
-  const keys = await (org === undefined ? ownKeys(context, userId, identity) : orgKeys(context, org));
-  return () => openSubscription(context, id, answer, keys, org);
-}
-
-/** The user's primary record of the second program, read by its kind; null when there is none. */
-async function primaryRecord(context: RequestsContext): Promise<Opening | null> {
-  const record = await fetchRecord(context, PROGRAM_KIND);
-  if (record === null) return null;
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) refuse('unauthorized');
-  const keys = await ownKeys(context, userId, identity);
-  return () => openRecord(context, PROGRAM_KIND, record, keys);
-}
-
-/** `startProgramLogin` of the user's primary subscription of the second program; automatic (with its own or the stored
- *  mailbox) only on a device that takes the options (`no_device_available` for another one): a check for humans then
- *  waits for the person, with the login's screen where the device can offer it. The manual one goes to every device
- *  unless that would lose the record's mailbox (`losesMailbox`). */
+/** `startProgramLogin` of the user's primary subscription of the second program, only on a device that takes the options
+ *  (`no_device_available` for another one): an older one stores the login without the mailbox its record holds, also one
+ *  that is set while the login runs. A check for humans of the automatic one waits for the person, with the login's
+ *  screen where the device can offer it. */
 export async function startPrimaryProgramLogin(
   context: RequestsContext,
   device: string,
   mode: LoginMode,
 ): Promise<PreparedRequest> {
   const able = (await eligibleDevices(context)).find((item) => item.device_id === device)?.can ?? [];
-  const options = able.includes(PROGRAM_PARALLEL);
-  if (!options && (mode === 'automatic' || (await losesMailbox(await primaryRecord(context)))))
-    refuse('no_device_available');
+  if (!able.includes(PROGRAM_PARALLEL)) refuse('no_device_available');
   if (mode === 'manual') return startProgramLogin(context, device);
   const vnc = able.includes(PURPOSES.openai.screen);
   return startProgramLogin(context, device, { mode, extended: true, ...(vnc && { vnc }) });
@@ -852,8 +804,11 @@ export interface LoginInput {
   readonly ownMailbox?: boolean;
   /** The device can offer the login's screen (`SCREEN`): an automatic login on a parallel device then asks for it. */
   readonly screen?: boolean;
-  /** The owner's primary record of the second program, logged in without its ID (`subscriptionId` is then not sent), as
-   *  every device takes it; the device keeps what a person's one holds. */
+  /** The login replaces a stored record: only a parallel device takes it, because an older one stores the login without
+   *  the mailbox that record holds, also one that is set meanwhile or that does not open here. */
+  readonly stored?: boolean;
+  /** The owner's primary record of the second program, logged in without its ID (`subscriptionId` is then not sent); the
+   *  device keeps what a person's one holds. It is stored, so the same holds. */
   readonly plain?: boolean;
 }
 
@@ -916,9 +871,11 @@ export async function startSubscriptionLogin(
 ): Promise<PreparedRequest> {
   if (org !== undefined && input.account !== undefined) refuse('invalid_argument');
   if (input.mailbox !== undefined && !isMailbox(input.mailbox)) refuse('invalid_argument');
-  // a subscription with its own mailbox and a registration need a device that reads them
+  // a subscription with its own mailbox and a registration need a device that reads them, a stored one a device that
+  // keeps what its record holds
   const own = input.ownMailbox === true || input.mailbox !== undefined;
-  if ((own || input.account !== undefined) && !parallel) refuse('no_device_available');
+  const needs = own || input.account !== undefined || input.stored === true || input.plain === true;
+  if (needs && !parallel) refuse('no_device_available');
   const mode: LoginMode = own ? 'automatic' : input.mode;
   if (input.program === 'openai') return startSecondLogin(context, device, { ...input, mode }, parallel, org);
   const body: Record<string, unknown> = { mode, subscription_id: input.subscriptionId };
@@ -938,8 +895,8 @@ export async function startSubscriptionLogin(
 }
 
 /** `startSubscriptionLogin` of the second program (module comment), its mode decided and its own mailbox checked there:
- *  a login with nothing but a label and a note goes to every device in the form it takes, one with an option, and one of
- *  a stored record whose mailbox another device would lose (`losesMailbox`), only to a device that takes them. */
+ *  a new one with nothing but a label and a note goes to every device in the form it takes, one with an option only to a
+ *  device that takes them. */
 async function startSecondLogin(
   context: RequestsContext,
   device: string,
@@ -948,10 +905,7 @@ async function startSecondLogin(
   org: string | undefined,
 ): Promise<PreparedRequest> {
   const { mode, mailbox } = input;
-  if (!parallel) {
-    if (mode === 'automatic' || (await losesMailbox(await storedRecord(context, input.subscriptionId, org))))
-      refuse('no_device_available');
-  }
+  if (!parallel && mode === 'automatic') refuse('no_device_available');
   const record: Record<string, unknown> = {};
   for (const field of ['name', 'note', 'email'] as const) {
     const value = trimmed(input[field]);
@@ -1146,12 +1100,15 @@ const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
   JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
 
+const compared = (only: Only | undefined): Pick<Only, 'compared'> =>
+  only?.compared === undefined ? {} : { compared: only.compared };
+
 async function changeOnce(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org: string | undefined,
-  only: Seen | undefined,
+  only: Only | undefined,
   released: boolean,
 ): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
@@ -1180,7 +1137,8 @@ async function changeOnce(
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
   // from the same step, and a use that is set again also stores it for the ones it was released to before
-  const added = use.orgs.filter((item) => !before.includes(item));
+  // - the user itself, the use for the own sessions, is no organization
+  const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of the second provider: a changed login is a new one to the hub (`writeSecond`)
@@ -1202,8 +1160,10 @@ async function changeOnce(
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   const put = { record, expected_version: version, ...addresses };
   try {
-    if (second) await writeSecond(context, kindOfProvider(provider), put, same);
-    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, only?.sig);
+    // only over the record that was opened: one deleted and created again may have its ID and its version
+    const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
+    if (second) await writeSecond(context, kindOfProvider(provider), put, sig, same);
+    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, { version, sig, ...compared(only) });
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
@@ -1212,15 +1172,16 @@ async function changeOnce(
 }
 
 /** Changes an own subscription (module comment), or with `org` one of that organization the user is an
- *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). With `only` the record
- *  in this state alone: any other is `version_conflict`, and nothing is written. `released`: the edit sets the use, which
+ *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). It is written only over
+ *  the record that was opened. With `only` the record in this state alone: any other is `version_conflict`, and nothing
+ *  is written. `released`: the edit sets the use, which
  *  every own subscription takes, the primary one too. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: Edit,
   org?: string,
-  only?: Seen,
+  only?: Only,
   released = false,
 ): Promise<void> {
   if (await changeOnce(context, id, edit, org, only, released)) return;
@@ -1346,5 +1307,5 @@ export async function setSubscriptionUse(
 }
 
 /** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it, `only` as `removeById`. */
-export const removeSubscription = (context: RequestsContext, id: string, second = false, only?: Seen): Promise<void> =>
+export const removeSubscription = (context: RequestsContext, id: string, second = false, only?: Only): Promise<void> =>
   removeById(context, id, second, only);

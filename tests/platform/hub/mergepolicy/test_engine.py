@@ -18,6 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import holds, hubfacts, review_columns
+from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
@@ -58,6 +59,7 @@ def stored(facts: Any, gate: str | None = None, config: Any = ...) -> dict[str, 
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()) if config is ... else config, "release_gate": gate}
     data[review_columns.BUILT] = True
+    data[checks.ROWS] = "success"  # every build names the state of the rows of the heavy runs (ADR-3478)
     return data
 
 

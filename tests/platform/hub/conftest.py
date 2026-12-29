@@ -632,19 +632,23 @@ def records_switch_unbound() -> Iterator[None]:
     review_columns._BOUND[0] = before
 
 
-_LIVE_IMAGES: list[bool] = []
-"""The binding of `central_images` of each test hub `start_hub` built and that still runs, innermost last."""
+_LIVE_COUNTING: list[dict[str, bool]] = []
+"""The bindings of `central_images` and `central_builds` of each test hub `start_hub` built and that still runs,
+innermost last."""
+_UNBOUND_COUNTING = dict(scheduler_occupancy._bound)
+"""The bindings of code that runs without an app (`agent_hub.scheduler.occupancy.bind`)."""
 
 
 @pytest.fixture(autouse=True)
-def images_switch_unbound() -> Iterator[None]:
-    """The process switch `central_images` (`agent_hub.scheduler.occupancy.bind`), handled as `records_switch_unbound`
-    handles its own: a test without an app counts as a hub with the switch off, whatever hub an earlier test of the
-    same worker built (the statements of `diskroom.reservations` and `occupancy.counts` depend on it)."""
-    before = scheduler_occupancy._bound["central_images"]
-    scheduler_occupancy._bound["central_images"] = _LIVE_IMAGES[-1] if _LIVE_IMAGES else False
+def counting_switches_unbound() -> Iterator[None]:
+    """The process switches `central_images` and `central_builds` (`agent_hub.scheduler.occupancy.bind`), handled as
+    `records_switch_unbound` handles its own: a test without an app counts as code that runs without one, whatever hub
+    an earlier test of the same worker built (the statements of `diskroom.reservations` and `occupancy.counts` depend
+    on them)."""
+    before = dict(scheduler_occupancy._bound)
+    scheduler_occupancy._bound.update(_LIVE_COUNTING[-1] if _LIVE_COUNTING else _UNBOUND_COUNTING)
     yield
-    scheduler_occupancy._bound["central_images"] = before
+    scheduler_occupancy._bound.update(before)
 
 
 @pytest.fixture(autouse=True)
@@ -1099,7 +1103,7 @@ def start_hub(
     # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
     selfmerge._BOUND[0] = False
     _LIVE_BINDINGS.append(review_columns.records())
-    _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
+    _LIVE_COUNTING.append(dict(scheduler_occupancy._bound))
     try:
         with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
             base.event_hooks = {
@@ -1110,7 +1114,7 @@ def start_hub(
             work_starts.wait()  # a work start left to the worker is judged on this test's database, never on the next
     finally:
         _LIVE_BINDINGS.pop()
-        _LIVE_IMAGES.pop()
+        _LIVE_COUNTING.pop()
 
 
 PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")

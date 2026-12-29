@@ -30,7 +30,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   `--pulls` `all` or `admins`; the hub's next decision follows it. For `--base main` the value is `release_gate`: a
   release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
   `--repair-ignores on` lets the hub merge a pull request that ignores a test run only when its entry names the repair
-  or the overrun (ADR-3374), never for `main`; without the option that value stays.
+  or the overrun (ADR-3374), never for `main`. `--verified-rows on` holds every head of the repository, whatever its
+  base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`. Without
+  its option each value stays.
 - `repo merge-owner list|set --org ORG` (ADR-695, addendum of 2026-12-28): whose finished pull requests the hub merges
   at once (`GET` and `PUT /v1/orgs/{org}/merge-owners`): for such a person neither a protected path, nor the class,
   nor the author's role holds the merge; every other condition stays. `list` names the persons and whether each counts
@@ -499,6 +501,8 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
     rule = {"repo": args.repo, "base": args.base, "merge_after": args.merge_after, "pulls": args.pulls}
     if args.repair_ignores is not None:
         rule["repair_ignores"] = args.repair_ignores == "on"
+    if args.verified_rows is not None:
+        rule["verified_rows"] = args.verified_rows == "on"
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
@@ -660,6 +664,11 @@ def register(tree: Tree) -> None:
         "--repair-ignores",
         choices=("on", "off"),
         help="whether an ignored test run must name its repair task or overrun (without: as stored)",
+    )
+    sub.add_argument(
+        "--verified-rows",
+        choices=("on", "off"),
+        help="whether every head of the repository needs its light checks' own verdict on its test rows (as stored)",
     )
     owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)
     sub = tree.command(

@@ -275,7 +275,9 @@ Each last word of a superseded head is posted again every tick until GitHub take
 stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for
 good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
 reason=<expired|full|kind>`). A followed head that posts a status drops the one of its commit on the same context
-(`_overtake`), and a restart loses them all. Its link is the head's page, as for every status of a check.
+(`_overtake`), and a restart loses them all. Where another followed head already reports the context on the same
+commit, no last word is posted: that head posts its own status again (`_repeat`). Its link is the head's page, as for
+every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -2305,8 +2307,8 @@ class Controller:
             description = stamped(orphan.version, note)
             for context in contexts:
                 item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
-                self._leave(item)
-                await self._flush(item)
+                if self._leave(item):
+                    await self._flush(item)
         self.log(f"ci.orphan_ended number={orphan.number} reason={reason}")
 
     async def _cancel(self, check_id: str, reason: str) -> None:
@@ -2880,9 +2882,8 @@ class Controller:
         """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an
         old last word never follows a newer status. One of a context on which nothing new is posted stays until GitHub
         takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
-        heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
-        without checks, and the last word of another pull request on the same commit while this head's status is
-        unchanged."""
+        heavy one no command ordered again, a light one of a draft without the label `ci`, or the aggregate of a
+        head without checks."""
         posted = (head.repository.key, head.sha, context)
         self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
 
@@ -3627,15 +3628,35 @@ class Controller:
             self.target(head),
             self.clock(),
         )
-        self._leave(item)
-        await self._flush(item)
+        if self._leave(item, head):
+            await self._flush(item)
 
-    def _leave(self, item: Leftover) -> None:
+    def _leave(self, item: Leftover, ended: Head | None = None) -> bool:
         """Keep a last word of a head no longer followed until GitHub takes it (`leftovers`, `_flush`); beyond
-        `LEFTOVER_MAX` the oldest is dropped."""
+        `LEFTOVER_MAX` the oldest is dropped. False, and nothing is kept, where another followed head than `ended`
+        reports the context on the same commit: its status counts there and is posted again (`_repeat`)."""
+        if self._repeat(item, ended):
+            return False
         self.leftovers.append(item)
         if len(self.leftovers) > LEFTOVER_MAX:
             self._drop(self.leftovers[0], "full")
+        return True
+
+    def _repeat(self, item: Leftover, ended: Head | None) -> bool:
+        """Whether a followed head other than `ended` posts a status on the commit and context of `item`: a new turn of
+        the head after a restart with a changed definition, or another pull request on the same commit. That head posts
+        its status there once more on the next tick (`_post`), since the last one GitHub took may be of the ended
+        turn; an old last word would replace it, and nothing would post it again."""
+        found = False
+        for head in self.heads.values():
+            if head is ended or (head.repository.key, head.sha) != (item.repository.key, item.sha):
+                continue
+            if item.context == aggregate.CONTEXT and head.repository.aggregated and head.runs:
+                head.summary_posted, found = None, True
+            for run in head.runs:
+                if run.check.context == item.context and run.want is not None and posts_check(head.repository, run):
+                    run.posted, found = None, True
+        return found
 
     def _drop(self, item: Leftover, reason: str) -> None:
         self.leftovers.remove(item)

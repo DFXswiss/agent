@@ -116,7 +116,7 @@ def _named(
             owner.execute(statement, values)
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(database, *SEEDED)
-    mains = [
+    mains: list[dict[str, Any]] = [
         {"session_id": new_id(), "task_id": _task_id(n), "org_id": desk.org, "state": STATES[n % len(STATES)]}
         for n in range(1, listed + 1)
     ]
@@ -124,6 +124,8 @@ def _named(
         request = cast(StateRequest, SimpleNamespace(connection=conn))  # the provider reads only the connection
         device_state._pull_repos(request, mains)  # warm
         found = {item["session_id"]: item["pull_repos"] for item in mains if "pull_repos" in item}
+        listing = "SELECT full_name FROM hub.core_repo WHERE org_id = %s ORDER BY id"  # the order of the seed's array
+        repos_of_org = [str(row[0]) for row in conn.execute(listing, (desk.org,)).fetchall()]
         plan = _plan(conn, [desk.org])
         seconds = []
         for _ in range(runs):
@@ -141,6 +143,13 @@ def _named(
         f" ({resting} of them at rest); runs={runs} median_ms={ordered[runs // 2] * 1000:.2f}"
         f" max_ms={ordered[-1] * 1000:.2f}\nplan: {json.dumps(plan)}"
     )
+    assert len(repos_of_org) == REPOS
+    # each session names the repositories of the open pull requests the seed gave its task, and no other session any
+    expected: dict[str, set[str]] = {}
+    for n in range(1, pulls + 1):
+        session = str(mains[(n * 37) % listed]["session_id"])  # of the task `1 + (n * 37) % listed`
+        expected.setdefault(session, set()).add(repos_of_org[n % REPOS])
+    assert found == {session: sorted(repos) for session, repos in expected.items()}
     assert len(found) == len({1 + (n * 37) % listed for n in range(1, pulls + 1)}), len(found)
     assert resting, "no session at rest named its repositories"
     assert all(1 <= len(repos) <= pull_repos.MAX_REPOS for repos in found.values())

@@ -650,7 +650,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
-  repair_ignores:flag
+  repair_ignores:flag verified_rows:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
   state:code base:clear head:clear head_sha:code merged_by:clear created_at:time updated_at:time merged_at:time
   closed_at:time review_decision:code mergeable:code mergeable_head_sha:code mergeable_base_sha:code
@@ -1145,6 +1145,9 @@ work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
+workflow_run_outside: corepulls | id:uuid org_id:uuid repo:code workflow:code branch:clear head_sha:code run_id:number
+  run_attempt:number failed_only:flag actor_id:uuid agent_id:uuid idempotency_key:code state:code reason:code
+  created_at:time claimed_at:time ended_at:time
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number
   head_sha:code heavy:flag run_id:number run_attempt:number failed_only:flag made_run_id:number actor_id:uuid
   agent_id:uuid lead_agent:uuid lead_name:code idempotency_key:code state:code reason:code created_at:time

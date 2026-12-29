@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -64,6 +65,27 @@ def test_a_session_of_another_device_needs_a_pull_request_link(scene: Scene) -> 
     assert _refusal(scene, scene.device, _check(scene, scene.device, task, session, new_id())) == "author_not_writer"
     _link(scene, task, session)
     assert len(scene.append(scene.device, _check(scene, scene.device, task, session, new_id()))) == 1
+
+
+@pytest.mark.parametrize("reason", ["device_failed", "runner_not_updated"])
+def test_a_session_the_hub_moved_goes_on_bearing_the_checks_of_its_device(scene: Scene, reason: str) -> None:
+    """A repository's fixed session bears the checks of its release pull requests (production 2026-12-28: every check
+    after the move was refused, so the run's page stayed empty). The move takes the session's own output from the
+    device, not the checks its CI controller runs; a device the session never ran on still writes none."""
+    task, session = scene.start_session()
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.session SET state = 'stopped', state_reason = %s, ended_at = %s WHERE id = %s",
+            (reason, scene.world.hub.clock() - timedelta(days=13), session),
+        )
+    run = new_id()
+    for _state in ("queued", "failed"):
+        assert len(scene.append(scene.device, _check(scene, scene.device, task, session, run))) == 1
+    assert _stored(scene, run) == [(str(scene.device.id), task)] * 2
+    assert _refusal(scene, scene.device, scene.session_event(scene.device, session)) == "author_not_writer"
+    assert _refusal(scene, scene.other_device, _check(scene, scene.other_device, task, session, new_id())) == (
+        "author_not_writer"
+    )
 
 
 def test_a_device_is_refused_for_a_run_that_is_not_its_own(scene: Scene) -> None:

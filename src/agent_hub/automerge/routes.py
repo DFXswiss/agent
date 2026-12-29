@@ -187,7 +187,9 @@ def _put_rule(
     context: HubContext, principal: Principal, org: UUID, body: MergeRuleRequest
 ) -> tuple[dict[str, Any], bool]:
     user = cast(UUID, principal.principal_id)
-    rule = mergerules.Rule(body.repo.lower(), body.base, body.merge_after, body.pulls, body.repair_ignores)
+    rule = mergerules.Rule(
+        body.repo.lower(), body.base, body.merge_after, body.pulls, body.repair_ignores, body.verified_rows
+    )
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
         if session_agent(connection, principal):

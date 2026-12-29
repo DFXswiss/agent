@@ -126,6 +126,18 @@ def check_account(previous: Mapping[str, object], fields: Mapping[str, object]) 
         raise CredentialUnavailable("refused", OTHER_ACCOUNT)
 
 
+State = tuple[int, str | None]
+"""Exactly one stored state of a record: its version and its signature (`cache.signature`). A record deleted and created
+again under its ID has the same version, never the same signature."""
+
+
+def state_of(version: int, record: object) -> State:
+    return version, cache.signature(record)
+
+
+NO_RECORD: State = (0, None)
+
+
 @dataclass(frozen=True)
 class Subscription:
     """A cached, verified subscription record (metadata; the body stays encrypted)."""
@@ -143,6 +155,10 @@ class Subscription:
     @property
     def kind(self) -> str:
         return str(cast(Mapping[str, Any], self.record.get("header") or {}).get("kind", KIND))
+
+    @property
+    def state(self) -> State:
+        return state_of(self.version, self.record)
 
 
 COLUMNS = "id::text, owner_id::text, is_primary, version, record"
@@ -182,12 +198,20 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
 
 async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, version: int) -> bool:
     """The record `record_id` of `owner` is still cached at `version`, by its ID or as the owner's primary one: what
-    was judged of that version is about the login the record holds."""
+    was judged of that version is about the login the record holds. In a transaction of the caller it stays so until
+    the end of it: the row is locked against every writer (`cache.login_of` with `hold`), which locks no other row of
+    the two caches and never the outbox in the same transaction, so nobody waits in a circle."""
+    # two statements: PostgreSQL takes no row lock in a UNION
     cur = await conn.execute(
-        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s"
-        " UNION ALL SELECT 1 FROM runner.credential_cache"
-        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s",
-        (record_id, owner, version, owner, record_id, version),
+        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s FOR SHARE",
+        (record_id, owner, version),
+    )
+    if await cur.fetchone() is not None:
+        return True
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.credential_cache"
+        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s FOR SHARE",
+        (owner, record_id, version),
     )
     return await cur.fetchone() is not None
 
@@ -475,6 +499,7 @@ async def put_sealed(
     version: int,
     record: Mapping[str, Any],
     *,
+    sig: str | None,
     kind: str = KIND,
     request_id: str | None = None,
     sealed: Mapping[str, object] | None = None,
@@ -483,7 +508,8 @@ async def put_sealed(
 ) -> int | None:
     """Write `record`, sealed as version `version + 1`, and cache it: the stored version, None after a
     `version_conflict`; any other refusal is `CredentialUnavailable("refused", code)`, transport errors propagate.
-    `sealed`: the address fields of a login (`addresses.sealed`)."""
+    `sig`: the signature of the record it replaces, None for a new one (`cache.send_expecting`). `sealed`: the address
+    fields of a login (`addresses.sealed`)."""
     out: dict[str, Any] = {
         "owner_id": owner,
         "record": dict(record),
@@ -493,7 +519,7 @@ async def put_sealed(
     if request_id is not None:
         out["request_id"] = request_id
     send = functools.partial(cache._sync(context).client.request, "PUT", _target(record_id))
-    call = functools.partial(addresses.write, send, out, owner)
+    call = functools.partial(cache.send_expecting, functools.partial(addresses.write, send, owner=owner), out, sig)
     # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
     async with cache._fetch_lock(context, record_id, kind):
         try:
@@ -515,7 +541,7 @@ async def _put(
     context: Any,
     owner: str,
     record_id: str,
-    version: int,
+    replaced: State,
     body: Mapping[str, object],
     *,
     request_id: str | None,
@@ -524,8 +550,10 @@ async def _put(
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
-    """Seal `body` as version `version + 1` under the newest epoch and write it, a `login` with its address sealed
-    beside it (`addresses.sealed`); None after a `version_conflict`."""
+    """Seal `body` as the version after `replaced` (`NO_RECORD`: a new record) under the newest epoch and write it over
+    that record alone, a `login` with its address sealed beside it (`addresses.sealed`); None after a
+    `version_conflict`."""
+    version, sig = replaced
     record = await seal(context, owner, record_id, version, body, kind=kind)
     sealed = await addresses.sealed(context, record, str(body["email"]), body) if login else None
     return await put_sealed(
@@ -534,6 +562,7 @@ async def _put(
         record_id,
         version,
         record,
+        sig=sig,
         kind=kind,
         request_id=request_id,
         sealed=sealed,
@@ -555,10 +584,11 @@ async def new_fields(context: Any, owner: str, kind: str) -> dict[str, object]:
     return {"use": {"pool": False, "orgs": [owner]}} if owner in book.acting_orgs() else {}
 
 
-def check_started(started: int | None, version: int) -> None:
-    """Refuse a login that began with the version `started` when the record is no longer that version (0: gone): its
-    owner logged it out, deleted it or changed it meanwhile. None: a login a person asked for, which replaces it."""
-    if started is not None and started != version:
+def check_started(started: State | None, current: State) -> None:
+    """Refuse a login that began with the record `started` when `current` is another one (`NO_RECORD`: gone): its owner
+    logged it out, deleted it, also when a new one took its ID and version, or changed it meanwhile. None: a login a
+    person asked for, which replaces it."""
+    if started is not None and started != current:
         raise CredentialUnavailable("refused", "version_conflict")
 
 
@@ -571,23 +601,23 @@ async def store_login(
     *,
     kind: str = KIND,
     same_account: bool = False,
-    started: int | None = None,
+    started: State | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Write the login of a further subscription (module docstring); the stored version. Without `request_id` the
     platform's own login of the measuring device (`login.unattended`). With `same_account` never one of another account
-    than the record holds or held at the time of the write (`check_account`). With `started`, the version the login
-    began with, only while the record still is that version (`check_started`). `fields` without a token are no login:
-    they change a stored record and create none (0)."""
+    than the record holds or held at the time of the write (`check_account`). With `started`, the record the login began
+    with, only while it is still that one (`check_started`). Every write replaces only the record that was read for it.
+    `fields` without a token are no login: they change a stored record and create none (0)."""
     login = "token" in fields
     for _attempt in range(cache.PUT_ATTEMPTS):
         current = await cache._transient(context, lambda: fetch(context, record_id, kind), delays, sleep, "read")
         kept: dict[str, object] = {}
-        version = 0
+        replaced = NO_RECORD if current is None else current.state
         if current is not None and (current.primary or current.owner != owner):
             raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
-        check_started(started, 0 if current is None else current.version)
+        check_started(started, replaced)
         if current is not None:
             async with opened(context, current) as previous:
                 if same_account:
@@ -595,7 +625,6 @@ async def store_login(
                 kept = kept_fields(kind, previous, fields)
                 if not login and "email" in previous:
                     kept["email"] = previous["email"]
-            version = current.version
         elif not login:
             return 0
         else:
@@ -608,7 +637,7 @@ async def store_login(
                 context,
                 owner,
                 record_id,
-                version,
+                replaced,
                 body,
                 request_id=request_id,
                 kind=kind,
@@ -630,7 +659,7 @@ async def reseal(context: Any, found: Subscription) -> bool:
         return False
     try:
         async with opened(context, found) as body:
-            stored = await _put(context, found.owner, found.id, found.version, body, request_id=None, kind=found.kind)
+            stored = await _put(context, found.owner, found.id, found.state, body, request_id=None, kind=found.kind)
     except (CredentialUnavailable, HubRefusal, HubTransportError) as exc:
         reason = exc.reason if isinstance(exc, CredentialUnavailable) else type(exc).__name__
         _line(context, f"reseal_failed id={found.id} reason={reason}")

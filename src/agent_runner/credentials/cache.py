@@ -90,7 +90,8 @@ ATTRIBUTE = "credential_listeners"
 Listener = Callable[[str, str], Awaitable[None]]
 PurgeListener = Callable[[str, str, str | None], Awaitable[None]]
 Sleep = Callable[[float], Awaitable[None]]
-Slot = Callable[[], Awaitable[tuple[int, str, Mapping[str, object]]]]
+Slot = Callable[[], Awaitable[tuple[int, str, str | None, Mapping[str, object]]]]
+"""`(version, record ID, signature, body)`: the record a write replaces, its signature None without one."""
 Seal = Callable[[Mapping[str, object]], dict[str, Any]]
 
 
@@ -174,18 +175,23 @@ def _target(owner: str, kind: str) -> str:
     return f"/v1/device/credentials/{owner}/{kind}"
 
 
-async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
-    """`(version, record)` of the cached record."""
+async def cached(
+    conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False
+) -> tuple[int, dict[str, Any]] | None:
+    """`(version, record)` of the cached record; `hold`: no writer changes it before the caller's transaction ends."""
     cur = await conn.execute(
-        "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
+        "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
+        + (" FOR SHARE" if hold else ""),
+        (owner, kind),
     )
     row = await cur.fetchone()
     return None if row is None else (int(row[0]), cast(dict[str, Any], row[1]))
 
 
-async def login_of(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[str, int] | None:
-    """`(record ID, version)` of the cached record: another record may take its place at the same version."""
-    current = await cached(conn, owner, kind)
+async def login_of(conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False) -> tuple[str, int] | None:
+    """`(record ID, version)` of the cached record: another record may take its place at the same version, with `hold`
+    only after the end of the caller's transaction."""
+    current = await cached(conn, owner, kind, hold=hold)
     return None if current is None else (str(current[1]["header"]["id"]), current[0])
 
 
@@ -275,6 +281,30 @@ def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
         found = {}
         setattr(context, FETCHES, found)
     return cast(dict[tuple[str, str], asyncio.Lock], found).setdefault((owner, kind), asyncio.Lock())
+
+
+def signature(record: object) -> str | None:
+    """The signature of a sealed record, None without one: with the ID and the version it names exactly this record,
+    also against one deleted and created again under the same ID and version."""
+    found = record.get("sig") if isinstance(record, Mapping) else None
+    return found if isinstance(found, str) else None
+
+
+async def send_expecting(
+    send: Callable[[dict[str, Any]], Awaitable[Mapping[str, Any]]], body: dict[str, Any], sig: str | None
+) -> Mapping[str, Any]:
+    """`send(body)` that replaces only the record with the signature `sig` (`expected_sig`; None: there is none yet):
+    the hub compares it under the owner's lock and answers `version_conflict` for another record of the same version. A
+    hub from before the field refuses it, points at the body and is asked once more without it; `expected_version` still
+    holds then."""
+    if sig is None:
+        return await send(body)
+    try:
+        return await send({**body, "expected_sig": sig})
+    except HubRefusal as refusal:
+        if refusal.code != "request_invalid" or refusal.detail.get("pointers") != [""]:
+            raise
+    return await send(body)
 
 
 async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
@@ -558,6 +588,13 @@ async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str,
 async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
     """`(header, body)` of the owner's credential for the duration of the block: the header of the very record the body
     was opened from (its ID and version), never a second read of the cache that a fetch may have moved."""
+    async with opened_copy(context, owner, kind) as (record, body):
+        yield cast(dict[str, Any], record["header"]), body
+
+
+@asynccontextmanager
+async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """`opened_header` with the whole sealed record, `(record, body)`."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
     try:
@@ -568,7 +605,7 @@ async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tu
         raise CredentialUnavailable("missing")
     body = await _open(context, owner, kind, record)
     try:
-        yield cast(dict[str, Any], record["header"]), body
+        yield record, body
     finally:
         body.clear()
 
@@ -596,7 +633,7 @@ async def open_record(context: Any, owner: str, kind: str, record: object) -> di
 
 
 async def put_renewal(
-    context: Any, owner: str, kind: str, record: Mapping[str, Any], expected_version: int
+    context: Any, owner: str, kind: str, record: Mapping[str, Any], expected_version: int, *, sig: str | None
 ) -> int | None:
     """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
     subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
@@ -605,13 +642,15 @@ async def put_renewal(
     needs, since a write without a request was never valid on it (`contracts/api/device-credential-put.request.json`,
     `contracts/changes/second-program-direct-access.md`). The stored version (cached at once), None after
     `version_conflict` (the caller reads the current record and decides); any other refusal is
-    `CredentialUnavailable("refused", code)`, transport errors propagate."""
+    `CredentialUnavailable("refused", code)`, transport errors propagate. `sig`: the signature of the record it replaces
+    (`send_expecting`)."""
     body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True}
     # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the hub
     # before this write never caches its answer after it
     async with _fetch_lock(context, owner, kind):
         try:
-            answer = await _sync(context).client.request("PUT", _target(owner, kind), body_out)
+            send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
+            answer = await send_expecting(send, body_out, sig)
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
                 return None
@@ -666,10 +705,11 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     return sealed
 
 
-async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
-    """`(version, record ID)` of the hub's current record, `(0, new ID)` without one. Only the header form is checked:
-    the values only feed `expected_version` (checked by the hub) and the ID of the replacing record, so a record whose
-    author can no longer be verified (e.g. a removed device) does not block a new connection."""
+async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str, str | None]:
+    """`(version, record ID, signature)` of the hub's current record, `(0, new ID, None)` without one. Only the header
+    form is checked: the values only feed `expected_version` and `expected_sig` (checked by the hub) and the ID of the
+    replacing record, so a record whose author can no longer be verified (e.g. a removed device) does not block a new
+    connection."""
     # the read and the purge of a `404` under the record's fetch lock, like a fetch: a record a fetch or write cached
     # after this read is never deleted by it; the purge's listeners run after the lock
     answer: Mapping[str, Any] | None = None
@@ -684,13 +724,13 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
     if answer is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
-        return 0, uuid7()
+        return 0, uuid7(), None
     record = answer.get("record")
     try:
         header = credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
     except CryptoError:
         raise CredentialUnavailable("invalid") from None
-    return cast(int, header["version"]), str(header["id"])
+    return cast(int, header["version"]), str(header["id"]), signature(record)
 
 
 async def _transient[T](
@@ -748,11 +788,11 @@ async def put(
     for _attempt in range(PUT_ATTEMPTS):
         built = body
         if slot is None:
-            version, record_id = await _transient(
+            version, record_id, sig = await _transient(
                 context, lambda: current_slot(context, owner, kind), delays, sleep, "read"
             )
         else:
-            version, record_id, built = await _transient(context, slot, delays, sleep, "read")
+            version, record_id, sig, built = await _transient(context, slot, delays, sleep, "read")
         body_out = await _request(context, owner, kind, record_id, version=version, body=built, request_id=request_id)
         # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no
@@ -763,8 +803,9 @@ async def put(
         stored: int | None = None
         async with _fetch_lock(context, owner, kind):
             try:
+                write = functools.partial(addresses.write, send, owner=owner)
                 answer = await _transient(
-                    context, functools.partial(addresses.write, send, body_out, owner), delays, sleep, "write"
+                    context, functools.partial(send_expecting, write, body_out, sig), delays, sleep, "write"
                 )
             except HubRefusal as refusal:
                 if refusal.code != "version_conflict":

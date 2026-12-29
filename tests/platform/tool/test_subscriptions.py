@@ -17,6 +17,7 @@ import pytest
 from agent_hub.subscriptions import outcomes
 from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account
+from agent_platform.credentials import MAX_ORGS
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
@@ -926,12 +927,14 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
     assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
-    # the owner's words are no new login, the logout is none of them; an older hub does not know the field
-    changed = [True, False] if form == "older-hub" else [True]
+    # the owner's words are no new login, the logout is none of them; an older hub knows neither the field nor the
+    # signature, and the newer one is left out first
+    older = form == "older-hub"
+    changed, ended = ([True, True, False], [False, False]) if older else ([True], [False])
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
-    assert said == [*changed, *changed, *changed, False]
+    assert said == [*changed * 3, *ended]
     # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
-    assert ["address" in put for put in state_of(hub).kind_puts] == [*(False for _ in said[1:]), True]
+    assert ["address" in put for put in state_of(hub).kind_puts] == [*[False] * len(changed) * 3, *[True] * len(ended)]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     if form == "older-hub":
         # it would remove whatever login is there: refused with the way until its update, and nothing is removed
@@ -950,19 +953,20 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
 def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     tool: Tool, hub: HubFake, account: User, form: str
 ) -> None:
-    """The user's primary login of the second provider by its ID: the plain login of that record, which every device
-    takes; the automatic one names its mode, for a device that takes the options."""
+    """The user's primary login of the second provider by its ID: the plain login of that record, for a device that
+    takes the options, because an older one drops the record's mailbox; the automatic one names its mode."""
     state_of(hub).older = form == "older-hub"
     hub.features = {"multi_agent": True}
     _org, _wg, device = assign_device(tool, hub, account)
     state_of(hub).programs.add(device)
     relay(hub).script["program.login"] = [[(SECOND.authorize, False)]]
     rid = second(hub, account, GPT)
+    assert tool.run("subscriptions", "login", "--id", rid)[1]["reason"] == "device_outdated"
+    runs_both(hub, device)
     code, started = tool.run("subscriptions", "login", "--id", rid, "--wait", "5")
     assert code == 0, started
     assert (started["subscription_id"], started["step"]) == (rid, "authorize")
     assert opened(hub, started["request_id"]) == {"kind": PROGRAM_KIND}
-    runs_both(hub, device)
     relay(hub).script["program.login"] = [[({"step": "done", "email": "gpt@example.com"}, True)]]
     again = tool.run("subscriptions", "login", "--id", rid, "--automatic", "--wait", "5")[1]
     assert (again["subscription_id"], again["step"]) == (rid, "done")
@@ -1281,6 +1285,48 @@ def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, acc
     assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
     for argv in (("--measure", "--pool"), ()):
         assert tool.run("subscriptions", "use", "--id", record_id, *argv)[1]["reason"] == "use", argv
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """ADR-1882, "Built: the clients name the own sessions in a use": the user in `orgs` is no organization to the tool,
+    and naming other ones takes the own sessions away from nobody; only `--measure` ends them."""
+    login = login_of(kind, name="Team", use={"pool": False, "orgs": [account.id]})
+    record_id = add(hub, account.id, sealed(hub, account, login, kind=kind))
+    listed = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    assert listed[record_id]["use"] == {"pool": False, "own": True, "orgs": []}
+    done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)[1]
+    assert done["use"] == {"pool": False, "own": True, "orgs": [ORG]}
+    kept = {"pool": False, "orgs": sorted([ORG, account.id])}
+    assert (stored(hub, account, record_id)["use"], state_of(hub).puts[-1]["use"]) == (kept, kept)
+    # with them the use names one ID more than the organizations: the bound holds for both together
+    many = [part for _ in range(MAX_ORGS) for part in ("--org", uuid7())]
+    assert tool.run("subscriptions", "use", "--id", record_id, *many)[1]["reason"] == "use"
+    assert stored(hub, account, record_id)["use"] == kept
+    assert tool.run("subscriptions", "use", "--id", record_id, "--measure")[1]["use"] == {"pool": False, "orgs": []}
+    assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": []}
+
+
+@BOTH
+def test_the_own_id_is_no_organization_to_release_a_subscription_to(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    """No hub and no runner serves the own sessions by it yet, so it is refused before anything is sent."""
+    login = login_of(program.kind, name="Team", use={"pool": False, "orgs": [ORG]})
+    record_id = add(hub, account.id, sealed(hub, account, login, kind=program.kind))
+    entries = json.dumps([program.entry(name="a"), program.entry(name="b", orgs=[ORG, account.id])])
+    for argv, stdin, entry in (
+        (("use", "--id", record_id, "--org", ORG, "--org", account.id), "", None),
+        (("add", "--name", "x", *program.flag, "--org", account.id), "", None),
+        (("add-many", "--file", "-"), entries, 1),
+    ):
+        refused = tool.run("subscriptions", *argv, stdin=stdin)[1]
+        assert (refused["error"], refused["reason"]) == ("invalid_argument", "use"), argv
+        assert refused.get("entry") == entry, argv
+    assert state_of(hub).puts == []
+    assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": [ORG]}
 
 
 @pytest.mark.parametrize("kind", KINDS)

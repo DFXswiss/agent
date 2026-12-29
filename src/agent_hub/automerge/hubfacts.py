@@ -77,6 +77,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   requires: without it `checks` does not pass, `light_missing` is true and it is named as not started
   (`_aggregate_missing`); a pending or failed one counts like every status. Before, only the run of the required
   workflow that never came kept such a head from merging before its light checks had begun.
+- **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
+  repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
+  decides it (`agent_hub.automerge.heavyrows`); elsewhere a commit status of that name counts as it stands.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
@@ -115,7 +118,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
   reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the
-  workflow runs, which the reader does not follow; mostly `304`s) - never on every pass; a pull
+  workflow runs, which the reader does not follow; mostly `304`s) or names no state of the rows of the heavy runs
+  (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
   request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the
   least recently built first within a rank: a live merge request or the release, then one that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
@@ -141,7 +145,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`hub.core_pull.head_sha`) without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
   pull request (`changed_at` not after `source_read_at`: a review that requests changes, a red check or a red guard
   written after the build's read makes the facts stale until the next build), and while the reader reads the
-  repository (not throttled, no read error, no failed read but GitHub's rate limit), and not while GitHub had not
+  repository (not throttled, no read error, no failed read but GitHub's rate limit), and never while they name no state
+  of the rows of the heavy runs (`checks.ROWS`), nor while GitHub had not
   computed the merge state (`decidable`, `MERGEABLE_UNREAD`). A Ready alone does not make the facts of its head old:
   they take the new draft and the merge state GitHub answers then (`agent_hub.automerge.readied`, `_carry`, ADR-3487);
   every other change does, also one beside the Ready. Else none - the decision then
@@ -1524,18 +1529,33 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
         alone.update(red=True, checks="failure")
 
 
+async def _runs_of(
+    read: Any, repo: str, number: int, shas: tuple[str, ...]
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
+    """The workflow runs of the head, the first of `shas`, and those of all of them; None both when one does not
+    read. The rows of the heavy runs belong to the head alone, so a run of the merge commit owes no verdict on them."""
+    try:
+        listed = [await workflow_runs(read, repo, sha, number) for sha in shas]
+    except GitHubAppError as error:
+        _swallow(error)
+        return None, None
+    return listed[0], [run for found in listed for run in found]
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
     files: list[dict[str, Any]] | None, notice: database_notice.Judged | None = None,
+    verified_rows: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
     the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
     (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
     when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
-    name), and `LIGHT_UNREAD`, `MIGRATIONS_UNREAD` and `MERGEABLE_UNREAD` where they did not read; `checks.LIGHT_ALONE`
-    while the rows of the heavy runs are not green, by the run that judged them where the head owes that (`heavyrows`),
+    name), and `LIGHT_UNREAD`, `MIGRATIONS_UNREAD` and `MERGEABLE_UNREAD` where they did not read; `checks.ROWS`, the
+    state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
+    `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     and `checks.RUNNING` while a check has no result; with `triage` (the pull request of a task in the working mode
     `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
@@ -1558,9 +1578,10 @@ async def _check_facts(
         migrations = None
     checks_fact, light_missing, unread = "failure", False, both is None
     # without the lists nobody knows the verdict on the rows either
-    alone = checks.light_unseen(heavyrows.UNJUDGED) if heavyrows.owes(repo, pull) else {}
+    owes = heavyrows.owes(repo, pull, asked=verified_rows)
+    alone = checks.LIGHT_UNSEEN if owes else {}
     ignored: frozenset[int] | None = frozenset()
-    rows = "failure"  # the state of the check of the rows of the heavy runs (`heavyrows`)
+    rows = heavyrows.UNJUDGED  # the state of the check of the rows of the heavy runs (`heavyrows`)
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
     still_open: dict[str, Any] | None = None
@@ -1570,17 +1591,16 @@ async def _check_facts(
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
         ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
         runs: list[dict[str, Any]] | None = None
-        if workflows or ignored_names or heavyrows.owes(repo, pull):
-            try:
-                runs = [run for sha in shas for run in await workflow_runs(read, repo, sha, number)]
-            except GitHubAppError as error:
-                _swallow(error)
+        own_runs: list[dict[str, Any]] | None = None
+        if workflows or ignored_names or owes:
+            own_runs, runs = await _runs_of(read, repo, number, shas)
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
         )
         judged = await heavyrows.state(
-            read, repo, pull, head, head_runs=head_lists[0] if head_lists else None, runs=runs
-        )
+            read, repo, pull, head, asked=verified_rows, head_runs=head_lists[0] if head_lists else None,
+            runs=own_runs,
+        )  # fmt: skip
         rows = checks.rows_of(both[1]) if judged is None else judged
         if judged is not None:  # the run's own verdict decides; the status of that name only shows it
             both = both[0], checks.without_rows(both[1])
@@ -1607,6 +1627,7 @@ async def _check_facts(
         "light_missing": light_missing,
         "mergeable": _mergeable(pull, listed),
         "red_checks": both is None or rows == "failure" or checks.red_checks(*both, verdicts),
+        checks.ROWS: rows,
         "migrations": migrations or "failure",
         **({MIGRATIONS_UNREAD: True} if migrations is None else {}),
         # a draft has no merge state a decision reads, and the governed release names GitHub's own words
@@ -2000,6 +2021,7 @@ async def build(
     triage: bool = False,
     fell_back: bool = False,
     classes: bool = False,
+    verified_rows: bool = False,
 ) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
@@ -2008,7 +2030,9 @@ async def build(
     of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pulls`), so `review2` counts a Review 2 of that model as well - the facts of
     the merge executor, auto-merge and the Ready rule alike. `classes`: the switch `finding_classes` is on, so the
-    review facts read a v2 block's `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
+    review facts read a v2 block's `merge_blockers` in place of `blocks_merge` (ADR-2294). `verified_rows`: the
+    organization's setting asks the repository for the verified verdict on its rows (`mergerules.verified_rows`,
+    ADR-3478)."""
     rules = _rules()
     pull = await _pull_of(read, f"/repos/{repo}/pulls/{number}")
     head = _obj(pull.get("head")).get("sha")
@@ -2058,7 +2082,7 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
-        triage=triage, files=files,
+        triage=triage, files=files, verified_rows=verified_rows,
         # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
         notice=database_notice.judge(repo, base_ref=base_ref, body=pull.get("body"), files=files),
     )  # fmt: skip
@@ -2248,8 +2272,12 @@ _AWAITED = (
 """A merge or a Ready may wait for these facts, by the hub's own rows: a live merge request, the release pull request
 (`_RELEASE`), or clean reviews (`_CLEAN`) without a failed check or a conflict, also while the checks still run. The few
 pull requests `build_told` still builds while the budget is scarce."""
-_RENEWABLE = f"({_CLEAN} AND f.built_at < %(renew)s)"
-"""A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
+_UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}'), false)"
+"""The kept facts are of a build that did not name the state of the rows of the heavy runs yet (`checks.ROWS`): no
+decision takes them (`fresh`), so they are due at once, as aged ones and ranked like them."""
+_RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
+"""A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
+nothing of its rows (`_UNNAMED`): both, or
 Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
 it is; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
@@ -2300,6 +2328,7 @@ decide no merge, and its facts stay fresh for its decision (`MAX_AGE_S`) with on
 one in five - fewer counted reads of the budget a central executor's background lane waits for (2026-12-24)."""
 _STALE = f"(CASE WHEN {_UNMERGEABLE} THEN %(stale_unmergeable)s ELSE %(stale)s END)"
 """The time before which a kept build is aged (`REBUILD_S`, `REBUILD_UNMERGEABLE_S`)."""
+_AGED = f"(f.built_at < {_STALE} OR {_UNNAMED})"
 FAILED_RETRY_S = 60
 """A build that failed after the reader's newest change of the pull request is not due again for this long
 (`_RETRYING`): before, it was due at once again - its failure keeps the old head, so it looks changed - and the second
@@ -2314,7 +2343,7 @@ _DUE_SET = (
     " AND r.read_error IS NULL"
     f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
-    f" OR f.source_read_at < p.changed_at OR f.built_at < {_STALE})"
+    f" OR f.source_read_at < p.changed_at OR {_AGED})"
 )
 """The pull requests whose facts are due or wait for the retry of a failed build (module docstring, "Due"): the body
 `_WAITING` reads, so a failing build counts there also while it waits for its retry."""
@@ -2329,8 +2358,8 @@ _LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
 builds whose lag after the change is measured (`_take`, `waiting`)."""
 _TRIGGER = (
     f"(CASE WHEN {_FAILED} THEN '{buildhours.RETRY}' WHEN {_MOVED} THEN '{buildhours.MOVED}'"
-    f" WHEN {_CHANGED} THEN '{buildhours.CHANGED}' WHEN f.built_at < {_STALE} AND {_RENEWABLE}"
-    f" THEN '{buildhours.RENEWAL}' WHEN f.built_at < {_STALE} THEN '{buildhours.AGED}' ELSE '{buildhours.ASKED}' END)"
+    f" WHEN {_CHANGED} THEN '{buildhours.CHANGED}' WHEN {_AGED} AND {_RENEWABLE}"
+    f" THEN '{buildhours.RENEWAL}' WHEN {_AGED} THEN '{buildhours.AGED}' ELSE '{buildhours.ASKED}' END)"
 )
 """Why the pull request is due (`Due.trigger`), for the count of the builds (`buildhours`) and the coordinator's step
 after a repeated one (`REPEATS`); it decides nothing about the build."""
@@ -2886,6 +2915,8 @@ class _Job:
     """The bases whose releases wait for their release gate by the organization's setting (`mergerules.gated`)."""
     repairing: tuple[str, ...] = ()
     """The bases whose rule asks for the repair of an ignored test run (`mergerules.repairing`, `ignores`)."""
+    verified_rows: bool = False
+    """Whether the repository owes the verified verdict on its rows by the setting (`mergerules.verified_rows`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -2948,7 +2979,8 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     tips = standing.tips(connection, pull.repo_id, now)
     gated = mergerules.gated(connection, org_id, pull.full_name) if merge_inputs.enabled(switches) else ()
     repairing = mergerules.repairing(connection, org_id, pull.full_name)
-    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips, gated, repairing)
+    verified = mergerules.verified_rows(connection, org_id, pull.full_name)
+    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips, gated, repairing, verified)
 
 
 PROJECTED_S = 2.0
@@ -3008,7 +3040,7 @@ def _inputs(context: Any, job: _Job) -> str:
     switches = context.config.features
     on = switches is not None and (switches.enabled(FINDING_CLASSES), merge_inputs.enabled(switches))
     pull = job.pull
-    rules = (review_columns.records(), job.gated, job.repairing)
+    rules = (review_columns.records(), job.gated, job.repairing, job.verified_rows)
     return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, *rules))
 
 
@@ -3286,7 +3318,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
                 now=job.at,
                 triage=pull.coordinated,
                 fell_back=job.fell_back,
-                **_named(classes=classes),
+                **_named(classes=classes, verified_rows=job.verified_rows),
             )
             built = await ignores.with_ignores(
                 context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at,
@@ -3560,14 +3592,24 @@ Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), re
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
-    """Whether a link's kept facts may be decided on (module docstring, "Decided on"): built for exactly the pull
+    """Whether a link's kept facts may be decided on (module docstring, "Decided on"): they are `current`, and their
+    build named the state of the rows of the heavy runs (`checks.ROWS`, ADR-3478). Facts of a build before that look
+    like facts of rows found complete, so the decision waits for the next build, and `due` builds them anew at once
+    (`_UNNAMED`)."""
+    return current(row, now, records=records) and checks.ROWS in row[2]
+
+
+def current(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
+    """Whether a link's kept facts say what holds now: built for exactly the pull
     request's current head without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
     pull request, its checks and its review comments, and while the reader reads the repository (not throttled, no
     read error, no failed read but GitHub's rate limit, whose hold the throttle names). `row`: pull head, built head,
     facts, failure, built at, source read at, changed at, reader, read error, read failure. With `records` (the switch
     `records_decide`, where the decision takes the class and the end of a draft hold from the records), facts of a
     build without the switch that may carry what only a review comment decided are not fresh either
-    (`review_columns.comment_decided`): the decision waits for the next build."""
+    (`review_columns.comment_decided`): the decision waits for the next build. A reader of one fact that has nothing to
+    do with the rows of the heavy runs asks this alone (`agent_hub.contexts.watch_text`: the title and text), and its
+    `row` may hold that fact in place of all of them."""
     pull_head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure = row
     if built_head is None or facts is None or failure is not None or pull_head != built_head:
         return False
@@ -3668,6 +3710,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.LIFECYCLE_OPEN,
         checks.IGNORED,
         checks.LIGHT_ALONE,
+        checks.ROWS,
         checks.RUNNING,
         GITHUB_MERGE,
         holds.AFTER_PULLS,

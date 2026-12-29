@@ -24,6 +24,7 @@ import { NameWithId } from '../../../calm/NameWithId';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { usePlacePages } from '../../../lists/PlacePages';
 import type { RowProps } from '../../../lists/WindowedList';
 import { knownPersonName } from '../../../names/names';
 import { AskedActView } from '../../../personacts/AskedActView';
@@ -71,6 +72,7 @@ export const confirmationAttributes = (item: ConfirmationItem) => ({
 export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
   const { row, agent, busy, onAct } = item;
   const { t, locale } = useI18n();
+  const pages = usePlacePages(row.act?.over ?? []);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const words = (step: StepConfirmation) => {
     const key = stepWords(step);
@@ -91,7 +93,7 @@ export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
         </NameWithId>
         <span className="break-all">· {row.target}</span>
       </p>
-      {row.act !== null && <AskedActView asked={row.act} />}
+      {row.act !== null && <AskedActView asked={row.act} pages={pages} />}
       {row.fields.length > 0 && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
           {row.fields.map(([name, value]) => (
@@ -116,7 +118,7 @@ export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
           type="button"
           className={PRIMARY}
           onClick={() => onAct(row, true)}
-          disabled={busy}
+          disabled={busy || !pages.all}
           data-testid="confirmations.confirm"
         >
           {t('confirmations.confirm')}

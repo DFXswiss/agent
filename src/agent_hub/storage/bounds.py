@@ -318,7 +318,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
         "row_history": (
             "record",
-            "E-66: every deleted or overwritten row of a kept table, never deleted; no reader loads it",
+            "E-66: every deleted or overwritten row of a kept table, never deleted; single rows are read by index"
+            " (agent_hub.storage.history)",
         ),
         **{
             f"{table}_removed": (
@@ -963,6 +964,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "workflow_run_request": (
             "entity",
             "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
+        ),
+        "workflow_run_outside": (
+            "entity",
+            "one per re-run of a workflow run an admin asked for in a repository the hub does not coordinate",
         ),
         "merge_operation": (
             "record",

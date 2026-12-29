@@ -494,7 +494,8 @@ def _in_scope(scope: Any, row: Any) -> bool:
 
 async def _build(read: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | None, str | None]:
     """The build of one row in scope (module docstring, step 1), or why there is none; a hold of the budget is
-    raised."""
+    raised. A repository the organization does not list takes no merge rule (`mergerules._LISTED`), so none of its heads
+    owes the verified verdict on its heavy test rows (ADR-3478): a commit status of that name counts as it stands."""
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     repo, number = str(row[1]), int(row[2])

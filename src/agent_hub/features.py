@@ -638,6 +638,21 @@ went stale. All twelve request paths that count the occupancy have their own tim
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
 marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
 results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
+CENTRAL_BUILDS = "central_builds"
+"""The hub orders the image builds of the signed build rules, branch rules and external rules alike (ADR-538 section
+4c, docs/platform/runbooks/central-executor.md sections 9 to 10, `agent_hub.centralbuilds`): on, the job
+`centralbuilds.loop` reads the heads of the rules in force and decides every build, the desired state orders the steps
+of a central executor (`central.builds`) and the builds of a runner device (`central_builds`), and both report through
+`POST /v1/device/central-builds/steps` and `POST /v1/device/central-builds/reports`. It is the one control of the
+builds: a runner has no setting for them, a central executor announces `central.builds` once its archive channel is
+set up. Off, the job reads and writes nothing, both desired-state lists are empty and run no statement, the two report
+routes do not exist (`404`), and the occupancy counts no build of before (`agent_hub.scheduler.occupancy.bind`). A
+build that ran when the hub was switched off is therefore ordered nowhere: its device cancels it and deletes its VM,
+its executor drops its archives, and its row stays as it was. Whatever the switch says, the build rules are signed,
+stored, listed (`GET /v1/platform/build-rules`, with the published images) and handed to the executor
+(`central.build_rules`), so they can be prepared while it is off. Switched on again, the loop goes on from the newest
+row of every rule: its loss check reaches every live build, a build that waited or was judged or fetched goes on, and
+one whose archives are gone ends `failed` or `error` and is built again on the next head or a re-signed rule."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -721,6 +736,7 @@ FEATURES = (
     HUB_SELF_MERGE,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
+    CENTRAL_BUILDS,
     ORG_KAS,
     ORG_PROGRAM_SUBSCRIPTIONS,
 )
