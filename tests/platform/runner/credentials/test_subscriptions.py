@@ -1717,6 +1717,31 @@ def test_a_new_record_whose_deletion_this_device_learnt_is_read_again_at_once(
 
 @EVERY_KIND
 @EITHER_CACHE
+def test_a_new_record_that_cannot_be_read_again_stays_away_until_the_owner_is_read(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool
+) -> None:
+    """The write ends without an error all the same: the hub stored the login, only this device does not hold it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, client = uuid7(), cache._sync(env.context).client
+
+        async def unreachable(*_args: Any, **_options: Any) -> Any:
+            raise HubTransportError("hub_unreachable")
+
+        async with cache.storing(env.context, own=True) as held:
+            asked = cache.asking(env.context)
+            held.append((await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, primary)), asked))
+            cache.dropped(env.context, record, kind)
+            monkeypatch.setattr(client, "request", unreachable)
+        assert await _held(env, record, kind, primary=primary) is None
+        assert ALICE in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
 def test_a_failure_at_one_cache_keeps_no_deleted_login_in_the_other(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool
 ) -> None:
