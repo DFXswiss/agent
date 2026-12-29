@@ -147,6 +147,8 @@ function device(t: CredWorld) {
 const LOGINS = ['subscriptions', 'subscriptions.addresses'];
 /** What a device that runs the second program's login alone announces. */
 const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
+/** ... and one that takes its options and keeps the mailbox of the record it replaces. */
+const PROGRAM_KEEPS = [...PROGRAM_ONLY, 'login.program_options'];
 
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
 function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
@@ -1080,6 +1082,21 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
   });
 
+  it.each([
+    [true, 'own account'],
+    [false, 'the account you want to add'],
+  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
+    const t = await programWorld();
+    const d = device(t);
+    if (held) await seed(t, kind, body);
+    credentialsPage(t);
+    if (held) await screen.findByTestId(`credentials.item.${kind}`);
+    await open();
+    await start();
+    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+    expect(await screen.findByTestId(at('failed'))).toHaveTextContent(words);
+  });
+
   it('reports failures of the device, of the start and of the hub, and tries again', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -1173,19 +1190,16 @@ describe('the code of a login', () => {
 describe('the login of the ChatGPT subscription', () => {
   it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
     const t = await programWorld();
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    // a device that would store the login without a mailbox the record holds, or gets meanwhile, is not offered
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     credentialsPage(t);
     await screen.findByTestId('credentials.item.openai_subscription');
     fireEvent.click(screen.getByTestId('openai-login.connect'));
-    if (own) {
-      // this device would store the login without that mailbox: it is not offered, one that keeps it is
-      const failed = await screen.findByTestId('openai-login.devices.failed');
-      expect(failed).toHaveAttribute('data-code', 'device_outdated');
-      const features = [...PROGRAM_ONLY, 'login.program_options'];
-      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
-      fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
-    }
+    const failed = await screen.findByTestId('openai-login.devices.failed');
+    expect(failed).toHaveAttribute('data-code', 'device_outdated');
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     const automatic = await screen.findByTestId('openai-login.mode.automatic');
     if (own) expect(automatic).toBeEnabled();
     else expect(automatic).toBeDisabled();

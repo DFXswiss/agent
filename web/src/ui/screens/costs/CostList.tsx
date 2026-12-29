@@ -1,7 +1,8 @@
 // One list of a page of the cost monitoring that shows other things as well (ADR-1010, 06-web.md section 9.3) as a card:
 // its title and the hub's count, the card table of its first rows, and "Show all {n}" to its full list. The rows are the
 // ones the hub answered in its order; a head orders them only when they are the whole list, because the order of a part
-// says nothing of the rest (the full list orders by the hub).
+// says nothing of the rest (the full list orders by the hub). `linked`: the way to the full list stands also below a whole
+// one.
 import '../../../core/i18n/lazy/calm';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -23,6 +24,8 @@ export function CostList<T>(props: {
   readonly total: number;
   readonly allTo: string;
   readonly none: string;
+  /** The full list can do what the card cannot (a search): the way there stands also below a list that is whole. */
+  readonly linked?: boolean;
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
@@ -47,7 +50,7 @@ export function CostList<T>(props: {
               testId={`${props.testId}.list`}
             />
             {/* the way to the full list (ADR-796 C3), in the card's inset below its rows */}
-            {!whole && (
+            {(!whole || props.linked === true) && (
               <div className="border-t border-gray-200 px-4 py-2">
                 <Link
                   className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"

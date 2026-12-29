@@ -224,7 +224,6 @@ or the part is cancelled after it; `cancelled` when the part was cancelled befor
 HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "test.yml": {
         "shard": ("test (workflow_dispatch)", ("start", "cancel")),
-        "timing": ("test (workflow_dispatch)", ("start", "cancel")),
         "pytest": ("test (workflow_dispatch)", ("final",)),
         "cancelled": ("test (workflow_dispatch)", ("not_run",)),
     },
@@ -232,7 +231,6 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "plan": ("platform-runner (workflow_dispatch)", ("start", "cancel")),
         "runner": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
-        "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "combine": ("platform-runner (workflow_dispatch)", ("final",)),
         "cancelled": ("platform-runner (workflow_dispatch)", ("not_run",)),
     },

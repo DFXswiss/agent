@@ -13,15 +13,10 @@
 // of 2026-12-27: both log in alike) runs through the same flow, in the same words, with the same (i) on where the login
 // is stored (`OpenPage`); it differs only in how a person confirms: at the address with the code shown here
 // (`Confirm`), so nothing is pasted back, and its login names the account itself; a
-// record that holds a mailbox gets a device that keeps it (`primaryProgramDevices`).
+// device takes it only when it keeps the mailbox a stored record holds (`loginDevices` with `parallel`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
-import {
-  loginDevices,
-  primaryProgramDevices,
-  type Program,
-  startPrimaryProgramLogin,
-} from '../../../../core/credentials/subscriptions';
+import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -74,7 +69,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     section: '.flow',
     manual: 'credentials.login.mode.paste',
     asksEmail: true,
-    devices: loginDevices,
+    devices: (context, program) => loginDevices(context, program),
     send: startLogin,
   },
   openai: {
@@ -82,7 +77,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     section: '',
     manual: 'credentials.login.mode.show',
     asksEmail: false,
-    devices: primaryProgramDevices,
+    devices: (context, program) => loginDevices(context, program, true),
     send: startPrimaryProgramLogin,
   },
 };
@@ -221,11 +216,14 @@ function Authorize({
 export function LoginRequest({
   program,
   prepared,
+  stored = false,
   onDone,
   onRetry,
 }: {
   readonly program: Program;
   readonly prepared: PreparedRequest;
+  /** The login of a stored subscription: only one of its own account is stored. */
+  readonly stored?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onRetry: () => void;
 }) {
@@ -269,6 +267,9 @@ export function LoginRequest({
       setSendError(failureCode(error));
     }
   };
+  // a login the device did not store: its answer has no words of its own for that
+  const notStored = stored ? 'login-check.not-stored' : 'login-check.not-stored.new';
+  const words = (code: string) => (code === 'token_invalid' ? t(notStored) : reason(code));
   const readError = follow.readError ?? original.readError;
   return (
     <div className="flex flex-col gap-4">
@@ -310,7 +311,7 @@ export function LoginRequest({
       {progress.step === 'failed' && (
         <>
           <p role="alert" data-testid={`${id}.failed`} data-code={progress.code}>
-            {t('credentials.claude.failed', { reason: reason(progress.code) })}
+            {t('credentials.claude.failed', { reason: words(progress.code) })}
           </p>
           <button type="button" className={BUTTON} onClick={onRetry} data-testid={`${id}.retry`}>
             {t('credentials.retry')}
@@ -334,12 +335,15 @@ export function LoginRequest({
 export function LoginFlow({
   program,
   automatic,
+  stored = false,
   onDone,
   onClose,
 }: {
   readonly program: Program;
   /** A mailbox is stored: the automatic mode may be chosen. */
   readonly automatic: boolean;
+  /** The login replaces a stored one (`LoginRequest`). */
+  readonly stored?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onClose: () => void;
 }) {
@@ -428,7 +432,7 @@ export function LoginFlow({
         </>
       )}
       {phase.kind === 'request' && (
-        <LoginRequest program={program} prepared={phase.prepared} onDone={onDone} onRetry={retry} />
+        <LoginRequest program={program} prepared={phase.prepared} stored={stored} onDone={onDone} onRetry={retry} />
       )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid={`${id}.close`}>
         {t('credentials.close')}

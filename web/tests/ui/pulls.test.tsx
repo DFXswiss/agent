@@ -37,6 +37,8 @@ import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
 import { routes } from '../../src/ui/screens/pulls/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { tab } from '../../src/ui/task-tabs/pulls';
+import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
+import { TaskPullsScreen } from '../../src/ui/screens/task/TaskPullsScreen';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
 import { idOf } from '../core/log/world';
 import { ENDED_AT, sealedRow, wgKey } from '../core/pulls/rows';
@@ -1685,6 +1687,71 @@ describe('Who worked on it (ADR-650)', () => {
     expect(within(panel).getByTestId('pulls.involved.unverified')).toHaveTextContent('1 entries could not be verified');
   });
 
+  it('shows ten tasks and leads to all of them, with a search and an order', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
+    const involved = await Promise.all(
+      Array.from({ length: 11 }, async (_, index) => ({
+        ...(await row(t, link.tag, id(index), SUB, 'pushed', '2026-12-04T10:03:00.000Z')),
+        id: id(index + 20),
+      })),
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`, () => ({
+      link,
+      involved,
+      truncated: false,
+      tasks: [],
+      tasks_truncated: false,
+    }));
+    const { router } = mount(
+      t,
+      [...SCREEN, { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }],
+      `/o/${t.org}/w/${t.wg}/pulls`,
+    );
+    const first = await screen.findByTestId('pulls.item');
+    details(first);
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    const panel = await within(first).findByTestId('pulls.involved');
+    expect(within(panel).getAllByTestId('pulls.involved.task')).toHaveLength(10);
+    expect(within(panel).queryByTestId('pulls.involved.rest')).toBeNull();
+    fireEvent.click(within(panel).getByTestId('pulls.involved.overview.show-all'));
+    expect(router.state.location.pathname).toBe(`/github/${A.repo}/pull/${A.number}/all`);
+    expect(router.state.location.search).toBe(`?list=involved&org=${t.org}&wg=${t.wg}`);
+    // the eleven that pushed and the task of the link
+    await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } });
+    await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(1));
+    expect(screen.getByTestId('pulls.involved.task')).toHaveAttribute('data-task', TASK);
+  });
+
+  it('says a failed read of all of them with a way to try again, and finds nobody at a wrong address', async () => {
+    const t = await taskWorld();
+    base(t, []);
+    const tag = (await sealedRow(t, { task: TASK, ref: A })).tag;
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${tag}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+    });
+    const routes = [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }];
+    const at = `/github/${A.repo}/pull/${A.number}/all?list=involved`;
+    mount(t, routes, `${at}&org=${t.org}&wg=${t.wg}`);
+    expect(await screen.findByTestId('pulls.involved.all.failed')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('pulls.involved.all.retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('pulls.involved.all.empty')).toHaveTextContent('No task or session of this workgroup'),
+    );
+    cleanup();
+    mount(t, routes, `${at}&org=${t.org}&wg=none`);
+    expect(await screen.findByTestId('pulls.involved.all.empty')).toHaveAttribute('data-status', 'ready');
+  });
+
   it('shows the loading state and a failure', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
@@ -2146,23 +2213,33 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // 150 sealed links and a window of 100 rendered rows per move take longer than the default bound in jsdom
   }, 30_000);
 
-  it('renders at most PULLS_MAX_ROWS rows of the task tab as well (KOR-35)', async () => {
+  it('shows ten links on the task tab and at most PULLS_MAX_ROWS rows on their list page (KOR-35)', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
     const items: Record<string, unknown>[] = [];
     for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
       items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
-    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
-    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: items.length }));
+    const { router } = mount(
+      t,
+      [
+        { path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> },
+        { path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> },
+      ],
+      `/o/${t.org}/t/${TASK}`,
+    );
+    await waitFor(() => expect(shown()).toHaveLength(10));
+    fireEvent.click(screen.getByRole('link', { name: /^Show all/ }));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/pulls/linked`);
+    await waitFor(() => expect(shown().length).toBeGreaterThan(10));
     let moves = 0;
-    while (screen.queryByTestId('pulls.list.older') !== null && moves < 10) {
-      readOn('pulls.list');
+    while (screen.queryByTestId('task.pulls.page.rows.older') !== null && moves < 10) {
+      readOn('task.pulls.page.rows');
       moves += 1;
       expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
     }
     expect(moves).toBeGreaterThan(0);
-    expect(screen.getByTestId('pulls.list')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
+    expect(screen.getByTestId('task.pulls.page.rows')).toHaveAttribute('data-shown', String(PULLS_MAX_ROWS));
     // as above: longer than the default bound in jsdom
   }, 30_000);
 

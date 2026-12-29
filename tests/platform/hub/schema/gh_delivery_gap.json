@@ -30,7 +30,8 @@
     "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text) AND (ask_at IS NULL) AND (attempt_id IS NOT NULL) AND (asks < 5))",
     "(hook) WHERE ask_pending",
     "(hook, repository_id, event, delivered_at) WHERE (closed_by = ANY (ARRAY['settled'::text, 'expired'::text, 'import'::text]))",
-    "(repository_id, event, delivered_at) WHERE ((closed_by IS DISTINCT FROM 'stored'::text) AND (reason <> 'owner'::text))"
+    "(repository_id, event, delivered_at) WHERE ((closed_by IS DISTINCT FROM 'stored'::text) AND (reason <> 'owner'::text))",
+    "(repository_id, event, delivered_at) WHERE ((event = 'push'::text) OR (event IS NULL))"
   ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
@@ -49,7 +50,9 @@
       "route goes by hook (ADR-2032 S1a, S1c); the gaps closed without their delivery, which a build of merge facts looks",
       "for (ADR-2939, `agent_hub.automerge.mirrored.LOST`);",
       "the newest delivery of an event of a repository the hub never stored, for the reads of a",
-      "session's operations (#3069, migration 20261227150000_github_mirror_lost_facts)"
+      "session's operations (#3069, migration 20261227150000_github_mirror_lost_facts);",
+      "the pushes the hub did not hold around a workflow run, stored later or not (ADR-3800, migration",
+      "20261228221200_github_delivery_gap_push)"
     ],
     "writer": [
       "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",

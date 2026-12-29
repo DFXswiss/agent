@@ -53,24 +53,9 @@ def test_everything_runs_outside_a_pull_request(tmp_path: Path) -> None:
         "shard_list": json.dumps(list(range(1, SHARDS + 1))),
         "cover": "",
         "guest_linux": "true",
-        "timing_count": "0",  # a tree without a test marked `timing`
-        "timing_parts": "[]",
-        "realhub_count": "0",  # and without tests/platform/tool/realhub
+        "realhub_count": "0",  # a tree without tests/platform/tool/realhub
         "realhub_parts": "[]",
     }
-
-
-def test_the_timing_parts_name_the_files_of_their_tests(tmp_path: Path) -> None:
-    """`timing_parts` is the matrix of the job `timing`: per part its number and its test files (only those with a test
-    marked `timing`), `timing_count` how many parts there are."""
-    (tmp_path / "tests/platform/hub").mkdir(parents=True)
-    (tmp_path / "tests/platform/hub/test_fast.py").write_text("@pytest.mark.timing\ndef test_a(): ...\n")
-    (tmp_path / "tests/platform/test_plain.py").write_text("def test_b(): ...\n")
-    found = PLAN.outputs({**FULL, "shards": 1}, True, tmp_path)
-    assert (found["timing_count"], json.loads(found["timing_parts"])) == (
-        "1",
-        [{"part": 1, "targets": "tests/platform/hub/test_fast.py"}],
-    )
 
 
 def test_the_realhub_parts_name_their_files_and_the_shards_leave_them_out(
@@ -124,8 +109,6 @@ def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
         "shard_list": "[1, 2]",
         "cover": "*/src/agent_guest/attach.py",  # a deleted module has nothing to gate
         "guest_linux": "false",
-        "timing_count": "0",
-        "timing_parts": "[]",
         "realhub_count": "0",
         "realhub_parts": "[]",
     }
@@ -157,13 +140,13 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.main(["platform"], env, root) == 0
     assert capsys.readouterr().out == (
         "targets=tests/platform/test_top.py\nshards=1\nshard_list=[1]\ncover=none\nguest_linux=false\n"
-        "timing_count=0\ntiming_parts=[]\nrealhub_count=0\nrealhub_parts=[]\n"
+        "realhub_count=0\nrealhub_parts=[]\n"
     )
     # every event but a pull request (a manual run, ADR-854) runs every suite in full, with the whole gate
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
     assert capsys.readouterr().out == (
-        "targets=tests/platform\nshards=1\nshard_list=[1]\ncover=\nguest_linux=true\ntiming_count=0\ntiming_parts=[]\n"
+        "targets=tests/platform\nshards=1\nshard_list=[1]\ncover=\nguest_linux=true\n"
         "realhub_count=0\nrealhub_parts=[]\n"
     )
     # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS),
@@ -202,9 +185,9 @@ def test_the_command_reads_the_change_against_the_target_branch(
 def test_the_plan_fails_for_a_test_file_without_measured_seconds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A test file the shard table lacks, or a file with a test marked `timing` the timing table lacks, would be dealt
-    out at the plugin's default of 12 s (run 49758868584: part 2 of `timing` and shard 7 ran out of their 9 minutes):
-    the plan names each with its table and fails."""
+    """A test file the shard table lacks would be dealt out at the plugin's default of 12 s (run 49758868584: shard 7
+    ran out of its 9 minutes): the plan names it with its table and fails. A file with a test marked `timing` needs no
+    other entry than that."""
     root = tmp_path / "tests/platform"
     (root / "hub").mkdir(parents=True)
     (root / "test_known.py").write_text("def test_a(): ...\n")
@@ -213,21 +196,16 @@ def test_the_plan_fails_for_a_test_file_without_measured_seconds(
     shards = {"files": {"test_known.py": 3, "hub/test_slow.py": 40}}
     write = PLAN.affected_tests.SHARD_PLUGIN.write_seconds
     write(root / "shard_seconds", shards["files"])
-    (root / "timing_seconds").mkdir()  # a table without an entry
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, tmp_path) == 1
     out, err = capsys.readouterr()
     assert out == ""  # no matrix from a guessed figure
     tail = ": no measured seconds; add its entry before the plan deals it out"
-    assert err.splitlines() == [
-        f"tests/platform/test_new.py (shard_seconds){tail}",
-        f"tests/platform/hub/test_slow.py (timing_seconds){tail}",
-    ]
-    # with both entries the plan deals every file out by its measured seconds
+    assert err.splitlines() == [f"tests/platform/test_new.py (shard_seconds){tail}"]
+    # with its entry the plan deals every file out by its measured seconds
     write(root / "shard_seconds", {"test_new.py": 2})
-    write(root / "timing_seconds", {"hub/test_slow.py": 30})
     assert PLAN.main(["platform"], push, tmp_path) == 0
-    assert "timing_count=1\n" in capsys.readouterr().out
+    assert "shards=1\n" in capsys.readouterr().out
 
 
 def test_a_storage_comparison_runs_the_named_files_on_both_storages_and_nothing_else(
@@ -266,13 +244,13 @@ def test_a_storage_comparison_runs_the_named_files_on_both_storages_and_nothing_
 
     found = planned(f" {b} {plain}  {served} {a} {other} {b} ")
     assert set(found) == set(PLAN.outputs(FULL, True, tmp_path))  # every output the workflow reads
-    # a timing file has parts of its own; the files of a shard run together, as do those of the job `realhub`
-    assert json.loads(found["timing_parts"]) == [*pair("1", b), *pair("2", a)]
-    assert json.loads(found["realhub_parts"]) == [*pair("realhub", served), *pair("shard", f"{plain} {other}")]
-    assert (found["timing_count"], found["realhub_count"]) == ("4", "4")
+    # the files of a shard run together, as do those of the job `realhub`; a file with a test marked `timing` is one of
+    # a shard's, whose command leaves that test out
+    assert json.loads(found["realhub_parts"]) == [*pair("realhub", served), *pair("shard", f"{b} {plain} {a} {other}")]
+    assert found["realhub_count"] == "4"
     assert (found["shards"], found["shard_list"], found["guest_linux"]) == ("0", "[]", "false")
     alone = planned(a)
-    assert (alone["timing_count"], alone["realhub_count"], alone["realhub_parts"]) == ("2", "0", "[]")
+    assert (alone["realhub_count"], json.loads(alone["realhub_parts"])) == ("2", pair("shard", a))
     # an unknown file, a directory and an option of pytest are refused, before anything is planned
     for wrong in ("tests/platform/hub/test_no.py", "tests/platform/hub", "--maxfail=1"):
         env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": f"{a} {wrong}"}
@@ -300,22 +278,21 @@ def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> No
     assert plan["env"]["STORAGE_COMPARISON"] == "${{ inputs.storage_comparison }}"
     disk = PLAN.COMPARED["disk"]
     data = "/var/lib/postgresql/data"
-    volumes = {name: jobs[name]["services"]["postgres"]["volumes"] for name in ("runner", "realhub", "timing")}
+    volumes = {name: jobs[name]["services"]["postgres"]["volumes"] for name in ("runner", "realhub")}
     named = [f"${{{{ matrix.pgdata || '{disk}' }}}}:{data}"]
-    assert volumes == {"runner": [f"{disk}:{data}"], "realhub": named, "timing": named}
+    assert volumes == {"runner": [f"{disk}:{data}"], "realhub": named}
     whole = PLAN.outputs(FULL, True, REPO_ROOT)
-    assert "pgdata" not in whole["timing_parts"] + whole["realhub_parts"]
+    assert "pgdata" not in whole["realhub_parts"]
     assert jobs["runner"]["if"] == "${{ needs.plan.outputs.shards != '0' }}"
     assert "needs.runner.result != 'success'" in jobs["combine"]["steps"][0]["if"]
     assert jobs["combine"]["steps"][0]["run"].rstrip().endswith("exit 1")
-    # both jobs end a compared part with the server's time beside each slow statement, and only a compared part
+    # the job `realhub` ends a compared part with the server's time beside each slow statement, and only a compared part
     printed = [
         [step for step in jobs[name]["steps"] if "slow_statements.py" in str(step.get("run"))]
-        for name in ("runner", "realhub", "timing")
+        for name in ("runner", "realhub")
     ]
     assert printed[0] == []
     assert len(printed[1]) == 1
-    assert printed[1] == printed[2]
     assert printed[1][0]["if"] == "${{ always() && matrix.pgdata }}"
     assert printed[1][0]["run"].rstrip().endswith("python scripts/slow_statements.py results.xml postgres.log")
 
@@ -431,18 +408,9 @@ def test_what_the_server_log_cannot_name_is_not_compared(tmp_path: Path, capsys:
 
 
 def test_the_committed_tables_name_every_test_file_of_the_plan() -> None:
-    """Every test file of `tests/platform` has its measured worker-seconds, every file with a test marked `timing` its
-    measured seconds: the whole suite's plan deals nothing out on a guessed figure."""
+    """Every test file of `tests/platform` has its measured worker-seconds: the whole suite's plan deals nothing out on
+    a guessed figure."""
     assert PLAN.affected_tests.unmeasured(REPO_ROOT, [PLAN.affected_tests.TESTS]) == []
-
-
-def test_the_timing_table_names_only_files_with_a_test_marked_timing() -> None:
-    """A removed or renamed file, or one whose last test marked `timing` lost the mark, leaves `timing_seconds/` with
-    it (its file there), as a stale file of `shard_seconds/` fails `test_pytest_shard.py::test_the_committed_table`."""
-    script = PLAN.affected_tests
-    table = script.SHARD_PLUGIN.load_seconds(REPO_ROOT / script.TESTS / script.TIMING_TABLE)
-    stale = sorted(set(table) - set(script.timing_files(REPO_ROOT, [script.TESTS])))
-    assert stale == [], f"remove their files from {script.TESTS}/{script.TIMING_TABLE} (or rename them)"
 
 
 def _coverage_of(root: Path, *modules: str) -> None:

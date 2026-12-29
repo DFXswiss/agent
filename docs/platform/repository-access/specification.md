@@ -540,7 +540,7 @@ Each is `repository_id`, a reference, `uuid`, NULL, default none, `REFERENCES hu
 | `hub.merge_request` | `(repository_id, state)` | RA-06 |
 | `hub.auto_merge_order` | `(repository_id, base) WHERE ended_at IS NULL` | RA-06 |
 | `hub.ci_start` | `(repository_id, number)` | RA-06 |
-| `hub.merge_operation`, `hub.workflow_run_request`, `hub.orchestrator_lead` | `(repository_id)` | RA-06 |
+| `hub.merge_operation`, `hub.workflow_run_request`, `hub.workflow_run_outside`, `hub.orchestrator_lead` | `(repository_id)` | RA-06 |
 | `hub.core_merge_rule` | `UNIQUE (org_id, repository_id, base) WHERE repository_id IS NOT NULL AND superseded_by IS NULL` | RA-06 |
 | `hub.pull_record_pull` | `UNIQUE (org_id, repository_id, number) WHERE repository_id IS NOT NULL AND superseded_by IS NULL` | RA-06 |
 | `hub.pull_record_pull` | `(superseded_by) WHERE superseded_by IS NOT NULL` | RA-06 |

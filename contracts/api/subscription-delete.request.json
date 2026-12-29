@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscription-delete.request.json",
   "title": "DELETE /v1/subscriptions/{id} request",
-  "description": "Hard delete of an own subscription record and its reading (03-api.md section 4.8, ADR-090). Without query parameters whatever is stored; with version and sig only the record the caller opened.",
+  "description": "Hard delete of an own subscription record and its reading (03-api.md section 4.8, ADR-090). Without query parameters whatever is stored; with version and sig only the record the caller opened, and with the three compared_ parameters beside them only while the record it was compared with is in that state.",
   "type": "object",
   "properties": {
     "version": {
@@ -12,6 +12,20 @@
     },
     "sig": {
       "description": "the signature of the record the caller opened; only together with version",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
+    "compared_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the other record of the same owner the caller compared this one with (one account, one record): 409 version_conflict with detail.compared, its ID, once that record is another one, gone or another owner's; only together with compared_version, compared_sig, version and sig"
+    },
+    "compared_version": {
+      "description": "the version of the signed header of that record",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,8}$"
+    },
+    "compared_sig": {
+      "description": "the signature of that record",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
     }

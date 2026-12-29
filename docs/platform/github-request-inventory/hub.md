@@ -108,6 +108,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
 - Amended on 2026-12-26: #2810 adds one caller to E2, the job `workflowruns.send` (`agent_hub.workflowruns.sender.Sender`, role `coordinator`, operations `actions.dispatch` and `actions.runs`).
   It sends H-111 or H-112 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
+- Amended on 2026-12-28: with #3800 the job `workflowruns.send` also re-runs a run in a repository the hub does not coordinate, by H-112 and with no further request; it reads nothing there.
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
@@ -335,7 +336,7 @@ Notes:
    A commit the mirror holds only a workflow run of is always asked at GitHub.
    Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
-   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of `DFXswiss/agent`, which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
+   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of a repository whose merge rule asks for it (`verified_rows`), which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
    Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
    Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.

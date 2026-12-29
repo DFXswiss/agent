@@ -11,9 +11,11 @@ export const COVERS = [
   'route:/platform/fleet/all',
   'route:/platform/fleet/:device',
   'route:/platform/fleet/:device/vms',
+  'route:/platform/fleet/:device/orgs',
   'route:/platform/fleet/work-starts',
   'list:platform.fleet',
   'list:platform.fleet.vms',
+  'list:platform.fleet.orgs',
   'list:platform.fleet.work-starts',
 ];
 
@@ -108,5 +110,14 @@ test('route:/platform/fleet/:device', async ({ volume }, info) => {
     ready: (current) => current.getByTestId('platform-fleet.vm').first(),
     primary: (current) => current.getByTestId('calm.filter.search'),
     also: ['list:platform.fleet.vms'],
+  });
+  // the organizations the device serves, or the sentence that it serves none
+  await openView(volume, info, {
+    id: 'route:/platform/fleet/:device/orgs',
+    path: `${path}/orgs`,
+    ready: (current) =>
+      current.getByTestId('platform-fleet.org-row').first().or(current.getByTestId('platform-fleet.orgs.none')),
+    primary: (current) => current.getByTestId('calm.filter.search'),
+    also: ['list:platform.fleet.orgs'],
   });
 });

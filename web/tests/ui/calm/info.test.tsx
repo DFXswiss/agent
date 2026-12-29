@@ -222,11 +222,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
     'wg-settings.auto-merge.account.info',
     'wg-settings.auto-merge.account.hint',
   ],
-  [
-    'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
-    'company-github.private.info',
-    'identities.company.private.about',
-  ],
+  ['src/ui/screens/github-accounts/company.tsx', 'company-github.private.info', 'identities.company.private.about'],
   ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
   ['src/ui/settings/sections/credentials/LoginFlow.tsx', 'login-stored.info', 'credentials.login.stored'],
 ];

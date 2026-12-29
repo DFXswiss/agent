@@ -2345,7 +2345,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
   Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
   No start by hand goes around it.
-  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there; it shows a result only once every due run has its row.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 
@@ -4702,6 +4702,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   They do it on the pull request's page or with a request of their own agent they confirm with the passkey, also in a repository the hub does not keep.
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
+  The re-run of workflow runs in every repository, also outside those the hub coordinates, is [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md), pull request #3800.
 
 <a id="e-103"></a>
 

@@ -805,6 +805,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    The primary record is logged in without its ID as long as it holds no name, no note and no mailbox, because every device takes that login.
    One that holds a mailbox, or does not open at the client, goes only to a device of `program_parallel`: an older runner stores the login without the mailbox.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
+   Amended 2026-12-28: every login without an ID goes only to a device of `program_parallel` ("A write replaces exactly the record it read", point 4).
    Amended 2026-12-28: both clients add every new subscription of an organization by a new ID, also the first one without a name and a note, because their list can be out of date and a login without an ID would then replace a login that is stored.
 6. **The list of shared subscriptions.**
    A row of `shared` of `GET /v1/me/subscriptions` names its provider family (`provider`), so a page never shows a record of the second program under the first one's name.
@@ -1242,6 +1243,27 @@ Review 1 of #3379 found two paths on which the platform could store another acco
 6. **The web says before closing that the chosen use is not saved**, while a login of either program still runs, as `then` of the agent tool does (decision 3 of "one login for both programs").
 
 No contract, table or feature token changes.
+
+### A write replaces exactly the record it read
+
+The review of #3783 found that a record deleted and created again under its ID has the version of the former one, so a write compared by the version alone could store a login over it.
+It also found that a login was taken back although the record it was compared with had changed meanwhile, and that a login without its ID could go to an older runner although the primary record held a mailbox the client did not know of.
+
+1. **Every write names the signature of the record it read** (`expected_sig`): the logins, renewals and re-seals of a runner, and the changes, uploads and moves of the agent tool and of the web, for a primary record as for every other one.
+   The hub compares it with the version, under the lock of the owner's records.
+   A signature named where no record is stored is `version_conflict` as well.
+2. **A login is taken back only while both records are the compared ones.**
+   The write and the removal name the other record too (`compared`), and the hub compares both under the same lock.
+   After `version_conflict` the client compares again, as before three times at most.
+3. **Of two logins written in the same millisecond the one with the smaller ID is the earlier one**, in the agent tool and in the web alike, so two clients never take back both.
+4. **A login that can replace a stored record goes only to a device that takes the options** (`program_parallel`, and `subscription_parallel` for the first program).
+   That is every login by the ID of a stored record, for both programs, and every login of the second program without an ID, whatever the client read of the record: another client can store a mailbox after that read, and an older runner stores its login without it.
+   A new ID replaces nothing, and its login goes to every device as before.
+   The first program's login without an ID stays as it is: its record holds a setup token and no mailbox.
+   This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
+5. **An older hub** refuses a field it does not know and changes nothing.
+   The caller then writes again without it, held by the version alone as before.
+   Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 
 ## What remains before the preferred model applies
 

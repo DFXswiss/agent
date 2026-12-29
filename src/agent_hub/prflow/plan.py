@@ -250,9 +250,9 @@ class Assessment:
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     heavy_rows_open: bool = False
-    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
-    change touches has no renewed row yet that passed or is ignored, or the hub refuses an ignored one
-    (`ignores_refused`). No light check."""
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is not green: a heavy run
+    the change touches has no renewed row yet, or one that failed and is not ignored, or the
+    hub refuses an ignored one (`ignores_refused`). No light check."""
     ignores_refused: tuple[str, ...] = ()
     """Why the hub refuses rows of the test runs the pull request ignores (`automerge.ignores.REASONS`, ADR-3374),
     sorted; `heavy_rows_open` is then true, and the explanation names them once the light checks passed."""

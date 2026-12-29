@@ -269,30 +269,61 @@ def test_the_history_of_a_merge_request_names_its_total(watch: Watch, monkeypatc
 
 
 def test_the_total_of_a_history_counts_only_what_a_member_reads(watch: Watch) -> None:
-    """Of the rows of one history a member counts those of readable workgroups and the member's own, on every page."""
+    """Of the rows of one history a member counts those of readable workgroups and the member's own, each once, on every
+    page."""
     shown, hidden = watch.mine.default_wg, watch.hidden
     readable = add(watch, HISTORY, watch.admin, wg=shown)
     foreign = add(watch, HISTORY, watch.admin, wg=hidden)
+    placeless = add(watch, HISTORY, watch.member)
     own = add(watch, HISTORY, watch.member, wg=hidden)
+    both = add(watch, HISTORY, watch.member, wg=shown)
     newest = add(watch, HISTORY, watch.admin, wg=hidden)
-    assert history(watch, watch.member, limit="1") == ([own], 2)
-    assert history(watch, watch.member, limit="1", before=encode_before(own)) == ([readable], 2)
+    assert history(watch, watch.member, limit="1") == ([both], 4)
+    assert history(watch, watch.member, limit="1", before=encode_before(both)) == ([own], 4)
+    assert history(watch, watch.member, limit="9") == ([both, own, placeless, readable], 4)
     assert history(watch, watch.member, limit="9", wg=hidden) == ([own], 1)
-    assert history(watch, watch.member, limit="9", wg=shown) == ([readable], 1)
-    assert history(watch, watch.admin, limit="9") == ([newest, own, foreign, readable], 4)
+    assert history(watch, watch.member, limit="9", wg=shown) == ([both, readable], 2)
+    assert history(watch, watch.admin, limit="9") == ([newest, both, own, placeless, foreign, readable], 6)
 
 
 def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The count reads at most the newest `HISTORY_SCAN` rows; when they do not settle the total, none is named."""
+    """The count reads at most `HISTORY_SCAN` rows; when they do not settle the total, none is named. Rows a member may
+    not read never take the member's total away."""
     rows = [add(watch, HISTORY, watch.admin, wg=wg) for wg in (watch.mine.default_wg, watch.hidden, watch.hidden)]
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 3)
     assert history(watch, watch.member, limit="9") == (rows[:1], 1)
     assert history(watch, watch.admin, limit="9") == (rows[::-1], 3)
-    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
-    assert history(watch, watch.member, limit="9") == (rows[:1], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 1)
+    assert history(watch, watch.member, limit="9") == (rows[:1], 1)
     assert history(watch, watch.admin, limit="9") == (rows[::-1], None)
+    own = add(watch, HISTORY, watch.member, wg=watch.hidden)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], 2)
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 1)
-    assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], 2)
+    assert history(watch, watch.admin, limit="9") == ([own, *rows[::-1]], 2)
+
+
+def test_a_target_of_rows_a_member_may_not_read_answers_like_an_unknown_one(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More rows of the target than a page looks at, without a workgroup or in one the member does not read: the
+    member's page is empty and at its end, and a history of them has the total 0."""
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 2)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    for wg in (None, watch.hidden) * 3:
+        add(watch, HISTORY, watch.admin, wg=wg)
+    for query in ({}, {"action": HISTORY}, {"action": "pr"}, {"wg": watch.hidden}, {"wg": watch.mine.default_wg}):
+        answers = []
+        for target in (HISTORY, "no such target"):
+            params = {"target": target, "limit": "9", **query}
+            response = watch.member.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
+        assert answers[0] == answers[1], query
+        assert (answers[0]["rows"], answers[0]["next_before"]) == ([], None)
+        assert answers[0].get("total") == (0 if query == {"action": HISTORY} else None)
 
 
 LONG_HISTORY = f"""
@@ -309,9 +340,9 @@ def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows
     watch: Watch, owner: psycopg.Connection[Any]
 ) -> None:
     """With both bounds as they are: 1,000 rows are counted, one more reads as 1,001 however many there are, and a
-    member who reads 1,000 of them gets that total as long as the newest 5,000 rows hold them all, then none."""
+    member who reads 1,000 of them gets that total however many others there are."""
     wg = watch.mine.default_wg
-    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, None)):
+    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, 1000)):
         owner.execute(LONG_HISTORY, {"org": watch.mine.id, "wg": wg, "rows": more})
         assert history(watch, watch.admin, limit="1")[1] == admin
         assert history(watch, watch.member, limit="1")[1] == member
@@ -319,29 +350,43 @@ def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows
 
 
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
-    a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
+    """The count never reads a row from the table, whatever the reader and the filters (`history_count`,
+    `agent_hub.audit.walk.count_statement`). The history is a fifth of the audit: in a table of a few pages that holds
+    nothing else, reading all of it is the cheapest plan."""
     for _ in range(300):
         add(watch, HISTORY, watch.admin, wg=watch.mine.default_wg)
         for _ in range(4):
             add(watch, "operation.accepted", watch.admin)
     _vacuum(owner, "hub.audit")
     org, start = UUID(watch.mine.id), format_time(watch.now() - timedelta(days=1))
-    for member in (None, UUID(watch.member.id)):
-        for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
-            for window in (EVERY_TIME, parse_window(start, None)):
-                statement, params = history_count(
-                    org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
-                )
-                with watch.hub.pool.connection() as connection:
-                    lines = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
-                read = "\n".join(str(line[0]) for line in lines)
-                assert "Index Only Scan using audit_merge_history on audit" in read, read
-                assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
-                # both by the organization and the target: by less the count would read other histories too
-                key = f"Index Cond: ((org_id = '{org}'::uuid) AND (target_id = '{HISTORY}'::text)"
-                assert read.count(key) == 2, read
-                assert re.findall(r"Heap Fetches: (\d+)", read) == ["0", "0"], read  # as run, not only as planned
+    reader = (UUID(watch.member.id), frozenset({UUID(watch.mine.default_wg)}))
+
+    def scans(statement: str, params: Any, prepare: str = "SELECT 1") -> list[str]:
+        """The scans of the audit in the plan of a statement run behind `prepare`."""
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(prepare)
+            rows = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
+        lines = [str(line[0]) for line in rows]
+        found = [line.split("->")[-1].split(" on audit")[0].strip() for line in lines if " on audit" in line]
+        read = "\n".join(lines)
+        # all by the organization and the target: by less the count would read other histories too
+        assert len(re.findall(r"Index Cond: .*org_id = .*target_id [>=]", read)) == len(found), read
+        assert re.findall(r"Heap Fetches: (\d+)", read) == ["0"] * len(found), read  # as run, not only as planned
+        return found
+
+    for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
+        for window in (EVERY_TIME, parse_window(start, None)):
+            filters: dict[str, Any] = {"action": HISTORY, "target": HISTORY, **extra}
+            admin = scans(*history_count(org, filters=filters, window=window))
+            assert admin == ["Index Only Scan using audit_merge_history"] * 2
+            asked = walk.Asked(org, filters, window.since, window.before, [], [], reader)
+            with watch.hub.pool.connection() as connection:
+                run = walk.narrow_run(connection, asked, "target")
+            assert run is not None
+            known = [UUID(watch.mine.default_wg)]
+            member = scans(*walk.count_statement(asked, run, known, 5000, 1000), walk.PINNED)
+            own = ["Index Only Scan using audit_own_target"] * (0 if extra else 2)
+            assert sorted(member) == ["Index Only Scan using audit_org_target_wg"] * 2 + own
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
@@ -1026,9 +1071,10 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
         with watch.hub.pool.connection() as connection:
             run = walk.task_run(connection, asked)
             assert run is not None
-            newest = walk.newest_statement(asked, run, head, TARGET_SCAN)
-            found = {seq for *_counted, fitting in connection.execute(*newest).fetchall() for seq in fitting}
-            seqs = sorted(found, reverse=True)[:TARGET_SCAN]
+            every = walk.every_entry(asked)
+            newest = walk.scan_statement(every, [run], head + 1, walk.ENTRIES)
+            seqs, held = walk.Entries(connection, every, run).newest(head, TARGET_SCAN)
+            assert held == tuple(part for part in run if part[1][-1] is not None or asked is admin)
             readable = [seq for seq in range(1005000, 1000000, -1) if seq % 10 in tens]
             assert seqs == readable[:TARGET_SCAN]
             window = task_window_statement(asked, run, seqs[-1], seqs[0], limit=10)

@@ -68,7 +68,7 @@
     }
   },
   "central_executor": {
-    "central.builds": "the image builds are configured (`central.buildrun.configured`)",
+    "central.builds": "the archive channel of the image builds is set up (`central.buildrun.configured`)",
     "central.builds.socket": "the secrets socket of the image builds is ready (`central.buildrun.socket_ready`)",
     "central.relay": "`RELAY_URL` and `RELAY_LISTEN` are set (`relay.tasks.configured`)",
     "central.secrets": "`RELAY_URL` and `RELAY_LISTEN` are set (`relay.tasks.configured`)",

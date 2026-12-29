@@ -224,6 +224,7 @@ It amends sections 1 and 6; every other section stays as it is.
   The window orders by `(- seq)`, an order only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) and `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) return (migration `20261218203702_audit_target_action`, built concurrently), so no custom or generic plan walks `audit_pkey` over other organizations' rows (Review 2 of #1709).
   Each index holds a predicate only its own window proves (`seq > 0`, `action IS NOT NULL`), and a cursor above 2^53 - 1 is `400 request_invalid`, so every bound is a bigint of the index.
   An `action` that names one action without dotted children narrows the window through the second index, so such a page fills; the index `audit_org_target` of migration `20261218190123_audit_target` serves no read any more and is dropped; every combination holds 100 ms per request and statement (hub-call inventory M52).
+  Since migration `20261228204042_audit_target_ranges` this window is an admin's alone: where it ended told a member of rows this member may not read, so a member's list with `target` goes down ranges of readable rows (`agent_hub.audit.walk`).
 - The new routes and the filter exist only while the switch `merge_requests` is on.
 - Measured in `tests/platform/hub/merging/test_merge_managers_timing.py` (ADR-1191).
 

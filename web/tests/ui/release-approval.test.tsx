@@ -2072,6 +2072,19 @@ describe("the person's own act (ADR-3726)", () => {
     expect(screen.queryByTestId('release.approve.github')).toBeNull();
   });
 
+  it('keeps the button off until every page of the open conditions was opened', async () => {
+    const conditions = Array.from({ length: 11 }, (_, at) => `failed: platform / job-${at}`);
+    const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
+    onPage(made);
+    expect(await give()).toBeDisabled();
+    expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(10);
+    expect(screen.getByTestId('release.own.conditions.unseen')).toBeVisible();
+    fireEvent.click(screen.getByTestId('release.own.conditions.next'));
+    expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(1);
+    expect(await give()).toBeEnabled();
+    expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+  });
+
   it.each([null, 'operator', 'device_flow'])(
     'gives way to the approval with an exception: no GitHub account is needed (%s)',
     async (account) => {

@@ -20,8 +20,9 @@ OF_THE_OTHER = {"start": frozenset({"run_id"}), "rerun": frozenset({"workflow", 
 
 
 class RunRequest(BaseModel):
-    """Body of `POST /v1/orgs/{org}/workflow-run-requests`: `start` names `workflow` and `branch`, `rerun` the kept run
-    `run_id` and with `all` every job of it instead of only the failed ones."""
+    """Body of `POST /v1/orgs/{org}/workflow-run-requests`: `start` names `workflow` and `branch`, `rerun` the run
+    `run_id` and with `all` every job of it instead of only the failed ones. In a repository the hub coordinates the run
+    is one the hub keeps; in any other GitHub judges it (`outside`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     action: Literal["start", "rerun"]

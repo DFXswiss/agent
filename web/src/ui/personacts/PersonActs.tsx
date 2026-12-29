@@ -53,6 +53,7 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
+import { usePlacePages } from '../lists/PlacePages';
 import { useOwnAccount } from './useOwnAccount';
 import { useProof } from './useProof';
 import { Conditions, reasonText, refusalText } from './words';
@@ -234,6 +235,7 @@ const actKey = (item: ActItem): string => item.id;
 
 function ActRow({ item }: RowProps<ActItem>) {
   const { t } = useI18n();
+  const shown = usePlacePages(item.passed_over);
   const unclear = item.outcome === 'act_unclear' || item.outcome === 'act_unanswered';
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.row" data-act={item.act}>
@@ -254,7 +256,7 @@ function ActRow({ item }: RowProps<ActItem>) {
       )}
       {item.passed_over.length > 0 && (
         <Disclosure summary={t('acts.passed', { count: String(item.passed_over.length) })} testId="acts.row.passed">
-          <Conditions codes={item.passed_over} testId="acts.row.conditions" />
+          <Conditions shown={shown} testId="acts.row.conditions" />
         </Disclosure>
       )}
     </div>

@@ -46,6 +46,7 @@ export function ProgramLogin({
       <LoginFlow
         program={program}
         automatic={automatic}
+        stored={login.stored}
         onDone={(email) => {
           setOpen(false);
           onDone(program, email);

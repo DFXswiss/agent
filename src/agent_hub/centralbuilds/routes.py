@@ -15,6 +15,9 @@ reports `published` with `digest` and `tag`: the signed manifest digest and the 
 
 The newest image every external rule published, with its digest and revision tag, is listed with the build rules
 (`GET /v1/platform/build-rules`, field `published`, `store.published`).
+
+Both routes exist only while the switch `central_builds` is on (`agent_hub.features.CENTRAL_BUILDS`), else `404`: the
+hub then orders nothing, so no report changes a build.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_v
 from agent_hub.centralbuilds import loop, store
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.features import CENTRAL_BUILDS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.stream.publish import hint
@@ -106,7 +110,7 @@ async def _run(
     return answer
 
 
-@router.post("/v1/device/central-builds/steps", auth="device", right="device:session")
+@router.post("/v1/device/central-builds/steps", auth="device", right="device:session", feature=CENTRAL_BUILDS)
 async def post_step(context: Context, principal: ActiveDevice, body: StepReport) -> dict[str, Any]:
     """The executor's report of a step (module docstring)."""
     now, executor = context.clock(), device_id(principal)
@@ -128,7 +132,7 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
     )
 
 
-@router.post("/v1/device/central-builds/reports", auth="device", right="device:session")
+@router.post("/v1/device/central-builds/reports", auth="device", right="device:session", feature=CENTRAL_BUILDS)
 async def post_report(context: Context, principal: ActiveDevice, body: DeviceReport) -> dict[str, Any]:
     """The device's report of a build (module docstring)."""
     now, device = context.clock(), device_id(principal)
