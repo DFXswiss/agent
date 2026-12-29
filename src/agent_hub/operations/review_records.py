@@ -30,8 +30,9 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 `not_core`, `not_kept` and `other_task` (`ACCEPTING`) refuse nothing. For the first two the hub keeps no row of the
 pull request, so it has nowhere to store a record; for the third the row belongs to another task ("Outside the core
 repositories"). After `not_core` the review stays a comment, after `other_task` only a record of the row's task or of an
-admin's task counts, and after `not_kept` the session rules say what follows. The verdict is decided as without the field and, accepted, answers the reason
-(`review_record: {refused}`) so the session knows that no record was stored. Every other reason (`REFUSING`) is about
+admin's task counts, and after `not_kept` the session rules say what follows. The verdict is decided as without the
+field and, accepted, answers the reason (`review_record: {refused}`) so the session
+knows that no record was stored. Every other reason (`REFUSING`) is about
 the facts the session named: the registration is `rejected` with `CODE` (`params_invalid`) and answers its reason, so
 the session corrects them; nothing is stored. H3f decides after the dedupe slot
 (`agent_hub.operations.register._decide`): a repetition of the same verdict under a new operation ID (the runner's
