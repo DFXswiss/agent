@@ -491,9 +491,12 @@ class DfxAppProvider:
         self._further_asks: dict[int, int] = {}
         """The number of the last check of each further installation, given before it asks GitHub."""
         self._further_decided: dict[int, int] = {}
-        """The number of the last check whose definite result was taken or whose answer of GitHub was taken as a
-        withdrawal (`_withdraw_further`), or the next one's when the organization took the installation off its list:
-        the result and the withdrawal of an earlier check come too late."""
+        """The number of the last check whose definite result was taken, or the next one's when the organization took
+        the installation off its list: the result of an earlier check comes too late."""
+        self._further_withdrawn: dict[int, int] = {}
+        """The number of the newest check whose answer of GitHub went through `_withdraw_further`: a good result of an
+        older check never widens the installation after it (`_take_further`, Review 2 of #4390); it holds back no
+        refusal and no narrowing."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
@@ -1266,7 +1269,10 @@ class DfxAppProvider:
         - a definite result that a later check's contradicts, or asked for before the organization took the name off and
           back on, comes too late (`further_overtaken`), be it good or a refusal. What GitHub says now is not known, so
           the installation is open and asked again soon;
-        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends."""
+        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends;
+        - a good result of a check older than the newest one whose answer went through `_withdraw_further` is not taken
+          (Review 2 of #4390), so it never brings back what that newer answer withdrew, also when the newer check's
+          listing failed (`TRANSIENT`); a refusal is never held back by it."""
         if self._further_named.get(installation_id) != account_id:
             return "further_ended" if isinstance(result, Further) else result
         this, still = frozenset({installation_id}), self._further_open or frozenset()
@@ -1276,6 +1282,12 @@ class DfxAppProvider:
             return result
         if ask < self._further_decided.get(installation_id, 0):
             if isinstance(result, Further) == verified:
+                return result
+            self._further_open = still | this
+            return "further_overtaken"
+        if isinstance(result, Further) and ask < self._further_withdrawn.get(installation_id, 0):
+            # never a widening after a newer answer's withdrawal: the kept, narrowed verification stays
+            if verified:
                 return result
             self._further_open = still | this
             return "further_overtaken"
@@ -1333,16 +1345,13 @@ class DfxAppProvider:
         brings the larger grant back. It only ever narrows: a wider grant counts only with a check that passed in full
         (`_take_further`), and an installation of another account or none verified is left alone.
 
-        One fence orders every take and every withdrawal by `ask` (Review 2 of #4390, finding 3): GitHub's answer moves
-        `_further_decided` up to `ask`, so the result of an older check that ends later neither brings back what this
-        answer withdrew (`_take_further` finds it overtaken), and an answer of a check older than the last one taken or
-        withdrawn narrows nothing, also not a newer grant a check confirmed in full."""
+        It fails closed (Review 2 of #4390, Review 1 of #4420): the number `ask` never holds a narrowing back, so an
+        older check's answer narrows also a newer grant a check confirmed in full, until the next check; that is the
+        safe direction. It only raises `_further_withdrawn` to `ask` when that is larger, so a good result of an older
+        check that ends later never brings back what this answer withdrew (`_take_further`); a refusal still counts as
+        it would without it."""
         with self._lock:
-            if self._further_named.get(installation_id) != account_id:
-                return  # no longer named: `_take_further` answers `further_ended`
-            if ask < self._further_decided.get(installation_id, 0):
-                return  # overtaken by a newer check's take or withdrawal
-            self._further_decided[installation_id] = ask
+            self._further_withdrawn[installation_id] = max(self._further_withdrawn.get(installation_id, 0), ask)
             kept = self._further.get(installation_id)
             if kept is None or kept.account.id != account_id:
                 return
