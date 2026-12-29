@@ -29,9 +29,11 @@ for, create one then. The answer names the record that holds the login, whom it 
 changes that (`_whom`), because a record that is only measured serves no session. The address the hub keeps beside a
 record counts only for the record of the same signature (`_stored_addresses`), and a hub that does not compare the
 signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and created again
-under the same ID could lose the login of another account. A record that names no address gets the login's, sealed for
-the user and all organizations of the user before the record is replaced (`subscriptions.change`); `sync` writes for
-that by the rule of an unchanged token below.
+under the same ID could lose the login of another account. A record that names no address gets one with the login: the
+address the provider named for the token, else the one the hub keeps beside the record, else the local one (`_into`).
+Until the login is stored no address the hub keeps is written over: only missing ones are added, with the address it
+keeps, and another one goes with the login itself (`subscriptions.change`). `sync` writes for that by the rule of an
+unchanged token below.
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
@@ -335,11 +337,13 @@ class OwnLogin:
 
 
 class _Held(Exception):
-    """The own record `login` holds the account of the login to store (`store`)."""
+    """The own record `login` holds the account of the login to store (`store`); `verified`: the provider named the
+    account of the address the login carries."""
 
-    def __init__(self, login: OwnLogin) -> None:
+    def __init__(self, login: OwnLogin, verified: bool) -> None:
         super().__init__()
         self.login = login
+        self.verified = verified
 
 
 class _Moved(Exception):
@@ -437,17 +441,22 @@ def _settled(
     return _kept(held, login, replace)
 
 
-def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace: bool) -> dict[str, Any] | None:
+def _into(
+    account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace: bool, verified: bool
+) -> dict[str, Any] | None:
     """Write `login` into the own record `held` by its ID, with everything its owner set on it (module docstring); None
-    when the record is not in the state it was compared in any more, or gone: nothing is written then."""
+    when the record is not in the state it was compared in any more, or gone: nothing is written then. `verified`: the
+    provider named the account of the login's address."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     kept_login = _kept(held, login, replace)
     if kept_login is not None:
         return kept_login
-    # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves; the login's
-    # for a record that names none, stored sealed before the record is replaced (`subscriptions.change`)
-    email = held.email or login["email"]
+    # the address as the record names it, which this write leaves; for a record that names none the one the provider
+    # named for the token, else the one the hub keeps beside the record (stored by a login or by the provider's word),
+    # which counts for more than an unverified local one, and that only without either
+    named = login["email"] if verified else None
+    email = held.email or named or held.address or login["email"]
 
     def edit(body: dict[str, Any]) -> None:
         kept = {name: body[name] for name in subscriptions.KEPT if name in body}
@@ -461,6 +470,17 @@ def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace
             return None
         raise
     return {"stored": True, **stored, "email": email, **_whom(held.id, held.use)}
+
+
+def _nothing_stored(reason: str, holder: OwnLogin | None, primary: str) -> dict[str, Any]:
+    """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
+    command that changes that (`_whom`), as every other answer about it: the own record `holder`, else the primary one
+    with the ID `primary`. With `OWN_UNREADABLE` no record is known to hold the login, so none is named."""
+    if reason != "unchanged":
+        return {"stored": False, "reason": reason, "email": None}
+    if holder is None:
+        return {"stored": False, "reason": reason, "email": None, **_whom(primary, OWN_SESSIONS)}
+    return {"stored": False, "reason": reason, "email": holder.address, **_whom(holder.id, holder.use)}
 
 
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
@@ -515,7 +535,8 @@ def store(
         named.append(ref)
         if refused is not None and ref is not None and ref == refused.account_ref:
             raise _duplicate(token, ref)
-        email = email_of(found, local) or given
+        known = email_of(found, local)
+        email = known or given
         # a refill writes only with an address and only while the profile names the account: a refused profile would
         # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
         if refill[0] and (email is None or found is None):
@@ -526,7 +547,7 @@ def store(
         body["email"] = email
         holder = _holding(own, token, email, str(body["kind"]))
         if holder is not None:
-            raise _Held(holder)
+            raise _Held(holder, verified=found is not None and known is not None)
         if only_changed and unknown[0]:  # one of the own records may hold it, and nobody asked for a second one
             raise _Skipped(OWN_UNREADABLE)
         return {} if ref is None else {"account_ref": ref}
@@ -535,11 +556,11 @@ def store(
         try:
             result = put_record(account, kind, body, guard, fields, new_id=fresh)
         except _Skipped as skipped:
-            return {"stored": False, "reason": skipped.reason, "email": None}
+            return _nothing_stored(skipped.reason, _holding(own, token, None, str(body["kind"])), target[0])
         except _Moved:
             continue
         except _Held as held:
-            written = _into(account, held.login, body, replace=replace)
+            written = _into(account, held.login, body, replace=replace, verified=held.verified)
             if written is None:
                 continue
             return written

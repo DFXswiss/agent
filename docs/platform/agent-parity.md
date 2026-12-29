@@ -1239,7 +1239,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: diagnose
   - Screen: – (agent only)
-  - Command: `diagnose`
+  - Command: `diagnose` (it names the IDs of the logins no session uses; `status` shows every own record, also one `subscriptions list` leaves out)
   - State: done
 - Action: session-orchestrator
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
@@ -2675,7 +2675,7 @@ persons.
   - Way without a person: `claude connect`
   - Kind: outside
 - Step: next:claude_unused
-  - Way without a person: `subscriptions use --id --org` (the login is stored already; `subscriptions list` names the ID)
+  - Way without a person: `subscriptions use --id --org` (the login is stored already; the finding of `diagnose` names the ID)
   - Kind: built
 - Step: next:openai_missing
   - Way without a person: `credentials set-subscription --family openai`, `credentials set-api-key --family openai`
@@ -2687,7 +2687,7 @@ persons.
   - Way without a person: `credentials set-subscription --family openai`
   - Kind: outside
 - Step: next:openai_unused
-  - Way without a person: `subscriptions use --id --org` (the login is stored already; `subscriptions list` names the ID)
+  - Way without a person: `subscriptions use --id --org` (the login is stored already; the finding of `diagnose` names the ID)
   - Kind: built
 - Step: next:mac_unsupported
   - Way without a person: `device assign` (a DFX execution device needs no Mac; fixing the Mac itself – macOS update, free space – is the Mac's, not the platform's)

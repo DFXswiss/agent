@@ -15,8 +15,10 @@ Without an address nothing is sent (`email_required`), nor without the current m
 (`address_key_missing`). The hub refuses such a write as well (`address_required`, `explain_required`). A change of a
 stored record - name, note, mailbox, use, logout - keeps its account and with it the stored addresses, and brings only
 those of the organizations it is newly released to. A write that brings `address` ends every address stored before and
-names at most `MAX_WRITE` organizations: the others follow right after it (`store_beyond`), and the address of a record
-that named none is stored for all of them before the record is replaced (`store_sealed`).
+names at most `MAX_WRITE` organizations: the others follow right after it, and one that did not get the address is never
+left out silently while the hub names it due (`store_beyond`). Before a record is replaced
+no stored address is written over: a login of the account the hub already keeps an address of only adds the missing ones
+(`store_missing`), and the address of any other one goes with the write that stores the login.
 
 **The one name.** Every subscription is named by its address, never by its owner's member name and never by another
 text:
@@ -90,6 +92,8 @@ REQUIRED = "address_required"
 UNKNOWN = "address_unknown"
 """The reason of a refused change and of a failed item of a transfer: nobody can name the account of the record from
 before. Never the cause of a need in an answer of the hub, which lists no such record."""
+INCOMPLETE = "addresses_incomplete"
+"""The reason of a stored change whose address did not reach every organization of the caller (`store_beyond`)."""
 MAX_WRITE = 50
 """The most addresses one request names (`agent_hub.subscriptions.addresses.MAX_WRITE`, `MAX_ADDRESSES` of the web); a
 record due in more organizations is written in several requests."""
@@ -405,18 +409,21 @@ pass its contract, is not named: nothing of it is written."""
 
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
     """The caller's address entries and the `Read` of each own record, of either provider, opened with its `CK`
-    (`subscriptions.overview` names only a record whose body its contract admits exactly). The entry of a record that
-    names no address is read again after the record was opened: the list names a version and no signature, so an earlier
-    entry may keep the address of a record deleted and created again under the ID since. A record that changes after it
-    was opened has another signature, and the hub refuses the write, which names the opened one. A record that is gone
-    by then has no entry."""
+    (`subscriptions.overview` names only a record whose body its contract admits exactly, and with `versions` only the
+    address that body names); a record the list leaves out is opened by the ID its entry names (`_own_unlisted`). The
+    entry of a record that names no address is read again after the record was opened: the
+    list names a version and no signature, so an earlier entry may keep the address of a record deleted and created
+    again under the ID since. A record that changes after it was opened has another signature, and the hub refuses the
+    write, which names the opened one. A record that is gone by then has no entry."""
     from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
 
     entries = _entries(sublist.mine(account), "own_addresses")
     emails: Opened = {}
     if entries:
         versions: dict[str, tuple[int, str]] = {}
-        for item in subscriptions.overview(account, named=False, versions=versions)["subscriptions"]:
+        listed = subscriptions.overview(account, named=False, versions=versions)["subscriptions"]
+        entries, emails = _own_unlisted(account, entries, {str(item["id"]) for item in listed})
+        for item in listed:
             record_id = str(item["id"])
             # a record that does not verify or open is left out: it is never taken for one without an address
             if unverifiable(item) or record_id not in versions:
@@ -431,15 +438,59 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
     return entries, emails
 
 
+def _own_unlisted(account: Any, entries: list[dict[str, Any]], listed: set[str]) -> tuple[list[dict[str, Any]], Opened]:
+    """The entries without those whose record is gone, and the `Read` of each own record the list leaves out (`listed`:
+    the IDs it names) - one before its first measurement or of an account nobody named -, opened by its ID."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it names subscriptions by this module
+
+    kept: list[dict[str, Any]] = []
+    emails: Opened = {}
+    keys = account.cred_keys()
+    for entry in entries:
+        record_id, kind = str(entry["id"]), str(entry.get("kind"))
+        if record_id not in listed and kind in KINDS:
+            found = subscriptions.fetch(account, record_id)
+            if found is None:
+                continue
+            read = _read_of(account, record_id, found, keys, kind=kind)
+            if read is not None:
+                emails[record_id] = read
+        kept.append(entry)
+    return kept, emails
+
+
+def _read_of(
+    account: Any, record_id: str, found: dict[str, Any], keys: dict[int, bytes], *, kind: str, org: str | None = None
+) -> Read | None:
+    """The `Read` of a record of the caller, or with `org` of that organization, opened as `kind`
+    (`subscriptions.open_own` checks the signed owner and kind, the author and the body); None for one that does not
+    open or whose body its contract does not allow exactly: it is never taken for one without an address."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it names subscriptions by this module
+
+    try:
+        header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=kind)
+    except subscriptions.Unverifiable:
+        return None
+    # an admitted body names an address or none; the opener's `valid_body` makes a `mailbox` a dict, whose password is
+    # cleared with the body
+    second = kind == PROGRAM_KIND
+    admitted = second or subscriptions.contract_body(body)
+    email = body_address(kind, body)
+    fallback = address_fallback(body) if second else None
+    body.pop("mailbox", {}).clear()
+    body.clear()
+    # the version of the record the writer verified, never the `version` of its address entry: the hub reads the two in
+    # separate statements, so a login may store a new version in between
+    return (int(str(header["version"])), str(found["record"]["sig"]), email, fallback) if admitted else None
+
+
 def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
     """The organization's address entries and the `Read` of each of its records, of either provider, all from one answer
-    and opened with the organization's credential key (`subscriptions.open_own` checks the signed owner and kind, the
-    author and the body), as the kind its address entry names: a record signed as another kind is not opened. The hub
-    reads the records before the addresses, so an address of a later record meets the signature of the opened one, and
-    the hub refuses the write. Also of a
-    record the list does not name yet for want of its address (ADR-1892 section 6e). A record that does not open, or
-    whose body its contract does not allow exactly, is left out: it is never taken for one without an address."""
-    from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
+    and opened with the organization's credential key (`_read_of`), as the kind its address entry names: a record signed
+    as another kind is not opened. The hub reads the records before the addresses, so an address of a later record meets
+    the signature of the opened one, and the hub refuses the write. Also of a record the list does not name yet for want
+    of its address (ADR-1892 section 6e). One without a `Read` is left out."""
+    from agent_platform import sublist  # noqa: PLC0415 - it names subscriptions by this module
 
     answer = sublist.of_org(account, org, sealed=True)
     entries = _entries(answer, "addresses")
@@ -451,22 +502,9 @@ def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
         kind = named.get(record_id, "")
         if kind not in KINDS:  # no entry, or a kind this version does not know
             kind = sublist.kind_of(found)
-        try:
-            header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=kind)
-        except subscriptions.Unverifiable:
-            continue
-        # an admitted body names an address or none; the opener's `valid_body` makes a `mailbox` a dict, whose password
-        # is cleared with the body
-        second = kind == PROGRAM_KIND
-        admitted = second or subscriptions.contract_body(body)
-        email = body_address(kind, body)
-        fallback = address_fallback(body) if second else None
-        body.pop("mailbox", {}).clear()
-        body.clear()
-        if admitted:
-            # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
-            # the hub reads the two in separate statements, so a login may store a new version in between
-            emails[record_id] = (int(str(header["version"])), str(record["sig"]), email, fallback)
+        read = _read_of(account, record_id, found, keys, kind=kind, org=org)
+        if read is not None:
+            emails[record_id] = read
     return entries, emails
 
 
@@ -558,13 +596,47 @@ def _put(
     return stored, None
 
 
-def store_sealed(account: Any, record_id: str, opened: tuple[int, str], email: str, own: dict[str, Any]) -> None:
+def store_missing(account: Any, record: SealedFor, opened: tuple[int, str], email: str, entry: dict[str, Any]) -> None:
+    """Stores the address `email`, the one the hub keeps beside the caller's own record in the state `opened`, where it
+    is still missing by its `entry`: for the owner (`owner_due`, or none stored) and for each organization of the caller
+    without one. One that is stored already is never written over, so a login that is refused afterwards leaves the
+    record as it was (`store_sealed`)."""
+    due = entry.get("owner_due") is True or not isinstance(entry.get("address"), dict)
+    held = {str(item["org_id"]) for item in entry["sealed"] if isinstance(item, dict) and "org_id" in item}
+    own = owner_field(record, email) if due else None
+    store_sealed(account, record.record_id, opened, email, own, held=held)
+
+
+def store_sealed(
+    account: Any,
+    record_id: str,
+    opened: tuple[int, str],
+    email: str,
+    own: dict[str, Any] | None,
+    *,
+    held: Iterable[str] = (),
+) -> None:
     """Stores the address `email` of the caller's own record in the state `opened` (its version and signature) for its
-    owner (`own`, `owner_field`) and for every organization of the caller whose member key it holds, in as many
-    requests as that takes (`_put`). A refusal is raised, so the caller does not go on to replace the record:
-    `version_conflict` when the record is in another state by now, else the code of the refusal."""
-    items, _unread = _sealed(account, Opener(account), record_id, email, own_orgs(account))
+    owner (`own`, `owner_field`; None: stored already) and for every organization of the caller whose member key it
+    holds, but those in `held`, in as many requests as that takes (`_put`). The hub answers `request_invalid` when the
+    caller left an organization meanwhile or its epoch was raised: then the organizations, their logs and their keys
+    are read again and the write is repeated once. Any other refusal is raised, so the caller does not go on to replace
+    the record: `version_conflict` when the record is in another state by now, else the code of the refusal."""
+    done = set(held)
+    orgs = [org for org in own_orgs(account) if org not in done]
+    items, _unread = _sealed(account, Opener(account), record_id, email, orgs)
+    if not items and own is None:
+        return
     _stored, refused = _put(account, record_id, opened, items, own)
+    if refused is not None and refused.get("code") == "request_invalid":
+        orgs = [org for org in own_orgs(account) if org not in done]
+        for org in orgs:
+            account.forget(org)
+        account.refresh_wraps()
+        items, _unread = _sealed(account, Opener(account), record_id, email, orgs)
+        if not items and own is None:
+            return
+        _stored, refused = _put(account, record_id, opened, items, own)
     if refused is not None:
         code = "version_conflict" if refused["reason"] == "stale" else refused["code"]
         raise PlatformError("hub_refused", hub_error=code)
@@ -572,20 +644,47 @@ def store_sealed(account: Any, record_id: str, opened: tuple[int, str], email: s
 
 def store_beyond(account: Any, record_id: str, opened: tuple[int, str], email: object, named: dict[str, Any]) -> None:
     """Stores the address of a record that was just written (`opened`: its new version and signature) for the caller's
-    organizations the write itself could not name: a write that brings `address` ends every address stored before and
-    names at most `MAX_WRITE` (`named`: its fields). A record another write replaced since has its own addresses; any
-    other refusal is `addresses_incomplete`, whose next step stores the ones still due."""
-    sent = named.get("addresses", [])
-    if "address" not in named or len(sent) < MAX_WRITE:
+    organizations the write itself did not name: a write that brings `address` ends every address stored before, names
+    at most `MAX_WRITE` and leaves out each one whose member key is not here or whose log cannot be read (`named`: its
+    fields). An organization that did not get it - for one of these reasons or by a refused request, also for a record
+    another write replaced since - is compared with what the hub names due of the record by then (`_still_due`): what
+    is due is `addresses_incomplete` with the `cause` and these organizations (`orgs`), and its next step stores them;
+    a record that is gone, or whose later write stored them, is complete. A write that named every organization asks the
+    hub nothing more."""
+    if "address" not in named:
         return
-    done = {item["org_id"] for item in sent}
+    done = {item["org_id"] for item in named.get("addresses", [])}
     rest = [org for org in own_orgs(account) if org not in done]
-    items, _unread = _sealed(account, Opener(account), record_id, str(email), rest)
-    if not items:
+    if not rest:
         return
-    _stored, refused = _put(account, record_id, opened, items, None)
-    if refused is not None and refused["reason"] != "stale":
-        raise PlatformError("hub_refused", reason="addresses_incomplete", cause=refused["code"])
+    items, unread = _sealed(account, Opener(account), record_id, str(email), rest)
+    stored, refused = _put(account, record_id, opened, items, None) if items else ({}, None)
+    done.update(stored.get("orgs", []))
+    left = [org for org in rest if org not in done]
+    due = _still_due(account, record_id) if left else set()
+    left = left if due is None else [org for org in left if org in due]
+    if not left:
+        return
+    if refused is None:
+        cause = next((unread[org] for org in left if org in unread), "no_key")
+    else:
+        cause = "version_conflict" if refused["reason"] == "stale" else refused["code"]
+    raise PlatformError("hub_refused", reason=INCOMPLETE, cause=cause, orgs=left)
+
+
+def _still_due(account: Any, record_id: str) -> set[str] | None:
+    """The organizations the caller's own record, in the state the hub holds now, still lacks a current address for
+    (`due` of its entry); none for a record that is gone, None when the hub does not say it."""
+    from agent_platform import sublist  # noqa: PLC0415 - it names the kinds by this module
+
+    try:
+        answer = sublist.mine(account)
+        entry = stored_entries(answer, "own_addresses").get(record_id)
+    except PlatformError:
+        return None
+    if entry is None:
+        return set() if "own_addresses" in answer else None
+    return {str(org) for org in entry["due"]}
 
 
 def _owner_due(owner: Owner, entry: dict[str, Any], email: str) -> dict[str, Any] | None:
