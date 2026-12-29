@@ -239,6 +239,9 @@ def _hosted(
     request names; else the one with the freer subscription, or the one of its owner's own access while no organization
     has a subscription (`agent_hub.agents.hosted_choice`). The second program is pinned, chosen by the hub with
     `by_hub`; the first one, chosen like this, needs no pin: an unpinned hosted orchestrator walks its subscriptions.
+    Only while it waits for a login of the second program, because an organization has a logged-out subscription of it,
+    is the first one pinned as well (`Combination.gated`): without the pin its walk would take an own API key or DFX
+    access.
     Either choice stays open while the orchestrator found no access and never worked (`agent_hub.sessions.rechoice`). A
     model outside the pinned combination is `400 request_invalid` at `/model_id`, as for every task."""
     from agent_hub.agents import choice, hosted_choice  # noqa: PLC0415 - their rules import this module
@@ -267,7 +270,7 @@ def _hosted(
                 starts=creator.starts,
             )
             found = hosted_choice.combination(connection, asked)
-            combination = found if found.further else None
+            combination = found if found.further or found.gated else None
         model = None
     if combination is None:
         return None, model_id

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { routes as pullRoutes } from '../../src/ui/screens/github-pull/routes';
 import { routes as settingsRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -35,6 +36,23 @@ function confirmDanger(prefix: string) {
   fireEvent.click(screen.getAllByTestId(`${prefix}.actions.more`)[0]!);
   fireEvent.click(screen.getByTestId(prefix));
   fireEvent.click(screen.getByTestId(`${prefix}.confirm.confirm`));
+}
+
+/** Lets the organization know the name of `user`: a verified `member.profile` of that person. */
+function named(t: TaskWorld, user: string, name: string) {
+  const header = { id: 'p1', kind: 'member.profile', ref: user, author: user, ts: '2026-12-18T09:00:00.000Z' };
+  const entry = {
+    org: t.org,
+    scopeId: t.org,
+    scopeSeq: 1,
+    receivedAt: null,
+    event: { header },
+    status: 'verified',
+    code: null,
+    header,
+    body: { display_name: name },
+  } as EventEntry;
+  act(() => putEvents(t.store, t.org, [entry]));
 }
 
 describe('the list page of the merge grants', () => {
@@ -182,6 +200,33 @@ describe('the list page of the merge grants', () => {
     fireEvent.click(screen.getByTestId('merge.grants.all.retry'));
     await waitFor(() => expect(screen.getByTestId('merge.grants.all.empty')).toHaveAttribute('data-status', 'ready'));
   });
+
+  it('says when a grant ends with its word, since no head of a column names the time', async () => {
+    const t = await taskWorld();
+    t.client.on(route(t), () => ({
+      grants: [grant(t, 0, { until: '2027-01-31T23:00:00.000Z' }), grant(t, 1)],
+      total: 2,
+    }));
+    open(t, page(t));
+    // one of the two has an end
+    const line = await screen.findByTestId('merge.grants.until.line');
+    expect(line).toHaveTextContent('until');
+    // the word is there at every width, not for a screen reader alone
+    expect(line.querySelector('.md\\:sr-only')).toBeNull();
+  });
+
+  it('reads no further page once the hub merges nothing any more, and keeps the rows read', async () => {
+    const t = await taskWorld();
+    t.client.on(route(t), () => ({ grants: many(t, 2), next_before: 'p2', total: 4 }));
+    open(t, page(t));
+    await waitFor(() => expect(rows('merge.grants.row')).toHaveLength(2));
+    act(() => setConfig(t.store, { features: { merge_requests: false } } as unknown as PlatformConfig));
+    toEnd('merge.grants.all.rows');
+    readOn('merge.grants.all.rows');
+    expect(t.client.of(route(t))).toHaveLength(1);
+    expect(rows('merge.grants.row')).toHaveLength(2);
+    expect(screen.queryByTestId('merge.grants.all.rows.retry')).toBeNull();
+  });
 });
 
 describe('the list page of the merge managers', () => {
@@ -228,6 +273,35 @@ describe('the list page of the merge managers', () => {
     // a person without a known name is named in words, never by the bare ID
     expect(document.body.textContent).not.toContain(OTHER);
   });
+
+  it('orders the managers by name, one without a known name last', async () => {
+    const t = await taskWorld();
+    named(t, t.me.id, 'Olga');
+    t.client.on(route(t), () => ({ managers: [manager(t, 0), manager(t, 1, { person_id: t.me.id })], total: 2 }));
+    open(t, page(t));
+    await waitFor(() => expect(rows('merge.managers.row')).toHaveLength(2));
+    const names = () => rows('merge.managers.person.name').map((name) => name.textContent);
+    expect(names()[1]).toContain('Olga');
+    fireEvent.change(screen.getByTestId('merge.managers.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(names()[0]).toContain('Olga'));
+    expect(names()[1]).toContain('Name not known yet');
+  });
+
+  it('says a refused end and keeps the right, and reads nothing while the hub merges nothing', async () => {
+    const t = await taskWorld();
+    t.client.on(route(t), () => ({ managers: [manager(t, 0)], total: 1 }));
+    t.client.on(`POST /v1/orgs/${t.org}/merge-managers/${idOf(0)}/end`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    open(t, page(t), false);
+    expect(await screen.findByTestId('merge.managers.all.off')).toHaveTextContent('merges no pull requests');
+    expect(t.client.of(route(t))).toHaveLength(0);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    await screen.findByTestId('merge.managers.row');
+    confirmDanger('merge.managers.end');
+    expect(await screen.findByTestId('merge.managers.all.action_failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.getByTestId('merge.managers.row')).toHaveAttribute('data-ended', 'false');
+  });
 });
 
 describe('the list page of the decision history', () => {
@@ -259,7 +333,7 @@ describe('the list page of the decision history', () => {
     result: 'ok',
     target_kind: 'merge_request',
     target_id: REQUEST_ID,
-    detail: { event: state, origin: 'api', state, reason: null, attempts: 0 },
+    detail: { event: state === 'running' ? 'claimed' : state, origin: 'api', state, reason: null, attempts: 0 },
   });
 
   it('reads the transitions of the newest merge, newest first, and stays with it', async () => {
@@ -304,6 +378,40 @@ describe('the list page of the decision history', () => {
     await waitFor(() => expect(states()).toEqual(['queued', 'running', 'refused']));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'refused' } });
     await waitFor(() => expect(states()).toEqual(['refused']));
+  });
+
+  it('finds a transition by the person behind it and by the words of its reason', async () => {
+    const t = await taskWorld();
+    named(t, t.me.id, 'Olga');
+    const byPerson = (event: string, state: string, second: number, person: string) => {
+      const row = auditRow(state, second);
+      return { ...row, actor_kind: 'user', actor_id: person, detail: { ...row.detail, event } };
+    };
+    // people ask for a merge and cancel it; the hub itself ends a running one, here refused by GitHub before the cancel
+    // could take effect
+    const refusal = auditRow('refused', 4);
+    const refused = { ...refusal, result: 'denied', detail: { ...refusal.detail, reason: 'github_refused' } };
+    t.client.on(requests(t), () => ({ requests: [request(t)], total: 1 }));
+    t.client.on(audit(t), () => ({
+      rows: [
+        refused,
+        byPerson('cancel', 'running', 3, OTHER),
+        auditRow('running', 2),
+        byPerson('queued', 'queued', 1, t.me.id),
+      ],
+      next_before: null,
+    }));
+    open(t, page(t));
+    await waitFor(() => expect(rows('merge.history.row')).toHaveLength(4));
+    const found = (words: string) => {
+      fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: words } });
+      return screen.queryAllByTestId('merge.history.row').map((row) => row.dataset.state);
+    };
+    expect(found('Olga')).toEqual(['queued']);
+    expect(found('GitHub refused the merge')).toEqual(['refused']);
+    expect(found('the hub')).toContain('running');
+    // the person without a known name is not found by the ID, which no row shows
+    expect(found(OTHER)).toEqual([]);
   });
 
   it('says a history the reader may not see, a pull request without a merge, and a malformed address', async () => {

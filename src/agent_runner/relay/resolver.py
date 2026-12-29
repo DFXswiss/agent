@@ -223,7 +223,7 @@ class ExecutorResolver:
         if isinstance(found, str):
             return found
         try:
-            async with subscriptions.opened(self.context, found) as body:
+            async with subscriptions.opened(self.context, found, serving=True) as body:
                 # `owner_secret` also refuses a login of the second program without its account, which cannot be sent
                 token = provision.owner_secret(kind, body) if kind == ORG_KIND else body.get("token")
                 use, expires = body.get("use"), body.get("expires_at")

@@ -523,6 +523,16 @@ describe('the release action', () => {
     expect(made.auth.state.gestures).toBe(1);
   });
 
+  it('leads from the pull request to the page where the same request is approved again', async () => {
+    const made = await refusedMerge('review_not_connected');
+    cleanup();
+    inApp(made.t, made.auth.credentials, null);
+    const open = await screen.findByTestId('release.approve.open');
+    expect(open).toHaveTextContent('Check the release request and approve again');
+    fireEvent.click(open);
+    expect(await screen.findByTestId('release.approve.again')).toBeEnabled();
+  });
+
   it('approves again after failed checks under the same locks, with the exception of this approval', async () => {
     const made = await refusedMerge('assessment_failed');
     expect(again()).toBeEnabled(); // the checks passed since
@@ -1348,6 +1358,22 @@ describe('what the action offers instead', () => {
     await waitFor(() => expect(screen.getByTestId('release.approve.none')).toHaveAttribute('data-cut', 'true'));
   });
 
+  it('says the same on the page of the approval, with the locked button', async () => {
+    const made = await setup();
+    onPage(made);
+    expect(await screen.findByTestId('release.approve.none')).toHaveTextContent('has not proposed a release');
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'none');
+    await made.propose(releaseText(2274, { pull: '02274' }));
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    expect(await screen.findByTestId('release.approve.refused')).toHaveAttribute('data-reason', 'pull');
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'refused');
+    made.hub.rows.splice(0);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    expect(await screen.findByTestId('release.approve.no_target')).toHaveTextContent('agent-core/agent-hub');
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'no_target');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+  });
+
   it('says a failed read and reads again', async () => {
     const made = await setup();
     await made.propose();
@@ -1584,6 +1610,15 @@ describe('the canary task of the release', () => {
     expect(missing.tasks).toHaveLength(1);
   });
 
+  it('creates the missing one from the pull request as well', async () => {
+    const made = await shown({ given: true });
+    cleanup();
+    inApp(made.t, made.auth.credentials, null);
+    fireEvent.click(await screen.findByTestId('release.canary.create'));
+    await waitFor(() => expect(step()).toHaveAttribute('data-state', 'created'));
+    expect(made.tasks.map((task) => task.release_request)).toEqual([made.requestId]);
+  });
+
   it("offers nothing for another person's approval, a void request or an older hub", async () => {
     const made = await shown({ given: true });
     const reload = async (change: () => void) => {
@@ -1713,6 +1748,12 @@ describe('what the release brings and what locks the click', () => {
     expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'frozen');
     expect(screen.queryByTestId('release.approve.open')).toBeNull();
     expect(screen.queryByTestId('release.exception.open')).toBeNull();
+    cleanup();
+    // what the hub has not read is said in place of the lists, never as "none"
+    await shown({ ...none, lock: 'overview_missing' });
+    expect(screen.getByTestId('release.overview.missing')).toHaveTextContent('has not read the pull requests');
+    expect(screen.queryByTestId('release.overview.pulls')).toBeNull();
+    expect(screen.queryByTestId('release.overview.read')).toBeNull();
   });
 
   it('locks the click while the overview cannot be read and opens it with the next read', async () => {
@@ -2112,6 +2153,30 @@ describe("the person's own act (ADR-3726)", () => {
     expect(await screen.findByTestId('release.sign.conditions.failed')).toBeVisible();
   });
 
+  it('says on that step by itself that nothing holds the release once the overview is read', async () => {
+    const made = await ready({});
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    const answered = made.t.client.routes.get(route)!;
+    let release: () => void = () => undefined;
+    const waits = new Promise<void>((resolve) => (release = resolve));
+    made.t.client.on(route, async (...given) => {
+      await waits;
+      return answered(...given);
+    });
+    onPage(made, 'conditions');
+    // the request itself is read to its end
+    const approvals = `GET /v1/workgroups/${made.t.wg}/release-approvals`;
+    await waitFor(() => expect(made.t.client.of(approvals)).toHaveLength(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId('release.sign.conditions.empty')).toHaveAttribute('data-status', 'loading');
+    release();
+    await waitFor(() =>
+      expect(screen.getByTestId('release.sign.conditions.empty')).toHaveTextContent('No condition holds this release'),
+    );
+  });
+
   const unlisted = () => screen.findByTestId('release.sign.conditions.unlisted');
   /** The step says neither that nothing holds the release nor that it has no entry. */
   const claimsNothing = () => {
@@ -2280,6 +2345,45 @@ describe("the person's own act (ADR-3726)", () => {
       const reads = made.t.client.of(route).length;
       await act(async () => vi.advanceTimersByTimeAsync(3 * FOLLOW_MS));
       expect(made.t.client.of(route)).toHaveLength(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps what it shows of an ordered release after a read that failed, names no request or came late', async () => {
+    const made = await ready({});
+    const taken = (merge: unknown) => ({ ...made.taken(merge), own_act: false });
+    made.hub.approvals.push(taken(null));
+    const route = `GET /v1/workgroups/${made.t.wg}/release-approvals`;
+    const answered = made.t.client.routes.get(route)!;
+    const starting = () =>
+      expect(screen.getByTestId('release.approve.merge')).toHaveTextContent('the hub is starting it');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      onPage(made);
+      await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+      starting();
+      const fails = () => {
+        throw new HubError('unavailable', 503);
+      };
+      for (const later of [fails, () => ({ requests: [], target: null })]) {
+        made.t.client.on(route, later);
+        const reads = made.t.client.of(route).length;
+        await act(async () => vi.advanceTimersByTimeAsync(FOLLOW_MS));
+        expect(made.t.client.of(route).length).toBeGreaterThan(reads);
+        starting();
+      }
+      // a read the hub answers only after the person read the page again says nothing any more
+      let late: (value: unknown) => void = () => undefined;
+      made.t.client.on(route, () => new Promise((resolve) => (late = resolve)));
+      await act(async () => vi.advanceTimersByTimeAsync(FOLLOW_MS));
+      made.t.client.on(route, answered);
+      made.hub.approvals[0] = taken(merged(made, 'merged'));
+      fireEvent.click(screen.getByTestId('release.approve.reload'));
+      const state = () => screen.getByTestId('release.approve.state');
+      await waitFor(() => expect(state()).toHaveTextContent('the hub merged this pull request'));
+      await act(async () => late({ requests: [taken(null)], target: null }));
+      expect(state()).toHaveTextContent('the hub merged this pull request');
     } finally {
       vi.useRealTimers();
     }

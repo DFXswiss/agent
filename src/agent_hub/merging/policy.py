@@ -101,6 +101,9 @@ class Assessment:
     blockers: tuple[str, ...] = ()
     """Every condition that blocks the head, in the order of the assessment (ADR-1822): the request keeps them when it
     is refused, so a person sees each one; empty for an assessor that names only `reasons`."""
+    owned: bool = False
+    """The assessment found the pull request to be a merge owner's (`agent_hub.automerge.owners`), so it lifted that
+    person's exemption: the executor writes it only while that authority still holds (`executor._owner_gone`)."""
 
 
 @dataclass(frozen=True)

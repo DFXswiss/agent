@@ -168,6 +168,33 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(d.sent).toHaveLength(2);
   });
 
+  it('keeps a finished login whose screen was taken over until it is closed, also with nothing left to say', async () => {
+    const { t, hub } = await orgWorld();
+    // every record of the organization opens here, and none is of the same account
+    hub.rows.delete(C);
+    const d = device(t);
+    orgDevices(t, t.device.id, ['subscription_screen']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await d.respond(0, { step: 'needs_human', vnc_available: true });
+    fireEvent.click(await screen.findByTestId('browser.takeover.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    const before = t.client.of(list(t)).length;
+    await d.respond(0, { step: 'done', email: ORG_MAILBOX.email }, true);
+    // the check of its account is over and found nothing: its note goes, the login stays with how the connection ended
+    await waitFor(() => expect(t.client.of(list(t))).toHaveLength(before + 1));
+    await waitFor(() => expect(screen.queryByTestId('sublogin.checking')).toBeNull());
+    expect(screen.queryByTestId('sublogin.not-compared')).toBeNull();
+    expect(screen.getByTestId('claude.done')).toBeVisible();
+    await d.respond(1, { step: 'done', reason: 'ended' }, true);
+    expect(await screen.findByTestId('browser.takeover.ended')).toBeVisible();
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+    await waitFor(() => expect(t.client.of(list(t))).toHaveLength(before + 2));
+  });
+
   it('logs a waiting one of the second provider in, and offers its own mailbox', async () => {
     const world = await orgWorld();
     const { t } = world;

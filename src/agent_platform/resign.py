@@ -39,13 +39,15 @@ the next writing command of the updated tool (`credkey.follow_replacements`), or
   so the bound only leaves out what an honest agent cannot have written (the hub refuses a revoked agent's key); it
   is no barrier against whoever holds that key together with a hub that stores what it writes. That residual risk -
   an old key that still exists, for example on the computer a pairing elsewhere replaced, and a colluding hub - is
-  accepted (ADR-082 section 9.14). `Resigner.hint`: `{"next": REPAIR}` for a record this rule would re-sign, nothing
-  for any other (a foreign or revoked author is not repaired by the rotation).
+  accepted (ADR-082 section 9.14). The `ts` of a subscription is not compared (`time_of`): it may be the one of the
+  version it replaced (`sublist.signed_at`), signed by a clock that ran ahead, so it says nothing about when this
+  agent wrote, and the bound would lose the login. `Resigner.hint`: `{"next": REPAIR}` for a record this rule would
+  re-sign, nothing for any other (a foreign or revoked author is not repaired by the rotation).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -57,11 +59,20 @@ from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import revoked_agents
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 REPAIR = "agent-platform credentials rotate --force"
 """What re-signs a record a replaced agent of the user wrote last (`next` of such an `unverifiable` record)."""
 SKEW = timedelta(seconds=300)
 """The margin between the clocks of two signers whose signed times are compared (also `credkey.SKEW`)."""
+CARRIED = object()
+"""The time of a record whose `ts` need not be its author's own (`time_of`)."""
+
+
+def time_of(header: Mapping[str, Any]) -> object:
+    """The time `Resigner.key` compares for the record of `header`: its `ts`, `CARRIED` for a subscription (module
+    docstring)."""
+    return CARRIED if str(header.get("kind")) in SUBSCRIPTION_KINDS else header.get("ts")
 
 
 def left(error: PlatformError) -> bool:
@@ -181,11 +192,13 @@ class Resigner:
         return self._vouched
 
     def key(self, author: object, ts: object, epoch: object) -> bytes | None:
-        """The signing key of a replaced agent for a record it signed at `ts` within its history under a vouched
-        `epoch`; None otherwise."""
+        """The signing key of a replaced agent for a record it signed at `ts` (`time_of`) within its history under a
+        vouched `epoch`; None otherwise."""
         found = self.replaced().get(author) if isinstance(author, str) else None
         if found is None or not isinstance(epoch, int) or isinstance(epoch, bool) or epoch not in self.vouched():
             return None
+        if ts is CARRIED:
+            return found.key
         try:
             signed = parse_time(ts)
         except CryptoError:
@@ -195,9 +208,6 @@ class Resigner:
     def hint(self, record: object) -> dict[str, str]:
         """`{"next": REPAIR}` when this rule re-signs the record (module docstring), else nothing."""
         header = record.get("header") if isinstance(record, dict) else None
-        if (
-            not isinstance(header, dict)
-            or self.key(header.get("author"), header.get("ts"), header.get("epoch")) is None
-        ):
+        if not isinstance(header, dict) or self.key(header.get("author"), time_of(header), header.get("epoch")) is None:
             return {}
         return {"next": REPAIR}

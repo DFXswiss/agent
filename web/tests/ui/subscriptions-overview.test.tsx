@@ -1273,6 +1273,23 @@ describe('All subscriptions: the rows of the list', () => {
     expect(within(flow).getByRole('heading', { level: 2 })).toHaveTextContent('Night');
   });
 
+  it('says in place of the figure that one is not logged in, where an older hub names no failure', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2)] }));
+    const login = { kind: 'setup_token', email: null, name: 'Out', use: POOL };
+    const record = await storedRecord(t, KIND, login, { id: id(1) });
+    t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+    await serve(t, 2, 'New');
+    // no answer the hub sends today (`unchecked`): one before the causes named no failure of a measurement
+    const subs = [1, 2].map((n) => sub(id(n), { failure: undefined }));
+    t.client.on(SUMMARY, () => unchecked(NOW, variant(NOW, subs)));
+    mount(t, PAGES, '/subscriptions/all');
+    await listed();
+    const none = (n: number) => within(row(id(n))).getByTestId('subscriptions.account.none');
+    await waitFor(() => expect(none(1)).toHaveTextContent(/^not logged in$/));
+    expect(none(2)).toHaveTextContent(/^measurement failed$/);
+  });
+
   it('shows exactly the ones that need an action behind "Action needed", each with its login', async () => {
     const t = await world();
     const numbers = [1, 2, 3, 4, 5];

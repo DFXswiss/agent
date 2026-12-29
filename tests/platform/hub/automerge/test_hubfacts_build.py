@@ -95,7 +95,8 @@ def world() -> Answers:
             f"{base}/commits/{MERGE}/status": {"statuses": [], "total_count": 0},
             f"{base}/actions/runs": {"workflow_runs": [
                 {"id": 1, "path": ".github/workflows/check.yml", "status": "completed", "conclusion": "success",
-                 "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 1, "pull_requests": [{"number": NUMBER}]},
+                 "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 1, "run_attempt": 1,
+                 "pull_requests": [{"number": NUMBER}]},
                 {"id": 2, "path": ".github/workflows/cancel.yml", "status": "completed", "conclusion": "skipped",
                  "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 9, "pull_requests": []},
                 {"id": 3, "path": ".github/workflows/other.yml", "status": "completed", "conclusion": "failure",
@@ -315,6 +316,25 @@ def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, s
     assert build(read).facts == EXPECTED
     # GitHub counts the hub's status in its own word, which then says `unstable`
     read.pulls = [pull(mergeable_state="unstable")]
+    assert build(read).facts == EXPECTED
+
+
+@pytest.mark.parametrize("conclusion", [None, "failure", "success"])
+@pytest.mark.parametrize("name", ["test", "check", "agent/light-checks"])
+def test_a_check_run_that_only_shows_a_run_is_no_check_of_the_head(
+    rules: Rules, name: str, conclusion: str | None
+) -> None:
+    """ADR-3794: it neither holds the head nor stands in for a check, also under the name of a required one."""
+    read = world()
+    shown = {
+        **run_(name, "", ident=77, suite=9, status="in_progress" if conclusion is None else "completed"),
+        "conclusion": conclusion,
+        "app": {"id": 6080269, "slug": "dfx-agent"},
+    }
+    for sha in (HEAD, MERGE):
+        read.answers[f"/repos/{REPO}/commits/{sha}/check-runs"]["check_runs"].append(shown)
+    assert build(read).facts == EXPECTED
+    read.pulls = [pull(mergeable_state="unstable")]  # GitHub counts it in its own word
     assert build(read).facts == EXPECTED
 
 

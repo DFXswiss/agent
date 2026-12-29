@@ -19,6 +19,19 @@ function setup(numbers: number[] = [], size?: number) {
   return { hub, timers, record };
 }
 
+/** The hub answers the next request with what it has then; the answer arrives once the returned function is called. */
+function delayNext(hub: RecordHub): () => void {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const answer = hub.request.getMockImplementation()!;
+  hub.request.mockImplementationOnce(async (method, target) => {
+    const page = await answer(method, target);
+    await held;
+    return page;
+  });
+  return () => release();
+}
+
 describe('reading the record', () => {
   it('builds the page target of the events route, newest first', () => {
     expect(recordTarget(TARGET, NEWEST)).toBe(
@@ -208,6 +221,78 @@ describe('reading the record', () => {
     expect(seqs(record)).toEqual(range(11, 51));
     expect(record.state.error).toBeNull();
     expect(timers.pending).toEqual([]);
+  });
+
+  it('closes the gap of a catch-up whose second page failed', async () => {
+    const { hub, timers, record } = setup(range(1, 30), 20);
+    await record.pull();
+    hub.put(range(31, 75).map((seq) => read(seq)));
+    const answer = hub.request.getMockImplementation()!;
+    hub.request.mockImplementationOnce(answer).mockRejectedValueOnce(new HubError('unavailable', 503));
+    await record.pull();
+    // the newest page is there, the actions between it and the held ones are not
+    expect(seqs(record)).toEqual([...range(11, 30), ...range(56, 75)]);
+    expect(record.state.error).toBe('unavailable');
+    timers.advance(RETRY_MS);
+    await settle();
+    expect(seqs(record)).toEqual(range(11, 75));
+    expect(record.state).toMatchObject({ error: null, more: true });
+    // the next catch-up reads back to what is held now: one page
+    const asked = hub.requests.length;
+    await record.pull();
+    expect(hub.requests.slice(asked)).toEqual([recordTarget(TARGET, NEWEST, 20)]);
+  });
+
+  it('closes the gap of a failed catch-up also when a live action arrives before its retry', async () => {
+    const { hub, timers, record } = setup(range(1, 30), 20);
+    await record.pull();
+    hub.put(range(31, 76).map((seq) => read(seq)));
+    hub.fail = new HubError('unavailable', 503);
+    await record.pull();
+    await record.receive({ scope_id: WG, ...stored(read(76)) });
+    expect(seqs(record)).toEqual([...range(11, 30), 76]);
+    hub.fail = null;
+    timers.advance(RETRY_MS);
+    await settle();
+    expect(seqs(record)).toEqual(range(11, 76));
+  });
+
+  it.each([
+    ['an older page', 'older', 1],
+    ['an earlier catch-up', 'pull', 11],
+  ] as const)('closes the gap when a live action arrives while %s delays the catch-up', async (_name, busy, from) => {
+    const { hub, record } = setup(range(1, 30), 20);
+    await record.pull();
+    const release = delayNext(hub);
+    const reading = record[busy]();
+    await settle();
+    hub.put(range(31, 76).map((seq) => read(seq)));
+    await record.pull();
+    await record.receive({ scope_id: WG, ...stored(read(76)) });
+    release();
+    await reading;
+    await settle();
+    expect(seqs(record)).toEqual(range(from, 76));
+  });
+
+  it.each([
+    ['with actions', 30, 11],
+    ['without any action', 0, 1],
+  ])('closes the gap when a live action arrives before the first page, one %s', async (_name, count, from) => {
+    const { hub, record } = setup(range(1, count), 20);
+    const release = delayNext(hub);
+    const reading = record.pull();
+    await settle();
+    // the stream connects after 45 missed actions, brings one, and connects once more
+    hub.put(range(count + 1, count + 46).map((seq) => read(seq)));
+    await record.pull();
+    await record.receive({ scope_id: WG, ...stored(read(count + 46)) });
+    await record.pull();
+    release();
+    await reading;
+    await settle();
+    expect(seqs(record)).toEqual(range(from, count + 46));
+    expect(record.state).toMatchObject({ loading: false, error: null });
   });
 
   it('ignores answers and failures after stop', async () => {

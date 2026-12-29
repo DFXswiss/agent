@@ -10,8 +10,9 @@
 //
 // The hub takes `address` as the account named anew: the stored addresses of the organizations the write leaves out end,
 // so no organization reads the address of another account. A new record, an upload and a move therefore name both
-// (`addressFields`); a change of a stored record - name, note, mailbox, use, logout - keeps its account and with it the
-// stored addresses, and brings only those of the organizations it is newly released to (`orgAddresses`).
+// (`addressFields`); a change of a stored record - name, note, mailbox, use - keeps its account and with it the stored
+// addresses, and brings only those of the organizations it is newly released to (`orgAddresses`). The logout of the
+// primary record names `address` as well, because a hub from before `logout` takes it for a new login.
 //
 // Both functions refuse before anything is sent (`ADDRESS_REQUIRED` without an address, `ADDRESS_KEY_MISSING` without
 // the current member key of an organization that must read it), so no request of this client ever creates, moves or

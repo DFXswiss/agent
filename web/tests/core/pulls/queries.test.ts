@@ -157,6 +157,19 @@ describe('the lists on the screen', () => {
     expect(list().ids).toHaveLength(2);
   });
 
+  it('reads no further page of a list not read yet, and none past the last one', async () => {
+    const t = await taskWorld();
+    const route = `GET /v1/workgroups/${t.wg}/pr-links`;
+    t.client.on(route, () => ({ items: [], next_cursor: null, total: 0 }));
+    const search = linkSearch({ limit: 10 });
+    await loadQuery(t.context, t.org, t.wg, search, 'next');
+    expect(t.store.getState().pulls.lists[queryKey(t.wg, search)]).toBeUndefined();
+    expect(t.client.of(route)).toHaveLength(0);
+    await loadQuery(t.context, t.org, t.wg, search);
+    await loadQuery(t.context, t.org, t.wg, search, 'next');
+    expect(t.client.of(route)).toHaveLength(1);
+  });
+
   it('reads nothing for a store without a list on the screen', async () => {
     await expect(rereadQueries({} as Store, 'wg')).resolves.toBeUndefined();
   });

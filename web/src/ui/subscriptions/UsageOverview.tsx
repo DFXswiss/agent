@@ -142,7 +142,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
       {answer !== null && items.length > 0 && (
         <Overview
           figures={figures}
-          total={total?.people ?? null}
+          total={answer.peopleTotal.people}
           limit={PEOPLE_SHOWN}
           allTo={people}
           testId="subusage.overview"

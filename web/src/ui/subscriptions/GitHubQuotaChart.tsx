@@ -199,11 +199,10 @@ export function QuotaInfo() {
   );
 }
 
-/** That the hub's kept figures are not the current ones, and since when; nothing while they are, and while the hub
- *  confirms that no identity has a live window. */
+/** That the hub's kept figures are not the current ones, and since when: for `renewing` and `behind` alone, which the
+ *  caller has told from `current` and `none`. */
 export function QuotaNote({ kept: { state, asOf } }: { readonly kept: Kept }) {
   const { t } = useTexts();
-  if (state === 'current' || state === 'none') return null;
   return (
     <p className="text-sm text-gray-700" data-testid="subscriptions.github.outdated" data-state={state}>
       {state === 'renewing' ? (

@@ -118,7 +118,7 @@ def record(monkeypatch: pytest.MonkeyPatch) -> None:
         return found
 
     @asynccontextmanager
-    async def opened(_context: Any, _found: Any) -> AsyncIterator[dict[str, Any]]:
+    async def opened(_context: Any, _found: Any, **_how: Any) -> AsyncIterator[dict[str, Any]]:
         yield {"token": "ADMINTOKEN", "use": {"pool": False, "orgs": [ADMINED]}}
 
     @asynccontextmanager

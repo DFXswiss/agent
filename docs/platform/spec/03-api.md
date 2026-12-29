@@ -3968,7 +3968,8 @@ The access key is the record's ID, for the primary record `own:<owner>`; the his
 `status` is the status of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first (`401`, `403`, `429`, `402`, `model_not_in_plan`; a `success` row of the same push is never taken), null for a refusal of the runner's own check; the provider's error text is stored nowhere and not part of the answer.
 `identity` is the record version the limit was made for (null for the primary record's).
 `end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
-A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, an upload naming the account the current version's upload named, or a write whose client says that the login stayed, `same_login`): its `end` is `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
+A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, an upload naming the account the current version's upload named, a write whose client says that the login stayed, `same_login`, a logout, or the rotation of the person's key).
+Its `end` is then `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
 The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
 That holds for an end the hub infers from a new version; an `exhausted` mark a new version ended keeps the time of that write, or the mark's own `at` when that is later, in `hub.access_limit.ended_at`, and `at` names it also after later versions.
 A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or an older one when the record's current version was written before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, a greater one until the record reaches that version.
@@ -4212,6 +4213,7 @@ A login of an organization's own subscription, of either agent program (`PUT /v1
 A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login` or `logout`.
 A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
 A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout (`logout`), by kind or by ID and of either provider, continue nothing.
+A record whose client said `logout` counts for no later attempt either, until a login is stored in it (`hub.credential.ended_version`, 02-data-model.md section 2.7).
 A logout by ID of a client from before that word counts as a login and continues them.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
@@ -7489,7 +7491,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     One that names the current version blocks nothing while the record was written within 180 s before the refusal or after it, and later blocks that version, which the record's next version ends.
     A `401`/`403` without a version, of a subscription record written within 60 s before the refusal or after it, blocks nothing (the request may still have carried the token its renewal revoked).
     A `429` of an owner's own subscription names no version: while the owner's record was written within 60 s before it or after it it counts for nothing, so a late `429` of a former login never marks a new one (ADR-818 §6 amendment 2026-12-17).
-    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal, an upload naming the account the current version was named with, or a write whose client says that the login stayed (`same_login`; ADR-818 §6 amendment 2026-12-17).
+    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal, an upload naming the account the current version was named with, a write whose client says that the login stayed (`same_login`), a logout, or the rotation of the person's key (ADR-818 §6 amendment 2026-12-17).
     Only the stored naming of the current version's upload makes the next upload of that account the same login: a measurement of that account leaves it, a measurement of another account replaces it, and an upload replaces a stored naming also when its time is ahead of the hub's (ADR-081 §8 amendment 2026-12-18).
     The 60 s of grace after the order do not hold for a `401`/`403` of a session whose earlier orders named no other access and were all carried out, a first placement above all (`limits.Observed.before`, ADR-818 §6 amendment 2026-12-17).
     A success is taken from the `usage` item of a session (output tokens).
@@ -7500,8 +7502,12 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     An answer the gateway gave itself (its usage record carries `gateway_refusal`, such as the turn gate's `403` or the budget's `429`) is no observation and is never sent.
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
-  - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,at}`
-  - Effect: operation row + transition + dedupe slot release on failure
+  - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
+    `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?,boundaries?}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; never null.
+    `before_sha` is the head the branch was at before, null for a write that created the branch; it is kept for the record and proves nothing.
+    `boundaries` (only of a push, at most 4 SHAs) are the head's boundary commits: reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; their absence means the device could not name them, so the head has no proof.
+    The runner reads the hub's list of core repositories for it when its own is older than five minutes, waits at most 2 s for it and asks no more for a minute after a failure, and leaves the field out only when it has no list (`agent_runner.contexts.involvement.written`)
+  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head and its boundaries, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
 - `item_kind`: `usage`
   - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?}`
     `subscription_id` (only to a hub with `subscriptions.api >= 2`): the subscription record that served the requests, or null (05-runner.md §6.2).
@@ -8666,7 +8672,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); branch not protected; with any merge rule of the workgroup (KOR-51, ADR-094 §6) not the repository's default branch (`branch_protected`); commit created by an earlier `github.commit` of this task; fast-forward only (`non_fast_forward`)
   - Dedupe fields: repo, branch, commit sha
   - Window: 24 h
-  - Result: `{branch,sha,url,commits}` (ref update without force; creates the branch ref if missing); `commits` (FIX-03): `[{sha,verification:{verified,reason}}]` - GitHub's `commit.verification` of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already)
+  - Result: `{branch,sha,url,commits,before}` (ref update without force; creates the branch ref if missing); `commits` (FIX-03): `[{sha,verification:{verified,reason}}]` - GitHub's `commit.verification` of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already).
+    `before` (ADR-695 addendum of 2026-12-29): the head the branch was at before the push, null when the push created it, the commit itself when the branch was at it already (a guest before the change `ADR-695-push-before` gets the result without it)
 - Type: `github.create_pull_request`
   - Params: `{repo,head,base,title,body?,draft?}`
   - Formal checks (runner): allow-list (when set); title 1–256; title and body first by the name rule (ADR-657: no name of a vendor or model of AI, no generated-with footer, no co-author trailer of AI; `params_invalid` pointer `/params/title` or `/params/body`, message `vendor_names=<codes>: …` with line and column);

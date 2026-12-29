@@ -52,7 +52,7 @@ from agent_hub.monitor import rules
 from agent_hub.monitor import store as monitors
 from agent_hub.monitorops import messages
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, recovery
+from agent_hub.sessions import failover, rechoice, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import HUB, audit, lock_task
@@ -169,6 +169,7 @@ def place(connection: Connection, task_id: UUID, now: datetime, *, online_second
     if waits or placed >= RESTART_CAP or failover.held(connection, session)[0]:
         return False  # the backoff, the cap, or a person stopped it
     at = max(now, created + TICK)
+    rechoice.after_failure(connection, task, at)  # after a start without a model access, before the placement
     # `task`: only a device that holds the key epochs of the sealed check and state (`load.with_monitor_keys`);
     # `model`: only a device that runs the task's chosen model
     decision = load.decide(

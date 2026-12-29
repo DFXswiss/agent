@@ -1,8 +1,9 @@
 # Runs every heavy suite on one commit of develop and enters the results in docs/platform/test-results.csv, which the
 # heavy results check (scripts/heavy_results_check.py) reads. By hand only: `gh workflow run heavy-results.yml`, or
 # Actions -> heavy-results -> Run workflow; never on a pull request, a push, a label, a comment or a schedule (ADR-863,
-# ADR-889). It works the same from every branch, because it tests the input `commit` (default: the newest commit of
-# develop when the run starts) and not the branch it was started on; only the workflow files come from that branch.
+# ADR-889). It tests the input `commit` (default: the newest commit of develop when the run starts) and not the branch it
+# was started on; only the workflow files come from that branch. It starts on develop, staging or main or on the branch
+# of an open pull request; its first job refuses every other ref (ADR-3794), so its calls of the suites need no such step.
 #
 # One hosted job of one run goes at a time: the organization has 20 runners for all its repositories, and a branch, and so
 # a pull request, takes at most one of them for its heavy suites ("What a pull request tests and measures" of
@@ -50,7 +51,39 @@ jobs:
     timeout-minutes: 2
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
+    # beside the rights of the workflow: the first step asks for the branch's pull request
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      - name: Refuse a branch that is not the head of an open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEADS: develop staging main
+        run: |
+          refuse() {
+            echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          for lead in $LEADS; do
+            if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+              echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+              exit 0
+            fi
+          done
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          ask() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+                and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+          }
+          found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
       - name: The newest commit of develop, or the given one when it is on develop
         id: commit
         env:
@@ -81,6 +114,7 @@ jobs:
     needs: [commit]
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/platform-runner.yml
     with:
@@ -90,6 +124,7 @@ jobs:
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/test.yml
     with:
@@ -99,6 +134,7 @@ jobs:
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/platform-web.yml
     with:
@@ -108,6 +144,7 @@ jobs:
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/platform-web-e2e.yml
     with:
@@ -117,6 +154,7 @@ jobs:
     needs: [commit]
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/platform-hub-volume.yml
     with:
       commit: ${{ needs.commit.outputs.commit }}

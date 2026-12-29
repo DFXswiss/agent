@@ -250,9 +250,10 @@ async def _before_purge(context: Any, owner: str, kind: str, listeners: list[Bef
         body.clear()
 
 
-async def purge(context: Any, owner: str, kind: str) -> bool:
-    """Delete a cached record; True when one was cached (the listeners are called then)."""
-    gone = await _delete(context, owner, kind)
+async def purge(context: Any, owner: str, kind: str, *, record_id: str | None = None) -> bool:
+    """Delete a cached record; True when one was cached (the listeners are called then). `record_id`: only that record,
+    never another one that took its place since the caller looked."""
+    gone = await _delete(context, owner, kind, record_id=record_id)
     if gone is None:
         return False
     await _purged(context, owner, kind, gone.record_id)
@@ -266,9 +267,9 @@ class Gone:
     record_id: str | None
 
 
-async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
+async def _delete(context: Any, owner: str, kind: str, *, record_id: str | None = None) -> Gone | None:
     """The deletion of `purge` without its listeners: the listeners of `subscribe_before_purge` first, then the row;
-    None when none was cached."""
+    None when none was cached. Answers of the record that are on their way enter no cache any more (`dropped`)."""
     before = [listener for kinds, listener in _listeners(context).before if kind in kinds]
     if before:
         await _before_purge(context, owner, kind, before)
@@ -279,12 +280,14 @@ async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
             await lock_generation(conn, current[1])
         cur = await conn.execute(
             "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
-            " RETURNING record->'header'->>'id', record",
-            (owner, kind),
+            " AND (%s::text IS NULL OR record->'header'->>'id' = %s) RETURNING record->'header'->>'id', record",
+            (owner, kind, record_id, record_id),
         )
         row = await cur.fetchone()
         if row is not None:
             await note_gone(conn, row[1])
+            if row[0] is not None:
+                dropped(context, row[0], kind)
     return None if row is None else Gone(row[0])
 
 
@@ -480,6 +483,15 @@ async def _known(conn: AsyncConnection[Any], record_id: str, kind: str) -> Known
     return Known(began, gone, [record["header"] for record in records], records, [bool(row[1]) for row in rows])
 
 
+async def serves(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
+    """The opened subscription login `record` may be handed out now: a cache still holds this very one, so nobody
+    deleted the record since it was read, and this device knows no newer login of it (`superseded`)."""
+    header = record["header"]
+    known = await _known(conn, str(header["id"]), str(header["kind"]))
+    held = any(signature(one) == signature(record) for one in known.records)
+    return held and not known.superseded(header)
+
+
 async def generation_ended(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
     """The subscription record was stored again after the login `record` was signed."""
     header = record["header"]
@@ -669,19 +681,57 @@ class _NotTaken(Exception):
     """Ends the savepoint of `taken` for a refused record."""
 
 
-async def taken(conn: AsyncConnection[Any], record: Mapping[str, Any], take: Callable[[], Awaitable[bool]]) -> bool:
-    """Judge the verified `record` (`former`) and cache it with `take`, which answers False when the cache keeps a newer
-    login, all in the caller's transaction and under the record's lock. A refused record leaves nothing behind but the
-    time it was served (`note_served`): a start of a generation `former` wrote for it is undone, because that start only
-    moves on and would refuse a later valid login signed before it."""
+async def taken(
+    context: Any,
+    conn: AsyncConnection[Any],
+    record: Mapping[str, Any],
+    take: Callable[[], Awaitable[bool]],
+    asked: Asked,
+) -> bool:
+    """Judge the verified `record` the fetch `asked` was answered with (`_passed_by`, `former`) and cache it with
+    `take`, which answers False when the cache keeps a newer login, all in the caller's transaction and under the
+    record's lock. A refused record leaves nothing behind but the time it was served (`note_served`): a start of a
+    generation `former` wrote for it is undone, because that start only moves on and would refuse a later valid login
+    signed before it."""
     await lock_generation(conn, record)
     try:
         async with conn.transaction():  # a savepoint: the exception undoes what was written since
-            if await former(conn, record) or not await take():
+            if await _passed_by(context, conn, record, asked) or await former(conn, record) or not await take():
                 raise _NotTaken
     except _NotTaken:
         await note_served(conn, record)
         return False
+    learnt(context, record)
+    return True
+
+
+def learnt(context: Any, record: Mapping[str, Any]) -> None:
+    """A cache takes a login of the subscription `record` now (`settled`, by the ID of the record): a fetch of it that
+    began before may have been answered with the login before it. In the transaction that caches it, under the record's
+    lock, so whoever judges such an answer next knows it."""
+    record_id = _generation_id(record)
+    if record_id is not None:
+        settled(context, record_id, str(record["header"]["kind"]))
+
+
+async def _passed_by(context: Any, conn: AsyncConnection[Any], record: Mapping[str, Any], asked: Asked) -> bool:
+    """While the fetch `asked` ran, this device learnt another login of the record (`learnt`), and it knows one at the
+    version of the answer or above. Which of the two the hub holds nobody knows: the answer may be the older one, also
+    when it was signed later, by a clock that is ahead of the one that withdrew a release, and also when a cache still
+    holds the login of the answer. So it takes the place of none and begins no generation, and the record is read again
+    with the next reconcile, both ways (`unread`, `owed`). The same for any answer of a fetch that began before this
+    device learnt that the record is gone (`dropped`)."""
+    record_id, header = _generation_id(record), record["header"]
+    if record_id is None:
+        return False
+    if _dropped(context).get((record_id, str(header["kind"])), 0) <= asked.order:
+        if not settled_after(context, record_id, str(header["kind"]), asked):
+            return False
+        known = await _known(conn, record_id, str(header["kind"]))
+        if not known.above(header["version"], but=header):
+            return False
+    unread(context).add(str(header["owner"]))
+    owed(context)[record_id, str(header["kind"])] = str(header["owner"])
     return True
 
 
@@ -805,6 +855,7 @@ async def _written(
             for row in await cur.fetchall():
                 await note_gone(conn, row[0])
         await _store(conn, owner, kind, version, record)
+        learnt(context, record)
 
 
 async def _take(conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]) -> None:
@@ -946,7 +997,8 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
     try:
         header, _key = await verify_record(context, owner, kind, record)
         async with session(context.pool) as conn, conn.transaction():
-            stored = await taken(conn, record, functools.partial(_take_fetched, context, conn, owner, kind, record))
+            take = functools.partial(_take_fetched, context, conn, owner, kind, record)
+            stored = await taken(context, conn, record, take, asked)
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict")
         settled(context, owner, kind)
@@ -1051,7 +1103,8 @@ SETTLED = "credentials_settled"
 
 def _settled(context: Any) -> dict[tuple[str, str], int]:
     """`(owner, kind)` -> the place among the fetches (`Asked.order`) at which this device learnt last of the owner's
-    record: a fetch that cached one, also by its ID, a deletion, or an own write."""
+    record: a fetch that cached one, also by its ID, a deletion, or an own write. `(record ID, kind)` -> the same of
+    one subscription record, in either cache (`learnt`)."""
     found = getattr(context, SETTLED, None)
     if not isinstance(found, dict):
         found = {}
@@ -1070,6 +1123,26 @@ def settled(context: Any, owner: str, kind: str) -> None:
 def settled_after(context: Any, owner: str, kind: str, asked: Asked) -> bool:
     """This device learnt of the owner's record of `kind` (`settled`) after the fetch `asked` began."""
     return _settled(context).get((owner, kind), 0) > asked.order
+
+
+DROPPED = "credentials_dropped"
+
+
+def _dropped(context: Any) -> dict[tuple[str, str], int]:
+    """`(record ID, kind)` -> the place among the fetches (`Asked.order`) at which this device learnt last that the
+    record is gone."""
+    found = getattr(context, DROPPED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, DROPPED, found)
+    return cast(dict[tuple[str, str], int], found)
+
+
+def dropped(context: Any, record_id: str, kind: str) -> None:
+    """This device learns now that the subscription record is gone: no read of it that began before enters a cache
+    (`_passed_by`). Before its copies are deleted, or in that very transaction: both take the record's lock, so an
+    answer is either cached by then and deleted, or it is judged with this in mind."""
+    _dropped(context)[record_id, kind] = asking(context).order
 
 
 def _verified(context: Any) -> dict[tuple[str, str], int]:
@@ -1243,8 +1316,9 @@ async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tu
 async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
     """`opened_header` with the whole sealed record, `(record, body)`. A subscription this device knows a newer login of
     (`superseded`), whose release may be withdrawn, is read anew; `CredentialUnavailable("invalid")` while the hub still
-    answers a former login, or no answer comes. One read because no copy is held is judged alike: the cache of the
-    records by their ID may hold the newer login."""
+    answers a former login, or no answer comes. The opened login is judged once more, whether it was held or read: the
+    cache of the records by their ID may hold a newer one, and another read may have brought one, or the deletion of
+    the record, while it was opened (`serves`)."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
         behind = found is not None and kind in SUBSCRIPTION_KINDS and await superseded(conn, found[1])
@@ -1259,12 +1333,12 @@ async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tupl
         raise CredentialUnavailable("invalid") from None
     if record is None:
         raise CredentialUnavailable("missing")
-    if held is None and kind in SUBSCRIPTION_KINDS:
-        async with session(context.pool) as conn:
-            if await superseded(conn, record):
-                raise CredentialUnavailable("invalid")
     body = await _open(context, owner, kind, record)
     try:
+        if kind in SUBSCRIPTION_KINDS:
+            async with session(context.pool) as conn:
+                if not await serves(conn, record):
+                    raise CredentialUnavailable("invalid")
         yield record, body
     finally:
         body.clear()
@@ -1416,12 +1490,28 @@ def _as_it_is(body: Mapping[str, object]) -> dict[str, object]:
 async def _narrowing(
     context: Any, owner: str, kind: str, known: Known, binding: Sequence[Mapping[str, Any]]
 ) -> Callable[[Mapping[str, object]], dict[str, object]] | None:
-    """What takes from a body the release the newest login of `binding` does not name (`narrowed`); None without one."""
+    """What takes from a body every release a held login of `binding` does not name (`narrowed`); None without one. All
+    of them count, not the one signed last alone: the author of a withdrawal may have had a clock that was behind. When
+    the one signed last left without a copy, nothing is released. A body that names no use stays without one while the
+    logins before the last one take nothing from what it allows."""
     if not binding:
         return None
     copies = zip(known.records, known.primary, strict=True)
-    newest, primary = next((copy for copy in copies if copy[0]["header"] == binding[0]), (None, False))
-    return functools.partial(narrowed, owner, kind, await _words_of(context, owner, kind, newest), primary=primary)
+    held = [(record, primary) for record, primary in copies if record["header"] in binding]
+    steps = [(await _words_of(context, owner, kind, record), primary, record["header"]) for record, primary in held]
+    if all(header != binding[0] for _words, _primary, header in steps):
+        steps.append((None, False, binding[0]))
+
+    def narrow(body: Mapping[str, object]) -> dict[str, object]:
+        plain = dict(body)
+        for words, primary, header in steps:
+            found = narrowed(owner, kind, words, plain, primary=primary)
+            without = allowed(owner, kind, plain, primary=primary)
+            if "use" in plain or header == binding[0] or found.get("use") != common_use(without, without):
+                plain = found
+        return plain
+
+    return narrow
 
 
 async def _words_of(context: Any, owner: str, kind: str, record: Mapping[str, Any] | None) -> dict[str, object] | None:

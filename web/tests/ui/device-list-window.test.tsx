@@ -143,13 +143,14 @@ describe('every device', () => {
     }));
     mount(w, 'all');
     await waitFor(() => expect(listed()).toEqual([pdev, dev2, dev1]));
+    // each step changes the order shown before it
     for (const [sort, order] of [
-      ['name', [dev1, pdev, dev2]],
-      ['kind', [dev2, dev1, pdev]],
       ['state', [dev1, dev2, pdev]],
+      ['name', [dev1, pdev, dev2]],
       ['capacity', [dev1, dev2, pdev]],
-      ['seen', [dev1, dev2, pdev]],
       ['workgroups', [dev1, pdev, dev2]],
+      ['seen', [dev1, dev2, pdev]],
+      ['kind', [dev2, dev1, pdev]],
       ['newest', [pdev, dev2, dev1]],
     ] as const) {
       fireEvent.change(screen.getByTestId('devices.all.sort'), { target: { value: sort } });
@@ -248,10 +249,10 @@ describe('the open device invitations', () => {
   it('names the workgroups each invitation gives, orders by them and by the expiry, and finds one', async () => {
     const { w } = await world();
     const { defaultWg } = w.world;
-    const one = await idOf('wg one');
-    await w.world.batch(w.me, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    const [one, two] = [await idOf('wg one'), await idOf('wg two')];
+    for (const wg of [one, two]) await w.world.batch(w.me, [{ type: 'wg_create', wg, epoch: 1 }]);
     await w.sync();
-    names(w, {}, { [defaultWg]: 'Default', [one]: 'One' });
+    names(w, {}, { [defaultWg]: 'Default', [one]: 'One', [two]: 'Two' });
     const invite = async (wgs: string[], hours: number, fill: number) =>
       createInvite(w.context, w.org, {
         request: { kind: 'device', wgs, hours },
@@ -260,22 +261,22 @@ describe('the open device invitations', () => {
         origin: 'https://hub.example',
         code: () => new Uint8Array(16).fill(fill),
       });
-    await invite([defaultWg], 72, 3);
-    await invite([one], 24, 4);
+    await invite([one], 24, 3);
+    await invite([defaultWg], 72, 4);
+    await invite([two], 48, 5);
     await w.sync();
     mount(w, 'invites');
     const labels = () => screen.getAllByTestId('devices.invites.label').map((node) => node.textContent);
-    await waitFor(() => expect(screen.getAllByTestId('devices.invites.item')).toHaveLength(2));
-    const given = labels();
-    expect([...given].sort()).toEqual(['Default', 'One']);
+    // the newest first; each order below differs from the two others
+    await waitFor(() => expect(labels()).toEqual(['Two', 'Default', 'One']));
     const sort = screen.getByTestId('devices.invites-all.sort');
     fireEvent.change(sort, { target: { value: 'workgroups' } });
-    await waitFor(() => expect(labels()).toEqual(['Default', 'One']));
+    await waitFor(() => expect(labels()).toEqual(['Default', 'One', 'Two']));
     // the one that expires first stands first
     fireEvent.change(sort, { target: { value: 'expires' } });
-    await waitFor(() => expect(labels()).toEqual(['One', 'Default']));
+    await waitFor(() => expect(labels()).toEqual(['One', 'Two', 'Default']));
     fireEvent.change(sort, { target: { value: 'newest' } });
-    await waitFor(() => expect(labels()).toEqual(given));
+    await waitFor(() => expect(labels()).toEqual(['Two', 'Default', 'One']));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'default' } });
     await waitFor(() => expect(labels()).toEqual(['Default']));
   });

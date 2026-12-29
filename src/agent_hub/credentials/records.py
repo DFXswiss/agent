@@ -80,10 +80,10 @@ write appends `credential.put` / `credential.delete` / `credential.rotate` to th
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import psycopg
@@ -516,6 +516,35 @@ def _first_of(connection: Connection, owner: UUID, kind: str) -> None:
     outcomes.forget(connection, owner=owner, kind=kind)
 
 
+Said = Literal["login", "kept", "ended"]
+"""What a write of a stored record says of its login: the version holds a new one, the stored one (new words, a new key,
+a renewal without a new login), or none any more, because its owner logged out."""
+LOGGED_IN = "c.ended_version IS DISTINCT FROM c.version"
+"""SQL over a credential `c`: its owner did not log out of it. The hub cannot open a record, so it keeps the version
+that ended the login (`ended_version`, hub migration `20261229090909_credential_ended_version`); every later version
+that keeps the login carries it (`STILL_ENDED`), and a login ends it, also one a hub from before the column stores,
+which raises the version alone."""
+STILL_ENDED = "ended_version = CASE WHEN {c}.ended_version = {c}.version THEN {version} END"
+"""The assignment of a write that keeps the login: a record without one stays without one under the new `version`; `c`
+names the table's row before the write."""
+_ENDED = {
+    "login": "ended_version = NULL",
+    "kept": STILL_ENDED.format(c="credential", version="%(version)s"),
+    "ended": "ended_version = %(version)s",
+}
+
+
+def with_login(connection: Connection, found: Iterable[UUID]) -> set[UUID]:
+    """Those of the records `found` that hold a login (`LOGGED_IN`), in one statement, none without a record."""
+    asked = list(set(found))
+    if not asked:
+        return set()
+    rows = connection.execute(
+        f"SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND {LOGGED_IN}", (asked,)
+    )
+    return {row[0] for row in rows.fetchall()}
+
+
 def _update(
     connection: Connection,
     record_id: UUID,
@@ -524,12 +553,26 @@ def _update(
     now: datetime,
     *,
     address: tuple[int | None, str | None] = (None, None),
+    said: Said = "login",
 ) -> None:
-    """Replace the stored version; a subscription keeps its stored address unless the write brings one (`address`)."""
+    """Replace the stored version; a subscription keeps its stored address unless the write brings one (`address`), and
+    `said` decides whether the record holds a login (`LOGGED_IN`)."""
+    header_text, ct, sig = content
     connection.execute(
-        "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s,"
-        " address_epoch = coalesce(%s, address_epoch), address = coalesce(%s, address) WHERE id = %s",
-        (header["version"], header["epoch"], *content, now, *address, record_id),
+        "UPDATE hub.credential SET version = %(version)s, epoch = %(epoch)s, header_text = %(header)s, ct = %(ct)s,"
+        " sig = %(sig)s, updated_at = %(now)s, address_epoch = coalesce(%(address_epoch)s, address_epoch),"
+        f" address = coalesce(%(address)s, address), {_ENDED[said]} WHERE id = %(id)s",
+        {
+            "version": header["version"],
+            "epoch": header["epoch"],
+            "header": header_text,
+            "ct": ct,
+            "sig": sig,
+            "now": now,
+            "address_epoch": address[0],
+            "address": address[1],
+            "id": record_id,
+        },
     )
 
 
@@ -698,13 +741,14 @@ def put_record(
     owner_kind: str = USER,
     given: Given = NONE,
     expected_sig: bytes | None = None,
+    said: Said = "login",
 ) -> Change:
     """Store a new version of the user's primary record of `kind` (module docstring); `bot_id` the plaintext bot ID of
     a `telegram_bot` record (required for it, refused for every other kind), mirrored in the same transaction. With
     `owner_kind` `org` the organization's primary record of a kind of `ORG_PRIMARY_KINDS`, sealed under the current
     epoch of its credential key (`403 forbidden` for any other kind); the caller checked the writer (`writes_for`).
-    `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`). `expected_sig` as in
-    `put_identity`."""
+    `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`). `expected_sig` and `said`
+    as in `put_identity`."""
     if (bot_id is not None) != (kind == TELEGRAM_BOT):
         raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
     if not primary_kind(owner_kind, kind):
@@ -733,7 +777,7 @@ def put_record(
         _first_of(connection, owner, kind)
     else:
         record_id = stored.id
-        _update(connection, record_id, header, content, now, address=address)
+        _update(connection, record_id, header, content, now, address=address, said=said)
     if bot_id is not None and telegram.mirror(connection, record_id, owner, bot_id, now):
         detail = telegram.audit_detail(connection, owner)  # the state went back to `unchecked`
         _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
@@ -946,6 +990,7 @@ def put_identity(
     given: Given = NONE,
     expected_sig: bytes | None = None,
     compared: Compared | None = None,
+    said: Said = "login",
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -968,7 +1013,8 @@ def put_identity(
     may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`).
     `expected_sig`: the signature of the stored record the caller opened, compared like `expected_version`; without a
     stored record nothing has it, so it is a conflict too. `compared`: another record of the owner that must still be in
-    the state the caller compared this one with (`_check_compared`)."""
+    the state the caller compared this one with (`_check_compared`). `said`: what a new version of a stored subscription
+    says of its login (`Said`); a new record always holds one."""
     lock_owner(connection, owner.id, owner.kind)
     _check_key(owner, kind, key, org_subscriptions=org_subscriptions)
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
@@ -1013,7 +1059,7 @@ def put_identity(
     else:
         if not login and _is_primary(connection, record_id):
             raise HubError("request_invalid", detail={"pointers": ["/login"]})
-        _update(connection, record_id, header, content, now, address=address)
+        _update(connection, record_id, header, content, now, address=address, said=said)
     if kind == GITHUB:
         _store_app(connection, record_id, app, author=author, now=now)
     version = cast(int, header["version"])
@@ -1203,11 +1249,12 @@ def rotate(
     # account (`agent_hub.subscriptions.accounts.same`)
     connection.execute(_NAMED_SINCE, (now, owner.id))
     named = set(accounts.named_now(connection, owner.id)) & {values[-1] for values in updates}
+    kept = STILL_ENDED.format(c="credential", version="%s")
     for values in updates:
         connection.execute(
-            "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"
-            " WHERE id = %s",
-            values,
+            f"UPDATE hub.credential SET {kept}, version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s,"
+            " updated_at = %s WHERE id = %s",
+            (values[0], *values),
         )
     claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(

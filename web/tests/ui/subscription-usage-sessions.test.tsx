@@ -285,6 +285,44 @@ describe.each(SUBSCRIPTIONS)('the sessions of every person on a $kind', ({ kind 
     );
   });
 
+  it('orders the list page by the last use, or by the tokens, and shows a new title of a task at once', async () => {
+    const user = '0190f000-0000-7000-8000-0000000000a2';
+    const t = await world(
+      (w) => [
+        person(user, [
+          use(S1, TASK, w.wg, 10, w.org),
+          { ...use(S2, HIDDEN, null, 9_000), last_at: iso(NOW - 1_200_000) },
+          { ...use(S3, null, null, 500), last_at: iso(NOW - 1_800_000) },
+        ]),
+      ],
+      `/subscriptions/usage/${SUB}/people/${user}`,
+    );
+    const order = () => screen.queryAllByTestId('subusage.session').map((node) => node.dataset.session);
+    await waitFor(() => expect(order()).toEqual([S1, S2, S3]));
+    fireEvent.change(screen.getByTestId('subusage.sessions.all.sort'), { target: { value: 'tokens' } });
+    expect(order()).toEqual([S2, S3, S1]);
+    const text = (session: string) => within(row(session)).getByTestId('subusage.session.task.text');
+    expect(text(S1)).toHaveTextContent(/^Quota study$/);
+    act(() => {
+      putEvents(t.store, t.wg, [title(t, TASK, 'Quota report', 3)]);
+      putTasks(t.store, [taskRow(t, { task_id: TASK, title_event_id: 'title-3' }) as TaskRow]);
+    });
+    await waitFor(() => expect(text(S1)).toHaveTextContent(/^Quota report$/));
+    expect(text(S2)).toHaveTextContent('a task you do not read');
+    expect(text(S3)).toHaveTextContent('task no longer known');
+    expect(order()).toEqual([S2, S3, S1]);
+  });
+
+  it('shows the list page no more once the browser is locked', async () => {
+    const user = '0190f000-0000-7000-8000-0000000000a2';
+    const t = await world(() => [person(user, [use(S2, null, null, 1)])], `/subscriptions/usage/${SUB}/people/${user}`);
+    await waitFor(() => expect(screen.queryAllByTestId('subusage.session')).toHaveLength(1));
+    act(() => setPhase(t.store, 'locked'));
+    // the sign-in, a page of another part of the app
+    expect(await screen.findByTestId('elsewhere')).toBeInTheDocument();
+    expect(screen.queryByTestId('subusage.session')).toBeNull();
+  });
+
   it('says so when the person used the subscription in no session of the period', async () => {
     await world((w) => [person(w.me.id, [])], `/subscriptions/usage/${SUB}/people/${UNVERIFIED}`);
     expect(await screen.findByTestId('subusage.sessions.none')).toBeInTheDocument();

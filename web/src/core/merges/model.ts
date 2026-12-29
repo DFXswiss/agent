@@ -52,6 +52,9 @@ export const REASONS = [
   'task_closed',
   'no_merge_account',
   'link_conditions',
+  // a merge owner's pull request (ADR-695, addendum of 2026-12-29)
+  'link_opened',
+  'owner_changed',
   'pull_unknown',
   'lease_expired',
   'facts_pending',

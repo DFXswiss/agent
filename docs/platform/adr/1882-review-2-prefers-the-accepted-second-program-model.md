@@ -999,10 +999,15 @@ The web form "Use" showed the person as an organization without a name, the card
 1. The web and the agent tool name such a use the own sessions and never list or count the person among the organizations (`orgsOf` and `servesOwn` of `web/src/core/credentials/use.ts`, `shown_use` of `agent_platform.subscriptions`).
 2. A save of another choice keeps it.
    In the web only the person's own choice ends it, the box "Your own sessions" or "Only measure"; in the tool only `use --measure`.
+   The use `add` and `add-many` set once a login is done keeps it too, when another device chose it meanwhile (`_beside_own`).
 3. Neither asks the person for an address key: a release to the person shows the record to nobody else.
 4. Nothing gives this use yet: the box is there only for a record that has it, and the tool has no option for it.
    The tool refuses the person's own ID as an organization of `use`, `add` and `add-many` (`invalid_argument`, reason `use`) before it sends anything, because no hub and no runner serves the own sessions by it yet.
    A use without the person is shown and saved as before, and no hub and no runner changes.
+5. When a record moves to an organization, this use ends: the client seals the use without the person, and one that named nothing else names the organization (`servedBy` of the web's `transfer.ts`, `agent_platform.orgsubs._seal_use`).
+   No session of the organization is the person's own, so a record that named the person alone would serve nobody there.
+   Back at the person the use of that organization alone ends as before, also beside the own sessions, which only a client from before leaves in the use of a moved record; the sealed use then names the person alone, and the item the empty use (section "The login of the own sessions moves for both programs (2026-12-29)").
+   Such a client seals the use as it is: one of the own sessions alone then serves nobody in the organization until an admin chooses its use.
 
 ### Built: one list and one shape
 
@@ -1425,6 +1430,7 @@ The owner ordered that no difference between the kinds remains.
    The clients now say `logout`, and the hub does neither, for both programs.
    The write by ID takes the same word since the amendment "Both programs alike where work starts" of 2026-12-29: a logout there continues no waiting task of the owner or the organization, for both programs, and it ends no used-up mark, as before.
    No device writes a logout, so the runner sends no such word.
+   Since the same amendment the hub also keeps which version ended the login, so nothing takes it for one later (its point 3).
    A hub from before does not know the word and is asked again without it, so the logout still brings the account's address.
 7. **"Model access" logs in only where the record keeps its own.**
    Its login names no record, so for either program it is offered on, and sent to, only a device that keeps the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`, `primaryDevice`, both by `KEEPS_RECORD`: for the first program `subscription_parallel` with `subscriptions.own_words`, as `claude login` of the agent tool).
@@ -1685,7 +1691,20 @@ Four places on the hub still gave one program less than the other.
    A write by ID that says `logout` stores the logged-out record and starts nothing, as the write by kind does; without the word it is a login, so an older client keeps working.
    The agent tool and the web say it and repeat the write without it when an older hub refuses the field.
    No runner writes a logout.
+   A logout stores a newer version of the record, so a session created before it that reported its missing access after it took the logout for a login, and so did an attempt that still waited.
+   The hub now keeps the version that ended the login (`hub.credential.ended_version`), written by kind and by ID, and leaves the record out wherever it asks which login a task can continue with: the owner's own, one released to its organization and one that serves a hosted orchestrator.
+   A new name, a renewal, a new key and a move to another owner carry the mark, and a login ends it.
+   The column is null for every record stored before, so every stored subscription counts as before; a logout from then, or one an older hub or an older client stored, stays unknown until the next one.
+   While both versions of the hub run, a new name the older one stores after a logout lets the mark lapse.
+   The mark decides what continues a task and which records take part when the hub chooses the program of a task, at its creation and again before its next attempt.
+   For the access of a session an own subscription its owner logged out of is one that needs a login (`agent_hub.models.access.own_refusal`, the amendment of 2026-12-16 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)): no session runs on it, it bars no free subscription, and paid DFX access stays barred without the owner's setting `fallback_own_to_dfx` or the task's consent.
+   A logged-out record of an organization, or one a person released for it, needs a login as well for a session of a pinned task and for a hosted orchestrator an organization serves: neither has paid access behind it, so it fails for want of an access and a login continues it.
+   A session that runs on the record already stays until its provider refuses it.
+   Only a hosted orchestrator moves at its next decision when another organization of its owner has a login its device can open: that one serves it then, a subscription again and never paid access.
+   To a session without a pin it is offered as before, because its walk would go on to paid DFX access without it.
+   When the hub chooses the access kind of a task, such a record of an organization counts as one with a login, and an own one keeps DFX access barred without that setting; only a hosted orchestrator goes on to an own API key beside an own one ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29).
 4. **A view without a device counts an access only where one device does everything.**
    The check before a canary asked for each condition whether some device meets it: one device could serve the organization and another one open the record.
-   One and the same device now serves the organization that offers the record, announced the feature it needs, and is a platform device where the operator's pool alone releases it (`agent_hub.scheduler.reach`).
-   What the organization itself offers and every device opens still counts without a device.
+   One and the same device now serves the organization that offers the record, announced the feature it needs, is a platform device where the operator's pool alone releases it, is of the kind the record verifies for, and opens the credentials of its owner (`agent_hub.scheduler.reach`).
+   What the organization itself offers without a needed feature counts without a device only while it verifies on both kinds of devices.
+   A record an excluded platform device wrote is therefore no access of an organization that has platform devices alone.

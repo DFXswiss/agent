@@ -21,10 +21,14 @@ of the first has the highest ID, while the second judged the rows later (`_attem
 a green verdict counts only while no other run says anything else (`_disputed`): another run whose job started in the
 same second, or, should a copy ever get a start of its own, one that judged the rows since the copy's original.
 
-GitHub answers the check runs and the workflow runs of a head one after the other, so the first list may lack what the
-second already names. Every run of the light workflow at the head has to be over and has to have its job among the
-check runs read; where one is missing, the hub asks once more for all attempts and believes only a list that holds
-every job it saw before (`_ran`).
+GitHub answers the check runs and the workflow runs of a head one after the other, so each list may lack what the other
+already names. Every run of the light workflow at the head has to be over. The latest job of one run in its first
+attempt speaks at once; in every other case the hub asks once more for all attempts and believes only a list that holds
+every job it saw before and, as the last job of each run, the one of that run's latest attempt (`_ran`). A check run
+names no attempt, so GitHub's list of the jobs of exactly that attempt says which job this is (`_job_of`): a green job
+of an earlier attempt never speaks for a later one whose job a list lacks. A job of that name in a check suite no
+workflow run read belongs to is looked up by its suite (`_unlisted`): of the light workflow, it says that the list of
+the runs is behind, and of any other workflow or app it says nothing about the rows.
 
 `state` answers in one of these words:
 
@@ -66,6 +70,9 @@ the workflow file of this one."""
 UNJUDGED = "pending"
 IDLE = frozenset({"cancelled", "skipped", "startup_failure", "action_required", "stale"})
 """How a workflow run ends that may never have had a job: it judged nothing, so none is missing."""
+LEVELS = frozenset({"notice", "warning", "failure"})
+"""The levels GitHub documents for an annotation. Another or a missing one is no verdict, also not an open one, which
+would order a job for runs nobody knows to be due."""
 
 
 def owes(repo: str, pull: Mapping[str, Any], *, asked: bool) -> bool:
@@ -100,7 +107,8 @@ async def _older(read: Any, repo: str, head: str) -> bool:
 
 
 def _said(found: object) -> str | None:
-    """What the annotations of the job say of the rows; None when none has the title of the check."""
+    """What the annotations of the job say of the rows; None when none has the title of the check, and `UNJUDGED` for
+    one of a level GitHub does not document (`LEVELS`)."""
     levels = [
         item.get("annotation_level")
         for item in (found if isinstance(found, list) else ())
@@ -108,9 +116,20 @@ def _said(found: object) -> str | None:
     ]
     if not levels:
         return None
+    if any(level not in LEVELS for level in levels):
+        return UNJUDGED
     if all(level == "notice" for level in levels):
         return "success"
     return "failure" if "failure" in levels else checks.OPEN
+
+
+class Head(NamedTuple):
+    """The head that is judged: the reader, the repository, the number of the pull request and the head's SHA."""
+
+    read: Any
+    repo: str
+    number: object
+    sha: str
 
 
 class Attempt(NamedTuple):
@@ -133,10 +152,10 @@ def _attempt(run: object) -> Attempt | None:
     return Attempt(started, ident, of, run.get("conclusion") == "success")
 
 
-async def _attempts(read: Any, repo: str, head: str, suites: Collection[int]) -> list[Attempt]:
-    """The ended attempts of the job in the workflow runs of `suites`, the last started first and the ID as tie-break;
-    none where GitHub does not tell them all with their start. The query names the status, so GitHub answers it and
-    never the mirror of a draft, which holds no start times."""
+async def _attempts(read: Any, repo: str, head: str) -> list[Attempt]:
+    """The ended check runs of the job's name at the head, of every suite and attempt, the last started first and the ID
+    as tie-break; none where GitHub does not tell them all with their start. The query names the status, so GitHub
+    answers it and never the mirror of a draft, which holds no start times."""
     query = {"check_name": JOB, "filter": "all", "status": "completed"}
     try:
         listed = await read.items(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs", params=query)
@@ -149,25 +168,105 @@ async def _attempts(read: Any, repo: str, head: str, suites: Collection[int]) ->
         one = _attempt(run)
         if one is None:
             return []
-        if one.suite in suites and run.get("name") == JOB:
+        if run.get("name") == JOB:
             found.append(one)
     return sorted(found, reverse=True)
 
 
+async def _job_of(read: Any, repo: str, run: Mapping[str, Any]) -> int | None:
+    """The ID of the job in the latest attempt of the workflow run `run`, which is the ID of its check run: 0 where that
+    attempt has none, None where GitHub's list of the jobs of exactly this attempt does not say it."""
+    try:
+        listed = await read.items(
+            f"/repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs", key="jobs", params={}
+        )
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        return None
+    if not all(isinstance(job, Mapping) and job.get("run_attempt") == run["attempt"] for job in listed):
+        return None
+    named = [job.get("id") for job in listed if job.get("name") == JOB]
+    if not named:
+        return 0
+    return named[0] if len(named) == 1 and type(named[0]) is int else None
+
+
+async def _unlisted(at: Head, suites: Collection[int | None]) -> bool:
+    """Whether a check suite of `suites`, which holds a job of the name but none of the workflow runs read, may be a run
+    of the light workflow for the pull request: that one was not judged. GitHub names the run of a suite; none,
+    one of another workflow or one for other pull requests alone (`hubfacts.workflow_runs`) is not it."""
+    if len(suites) > coordinator_checks.READS:
+        return True
+    for suite in suites:
+        if suite is None:
+            return True
+        query = {"head_sha": at.sha, "check_suite_id": suite}
+        try:
+            listed = await at.read.items(f"/repos/{at.repo}/actions/runs", key="workflow_runs", params=query)
+        except GitHubAppError as error:
+            if is_holding(error):
+                raise
+            return True
+        for run in listed:
+            links = run.get("pull_requests") if isinstance(run, Mapping) else None
+            others = isinstance(links, list) and links and all(
+                isinstance(link, Mapping) and link.get("number") != at.number for link in links
+            )  # fmt: skip
+            if not isinstance(run, Mapping) or (run.get("path") == WORKFLOW and not others):
+                return True
+    return False
+
+
+class Ran(NamedTuple):
+    """What ran at the head: the ended `attempts` of the light workflow's runs, the last started first (none: the lists
+    do not say what ran last), and the suites whose latest attempt ended without the job (`idle`)."""
+
+    attempts: list[Attempt]
+    idle: frozenset[int]
+
+
+NOTHING: Final = Ran([], frozenset())
+
+
 async def _ran(
-    read: Any, repo: str, head: str, jobs: Sequence[Mapping[str, Any]], light: Sequence[Mapping[str, Any]]
-) -> list[Attempt]:
-    """`_attempts` of the runs `light`; none where the list lacks one of `jobs`, which an earlier list named, or every
-    job of a run that worked (`IDLE`): then the lists do not say what ran last."""
-    found = await _attempts(read, repo, head, {run["suite"] for run in light})
-    seen, told = {(run["suite"], run["id"]) for run in jobs}, {(one.suite, one.ident) for one in found}
-    worked = {run["suite"] for run in light if run["conclusion"] not in IDLE}
-    return found if seen <= told and worked <= {one.suite for one in found} else []
+    at: Head,
+    jobs: Sequence[Mapping[str, Any]],
+    light: Sequence[Mapping[str, Any]],
+    foreign: Collection[int | None],
+) -> Ran:
+    """The attempts of the runs `light`, believed only where they are proven to be all of them (module docstring): the
+    list holds every one of `jobs`, which an earlier list named, no unread run of the light workflow (`foreign`: the
+    suites known to be none), and as the last job of each run the one of its latest attempt. A run that ended without
+    ever having the job (`IDLE`) lacks none; one whose latest attempt did (`Ran.idle`) still says what it judged before,
+    but proves no verdict."""
+    listed = await _attempts(at.read, at.repo, at.sha)
+    suites = {run["suite"] for run in light}
+    found = [one for one in listed if one.suite in suites]
+    if not {(run["suite"], run["id"]) for run in jobs} <= {(one.suite, one.ident) for one in found}:
+        return NOTHING
+    if await _unlisted(at, {one.suite for one in listed} - suites - set(foreign)):
+        return NOTHING
+    idle = set()
+    for run in light:
+        own = [one for one in found if one.suite == run["suite"]]
+        may_lack = run["conclusion"] in IDLE
+        if run["attempt"] == 1:
+            if len(own) > 1 or (not own and not may_lack):
+                return NOTHING
+            continue
+        ident = await _job_of(at.read, at.repo, run)
+        if ident == 0 and may_lack:
+            idle.add(run["suite"])
+        elif not own or own[0].ident != ident:
+            return NOTHING
+    return Ran(found, frozenset(idle))
 
 
 async def _original(read: Any, repo: str, attempts: Sequence[Attempt], copy: Attempt) -> str | None:
     """What the job that `copy` was made of says of the rows (module docstring): of the same workflow run, with an
-    earlier ID, the same start and a success. None without one, or where its annotations do not read."""
+    earlier ID, the same start and a success. `copy` is the job of that run's latest attempt (`_ran`). None without one,
+    or where its annotations do not read."""
     earlier = [
         one
         for one in attempts
@@ -207,29 +306,30 @@ async def _disputed(read: Any, repo: str, attempts: Sequence[Attempt], last: Att
 
 
 async def _judged(
-    read: Any, repo: str, head: str, jobs: Sequence[Mapping[str, Any]], light: Sequence[Mapping[str, Any]]
+    at: Head,
+    jobs: Sequence[Mapping[str, Any]],
+    light: Sequence[Mapping[str, Any]],
+    foreign: Collection[int | None],
 ) -> str | None:
     """The verdict of the last job of the ended runs `light` of the head (module docstring); `jobs` the latest one of
-    each run as the list of the head's check runs named them."""
-    attempts: list[Attempt] = []
-    if len(jobs) == 1 and len(light) == 1:
+    each run as the list of the head's check runs named them, `foreign` as `_ran` takes it."""
+    ran, read, repo = NOTHING, at.read, at.repo
+    if len(jobs) == 1 and len(light) == 1 and light[0]["attempt"] == 1:
         ident, passed = int(jobs[0]["id"]), jobs[0]["conclusion"] == "success"
     else:  # a copy has the highest ID and did not run last, and a run without its job came after the list
-        attempts = await _ran(read, repo, head, jobs, light)
-        if not attempts:
+        ran = await _ran(at, jobs, light, foreign)
+        if not ran.attempts or ran.attempts[0].suite in ran.idle:
             return UNJUDGED
-        ident, passed = attempts[0].ident, attempts[0].passed
+        ident, passed = ran.attempts[0].ident, ran.attempts[0].passed
     found = await coordinator_checks.annotations_of(read, repo, ident)
     said = _said(found)
     # a job that failed before the check says nothing about the rows; one that passed always names them, but where the
-    # branch is older than the check or the job is a copy
+    # branch is older than the check or the job is a copy, which a first attempt never is
     if said is None and isinstance(found, list) and passed:
-        if await _older(read, repo, head):
+        if await _older(read, repo, at.sha):
             return None
-        attempts = attempts or await _ran(read, repo, head, jobs, light)
-        copy = next((one for one in attempts if one.ident == ident), None)
-        said = None if copy is None else await _original(read, repo, attempts, copy)
-    if said == "success" and attempts and await _disputed(read, repo, attempts, attempts[0]):
+        said = await _original(read, repo, ran.attempts, ran.attempts[0]) if ran.attempts else None
+    if said == "success" and ran.attempts and await _disputed(read, repo, ran.attempts, ran.attempts[0]):
         return UNJUDGED
     return said or UNJUDGED
 
@@ -254,12 +354,16 @@ async def state(
     light = [run for run in runs if run["path"] == WORKFLOW]
     if not light and not _own(repo, pull["head"]):
         return None
-    if not light or any(run["status"] != "completed" or run["suite"] is None for run in light):
+    if not light or any(
+        run["status"] != "completed" or any(type(run[key]) is not int for key in ("suite", "id", "attempt"))
+        for run in light
+    ):
         return UNJUDGED
-    suites = {run["suite"] for run in light}
-    jobs = [
-        run for run in head_runs if run["name"] == JOB and run.get("suite") in suites and isinstance(run.get("id"), int)
-    ]
-    if any(run["status"] != "completed" for run in jobs):
+    at, suites = Head(read, repo, pull.get("number"), head), {run["suite"] for run in light}
+    named = [run for run in head_runs if run["name"] == JOB]
+    other = {run["suite"] for run in runs if run["suite"] is not None} - suites
+    unknown = {run.get("suite") for run in named} - suites - other
+    jobs = [run for run in named if run.get("suite") in suites and isinstance(run.get("id"), int)]
+    if any(run["status"] != "completed" for run in jobs) or await _unlisted(at, unknown):
         return UNJUDGED
-    return await _judged(read, repo, head, jobs, light)
+    return await _judged(at, jobs, light, other | unknown)

@@ -51,7 +51,7 @@ class Hub:
         self.settled: set[int] = set()
         """The heads whose page shows their entry already."""
         self.noted: dict[int, tuple[Any, ...]] = {}
-        """The tries, the next time and the failure stored of a head (`cistatus._FAILED`)."""
+        """The tries, the next time and the failure stored of a head (`cistatus._FAILED`, `cistatus._POSTED`)."""
         self.sent: list[tuple[datetime, str, int]] = []
         self.limited = False
         self.made = 0
@@ -76,8 +76,9 @@ class Hub:
         if statement == live._RUN:
             self._ran(params[2], params[3])
             return Answer()
-        if statement == cistatus._FAILED:
-            self.noted[params[3]] = params[5:]
+        if statement in (cistatus._FAILED, cistatus._POSTED):
+            # an entry is also stored before it is sent, and taken back when GitHub took nothing
+            self.noted[params[3]] = params[5:8] if statement == cistatus._FAILED else params[12:]
             return Answer()
         if statement in (live._PENDING, dispatch._PENDING):
             start, at, ident, *kinds, limit = params
@@ -138,12 +139,14 @@ class Hub:
         if self.limited:
             raise live.WriteRefused("github_429", limited=True)
 
-    def post(self, _org: str, _repo: str, sha: str, _entry: Entry) -> str:
-        self.sent.append((self.now, "entry", int(sha, 16)))
+    def send(self, _org: str, _repo: str, _ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
+        number = int(body["head_sha"], 16)
+        self.sent.append((self.now, "entry", number))
         if self.limited:
-            return RATE_LIMITED
-        del self.entries[int(sha, 16)]
-        return "done"
+            return RATE_LIMITED, None
+        del self.entries[number]
+        self.noted.pop(number, None)
+        return "done", number
 
     # the passes
 
@@ -189,7 +192,7 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     monkeypatch.setattr(dispatch, "trusted_of", lambda *_: (REPO, WORKFLOWS))
     monkeypatch.setattr(dispatch, "RESUME", [None])
     monkeypatch.setattr(cistatus, "_read", made.heads)
-    monkeypatch.setattr(cistatus, "_keep", lambda *_: None)
+    monkeypatch.setattr(cistatus, "_keep", lambda *_, **_kwargs: None)
     monkeypatch.setattr(cistatus, "_DUE", {})
     monkeypatch.setattr(
         cistatus, "desired", lambda head, *_: None if head.number in made.settled else made.entries[head.number]
