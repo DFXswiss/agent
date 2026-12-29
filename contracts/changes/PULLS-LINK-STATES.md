@@ -103,7 +103,7 @@ Hub and web ship in one hub image and one release.
 
 ## Clients
 
-- The web client of this change reads a null `total` and shows no new field; the page is rebuilt on them by a pull request of its own.
+- The web client of this change reads a null `total`, shows a `total` as the exact number it is (its bound of 10,000 is gone) and shows no new field; the page is rebuilt on them by a pull request of its own.
 - `agent-platform pr list` prints the stored state and its reason; `pr list --unknown` against an older hub lists nothing and says why in its field `unknown`.
 
 ## Fixtures

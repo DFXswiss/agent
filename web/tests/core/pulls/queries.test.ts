@@ -2,7 +2,7 @@
 // store, and which lists are read again after a change of a link.
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { LINKS_COUNTED, loadQuery, type QueryRead } from '../../../src/core/pulls/links';
+import { loadQuery, type QueryRead } from '../../../src/core/pulls/links';
 import { LINK_SORTS, linkSearch, linkSort, queryKey, rereadQueries, watchQuery } from '../../../src/core/pulls/queries';
 import type { Store } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
@@ -74,16 +74,16 @@ describe('the lists on the screen', () => {
     expect(gone).not.toHaveBeenCalled();
   });
 
-  it('keeps the total of the hub, also the one that says more than the bound of its count', async () => {
+  it('keeps the total of the hub, which has no bound', async () => {
     const t = await taskWorld();
     const search = linkSearch({ limit: 10 });
     const totals: (number | undefined)[] = [];
-    for (const total of [LINKS_COUNTED, LINKS_COUNTED + 1]) {
+    for (const total of [10_000, 12_345]) {
       t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
       await loadQuery(t.context, t.org, t.wg, search);
       totals.push(t.store.getState().pulls.lists[queryKey(t.wg, search)]?.total);
     }
-    expect(totals).toEqual([LINKS_COUNTED, LINKS_COUNTED + 1]);
+    expect(totals).toEqual([10_000, 12_345]);
   });
 
   it('reads as many pages again as the list holds, and shows them at once', async () => {

@@ -162,7 +162,7 @@ describe('the sub-line of the head', () => {
     expect(within(line).queryByTestId('task.subline.more')).toBeNull();
   });
 
-  it('says "more than" past the bound of the count of the hub, never its sign for it as a number', async () => {
+  it('counts the rest by the total of the hub, which has no bound', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { number: 42 }) as TaskRow;
     const items = await Promise.all(
@@ -172,8 +172,8 @@ describe('the sub-line of the head', () => {
     await loadQuery(t.context, t.org, t.wg, taskPreview(row.task_id));
     mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
     const more = screen.getByTestId('task.subline.more');
-    expect(more).toHaveTextContent('more than 9,997');
-    expect(more).toHaveAccessibleName('more than 9,997 more pull requests');
+    expect(more).toHaveTextContent('+9998');
+    expect(more).toHaveAccessibleName('9998 more pull requests');
   });
 
   it('says "no pull request" when the glance has none', async () => {

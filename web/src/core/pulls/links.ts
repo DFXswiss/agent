@@ -213,9 +213,6 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
   return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
 }
 
-/** The most links `total` counts exactly (LISTS-LINKED-PULLS): one more says that there are more than these. */
-export const LINKS_COUNTED = 10_000;
-
 /** A total of a list answer: absent (not asked for, a later page) or a count. */
 const isTotal = (value: unknown): value is number | undefined =>
   value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
@@ -382,7 +379,7 @@ async function readLinks(
     counts,
     stalePeople,
     openPeople,
-    // above `LINKS_COUNTED` it says "more than" that bound: whoever shows it names the bound, never this number
+    // the stored figure with exactly the filters of the request, without a bound (PULLS-LINK-STATES)
     total: body.total ?? null,
     openPeopleTotal: body.open_people_total ?? null,
   };
