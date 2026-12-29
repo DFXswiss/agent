@@ -369,8 +369,8 @@ def test_a_refusal_is_recorded_only_on_a_read_of_the_pull_request_newer_than_the
     fresh, answered = waiting(checkpoints, 92, engine)
     desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 92", answered + timedelta(seconds=1))
     gone, _answered = waiting(checkpoints, 93, engine)
-    desk.execute("DELETE FROM hub.core_pull_task WHERE number = 93")
-    desk.execute("DELETE FROM hub.core_pull WHERE number = 93")
+    # the hub keeps no row of pull request 93 any more (the hub's role may not delete it: moved to another number)
+    desk.execute("UPDATE hub.core_pull SET number = 9093 WHERE number = 93")
     # the same three outside the core repositories: the request's own row of `hub.pull_record_pull`
     task, _session = checkpoints.outbox.session()
     outside: dict[int, str] = {}

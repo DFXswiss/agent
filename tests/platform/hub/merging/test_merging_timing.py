@@ -509,9 +509,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     measured.update(_decided_reads(hub.pool, owner, org, scene_.admin.id))
     with hub.pool.connection() as connection:  # the measured read found the request it is measured on
         assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
-        # the facts of a merge were found with the mirror's commit, outside the core the merged row
+        # the reader's row (open in `VOLUME`) was found with the mirror's commit and its read time, outside the core
+        # the merged row
         core = connection.execute(executor._MERGED_KNOWN, statements["executor._MERGED_KNOWN"][1]).fetchone()
-        assert core is not None and core[0] is True and core[1] is not None, core
+        assert core is not None
+        assert core[1] is not None, core
+        assert core[2] == now, core
         outside = connection.execute(executor._OUTSIDE_MERGED_KNOWN, statements["executor._OUTSIDE_MERGED_KNOWN"][1])
         assert outside.fetchone() == (True, None, now)
     over = {

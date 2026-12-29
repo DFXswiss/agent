@@ -36,8 +36,9 @@ newer one. The time of a verification is the moment before GitHub was asked for 
 (`Verified.at`, `Further.at`), so a refusal after a revocation during the rest of that check never looks older than it.
 A refusal GitHub repeats while the verifications say `write` is so decided again at most once per pass of the job
 (`jobs.INTERVAL_SECONDS`, 12 per hour), which is the pause; each attempt is a new request the executor writes at most
-once, and a refusal wrote nothing. A start of the hub, a failed or partial pass, a failed later page or a revocation and grant between two passes need nothing of their own: the next verification that
-shows the grant decides every refusal before it.
+once, and a refusal wrote nothing. A start of the hub, a failed or partial pass, a failed later page or a revocation
+and grant between two passes need nothing of their own: the next verification that shows the grant decides every
+refusal before it.
 
 `_REFUSED` starts from the hub's requests refused for the missing permission (the partial index
 `merge_request_workflows_refused`, migration `20261228225500_auto_merge_state_refused`) and reads the link of each
