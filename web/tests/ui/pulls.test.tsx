@@ -417,7 +417,7 @@ describe('Pull requests screen', () => {
     expect(levels[0]).toHaveAttribute('aria-current', 'page');
     expect(levels[0]).toHaveTextContent('Main');
     // the workgroup is named by its tab, the heading is the page's
-    expect(screen.getByTestId('pulls.title')).toHaveTextContent(/^Pull Requests$/);
+    expect(screen.getByTestId('pulls.title')).toHaveTextContent(/^Pull requests$/);
     expect(levels[1]).toHaveTextContent('Unnamed workgroup');
     fireEvent.click(levels[1]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${one}/pulls`));
@@ -1077,19 +1077,6 @@ describe('task tab', () => {
       .find((row) => within(row).queryByTestId('pulls.actions.more') !== null)!;
     menu(fixable);
     expect(within(fixable).getByTestId('pulls.fix')).toBeInTheDocument();
-  });
-
-  it('shows an ended link by its stored state, without a time the hub does not name', async () => {
-    const t = await taskWorld();
-    base(t, []);
-    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]);
-    const ended = { state: 'ended', state_reason: 'merged', opened_at: null };
-    const link = { ...(await sealedRow(t, { task: TASK, ref: A })), ...ended };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
-    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
-    const state = within(await screen.findByTestId('pulls.item')).getByTestId('pulls.state');
-    expect(state).toHaveAttribute('data-state', 'merged');
-    expect(state).not.toHaveAttribute('data-at');
   });
 
   it('shows an ended link by its stored state, without a time the hub does not name', async () => {

@@ -5,9 +5,11 @@
 // is the hub's stored total: shown as answered, also where it disagrees with the rows, and none where the hub has none.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { MAX_PAGES } from '../../src/ui/screens/open-pulls/EveryOpenScreen';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
+import { idOf } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -202,6 +204,24 @@ describe('the list page', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${id(99)}`);
     await screen.findByTestId('pulls.every.row');
     expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
+  });
+
+  it('leads to the list of another workgroup with the chosen person and the filters', async () => {
+    const t = await taskWorld();
+    const other = await idOf('wg every open');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: other, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&ostate=red&wg=${t.wg}`);
+    const tabs = await screen.findAllByTestId('pulls.level');
+    expect(tabs.map((tab) => tab.dataset.wg)).toEqual([t.wg, other]);
+    fireEvent.click(tabs[1]!);
+    await waitFor(() => expect(asked.at(-1)!.get('wg')).toBe(other));
+    expect(asked.at(-1)!.get('person')).toBe(t.me.id);
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
+    expect(new URLSearchParams(router.state.location.search).get('ostate')).toBe('red');
+    expect(await screen.findByTestId('pulls.open.wg')).toHaveAttribute('data-wg', other);
   });
 
   it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
