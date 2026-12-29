@@ -21,7 +21,7 @@
 //   written. What GitHub made of an act shows the page of the pull request itself.
 // - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
 //   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
@@ -152,14 +152,14 @@ function useActs(org: string, pull: PullRef) {
   const other = id !== null && !own;
   const connected = account?.connected ?? null;
   // GitHub is asked whose the account is once the hub knows the person's own one
-  const place = useMemo(() => ({ org }), [org]);
   const asks = connected === true && !other && answer?.right.reason === 'account_unconfirmed';
   // nothing was read for the account before: the page names the pull request again at once
   const onProven = useCallback(() => {
     asked.current = null;
     reload();
   }, [reload]);
-  const unproven = useProof(asks, place, onProven);
+  // by any executor of the person: one organization's own may be offline while another's is there
+  const unproven = useProof(asks, null, onProven);
   return { read, reload, connected, own, other, unproven };
 }
 

@@ -11,8 +11,8 @@
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
   keep, which the hub then reads in the background; it answers the page of `GET`.
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
-  and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so no
-  name comes between what they read.
+  and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so
+  no name comes between what they read.
 - `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
   GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write
@@ -171,9 +171,10 @@ def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dic
     now, root = context.clock(), context.config.platform_root_key
     record = None if body.record_sig is None else b64u_decode(body.record_sig, 64)
     release_gate.relying(context.config)  # `release.held` verifies the approval of a release again with it
+    kept = switches(context.config.features)
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kinds=(store.KIND,), root_key=root)
-        return store.ask(connection, row.id, body.account_id, record, switches(context.config.features), now)
+        return store.ask(connection, row.id, body.account_id, record, switches=kept, now=now)
 
 
 @router.post(ASK, auth="device", right="device_addressed")

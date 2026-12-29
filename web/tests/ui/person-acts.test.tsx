@@ -68,6 +68,9 @@ async function shown(
   mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
   return t;
 }
+/** `shown` for a pull request whose last read by the hub is over: the page asks for a new one at once, answered alike. */
+const shownOutside = (page: unknown) =>
+  shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
 const reads = (t: TaskWorld) => t.client.of(`GET ${actsRoute(t)}`).length;
 const orders = (t: TaskWorld) =>
   t.client.of(`POST ${actsRoute(t)}`).map((call) => call.body as Record<string, unknown>);
@@ -302,7 +305,7 @@ describe('a pull request whose repository the hub does not keep', () => {
 
   it('runs a run again by its ID, all jobs or the failed ones, says what came of it, and starts none', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const t = await shown(actsPage({ outside: outside() }));
+    const t = await shownOutside(actsPage({ outside: outside() }));
     await withExecutor(t);
     const waits = actRow(t.me.id, { act: 'rerun', head_sha: null, passed_over: ['run_unread'] });
     t.client.on(`POST ${actsRoute(t)}`, () => ({ act: waits }));
@@ -342,7 +345,7 @@ describe('a pull request whose repository the hub does not keep', () => {
 
   it('closes the confirmation with the act the hub answered, once, also after a refusal', async () => {
     // red on the old state: the click still held an act of null, so the dialog stayed busy after the order was made
-    const t = await shown(actsPage({ outside: outside() }));
+    const t = await shownOutside(actsPage({ outside: outside() }));
     await withExecutor(t);
     const made = actRow(t.me.id, { act: 'rerun', head_sha: null, passed_over: ['run_unread'] });
     const answers: ((answer: () => unknown) => void)[] = [];
@@ -377,7 +380,7 @@ describe('a pull request whose repository the hub does not keep', () => {
   it('names a method only a rule excludes as a condition of that method, and orders it', async () => {
     const merge = { act: 'merge', refusal: null, conditions: ['github_blocked'] };
     const read = outside({ methods: ['merge', 'squash', 'rebase'], method: 'squash', ruled: ['merge'] });
-    const t = await shown(actsPage({ acts: [merge], outside: read }));
+    const t = await shownOutside(actsPage({ acts: [merge], outside: read }));
     await withExecutor(t);
     const codes = () => screen.getAllByTestId('acts.dialog.conditions.item').map((item) => item.dataset.code);
     const choose = (value: string) => fireEvent.change(screen.getByTestId('acts.dialog.method'), { target: { value } });
@@ -675,9 +678,7 @@ describe('an act', () => {
   it('offers the methods the repository allows, and the ones a refusal names', async () => {
     const merge = { act: 'merge', refusal: null, conditions: [] };
     const read = outside({ methods: ['merge', 'rebase'], method: 'merge' });
-    const page = actsPage({ acts: [merge], outside: read });
-    // the last read of the hub is over, so the page asks for a new one
-    const t = await shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
+    const t = await shownOutside(actsPage({ acts: [merge], outside: read }));
     await withExecutor(t);
     const options = () =>
       within(screen.getByTestId('acts.dialog.method'))

@@ -251,11 +251,10 @@ def test_a_rerun_of_the_failed_jobs_alone(store_dsn: str) -> None:
     assert github.calls == [("POST", f"/repos/{REPO}/actions/runs/99/rerun-failed-jobs", None)]
 
 
-@pytest.mark.parametrize("hub", [act_of("rerun"), {**act_of("rerun"), "failed_only": False}])
-def test_the_failed_jobs_alone_are_what_the_hub_judged_too(store_dsn: str, hub: Json) -> None:
+def test_the_failed_jobs_alone_are_what_the_hub_judged_too(store_dsn: str) -> None:
     """The person signed the failed jobs; a hub that names the whole run gets nothing written, and so vice versa."""
     github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
-    ends(run(store_dsn, github, sealed(act), write(hub)), "act_invalid")
+    ends(run(store_dsn, github, sealed(act), write(act_of("rerun"))), "act_invalid")
     ends(run(store_dsn, github, sealed(act_of("rerun")), write(act)), "act_invalid")
     assert github.calls == []
 

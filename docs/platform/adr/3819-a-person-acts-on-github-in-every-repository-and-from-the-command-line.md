@@ -206,7 +206,7 @@ The names of the repository, base and head of such a pull request are stored in 
   From the migration on the database keeps `proven_account`, the proof a hub from before this change counts, null: such a hub, beside this one during a rollout or after a rollback, has no proof at all.
   What each pairing writes then is in the table below; "outside" is a repository the hub does not keep.
 - With both from before, a re-run outside still goes through without a proof: the person names their account and passes over `run_unread`, and GitHub judges the token.
-  This pairing is no worse than before this change, which orders the same re-run the same way; its acts on a pull request outside are refused, where they were possible before.
+  The re-run is no worse than before this change, which orders the same one the same way; the acts of this pairing on a pull request outside are refused, where they were possible before.
 - While either of the two is from before, no pull request outside is written.
   An older hub reads and shows none either (`account_unconfirmed`), and it refuses the rollout of a release merged on GitHub without a merge grant.
   An older executor answers the proof `failed`, so with it no pull request outside is read or shown anew.

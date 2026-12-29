@@ -81,7 +81,7 @@ def _asks(acts: Outside, connection: Connection, request: str) -> dict[str, Any]
     """The executor's question in the transaction of `connection`."""
     switches = runs.Switches(records=False, mirror=False)
     record = b64u_decode(acts.record["sig"])
-    return store.ask(connection, UUID(request), ACCOUNT, record, switches, acts.hub.clock())
+    return store.ask(connection, UUID(request), ACCOUNT, record, switches=switches, now=acts.hub.clock())
 
 
 @pytest.mark.parametrize(("change", "wanted"), CHANGES, ids=["named", "proved", "confirmed", "removed"])
@@ -397,7 +397,8 @@ def test_naming_an_account_waits_for_a_decision_also_while_there_is_none(checkpo
             held = "SELECT count(*) FROM pg_stat_activity WHERE %s::int = ANY(pg_catalog.pg_blocking_pids(pid))"
             end = time.monotonic() + 10
             while acts.desk.rows(held, deciding.info.backend_pid) == [(0,)]:
-                assert time.monotonic() < end and not naming.done()
+                assert time.monotonic() < end
+                assert not naming.done()
                 time.sleep(0.01)
             seen.append(account(deciding))
         assert naming.result(10) == [200, 200]
@@ -560,7 +561,8 @@ def test_the_migration_ends_in_no_deadlock_with_a_running_hub(
             running = threads.submit(run_migrate, hub_db.migrate_env())
             end = time.monotonic() + 30
             while admin.execute(waiting).fetchone() == (0,):
-                assert time.monotonic() < end and not running.done()
+                assert time.monotonic() < end
+                assert not running.done()
                 time.sleep(0.01)
             reader.execute(f"SELECT count(*) FROM hub.{tables[1]}")
         assert running.result(60) == (f"applied {len(load_migrations())}", 0)

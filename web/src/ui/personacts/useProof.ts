@@ -34,8 +34,8 @@ function check(page: Page, start: () => Promise<boolean>): Promise<boolean> {
 }
 
 /** Starts the proof while `needed`, or waits for the one that runs on the page, and calls `onProven` after it; true once
- *  it came to nothing. */
-export function useProof(needed: boolean, place: Place, onProven: () => void): boolean {
+ *  it came to nothing. `place` as in `proveAccount`. */
+export function useProof(needed: boolean, place: Place | null, onProven: () => void): boolean {
   const { app } = useAppEnv();
   const tried = useRef(false);
   const [failed, setFailed] = useState(false);

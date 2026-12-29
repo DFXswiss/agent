@@ -513,9 +513,10 @@ export const PROOF_MS = 2_000;
 const PROOF_READS = 30;
 
 /** Has GitHub name the account of the person's record to the hub (module comment); false when it does not: no central
- *  executor is online, GitHub refuses the stored sign-in, or no answer came in time. */
-export async function proveAccount(context: RequestsContext, place: Place): Promise<boolean> {
-  const { preferred: device } = await devicesFor(context, 'person_act', place);
+ *  executor is online, GitHub refuses the stored sign-in, or no answer came in time. The account is the person's, so
+ *  without a `place` any central executor of theirs is asked. */
+export async function proveAccount(context: RequestsContext, place: Place | null): Promise<boolean> {
+  const { preferred: device } = await devicesFor(context, 'person_act', place ?? {});
   if (device === null || deviceKeys(context.store, device) === null) return false;
   const prepared = await prepareRequest(context, { device, kind: 'credential.check', body: { kind: KIND } });
   await submitRequest(context, prepared);

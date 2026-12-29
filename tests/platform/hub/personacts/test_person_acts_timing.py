@@ -124,9 +124,15 @@ def _seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: Hu
     quiet(database, *SEEDED)
 
 
-def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
+@pytest.fixture(autouse=True)
+def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No limit of requests, from before the first request on: the bucket of a caller keeps the size it was made with,
+    and the scene's browser already stores the person's record."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+
+
+def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
     app = checkpoints.outbox.hub.app
     timer = Timer(app.middleware_stack)
     monkeypatch.setattr(app, "middleware_stack", timer)

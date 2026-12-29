@@ -521,7 +521,8 @@ def test_only_the_executor_of_the_persons_own_check_names_the_account(checkpoint
     ]
     for body in bodies:
         path = f"/v1/device/requests/{check}/github-account"
-        assert checkpoints.client(acts.device).post(path, json=body).status_code == 400
+        sent = checkpoints.client(acts.device).post(path, json=body, extensions={"contract": False})
+        assert (sent.status_code, sent.json()["error"]) == (400, "request_invalid")
     assert acts.desk.rows("SELECT proof_account FROM hub.github_account") == [(None,)]
 
 
@@ -628,6 +629,12 @@ def test_a_late_answer_takes_no_newer_proofs_place(checkpoints: Checkpoints) -> 
     ]
 
 
+def _impatient(connection: psycopg.Connection[Any], act: Callable[[], object]) -> None:
+    """`act` in the open transaction of `connection`, which waits 50 ms for a lock and no longer."""
+    connection.execute("SET LOCAL lock_timeout = '50ms'")
+    act()
+
+
 def test_a_proof_and_a_removal_at_once_leave_no_proof(checkpoints: Checkpoints) -> None:
     """Whichever commits first: a removal under way makes the answer wait and then refuses it, and a proof under way
     makes the removal wait and ends with it."""
@@ -635,17 +642,16 @@ def test_a_proof_and_a_removal_at_once_leave_no_proof(checkpoints: Checkpoints) 
     remove = "DELETE FROM hub.credential WHERE owner_id = %s"
     user, record, now = UUID(acts.writer.id), b64u_decode(acts.record["sig"]), acts.hub.clock()
     with acts.hub.pool.connection() as proving, acts.hub.pool.connection() as removing:
-        with pytest.raises(psycopg.errors.LockNotAvailable), removing.transaction(), proving.transaction():
+        with proving.transaction(force_rollback=True):
             rights.prove(proving, user, ACCOUNT, record, now)
-            removing.execute("SET LOCAL lock_timeout = '50ms'")
-            removing.execute(remove, (user,))
+            with pytest.raises(psycopg.errors.LockNotAvailable), removing.transaction():
+                _impatient(removing, lambda: removing.execute(remove, (user,)))
         assert rights.proven(proving, user, record) is None  # rolled back with the block
         proving.rollback()
         with removing.transaction():
             removing.execute(remove, (user,))
             with pytest.raises(psycopg.errors.LockNotAvailable), proving.transaction():
-                proving.execute("SET LOCAL lock_timeout = '50ms'")
-                rights.prove(proving, user, ACCOUNT, record, now)
+                _impatient(proving, lambda: rights.prove(proving, user, ACCOUNT, record, now))
         with pytest.raises(HubError) as refused, proving.transaction():
             rights.prove(proving, user, ACCOUNT, record, now)
     assert refused.value.detail == {"reason": rights.RECORD_CHANGED}
@@ -858,7 +864,7 @@ QUEUE = [{"type": "merge_queue"}]
     ],
 )
 def test_the_methods_github_allows_are_read_with_the_pull_request(
-    checkpoints: Checkpoints, settings: Any, rules: Any, allowed: Any, chosen: Any, ruled: Any
+    checkpoints: Checkpoints, settings: Any, rules: Any, *, allowed: Any, chosen: Any, ruled: Any
 ) -> None:
     read = Outside(checkpoints).seen(GitHub(settings=settings, rules=rules))["outside"]
     assert (read["methods"], read["method"], read["ruled"]) == (allowed, chosen, ruled)
@@ -966,7 +972,7 @@ def test_such_a_rerun_needs_a_named_account_and_a_start_stays_with_kept_reposito
     assert reason(acts.ask("rerun", store.RUN_UNREAD, repo=OTHER, run_id=99)) == (409, "conflict", "account_unknown")
     named(checkpoints, acts.writer.id)
     sent = acts.ask("dispatch", repo=OTHER, workflow="ci.yaml", branch="develop")
-    assert sent[0] == 409
+    assert sent == (404, {"error": "not_found"})
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
@@ -1161,13 +1167,14 @@ def test_a_used_confirmation_gives_its_request_to_no_later_one(checkpoints: Chec
 def test_an_agent_without_a_confirmation_and_a_session_order_nothing(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints)
     acts.seen()
+    assert acts.merge(request=None)[0] == 400  # the browser always brings its request
     # an account without a passkey: no confirmation is possible, so nobody signed the act
+    acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
     agent = local_client(checkpoints, acts.writer.id)
     assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (403, "forbidden", "human_only")
     # an agent never brings a request of its own
     assert acts.merge(actor=agent)[0] == 400
     assert acts.merge(actor=session_client(checkpoints, acts.writer.id), request=None)[0] == 403
-    assert acts.merge(request=None)[0] == 400  # and the browser always does
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 

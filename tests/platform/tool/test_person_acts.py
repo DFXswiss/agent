@@ -115,9 +115,7 @@ def codes(found: dict[str, Any]) -> list[str]:
     return [item["code"] for item in found["blockers"] or []]
 
 
-def connected(
-    hub: HubFake, account: User, *, number: int = 42, source: str | None = None, opens: bool = True
-) -> None:
+def connected(hub: HubFake, account: User, *, number: int = 42, source: str | None = None, opens: bool = True) -> None:
     """The person's sealed record names the account `number`; with `source` "operator" one an operator installed. One
     that does not open here (`opens`) is sealed under a key this tool does not hold."""
     body = {"token": "gho_invented", "login": "octo-user", "user_id": number, "scopes": [], "created_at": SHOWN}
@@ -171,7 +169,7 @@ def test_a_draft_there_is_taken_out_of_draft_and_the_method_is_chosen(tool: Tool
 
 
 def test_the_target_is_shown_and_asked_for_exactly(tool: Tool, page: Page) -> None:
-    target = tool.run("merge", "target", PULL, "--wg", page.wg)[1]
+    target = tool.run("merge", "target", PULL, "--wg", page.wg)[1]["target"]
     assert (target["base"], target["head_sha"], target["kept"], target["release"]) == ("develop", HEAD, False, False)
     request = ("merge", "request", PULL, "--wg", page.wg, "--base", "develop", "--head")
     assert tool.run(*request, "b" * 40)[1]["reason"] == "stale_head"
@@ -324,6 +322,7 @@ def test_such_a_record_acts_in_a_kept_repository_with_the_account_the_hub_holds(
     account: User,
     executor: list[Any],
     monkeypatch: pytest.MonkeyPatch,
+    *,
     held: int | None,
 ) -> None:
     connected(hub, account, opens=False)
@@ -514,7 +513,7 @@ class Runs:
         seal(hub, account, "github", body)
 
     def keep(self, repo: str, *, kept: bool) -> None:
-        repos = [{"repo": repo}] if kept else []
+        repos = [{"repo": repo, "reader": {"state": "ok"}}] if kept else []
         summary = {"repos": repos, "totals": {}, "blocked": 0, "ignored": 0}
         self.hub.hooks[("GET", f"/v1/orgs/{self.org}/pulls/summary")] = lambda _body, _req: (200, summary)
 

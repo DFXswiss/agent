@@ -406,7 +406,7 @@ def test_who_left_the_organization_writes_nothing(checkpoints: Checkpoints) -> N
     switches = runs.Switches(records=False, mirror=False)
     with acts.hub.pool.connection() as connection:
         record = b64u_decode(acts.record["sig"])
-        answer = store.ask(connection, UUID(request), ACCOUNT, record, switches, acts.hub.clock())
+        answer = store.ask(connection, UUID(request), ACCOUNT, record, switches=switches, now=acts.hub.clock())
     assert answer["reason"] == "rights_lost"
     assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
 
