@@ -894,6 +894,8 @@ def test_a_logged_out_subscription_of_the_first_organization_hides_no_login_of_t
     either program. Red before: all three stopped at the first one with a subscription. With both logged out the session
     waits for a login, on the first one, never on its owner's own subscription."""
     host = _Orchestrator(keys, named)
+    # a person has one private organization, and the choice asks only the others (`hosted_choice.OWNER_ORGS`)
+    keys.execute("UPDATE hub.org SET private = false WHERE id = %s", host.later)
     device, other = host.devices
     if host.second:
         _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)

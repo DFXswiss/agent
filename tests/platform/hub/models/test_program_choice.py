@@ -2356,6 +2356,16 @@ def _created(keys: Keys, task: str) -> None:
             pinning.store(connection, UUID(task), found, now)
 
 
+def _old_key(keys: Keys, kind: str) -> None:
+    """The writer's API key of the program of `kind`, stored an hour ago: `_record` alone dates it after every session
+    of the test, which counts as one that arrived while the session started (`model_retry.planned`)."""
+    writer, before = keys.bill.scene.writer.id, keys.hub.clock() - timedelta(hours=1)
+    _record(keys, writer, KEYS[kind])
+    keys.execute(
+        "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND kind = %s", before, writer, KEYS[kind]
+    )
+
+
 @both
 @CROSSES
 @LOGIN
@@ -2369,7 +2379,7 @@ def test_no_ordinary_task_runs_on_an_own_api_key_beside_a_logged_out_own_subscri
     ended = _own(keys, kind, 10)
     _logged_out(keys, ended)
     for name in KINDS:
-        _record(keys, keys.bill.scene.writer.id, KEYS[name])
+        _old_key(keys, name)
     _dfx_key(keys, keys.org)
     task, first = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
@@ -2464,12 +2474,11 @@ def _continued(keys: Keys, session: str, ended: str, kind: str, login: str) -> N
 @LOGIN
 @pytest.mark.parametrize("ran", [False, True])
 def test_a_deleted_api_key_opens_no_paid_access_beside_a_logged_out_own_subscription(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str, ran: bool
+    keys: Keys, kind: str, crossing: bool, login: str, ran: bool
 ) -> None:
     """The key goes before the first session is placed, or after that one ran on it: then it stays with its provider
-    family, and the task's next session walks anew. Red before: beside a logged-out subscription of the second program
-    the walk went on to DFX access without the crossing."""
-    monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
+    family, and the task's next session, which takes over the waiting prompt, walks anew. Red before: beside a
+    logged-out subscription of the second program the walk went on to DFX access without the crossing."""
     task, session = _orchestrator(keys)
     _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
@@ -2486,7 +2495,7 @@ def test_a_deleted_api_key_opens_no_paid_access_beside_a_logged_out_own_subscrip
     if ran:
         assert _order(keys, session)[0] is None
         _finds_nothing(keys, session)
-        session = _started(keys, task, _notices)
+        session = _started(keys, task, _guards)
     assert _order(keys, session)[0] == ("platform" if crossing else None)
     if not crossing:
         _continued(keys, session, ended, kind, login)
@@ -2495,12 +2504,10 @@ def test_a_deleted_api_key_opens_no_paid_access_beside_a_logged_out_own_subscrip
 @both
 @CROSSES
 @LOGIN
-def test_a_logout_after_the_start_opens_no_paid_access(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str
-) -> None:
-    """The session that ran on the subscription keeps its provider family, and the task's next one walks anew. With the
-    crossing the first program goes on to DFX access; the second one is pinned and has none."""
-    monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
+def test_a_logout_after_the_start_opens_no_paid_access(keys: Keys, kind: str, crossing: bool, login: str) -> None:
+    """The session that ran on the subscription keeps its provider family, and the task's next one, which takes over the
+    waiting prompt, walks anew. With the crossing the first program goes on to DFX access; the second one is pinned and
+    has none."""
     task, first = _orchestrator(keys)
     _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
@@ -2511,7 +2518,7 @@ def test_a_logout_after_the_start_opens_no_paid_access(
     _decided_again(keys, first)
     assert not _paid(keys, task)
     _finds_nothing(keys, first)
-    second = _started(keys, task, _notices)
+    second = _started(keys, task, _guards)
     assert _order(keys, second)[0] == ("platform" if crossing and kind == FIRST else None)
     if not crossing:
         _continued(keys, second, ended, kind, login)
@@ -2606,13 +2613,13 @@ def test_a_stored_api_key_continues_a_hosted_orchestrator_beside_a_logged_out_ow
 def test_a_task_that_may_take_an_own_api_key_keeps_the_platforms_own_attempt(
     keys: Keys, kind: str, preference: str, hosted: bool
 ) -> None:
-    """The key is older than the failure, so no write continues the task: without a logged-out subscription, and beside
+    """The key is older than the session, so no write continues the task: without a logged-out subscription, and beside
     one for an owner who prefers API keys."""
     _settings(keys, preference)
     if preference == "api_key":
         _logged_out(keys, _own(keys, kind, 10))
     task, first = _waits(keys, hosted)
-    _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+    _old_key(keys, kind)
     _finds_nothing(keys, first)
     causes = "SELECT recovery_cause IS NOT NULL FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
     assert keys.rows(causes, task) == [(False,), (True,)]
