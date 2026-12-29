@@ -18,7 +18,6 @@ from agent_hub.subscriptions.reported import by_owner
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _further as further_record
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import window
@@ -475,7 +474,9 @@ def test_a_refused_reading_of_a_named_record_names_the_first_refusal_in_a_row(
     the further program (`UPSERT_RECORD_READING`)."""
     meter, entry, now = keys.bill.meter, BY_KIND[subscription_kind], keys.hub.clock()
     owner = keys.bill.scene.writer.id
-    record = further_record(keys, owner, kind=subscription_kind)
+    meter.login(keys.bill.scene.writer, subscription_kind)
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE owner_id = %s", owner)  # a further record
+    [(record,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s", owner)
 
     def reading(seconds: int, *windows: Json) -> tuple[Any, ...]:
         """The refusal and its start the hub keeps after a reading `seconds` before now, refused without a window."""

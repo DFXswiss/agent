@@ -95,9 +95,7 @@ def test_a_model_no_longer_offered_keeps_its_name(situation: Situation) -> None:
 
 
 @each_kind()
-def test_a_second_app_with_another_catalog_takes_no_name_away(
-    situation: Situation, subscription_kind: str
-) -> None:
+def test_a_second_app_with_another_catalog_takes_no_name_away(situation: Situation, subscription_kind: str) -> None:
     """The names are the database's, not a process's: an app whose catalog no longer has a model leaves the model its
     name, and a new name of another one is read by every app."""
     entry, config = BY_KIND[subscription_kind], situation.hub.config

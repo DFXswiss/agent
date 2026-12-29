@@ -18,7 +18,6 @@ from agent_hub.contexts import involvement, store, watch, who
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.orgs import rights
-from agent_hub.sessions.rows import model_label
 from agent_hub.tasks import obligations
 from tests.platform.hub.contexts.support import WK, Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve, subagent
@@ -41,7 +40,8 @@ ONLINE_S = 90
 
 def _before_sessions(connection: Any, task_id: UUID) -> tuple[list[dict[str, Any]], bool]:
     rows = connection.execute(
-        "SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at FROM hub.session"
+        "SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at,"
+        " (SELECT n.label FROM hub.model_name n WHERE n.model_id = hub.session.model_id) FROM hub.session"
         " WHERE task_id = %s ORDER BY created_at, id LIMIT %s",
         (task_id, involvement.SESSIONS_MAX + 1),
     ).fetchall()
@@ -52,7 +52,7 @@ def _before_sessions(connection: Any, task_id: UUID) -> tuple[list[dict[str, Any
             "depth": row[2],
             "state": row[3],
             "model_id": row[4],
-            "model_label": model_label(row[4]),
+            "model_label": row[7],
             "created_at": format_time(row[5]),
             "ended_at": None if row[6] is None else format_time(row[6]),
         }

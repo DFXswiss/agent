@@ -22,6 +22,7 @@ from agent_hub.models.own_quotas import own_quotas
 from agent_hub.requests.store import expire_due
 from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import store
+from agent_hub.subscriptions.reported import by_owner
 from agent_hub.usage import outbox
 from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.hub.credentials.support import Desk, Json
@@ -359,9 +360,9 @@ def test_the_reading_and_the_used_up_marks_of_a_primary_record_move_with_it(desk
 
 def _read(studio: Studio, kind: str, record_id: str, owner: str, at: datetime, *, worked: bool = False) -> None:
     """A reading of the record at `at`, refused or one that `worked`, kept where the hub keeps it: with the person
-    (`store.by_owner`) or with the record."""
+    (`by_owner`) or with the record."""
     device, own = UUID(studio.scene.device.id), owner == studio.scene.admin.id
-    if store.by_owner(kind, own):
+    if by_owner(kind, own):
         if worked:
             studio.execute(outbox.CLEAR_UNREADABLE, owner, at)
         else:
