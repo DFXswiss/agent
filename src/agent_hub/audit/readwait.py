@@ -124,6 +124,10 @@ that audits nothing is stored in the report's own transaction (`agent_hub.http.w
 refused one in a transaction of its own as before. The rows `pr.conflict` and `pr.auto_merge` of a report are appended
 as before.
 
+So do the write log's first rows of the one read with a body (LISTS-TOOK-PART-MADE; `PR_INVOLVEMENT_ROUTE`:
+`POST /v1/me/pr-involvement`, the check widened in migration `20261229040300_audit_wait_pr_involvement`), which writes
+nothing else.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
 (`agent_hub.audit.pieces.unwritten`).
@@ -245,6 +249,10 @@ LOKI_ROUTE = ("POST", "/v1/device/loki/query")
 PR_WATCH_ROUTE = ("POST", "/v1/device/pr-watch")
 """The report of the pull request watch, whose write log rows wait here (ADR-1191 V17,
 `agent_hub.contexts.routes.post_pr_watch`, migration `20261227153000_audit_wait_pr_watch`)."""
+PR_INVOLVEMENT_ROUTE = ("POST", "/v1/me/pr-involvement")
+"""The page of the tasks of a pull request for more tags than an address carries, whose write log rows wait here
+(LISTS-TOOK-PART-MADE, `agent_hub.contexts.routes.post_my_pr_involvement`, migration
+`20261229040300_audit_wait_pr_involvement`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -264,6 +272,7 @@ ROUTES = (
     *WORK_START_ROUTES,
     LOKI_ROUTE,
     PR_WATCH_ROUTE,
+    PR_INVOLVEMENT_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

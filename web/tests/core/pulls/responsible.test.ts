@@ -224,20 +224,23 @@ describe('who is responsible (readPull, responsibleOf)', () => {
     const person = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id });
     answer(t, link.tag, person, [], []);
     expect((await responsible(t)).task!.taskId).toBe(TASK);
-    // a link of another pull request and a row that does not open are counted, never shown
+    // a link of another pull request and the rows that do not open are counted, never shown
     const wrong = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
     answer(
       t,
       link.tag,
       { ...wrong, tag: link.tag },
-      [{ ...(await involved(t, link.tag, TASK, 'created')), sealed: 'AAAA' }],
+      [
+        { ...(await involved(t, link.tag, TASK, 'created')), sealed: 'AAAA' },
+        { ...(await involved(t, link.tag, TASK, 'created')), id: undefined, sealed: 'AAAA' },
+      ],
       [],
     );
     expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
       others: NONE,
-      unverified: 2,
+      unverified: 3,
     });
   });
 

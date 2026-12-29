@@ -101,7 +101,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   /v1/device/measuring-jobs/{id}/start` and `.../end` are kept in `hub.measuring_job` and `hub.measuring_row`
   (their own record, never deleted, every change in `hub.row_history`), and a night has hundreds
   of such VMs, so an audit row each would only repeat those tables; the start and the stop of a run write their own
-  rows. Their write log rows wait for their place in the chain (`agent_hub.audit.readwait.MEASURING_ROUTES`).
+  rows. Their write log rows wait for their place in the chain (`agent_hub.audit.readwait.MEASURING_ROUTES`);
+* it reads: `POST /v1/me/pr-involvement` answers the page of the `GET` of its path for more tags than an address carries
+  and stores nothing (LISTS-TOOK-PART-MADE). Its write log row waits for its place in the chain while another
+  transaction holds the audit lock (`agent_hub.audit.readwait.PR_INVOLVEMENT_ROUTE`), so no request of it waits.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -147,6 +150,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/github/webhooks"),
         ("POST", "/v1/device/github-budgets"),
         ("POST", "/v1/me/host/poll"),
+        ("POST", "/v1/me/pr-involvement"),
         ("POST", "/v1/device/central-checks/route"),
         ("POST", "/v1/device/central-checks"),
         ("POST", "/v1/device/central-transfers/answer"),

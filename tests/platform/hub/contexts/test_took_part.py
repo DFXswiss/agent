@@ -183,6 +183,9 @@ def test_every_page_says_the_number_of_a_review_and_the_time_of_the_first(
     assert set(shown) == {(third, 3), (first, 1)}
     # behind the reviews the hub reads there is no number, and never a wrong one: the review read beyond the bound, which
     # says that there are more, is behind it too (the third session is the third review under its epoch)
+    # and so is a review of an epoch whose reviews are all read, when it is newer than the last one read of the other
+    rows_of(ops, other, foreign, minutes=[51], role="reviewed", epoch=3)
+    asked = (*asked, at(wg, epoch=3))
     for bound, number in ((2, None), (3, 3)):
         monkeypatch.setattr(took_part, "REVIEWS_READ", bound)
         page = across(ops, *asked, limit="20")

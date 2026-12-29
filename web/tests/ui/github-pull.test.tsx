@@ -11,6 +11,8 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/crypto/context';
+import { newHeader, sealEvent } from '../../src/core/crypto/event';
+import { bodyJson } from '../../src/core/encoding/json';
 import { epochKey, WG } from '../../src/core/log/state';
 import { viewOf } from '../../src/core/monitoring/views';
 import type { PullRef } from '../../src/core/pulls/address';
@@ -26,13 +28,14 @@ import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { limited, releaseOverview } from '../core/deploy/targets-hub';
-import { idOf } from '../core/log/world';
+import { idOf, TS } from '../core/log/world';
 import { metPoints, treeAnswer } from '../core/merges/tree-answers';
 import { actsPage, actsRoute, connectAccount, right } from '../core/personacts/acts-hub';
 import { pullAnswer } from '../core/records/fixtures';
 import { answer } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 import type { Responsible, ResponsibleTask } from '../../src/core/pulls/responsible';
 import { ResponsibleAnswer } from '../../src/ui/pulls/Responsible';
 
@@ -201,9 +204,27 @@ describe('the page of every task that took part', () => {
     base(t, [t.wg]);
     const link = await linkIn(t, t.wg, TASK, EXAMPLE);
     const other = await linkIn(t, t.wg, OTHER, EXAMPLE);
+    const header = newHeader({
+      id: await idOf('the title of the other task'),
+      org: t.org,
+      scope: WG,
+      scope_id: t.wg,
+      epoch: 1,
+      author: t.ada.id,
+      kind: 'task.meta',
+      ts: TS,
+      lh: t.world.log!.head.seq,
+      wg: t.wg,
+      task: OTHER,
+      ref: '',
+    });
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const event = await sealEvent(key, header, bodyJson({ title: 'Release notes' }), t.ada.identity.sig.privateKey);
+    const title = { scope_seq: 1, received_at: TS, event };
     const page = (row: Link, extra: Record<string, unknown>) => ({
       places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: row.tag, answer: { link: row, involved: [], tasks: [] } }],
-      tasks: [{ task_id: row.task_id, number: row.task_id === TASK ? 41 : 42 }],
+      // the first one has no number and no title the browser could read
+      tasks: [row.task_id === TASK ? { task_id: TASK, number: null } : { task_id: OTHER, number: 42, title }],
       ...PAGE,
       total: 2,
       ...extra,
@@ -212,10 +233,12 @@ describe('the page of every task that took part', () => {
       target.includes('before=behind') ? page(other, {}) : page(link, { next_before: 'behind' }),
     );
     mount(t, SCREEN, `${ALL}&org=${t.org}`);
+    await waitFor(() => expect(rows()).toEqual([TASK]));
+    readOn('pulls.responsible.all.rows');
     await waitFor(() => expect(rows()).toEqual([TASK, OTHER]));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks that took part in DFXswiss/agent#1526');
     expect(t.client.of('GET /v1/me/pr-involvement').every(({ target }) => !target.includes('made'))).toBe(true);
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#42' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#42 release' } });
     await waitFor(() => expect(rows()).toEqual([OTHER]));
     cleanup();
     // without the workgroup whose own list names its tasks: here no other one is left to ask

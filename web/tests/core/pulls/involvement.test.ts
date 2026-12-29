@@ -300,6 +300,10 @@ describe('readInvolvement', () => {
     const { epoch: _e, tag: _t, ...foreign } = moved;
     answers(t, link.tag, { ...EMPTY, link: { ...foreign, task_id: TASK } });
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], unverified: 1 });
+    // a workgroup without a key names no place to ask for: nothing is read and nothing is unverified
+    const reads = t.client.of(ROUTE).length;
+    expect(await readInvolvement(t.context, t.org, OTHER, { ref: REF })).toMatchObject({ tasks: [], unverified: 0 });
+    expect(t.client.of(ROUTE)).toHaveLength(reads);
     // nothing names it: no task
     answers(t, link.tag, EMPTY);
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toEqual({
@@ -346,7 +350,7 @@ describe('the pages of the tasks', () => {
     t.client.on(ROUTE, () => before);
     const found = await readInvolvement(t.context, t.org, t.wg, { ref: REF });
     // it says nothing of a review, so no push is one after a review
-    expect(found.tasks.map((task) => [task.taskId, task.roles])).toEqual([[TASK, ['pushed', 'created']]]);
+    expect(found.tasks.map((task) => [task.taskId, task.roles])).toEqual([[TASK, ['created', 'pushed']]]);
     expect(found.tasks[0]!.unplaced[0]!.afterReview).toBe(false);
   });
 
