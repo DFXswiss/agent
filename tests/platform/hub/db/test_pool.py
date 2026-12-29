@@ -461,8 +461,12 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
     with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
         patch.setattr(pool_module, "TimedCursor", Cursor)
         for before in (0, 2):  # a borrower waits at once, or from the third read on: no read begins any more
+
+            def wanted(most: int = before) -> bool:
+                return len(sent) > most
+
             sent.clear()
-            pool_module.configure_cold(connection, lambda before=before: len(sent) > before)  # type: ignore[misc]
+            pool_module.configure_cold(connection, wanted)
             assert sent == [pool_module.SESSION, *pool_module.COLD_READS][: before + 1]
     pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
     try:
