@@ -3004,6 +3004,9 @@ The backup exports none of them: a restored hub projects its audit again.
     A complete reading ends every window observed before it that it does not name, a partial one no window, and a late reading brings none back that a newer complete one left out.
     A refusal ends the windows as a complete reading without windows does, also when it is late.
     Of two readings that name a window at the same time the higher use stands, then the later reset, then the severity, whichever arrives first.
+    Both tables keep, compare and show the use as one number, the shortest of the same `real` (`agent_hub.subscriptions.order.used_of`): 99.999999 is 100.
+    A row of `subscription_quota` with more digits, from the hub before, keeps its mark and is shown the same way.
+    No number bounds the windows that stand, and every answer names all of them.
     The reports of one subscription are kept one after the other: each holds the row of its record in `credential` until its transaction ends, as a move or a removal of the record does.
     Partial are the windows an answer of the provider named to the central model relay; complete is every reading of the second program, one that names the `account_ref` or the week of a model, and one of a device that is no platform device.
     A reading of the first program that names 16 windows, the most a report may name, is partial as well, since the runner may have cut the rest.
