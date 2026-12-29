@@ -63,15 +63,19 @@ The text of the first refusal said that the hub keeps no row, although it kept o
    The refusal names the kept head and the next step.
 5. The wait ends after 3 minutes, and at once where the hub's newest read named the verdict's head already or the hub does not read the pull request.
    The record is then stored at the head it names, and its audit row names the head the hub still keeps (`review_record_unseen`).
-   A review record is then of a kind of its own, `unseen_review`, which every count, carry-over, Ready, merge and start passes over, and it makes nobody read GitHub.
+   A review record is then of a kind of its own, `unseen_review`, which every count, carry-over, Ready and merge passes over and which releases no check.
+   It changes no column of the pull request's row, so it makes nobody read GitHub and moves no row's turn.
    A visual review record stays of its kind, since it is read for the kept head alone.
    The answer says so: `counts` false with the head the hub keeps, and the sentence that names what brings the head.
-6. The transaction in which the hub's row takes that head writes the `review` with the same facts, time, giver and findings beside the unseen record, which stays as it is.
+6. The transaction in which the hub's row takes that head asks whether a verdict of this moment would be accepted there, and only then writes the `review` with the same facts, giver and findings beside the unseen record, which stays as it is.
+   One function holds that rule for the verdict and for this confirmation (`agent_hub.records.guard`): the task may give the record now, the head is not known to change no file, and no record of the run counts there.
    In a core repository the hub's reader and a delivery move the head, outside them a registration, the hub's own read and a session's read do.
-   So a record counts from the first moment the hub keeps its head, without a read it asked for.
+   The confirmed record has the time of the confirmation, as a carried one has the time of its carry, and its to-dos enter the count of the row then.
+   A record the rule refuses stays history: a later read that only finds the same head again does not ask anew, and the record holds no run at the kept head.
 7. A second record of the same run at that head is refused as `review_recorded`: the first one stands.
    Outside the core repositories the same verdict given again, with the same count per class and a newer proven read of its session, stores no second record, but takes the head and makes the stored one count (`review_record_confirmed`).
-   So a record the hub cannot confirm by a read of its own is never stuck.
+   In a repository the hub cannot read, the record counts only by this second verdict or by a registered push, and by nothing else.
+   The second verdict needs a read that began at least five minutes after the last registration, so the runner registers every `github.get_pull_request` outside the core repositories that showed a head, also a second one of the same head.
 8. A head the hub's newest read found without a changed file is refused as `no_change_yet`, whether the row keeps that head already or not.
 
 ### Who gives a review record
@@ -88,12 +92,21 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 
 1. `pr ci-start` starts the checks of a pull request outside the core repositories too, judged by its row.
    The command finds the workgroup by itself.
+   The checks are charged to one workgroup, the one the CI controller attributes them to: that of the session that created the pull request.
+   Every start there, an ordinary one, one past the review rule and a rerun, counts only in that workgroup.
+   The row keeps it (`created_wg_id`), since its own workgroup follows every later push, and the hub refuses a start in another one as `other_workgroup`.
+   Where no session created the pull request the hub does not know it and stores the start for the row's workgroup.
+   Either way the device reads the workgroup with the start, the controller ends one of another workgroup than the bearer's as `other_workgroup`, and `pr ci-starts` shows that reason and what to do.
+   The controller keeps that workgroup with the taken start over a restart and starts nothing while the head is attributed to another one.
+   An ordinary start there stands in a list of its own (`outside`), so a controller that does not compare the workgroup gets none, and the start expires.
 2. An admin of the organization starts checks, and reads the starts, in each of its workgroups that is not archived.
    This is the reach an admin already has for a workflow run; who may read an archived workgroup as its member still reads its starts.
    The audit says `by_admin` where only that role let them ask.
 3. A start of another head than the kept one is stored and waits for that head (`awaits_head`), for an ordinary start, one past the review rule and a rerun alike.
    No device gets it before the hub keeps the head.
    It ends as `not_the_head` once an observation the hub made after the start names another head, and as `expired` after one hour.
+   A clean Review 1 record that does not count yet is enough to store an ordinary start, never to release its checks (`awaits_review`): no device gets it before a clean Review 1 record of the head counts.
+   When the record is not confirmed, the start expires.
 4. `past_review` (`--past-review`) starts the checks of a head without its Review 1.
    Only an admin gives it, explicitly.
    The start is stored and audited as `pr.ci_start` with `passed_over` `review1_missing`; when the review was there, it is an ordinary start.
@@ -101,9 +114,11 @@ The text of the first refusal said that the hub keeps no row, although it kept o
    The audit names the admin and the agent.
    The session of a task and its subagents hold no such right and stay refused (`mode_needs_instruction`), and the refusal names this way.
 6. The CI controller lifts its hold for exactly the checks the start orders, at exactly that head and definition, and only when the start's workgroup bears the head's run.
-   Each check gets one run by it.
-   The retries of the hub's own schedule belong to that run; every other start of the same or another check waits for Review 1 as before.
-   The ledger names the run of each released check, so after a restart the release still ends with that run and never serves a later start of anybody.
+   The rule is: a release starts one check under one key, once, and never moves (`agent_runner.ci.controller.Exemption`).
+   The controller writes into its ledger that the release is spent on this key before it asks the runner to start the check, and a ledger that cannot be written starts nothing.
+   Afterwards it only asks the runner for the same key again while the answer is missing, also after a restart; the answer, a refusal too, ends the release.
+   A new key of the check never has it: the retry of the hub's own schedule, a member's or a session's rerun and every other later start wait for Review 1, or for a new audited start of an admin.
+   A head that ends takes all its releases with it.
    The device reads these starts in a list of their own, so a controller from before this decision takes none, and the start expires.
 
 ## Limits
@@ -120,8 +135,13 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 - An open row the hub reads and nobody works on is read every 30 minutes, so a start of a head pushed past the platform may wait that long.
   Where the hub cannot read the repository, only a session's read with a verdict or the next registration moves the head.
 - A session's read within five minutes of the newest registration moves nothing, since GitHub may still show the head from before the push.
-  A record stored in that time counts once a later read or registration names its head; the answer says when to give the verdict again.
-- A verdict without a finished read, also every verdict of an older runner, moves no head either, so its record waits the same way in such a repository.
+  Where the hub reads the repository, its next read confirms a record stored in that time.
+  Where it does not, the record stays without effect until the session does what the answer says: read the pull request again after those minutes and give the same verdict once more.
+- A verdict without a finished read, also every verdict of an older runner, moves no head either; in a repository the hub cannot read its record counts only after a registered push names the head, or a verdict of a newer runner repeats it.
+- A record of a task the pull request no longer belongs to, or of a head that was found without a change when the hub took it, never counts by a later read; the review is given again.
+- A check an admin released that ends with a fault of the platform is not retried without Review 1: the admin starts it again.
+- When the runner lost what it knew of a key, asking for the same key again can run that check a second time, never another one.
+- Every read of a pull request outside the core repositories writes one opaque row at the hub, also when it shows nothing new.
 - A repeated verdict with another count of a class than the stored one is `review_recorded` and moves nothing: the hub does not choose between two results of one run.
 - A device that lies about the head of a read, or about the pull request it read where no tag can be compared, can move the row to a false head, as it can with a registered push.
 
@@ -133,5 +153,8 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 - Mark an unseen record in a column of the ordinary `review` row: `hub.pull_record` is append-only, so the mark could never be taken back, and every reader of today and of the previous hub code would count the row until it learned the column.
 - Keep a row for every pull request a session reads: the hub would learn in clear which outside repositories a session only reads ([ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md)).
 - Release every check of the head with an admin's start: starts that nobody ordered would then run without a review.
+- Let the hub's retry of a released check keep the release, as this decision first did: the release then moves from key to key, and a crash between the start and the ledger's write gave it to a member's rerun.
+- Confirm every unseen record of a head the hub takes: a review of an empty diff, or of a task that lost the pull request, would then decide although the same verdict is refused.
+- Let the runner register a second read only when the first cannot count: whether it can depends on registrations and reads the device does not know.
 - Let the session of a task start checks past the review rule on an order it names: the hub cannot verify that order, and a session holds no right of its user.
 - Give the record of another task's pull request to everybody: a review would then decide for a task whose members never asked for it.

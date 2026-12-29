@@ -3328,7 +3328,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["not_open", "not_the_head", "review1_missing", "duplicate", "not_ended", "unknown_check"],
+                    "enum": [
+                        "not_open",
+                        "not_the_head",
+                        "review1_missing",
+                        "duplicate",
+                        "not_ended",
+                        "unknown_check",
+                        "other_workgroup",
+                    ],
                 },
                 {"type": "null"},
             ],

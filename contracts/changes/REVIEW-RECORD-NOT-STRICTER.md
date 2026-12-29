@@ -22,19 +22,19 @@ The starts of checks stand in [CI-START](CI-START.md).
   - Added: the optional `review_record_head`, `review_record_task` and `review_record_admin`: the kept head, the task of the pull request, and the admin whose task gave the record of another task's pull request.
   - Added to an accepted one: the optional `review_record_moved` (the head the row left for the record's) and `review_record_unseen` (the head the hub still keeps while the record names another one).
   - Added to an accepted one: the optional `review_record_confirmed` (the stored record a repeated verdict made count; it stored none of its own).
-- `api/objects.json` (`pull_record_pull`), `api/pull-records.response.json`: the optional `wg_id`, the workgroup of the row.
+- `api/objects.json` (`pull_record_pull`), `api/pull-records.response.json`: the optional `wg_id`, the workgroup in which the checks of the pull request are started: that of the session that created it, else the one of the row.
 
 The result of `review.verdict` keeps its form `{refused, message}`; the message names the task or the head.
 A registration with another head than the kept one may be answered `503 unavailable` with `Retry-After` for at most three minutes, while the hub waits for an observation it makes anyway; the registration itself makes the hub read nothing at GitHub.
 A runner before this change sends it again as after every such answer.
-After the three minutes the record is accepted and stored at the head it names, and it counts once the hub keeps that head.
+After the three minutes the record is accepted and stored at the head it names, and it counts once the hub keeps that head, where a verdict of that moment would be accepted.
 
 ## Hub
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `noted_at` and `noted_by` to `hub.pull_record_pull`: when the hub's own newest read that named the head began, when a registration last named it, and that registration's operation.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `noted_at`, `noted_by` and `created_wg_id` to `hub.pull_record_pull`: when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when a registration last named it, that registration's operation, and the workgroup whose session created the pull request.
 - Migration `20261229201500_unseen_review` adds the kind `unseen_review` of `hub.pull_record`, which nothing that decides reads, and the table `hub.pull_record_wait`, when a waiting verdict first came.
-- The transaction that moves the kept head to that of an unseen record writes the `review` beside it (`agent_hub.records.unseen`).
+- The transaction that moves the kept head to that of an unseen record writes the `review` beside it, with the time of that moment, when a verdict of that moment would be accepted (`agent_hub.records.unseen`, `agent_hub.records.guard`).
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.
 - A session's read moves it with the trust of a registered push and no more, only when the verdict that names it is accepted, and never sets `head_read_at`.
-- The runner registers a read of a pull request outside the core repositories once per head it showed, so the hub can tell the pull request of the read a verdict names.
+- The runner registers every `github.get_pull_request` outside the core repositories that showed a head, so the hub can tell the pull request of the read a verdict names, also of a second read of the same head.
 - Every new statement reads or writes one row by key, and no request calls GitHub.

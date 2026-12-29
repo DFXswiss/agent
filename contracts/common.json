@@ -2004,6 +2004,7 @@
                 "no_grant",
                 "not_open",
                 "not_the_head",
+                "other_workgroup",
                 "review1_missing",
                 "ended",
                 "base_mismatch",

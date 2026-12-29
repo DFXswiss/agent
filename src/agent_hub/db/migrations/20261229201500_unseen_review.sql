@@ -5,15 +5,18 @@
 -- - `pull_record`, kind `unseen_review`: a review record whose head no observation of the hub has named when its wait
 --   ended. It has the facts of a review and its findings. It is a kind of its own, as `carried_review` is: every
 --   statement that decides something names the kinds it counts, so none counts it, the statements of the previous hub code
---   included, and no row is ever changed. Once the hub keeps that head, the transaction that moves the head writes the
---   `review` with the same facts, time, giver and findings beside it (`agent_hub.records.unseen`), which counts as every
---   other. At most one per run and head (`pull_record_unseen`, outside the core repositories
---   `pull_record_outside_unseen`), the indexes that write reads.
+--   included, and no row is ever changed. When the hub takes that head and the record would be accepted then, the
+--   transaction that moves the head writes the `review` with the same facts, giver and findings beside it, at its time
+--   (`agent_hub.records.unseen`), which counts as every other. At most one per run and head (`pull_record_unseen`,
+--   outside the core repositories `pull_record_outside_unseen`), the indexes that write reads.
 -- - `pull_record_wait`: when a verdict that waits for an observation of the hub first came, by its operation, in the hub's
 --   own time. The registration itself is rolled back while it waits, so the row names an operation the hub may not hold
 --   and has no reference. Written once, never changed.
 --
--- Additive: the previous hub code neither reads nor writes the new kind and table.
+-- Additive: the previous hub code writes neither the new kind nor the table, and no statement of it that decides counts
+-- the kind. Its pages of the records of a pull request name no kinds, though: after a rollback of the hub they answer an
+-- `unseen_review` as it is stored, a kind outside their contract, and the web client refuses the page of a pull request
+-- that has one until the hub is rolled forward again. Nothing is lost.
 
 ALTER TABLE hub.pull_record
   DROP CONSTRAINT pull_record_kind_check,

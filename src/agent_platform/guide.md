@@ -1440,9 +1440,11 @@ agent-platform pr merge --all --repo <owner>/<name>                 # every open
 
 **Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
 It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
-The hub checks write rights, that the pull request is open and that the head's Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `review1_missing`, `duplicate`).
+The hub checks write rights, that the pull request is open and that the head's Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `other_workgroup`, `review1_missing`, `duplicate`).
 Name the head GitHub shows: a start of a head the hub does not keep yet is stored with `awaits_head`, and its checks start once the hub keeps that head.
 It serves a pull request outside the core repositories as well, once a task created it, pushed to it or rebased it through the platform; the workgroup is found without `--wg`.
+There every start is given in the workgroup that bears the head's checks, the one whose session created the pull request.
+Another one is refused `other_workgroup`, by the hub or later by the controller (`pr ci-starts`): start it again with `--wg` of that workgroup.
 An admin of the organization starts checks in each of its workgroups that is not archived, and with `--past-review` also those of a head without its Review 1.
 That starts the ordered checks alone, for the workgroup that bears the head's run: every other check still waits for the review.
 The hub audits it as passed over, and the review stays missing for Ready and the merge.
@@ -1451,7 +1453,7 @@ The head of a release pull request (`develop` -> `staging`, `staging` -> `main`)
 The CI controller takes the start on its next poll, at most once.
 A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
-`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over or never was the head, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over or never was the head, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`ci_start_session`).
 Start them only once every light check of the head is green (ADR-3478); the hub does not check it.

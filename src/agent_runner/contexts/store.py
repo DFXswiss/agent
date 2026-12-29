@@ -959,17 +959,13 @@ async def head_of_branch(
 READ_TYPES = ("github.get_pull_request", "github.list_commits", "github.list_reviews")
 
 
-async def read_before(
-    conn: AsyncConnection[Any], touch: Touch, repo: str, number: int, *, head: str | None = None
-) -> bool:
-    """Whether the session read the same pull request before (`contexts.involvement` registers the first read); with
-    `head`, whether a `github.get_pull_request` of the session showed that head before."""
-    types = list(READ_TYPES) if head is None else ["github.get_pull_request"]
+async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, number: int) -> bool:
+    """Whether the session read the same pull request before (`contexts.involvement` registers the first read)."""
     cur = await conn.execute(
         "SELECT 1 FROM runner.operation WHERE session_id = %s AND type = ANY(%s) AND state = 'succeeded'"
         " AND lower(params->>'repo') = lower(%s) AND params->'number' = to_jsonb(%s::bigint)"
-        " AND (%s::text IS NULL OR lower(result->'head'->>'sha') = %s) AND (created_at, id) < (%s, %s) LIMIT 1",
-        (touch.session_id, types, repo, number, head, head, touch.created_at, touch.operation_id),
+        " AND (created_at, id) < (%s, %s) LIMIT 1",
+        (touch.session_id, list(READ_TYPES), repo, number, touch.created_at, touch.operation_id),
     )
     return await cur.fetchone() is not None
 

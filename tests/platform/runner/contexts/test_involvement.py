@@ -410,11 +410,12 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
     run(rig, body)
 
 
-def test_a_read_outside_the_core_repositories_is_registered_once_per_head_it_showed(rig: Rig) -> None:
-    """ADR-4405: while the hub keeps the pull requests outside the core repositories, a session's read of one is
-    registered once per head, as opaque as every read, so the hub can tell which pull request the read of a review
-    record was of; the runner names a read the hub heard of. A read of a core repository, and every read toward a hub
-    that does not ask, counts once per session and pull request."""
+def test_every_read_outside_the_core_repositories_that_showed_a_head_is_registered(rig: Rig) -> None:
+    """ADR-4405: while the hub keeps the pull requests outside the core repositories, every read of one that showed a
+    head is registered, as opaque as every read, also one of the same head again: the hub proves by the row which pull
+    request the read of a review record was of, and only a later read may be late enough to count. The runner names the
+    newest read the hub heard of. A read that showed no head, one of a core repository, and every read toward a hub that
+    does not ask, counts once per session and pull request."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -433,10 +434,13 @@ def test_a_read_outside_the_core_repositories_is_registered_once_per_head_it_sho
         assert await rounds(await read(first), await read(second)) == ["done", "skipped"]
         ck.store.all_repositories = True
         moved, same, listed = await read("c" * 40), await read("C" * 40), await op(ck, "github.list_commits", pull())
-        assert await rounds(moved, same, listed) == ["done", "skipped", "skipped"]
-        assert (ck.store.involved[moved]["role"], "pull" in ck.store.involved[moved]) == ("read", False)
+        headless = await op(ck, "github.get_pull_request", pull(), {"state": "open"})
+        assert await rounds(moved, same, listed, headless) == ["done", "done", "skipped", "skipped"]
+        for registered in (moved, same):
+            row = ck.store.involved[registered]
+            assert (row["role"], "pull" in row, "c" * 40 in str(row)) == ("read", False, False)
         async with ck.contexts.sessions.transaction() as conn:
-            assert await records.pull_read(conn, TASK, REPO, 544) == (moved, "c" * 40)
+            assert await records.pull_read(conn, TASK, REPO, 544) == (same, "c" * 40)
         core = {"repo": "Owner/Core", "number": 3}
         assert await rounds(await read(first, **core), await read(second, **core)) == ["done", "skipped"]
 

@@ -1111,6 +1111,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the command again. An admin of the organization starts the platform's checks without it with "
         "`agent-platform pr ci-start <pull> --head <sha> --past-review`; the audit names that."
     ),
+    ("hub_refused", "other_workgroup"): (
+        "The checks of this pull request are borne by another workgroup, the one whose session created it; nothing "
+        "was started. Run the command again with `--wg` and the ID of that workgroup (`agent-platform wg list "
+        "--org <org_id>`), or without `--wg`: the hub names it where it knows it."
+    ),
     ("hub_refused", "ci_start_session"): (
         "An agent acting as a session of a task starts no checks here; nothing was started. It runs ended checks again "
         "with its operation `ci.rerun`. A start is ordered by the user, their local agent or their hosted orchestrator "

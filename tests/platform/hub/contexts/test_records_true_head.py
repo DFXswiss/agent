@@ -12,9 +12,12 @@ through the device API on a real PostgreSQL:
 - a pull request of another task takes the record of a task of an admin of the organization, audited with both, and
   answers every other task `other_task` with the task it belongs to;
 - a core pull request waits for the reader's next reconciliation the same way;
-- a record stored for a head the hub does not keep yet decides nothing and queues no read, and counts from the
-  transaction of each writer that moves the kept head to it, in core and outside repositories; its answer says so, and
-  the same verdict with a newer read makes it count;
+- a record stored for a head the hub does not keep yet decides nothing, changes no column of the pull request's row and
+  makes it due for no read, and counts from the transaction of each writer that moves the kept head to it, in core and
+  outside repositories; its answer says so, and the same verdict with a newer read makes it count;
+- it counts there only where a verdict of that moment would be accepted: never as the review of a head without a
+  changed file and never for a task the pull request left; a record that does not count holds no run;
+- a start of checks stored on such a record reaches no controller before the record counts;
 - neither a restart nor other verdicts move the end of a wait.
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
@@ -35,10 +38,12 @@ import pytest
 from agent_hub import features
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import review_records
+from agent_hub.prflow import start
 from agent_hub.pulls import handoff
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.records import awaited, outside, outside_read
+from tests.platform.hub.cistart.support import ask, device_end, device_open
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import ANSWER, Installation, Reader, by_admin, context
@@ -521,6 +526,7 @@ def test_a_core_record_counts_from_the_transaction_that_moves_the_head_to_it(
     """The writer of the kept head makes the record count with it - its blocker, its review row and the review columns -
     and asks for no read; the finding keeps the to-do it opened."""
     repo, _session, queue = unseen_core(ops, monkeypatch, findings=[BLOCKER, {"class": "task_todo"}])
+    assert ops.desk.rows("SELECT todos_left FROM hub.core_pull") == [(0,)]
     move(ops, repo, "7" * 40)  # another head than the record's: still nothing
     assert counting(ops)[0] == 0
     assert counting(ops)[2] == []
@@ -534,9 +540,14 @@ def test_a_core_record_counts_from_the_transaction_that_moves_the_head_to_it(
         (True, False),
     )
     assert queue.stats()["waiting"] == 0
-    given = ops.desk.rows("SELECT run, session_id, task_id, at, passes, models FROM hub.pull_record")
+    given = ops.desk.rows("SELECT run, session_id, task_id, passes, models FROM hub.pull_record")
     assert len(given) == 2
     assert given[0] == given[1]
+    # what follows from a review in time follows from the moment it began to count
+    [(counts,), (first,)] = ops.desk.rows("SELECT at FROM hub.pull_record ORDER BY kind")
+    assert first < counts
+    assert counts == ops.hub.clock()
+    assert ops.desk.rows("SELECT at FROM hub.core_review") == [(counts,)]
     found = ops.desk.rows("SELECT position, class, harm, todo_id FROM hub.pull_finding ORDER BY position, record_id")
     assert found[0] == found[1]
     assert found[2] == found[3]
@@ -655,3 +666,137 @@ def test_an_admins_read_counts_where_the_hub_cannot_compare_the_tags(ops: Ops, w
     assert told(ops.register(body).json()) == ACCEPTED
     assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
     assert outside_reviews(ops) == (0, 0, None, [(1, 0)])
+
+
+def unseen_outside(ops: Ops, **change: Any) -> tuple[str, str]:
+    """A review record of `REPO#544` at `NEWER` that was accepted after the whole wait, while the row keeps `HEAD`; the
+    task and its session."""
+    task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    body = verdict(ops, session, **{**PULL, **change}, head_sha=NEWER)
+    waits(ops, body)
+    ops.hub.clock.advance(review_records.WAIT.total_seconds())
+    assert told(ops.register(body).json()) == ACCEPTED
+    return task, session
+
+
+def kinds(ops: Ops) -> list[str]:
+    return [row[0] for row in ops.desk.rows("SELECT kind FROM hub.pull_record ORDER BY at, id")]
+
+
+def test_an_unseen_record_outside_leaves_the_row_and_its_turn_as_they_are(ops: Ops) -> None:
+    """KONZEPT E-93, asked of the statement that chooses the rows the hub reads (`outside_read.DUE`). Red on the old
+    state: the counts of the record moved `updated_at`, which made the row due."""
+    _task, session = created(ops)
+    body = verdict(ops, session, **{**PULL, "findings": [BLOCKER, {"class": "task_todo"}]}, head_sha=NEWER)
+    ops.hub.clock.advance(1)
+    waits(ops, body)
+    ops.hub.clock.advance(review_records.WAIT.total_seconds())
+    now = ops.hub.clock()
+    # the hub read the row a moment ago, and its next turn is half an hour away
+    ops.desk.execute("UPDATE hub.pull_record_pull SET read_at = %s, read_due_at = %s", now, now + timedelta(minutes=30))
+    kept = ops.desk.rows("SELECT p::text FROM hub.pull_record_pull p")
+    ops.hub.clock.advance(1)
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert ops.desk.rows("SELECT p::text FROM hub.pull_record_pull p") == kept
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert reads(ops, NEWER) == 0
+    # its turn comes: the record counts with its to-do
+    due(ops)
+    assert reads(ops, NEWER) == 1
+    assert rows(ops)[0][2:3] + rows(ops)[0][4:] == (NEWER, 1, 1)
+
+
+def test_an_unseen_core_record_leaves_the_row_as_it_is(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`changed_at` of a core pull request chooses what the hub builds and reads next, so nothing moves it."""
+    _repo, session, queue = core(ops, monkeypatch)
+    body = verdict(ops, session, head_sha=NEWER, findings=[BLOCKER, {"class": "task_todo"}])
+    waits(ops, body)
+    kept = ops.desk.rows("SELECT p::text FROM hub.core_pull p")
+    ops.hub.clock.advance(review_records.WAIT.total_seconds())
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert ops.desk.rows("SELECT p::text FROM hub.core_pull p") == kept
+    assert queue.stats()["waiting"] == 0
+
+
+def test_a_review_of_a_head_without_a_change_never_counts_outside(ops: Ops) -> None:
+    """The read that moves the row finds that the head changes no file: a verdict of that moment is refused, so the
+    record does not count either, and asks for no light checks. Red on the old state: it decided."""
+    _task, session = unseen_outside(ops)
+    due(ops)
+    assert reads(ops, NEWER, changed=0) == 1
+    assert rows(ops)[0][2] == NEWER
+    assert told(ops.register(verdict(ops, session, **PULL, head_sha=NEWER)).json()) == refused("no_change_yet")
+    assert (outside_reviews(ops), kinds(ops)) == (NOTHING, ["unseen_review"])
+    assert ops.desk.rows("SELECT light_head FROM hub.pull_record_pull") == [(None,)]
+    # its base moved on, so the head changes a file now: the review of nothing still counts for nothing, and holds no run
+    due(ops)
+    assert reads(ops, NEWER) == 1
+    assert (outside_reviews(ops), kinds(ops)) == (NOTHING, ["unseen_review"])
+    assert told(ops.register(verdict(ops, session, **PULL, head_sha=NEWER)).json()) == ACCEPTED
+    assert outside_reviews(ops) == (0, 0, None, [(1, 0)])
+
+
+def test_a_review_of_a_core_head_without_a_change_never_counts(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, session, queue = unseen_core(ops, monkeypatch, findings=[])
+    ops.hub.clock.advance(1)
+    read_pull(ops, repo, records_decide=True, head=NEWER, changed=0)
+    clean = {"head_sha": NEWER, "findings": []}
+    assert told(ops.register(verdict(ops, session, **clean)).json()) == refused("no_change_yet")
+    assert counting(ops) == (0, (0, None, None, 0, None, None), [], (False, False))
+    ops.hub.clock.advance(1)
+    read_pull(ops, repo, records_decide=True, head=NEWER, changed=1)
+    assert (counting(ops)[2], kinds(ops), queue.stats()["waiting"]) == ([], ["unseen_review"], 0)
+    assert told(ops.register(verdict(ops, session, **clean)).json()) == ACCEPTED
+    assert counting(ops)[2] == [(1, NEWER, "no_defect", 0, None, None)]
+
+
+def test_a_record_of_a_task_the_pull_request_left_counts_nothing_and_holds_no_run(ops: Ops) -> None:
+    """The push that brings the head comes from another task, to which the pull request belongs from then on: a verdict
+    of the first task would be `other_task`."""
+    unseen_outside(ops)
+    _other, pusher = ops.session()
+    assert noted(ops, pusher, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
+    assert (outside_reviews(ops), kinds(ops)) == (NOTHING, ["unseen_review"])
+    assert told(ops.register(verdict(ops, pusher, **PULL, head_sha=NEWER)).json()) == ACCEPTED
+    assert outside_reviews(ops) == (0, 0, None, [(1, 0)])
+
+
+def test_the_time_a_start_is_owed_from_is_that_of_the_confirmation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`agent_hub.prflow.start.overdue` counts its two minutes from the Review 1 record. Red on the old state: from the
+    time it was given, so the head was overdue at the moment the record began to count."""
+    repo, _session, _queue = unseen_core(ops, monkeypatch, findings=[])
+    ops.hub.clock.advance(start.START_SECONDS)
+    by_reader(ops, repo, NEWER)
+    with ops.hub.pool.connection() as connection:
+        found = connection.execute(start._STARTED, ("0", repo, 7, NEWER)).fetchone()
+    assert found is not None
+    assert found[0] == ops.hub.clock()
+
+
+@pytest.mark.parametrize("changed", [None, 0], ids=["a change", "no change"])
+def test_a_start_on_an_unseen_record_waits_until_the_record_counts(
+    checkpoints: Checkpoints, ops: Ops, changed: int | None
+) -> None:
+    """The start of a member is stored on the clean Review 1 the hub cannot count yet, and is released with it alone: the
+    hub keeping the head is not enough."""
+    unseen_outside(ops)
+    status, made = ask(checkpoints, ops.scene.writer, 544, repo=REPO, head_sha=NEWER, checks=["ci"])
+    assert (status, made["awaits_head"]) == (200, True), made
+    assert device_open(checkpoints)[1]["outside"] == []
+    due(ops)
+    assert reads(ops, NEWER, changed=changed) == 1
+    found = [item["id"] for item in device_open(checkpoints)[1]["outside"]]
+    assert found == ([made["id"]] if changed is None else [])
+    assert device_end(checkpoints, made["id"], "taken")[0] == (200 if changed is None else 409)
+
+
+def test_a_core_start_on_an_unseen_record_waits_until_the_record_counts(
+    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _session, _queue = unseen_core(ops, monkeypatch, findings=[])
+    status, made = ask(checkpoints, ops.scene.writer, 7, repo=CORE, head_sha=NEWER, checks=["e2e"])
+    assert (status, made["awaits_head"]) == (200, True), made
+    assert device_open(checkpoints)[1]["starts"] == []
+    by_reader(ops, repo, NEWER)
+    assert [item["id"] for item in device_open(checkpoints)[1]["starts"]] == [made["id"]]

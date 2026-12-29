@@ -60,7 +60,7 @@ their task.
   - Role: `reviewed`
 - Operation: `github.update_pull_request`, `github.merge`
   - Role: `updated`, `merged`
-- Operation: `github.get_pull_request`, `github.list_commits`, `github.list_reviews` (once per session; outside the core repositories `github.get_pull_request` once per head it showed, [ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md))
+- Operation: `github.get_pull_request`, `github.list_commits`, `github.list_reviews` (once per session; outside the core repositories every `github.get_pull_request` that showed a head, [ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md))
   - Role: `read`
 - Operation: a person asks the task (`pr fix-conflicts`, "Fix conflicts")
   - Role: `asked`

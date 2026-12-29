@@ -444,8 +444,8 @@ async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> d
 async def pull_read(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> tuple[str, str] | None:
     """The task's newest succeeded `github.get_pull_request` of the pull request **on this device** and the head it
     showed (`REFERENCES`), one range of the index `operation_pull_state`; None without one. A read the hub hears nothing
-    of (`contexts.involvement`, `skipped`: an earlier read of the session showed the same head) proves nothing there,
-    so the earlier one is named."""
+    of (`contexts.involvement`, `skipped`, for example while the hub kept no pull request outside the core repositories)
+    proves nothing there and is passed over."""
     cur = await conn.execute(
         "SELECT o.id::text, o.result->'head'->>'sha' FROM runner.operation o WHERE o.type = 'github.get_pull_request'"
         " AND o.state = 'succeeded' AND lower(o.params->>'repo') = lower(%s) AND (o.params->>'number') = %s"

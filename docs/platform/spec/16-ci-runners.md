@@ -2263,10 +2263,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
    the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)) lifts step 5's hold for exactly the checks it orders, at its head and for the workgroup that bears the head's run, once the hub confirmed it.
-   The ledger keeps the release (`controller.Controller.past_review`, `controller.Exemption`) with its head, its workgroup, the version of the definition it was given for, the checks it was given for and has not begun, and per begun check the one run it began, and `controller.Head.passed` names the released checks.
-   A begun check keeps its release through its own run alone: the resume of that run after a restart, a new key of it while it is still queued, and the hub's own retry of it.
-   Every other order or run of the check drops it, also after a restart (`Controller._new_run`, `_order_again`, `_pause`), so a later start of anybody needs Review 1; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
-   While no workgroup bears the run yet the start waits; one of another workgroup is refused `unknown_check`.
+   A release starts one check under one key, once, and never moves; `controller.Exemption` states the rule and its three places.
+   The ledger keeps the release (`controller.Controller.past_review`) with its head, its workgroup, the version of the definition it was given for, the checks whose order still waits, and per check the one run it belongs to.
+   Before the start of that run goes to the runner the ledger says that the release is spent on its key (`Controller._spend`); while the ledger cannot be written the check waits (`ledger`) and nothing starts.
+   While the runner's answer is missing the same key is asked again, also after a restart, and the answer ends the release.
+   Every new key of the check has none: the hub's own retry, a rerun and any later start need Review 1 or a new start of an admin; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
+   A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (`outside`) - waits while no workgroup bears the run yet, and one of another workgroup is refused `other_workgroup`.
+   The ledger keeps the workgroup of a taken one with the head (`Controller.bearers`), and its checks wait (`owner`) while the head is attributed to another.
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment
@@ -2294,7 +2297,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
    It starts on the first tick on which `capacity` answers `fits`.
    A check that may start but does not is never a silent "queued": its status and the aggregate `agent/ci` name why and since when (`Controller._wait`), for example `queued: no room for a 4-core CI VM on this device (memory) since 11:50 UTC`.
-   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind` and `heavy`.
+   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind`, `heavy` and `ledger`.
    `room` names what `capacity` named against the VM (§17.4).
    `runner` names `runner did not answer capacity in time`, `runner not reachable` or `runner refused capacity (<code>)`, and for the start itself `runner did not answer check in time` or `runner not reachable`.
    `github` names a head without its archive, with `waiting for GitHub (quota)` for GitHub's rate limit.

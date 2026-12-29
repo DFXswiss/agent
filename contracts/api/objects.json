@@ -14059,7 +14059,7 @@
         },
         "wg_id": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "the workgroup the hub keeps the pull request in, in which its checks are started (contracts/changes/REVIEW-RECORD-NOT-STRICTER.md); absent from an older hub"
+          "description": "the workgroup in which the checks of the pull request are started: that of the session that created it, else the one the hub keeps the pull request in (contracts/changes/REVIEW-RECORD-NOT-STRICTER.md); absent from an older hub"
         },
         "hold": {
           "description": "why the hub does not merge the head, and who can (contracts/changes/PULL-RECORDS-MERGE-HELD.md): reason the first open condition or why the merge executor took no request, merged_by person, or hub once nothing is open any more, at the time of the hub's build that says so; null while nothing holds it, it is not open or the hub merges nothing outside the core repositories; absent from an older hub",

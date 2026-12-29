@@ -54,13 +54,15 @@ that read, and the writer decides it from them, as `prflow.ready` does with the 
 another way names no registration, and the row would keep the old head for good. No verdict, start or other request
 asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
 reads this schedule makes anyway (`agent_hub.operations.review_records`). A review record stored for a head before the
-row kept it counts from the read that names the head (`agent_hub.records.unseen`), and a Review 1 without a merge
-blocker then asks for the light checks of that head (`LIGHT`), as `outside_light.MARK` does for a record at the kept
-head.
+row kept it writes no column of the row, and the head a session's read named writes neither `updated_at` nor `head_at`,
+so neither makes the row due. The record counts from the read that names the head, where a verdict of that moment would
+(`agent_hub.records.unseen`: a head without a changed file confirms none), and a Review 1 without a merge blocker then
+asks for the light checks of that head (`LIGHT`), as `outside_light.MARK` does for a record at the kept head.
 
-Three statements per row besides `DUE`: `WRITE`, `unseen.CONFIRM_OUTSIDE` (two more only when it confirms a record) and
-`LIGHT`, each by the row's primary key, in a transaction of their own after the call, so no call holds a row. A change
-of `read_at` or `read_due_at` alone keeps no version of the row (its history trigger).
+Two statements per row besides `DUE`: `WRITE` and `LIGHT`, each by the row's primary key, in a transaction of their own
+after the call, so no call holds a row; the first read of the hub that names a head also asks for the records that wait
+for it (`unseen.WAITING_OUTSIDE`, more statements only when there is one). A change of `read_at` or `read_due_at` alone
+keeps no version of the row (its history trigger).
 """
 
 from __future__ import annotations
@@ -176,14 +178,15 @@ WRITE: LiteralString = (
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
-    f" OR {outside.MOVED} THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
+    f" OR {outside.MOVED} THEN %(now)s ELSE updated_at END WHERE id = %(id)s RETURNING p.head_at = %(began)s"
 )
 """The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
 the time of the next read (module docstring, "The read budget", the old values of the row: a closed row or one
 `OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY` or pending checks sooner); `updated_at` moves only
 with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
 registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
-(`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts."""
+(`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts. It answers whether it is the
+first read of the hub that names the head the row keeps now (`outside.SEEN_SET`, `head_at`)."""
 LIGHT: LiteralString = (
     "UPDATE hub.pull_record_pull p SET light_head = p.head_sha, light_at = %(now)s, light_outcome = NULL,"
     " updated_at = %(now)s WHERE p.id = %(id)s AND p.head_sha = %(seen)s::text"
@@ -444,7 +447,8 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
         with transaction(context.pool) as connection:
             params = write_params(row, state, facts, context.clock(), began=began)
-            connection.execute(WRITE, params)
-            unseen.confirm_outside(connection, row[0], now=params["now"])
+            written = connection.execute(WRITE, params).fetchone()
+            if written is not None and written[0]:
+                unseen.confirm_outside(connection, row[0], now=params["now"])
             connection.execute(LIGHT, params)
     return len(rows)

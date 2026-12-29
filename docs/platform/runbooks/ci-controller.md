@@ -582,6 +582,8 @@ A check whose Review 1 comment is there but that does not start says why in its 
   Check that `agent-runner` runs and answers; the controller goes on by itself once it does, and every other head keeps being served meanwhile.
   When the first head's `capacity` gets no answer, the checks of the later heads wait in that tick as well (the strict order of ADR-817) and name the same runner reason under `runner`, not `behind`.
 - `queued: waiting for GitHub (quota)` or `queued: waiting for GitHub (<kind>)` (`github`): the head's archive could not be fetched (GitHub's rate limit, or another failure of GitHub by its kind); the next poll fetches it again by itself.
+- `queued: the CI controller cannot write its ledger` (`ledger`): an admin's start past the review rule is written into the ledger before its check starts, and that write failed, so nothing started.
+  Look at the space and the rights of the controller's spool; the next tick tries again by itself.
 - `queued: an earlier pull request waits for room first` (`behind`): the strict order of ADR-817 holds the checks of later heads while a check of an earlier head waits for room.
 - `queued: owner of the pull request not known yet` (`owner`): the head has no owner the controller could start it for.
 - Audit rows the runner did not take are sent again on every tick until it takes them (`ci.audit ... again=1`), so a head whose `accepted` row failed (`ci.audit_failed`) gets it once the runner answers.
@@ -712,6 +714,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   The label `ci` does not lift that hold, and a new head needs its own Review 1
   comment, or a Review 1 record of its own or carried over by the hub (`docs/a38.md`, section "Review records").
   An admin of the organization passes over it for the checks they order of one head with `agent-platform pr ci-start <pull request> --head <sha> --past-review` ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)): the log says `ci.review_passed_over`, and the hub's audit `pr.ci_start` names `passed_over`.
+  Each release starts its check once; a check that then ends with a fault of the platform needs the Review 1 or a new start of an admin to run again.
   Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
   The exception (2026-12-26): where the review records decide, a clean Review 1 record of the current head starts its light checks on the next poll, on a draft without the label as well, and nobody sets `ci` there.

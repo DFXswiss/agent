@@ -92,7 +92,7 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `hub.ci_start.rerun` (boolean, default false; migration `20261228231658_ci_start_rerun`).
 - A rerun needs write rights and the current head of the open pull request.
   It is never refused `review1_missing`, needs no linked task for a release pull request of the repository's own branches that no task leads (one that only tasks of other workgroups lead is `404 not_found`), and is a `duplicate` only of an open rerun of the same workgroup that names one of its checks.
-  The controller takes it only for the workgroup that bears the head's run and refuses every other one `unknown_check`, and so a rerun that names a heavy check without a run on the head under its current definition.
+  The controller takes it only for the workgroup that bears the head's run and refuses every other one `other_workgroup`, and `unknown_check` a rerun that names a heavy check without a run on the head under its current definition.
 
 ## Addendum 2026-12-29: pull requests outside the core repositories and an admin's start (ADR-4405)
 
@@ -100,12 +100,18 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   Anybody else gets `403 forbidden`, a session `403` with the reason `mode_needs_instruction`, and with `rerun` it is `400 request_invalid`.
   An older hub refuses the field with `400 request_invalid`, so nothing starts.
 - `api/workgroup-ci-starts-post.response.json`, `api/workgroup-ci-starts.response.json`: new optional field `past_review` of a start: true when the Review 1 was missing and passed over.
-- `api/device-ci-starts.response.json`: new required list `past_review` in the form of `reruns`, whose `checks` may be empty (every heavy check): those starts with the workgroup they were given in, which stand in no other list; the five lists together hold at most 20.
-  The controller starts exactly the checks of the start without the Review 1, and refuses a start of another workgroup than the one that bears the head's run `unknown_check`.
+- `api/device-ci-starts.response.json`: new required list `past_review` in the form of `reruns`, whose `checks` may be empty (every heavy check): those starts with the workgroup they were given in, which stand in no other list.
+  The controller starts exactly the checks of the start without the Review 1, each once.
   An older runner or controller does not read it, so such a start waits for a newer one or expires after an hour.
+- `api/device-ci-starts.response.json`: new required list `outside` in the form of `past_review`: the ordinary starts of pull requests outside the core repositories, which stand in no other list; the six lists together hold at most 20.
+  An older runner or controller does not read it, so such a start expires instead of running for a workgroup nobody compared.
+- `api/device-ci-start-post.request.json`, `api/objects.json` (`ci_start`), `audit/pr.ci_start.json`: the new reason `other_workgroup`: the controller attributes the head's checks to another workgroup than the start's.
+  A controller towards an older runner, which refuses the reason, ends such a start `unknown_check`.
+- `POST /v1/workgroups/{wg}/ci-starts`: `409 conflict` with the reason `other_workgroup` for a pull request outside the core repositories that a session of another workgroup created.
 - `audit/pr.ci_start.json`: new optional details `passed_over` (`review1_missing`), `by_admin` (`true`: given by the admin role alone) and `awaits_head` (`true`).
 - A start of another head than the hub keeps, a rerun too, is no longer refused `not_the_head`: it is stored `open` with the new optional field `awaits_head` of `api/workgroup-ci-starts-post.response.json` and `api/workgroup-ci-starts.response.json`.
   No device reads it before the hub keeps that head; it reads `not_the_head` once an observation the hub made after it names another head, and `expired` after an hour.
+  One stored on a Review 1 record that did not count yet is read by no device before a clean one of its head counts.
 - The routes serve a pull request of a repository the organization does not list from its row of `hub.pull_record_pull`, and an admin in every workgroup of the organization that is not archived.
-- `hub.ci_start.past_review` and `hub.ci_start.awaits_head` (boolean, default false; migration `20261229161843_ci_start_past_review`).
-- Fixtures: `past-review`, `past-review-without-workgroup`, `passed-over`, `passed-over-other`, `by-admin-false`.
+- `hub.ci_start.past_review`, `hub.ci_start.awaits_head` and `hub.ci_start.awaits_review` (boolean, default false; migration `20261229161843_ci_start_past_review`).
+- Fixtures: `past-review`, `past-review-without-workgroup`, `passed-over`, `passed-over-other`, `by-admin-false`, `other-workgroup`, `outside-without-workgroup`.

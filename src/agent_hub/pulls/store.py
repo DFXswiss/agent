@@ -716,17 +716,12 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`). A new head makes the review records given for it before the hub kept
-    it count (`agent_hub.records.unseen`, ADR-4405)."""
+    it count where a verdict would count now, by the row and the links as this read leaves them
+    (`agent_hub.records.unseen`, ADR-4405)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
-    confirmed: list[Any] = []
-    if before is not None and before["head_sha"] != pull.head_sha:
-        # the review records given for this head before the hub kept it count from now on, with the columns below
-        confirmed = unseen.confirm(
-            connection, repo.id, pull.number, pull.head_sha, decides=context.records_decide, now=now
-        )
     if context.records_decide:
         # the record decides: the runs come from the review records of the head, and no comment is parsed into them
         first, second, model = recorded_runs(connection, repo, pull.base, pull.number, pull.head_sha)
@@ -812,8 +807,6 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
-    if confirmed:
-        unseen.count(connection, repo.id, pull.number, pull.head_sha)
     linked = None
     if before is None or before["title"] != pull.title:
         linked = tasks.link_title(
@@ -833,6 +826,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     if not context.records_decide:
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
+    if before is not None and before["head_sha"] != pull.head_sha:
+        # judged by the row this read just wrote: the review records given for this head before the hub kept it
+        unseen.confirm(connection, repo.id, pull.number, pull.head_sha, decides=context.records_decide, now=now)
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)

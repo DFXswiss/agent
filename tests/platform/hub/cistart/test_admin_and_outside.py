@@ -7,7 +7,9 @@ outside the core repositories, through the routes on a real PostgreSQL:
   and the audit marks a start given that way;
 - a start of a head the hub does not keep yet is stored and waits for the hub's next observation, which starts it or
   ends it `not_the_head`;
-- a pull request in a repository the organization does not list is judged by its row of `hub.pull_record_pull`.
+- a pull request in a repository the organization does not list is judged by its row of `hub.pull_record_pull`;
+- each start there is given in the workgroup whose session created the pull request, which bears its checks, and in
+  another one refused `other_workgroup`; where no session created it the controller judges the workgroup.
 
 Red on the old state: `review1_missing` for everybody, `403` for an admin without a grant, and `404` for every pull
 request outside the core repositories."""
@@ -237,17 +239,24 @@ def test_a_start_of_a_head_that_is_not_the_head_ends(checkpoints: Checkpoints, w
 
 
 def outside(
-    checkpoints: Checkpoints, number: int, *, reviewed: bool = False, blockers: int = 0, recorded: str = HEAD
+    checkpoints: Checkpoints,
+    number: int,
+    *,
+    reviewed: bool = False,
+    blockers: int = 0,
+    recorded: str = HEAD,
+    created: str | None = None,
 ) -> str:
     """Pull request `number` of `OUTSIDE`, which the organization does not list, kept for a task of the scene; with
-    `reviewed` a Review 1 record of the head `recorded`; its row."""
+    `reviewed` a Review 1 record of the head `recorded`; `created` the workgroup whose session created it, None when
+    the hub knows none; its row."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     task, session = checkpoints.outbox.session()
     row, now = new_id(), checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
-        " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        *(row, str(scene.org), str(scene.wg), OUTSIDE, number, HEAD, task, now, now, now),
+        " updated_at, created_wg_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        *(row, str(scene.org), str(scene.wg), OUTSIDE, number, HEAD, task, now, now, now, created),
     )
     if reviewed:
         desk.execute(
@@ -267,11 +276,14 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
     status, made = ask(checkpoints, writer, 544, **named, checks=["ci"])
     assert (status, made["repo"], made["state"], made["past_review"]) == (200, OUTSIDE, "open", False), made
     assert ask(checkpoints, writer, 544, **named) == _refusal("duplicate")
-    [item] = device_open(checkpoints)[1]["starts"]
+    # with its workgroup and apart, so a controller that does not compare the workgroup never takes it
+    found = device_open(checkpoints)[1]
+    [item] = found["outside"]
     assert (item["id"], item["repo"], item["checks"]) == (made["id"], OUTSIDE, ["ci"])
+    assert (item["wg_id"], found["starts"]) == (str(checkpoints.scene.wg), [])
     # the head pushed over: the start reads so, and its end names it, from the row
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", NEWER, row)
-    assert device_open(checkpoints)[1]["starts"] == []
+    assert device_open(checkpoints)[1]["outside"] == []
     assert listed(checkpoints, writer, 544, repo=OUTSIDE)[1]["starts"][0]["state"] == "not_the_head"
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", HEAD, row)
@@ -287,13 +299,13 @@ def test_a_start_outside_waits_for_the_hubs_own_read_of_the_row(checkpoints: Che
     row = outside(checkpoints, 547, reviewed=True, recorded=NEWER)
     status, made = ask(checkpoints, writer, 547, repo=OUTSIDE, head_sha=NEWER)
     assert (status, made["awaits_head"]) == (200, True), made
-    assert device_open(checkpoints)[1]["starts"] == []
+    assert device_open(checkpoints)[1]["outside"] == []
     checkpoints.outbox.hub.clock.advance(1)
     now = checkpoints.outbox.hub.clock()
     desk.execute("UPDATE hub.pull_record_pull SET head_read_at = %s WHERE id = %s", now, row)
     assert listed(checkpoints, writer, 547, repo=OUTSIDE)[1]["starts"][0]["state"] == "not_the_head"
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", NEWER, row)
-    assert [item["id"] for item in device_open(checkpoints)[1]["starts"]] == [made["id"]]
+    assert [item["id"] for item in device_open(checkpoints)[1]["outside"]] == [made["id"]]
 
 
 @pytest.mark.parametrize("recorded", [False, True], ids=["no-record", "merge-blocker"])
@@ -304,6 +316,52 @@ def test_an_admin_passes_the_review_rule_outside_too(checkpoints: Checkpoints, r
     status, made = ask(checkpoints, checkpoints.scene.admin, 545, **named, past_review=True)
     assert (status, made["past_review"]) == (200, True), made
     assert [item["id"] for item in device_open(checkpoints)[1]["past_review"]] == [made["id"]]
+
+
+KINDS: dict[str, tuple[str, dict[str, Any]]] = {
+    "ordinary": ("outside", {}),
+    "past review": ("past_review", {"past_review": True}),
+    "rerun": ("reruns", {"rerun": True}),
+}
+"""The list of the device's read and the fields of each kind of start."""
+
+
+@pytest.mark.parametrize("kind", list(KINDS))
+def test_a_start_outside_is_given_in_the_workgroup_that_bears_the_checks(checkpoints: Checkpoints, kind: str) -> None:
+    """A session of workgroup A created the pull request and one of B pushed to it: the row is B's, the checks are
+    charged to A's session. Red on the old state: the start of B was stored and charged A."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    name, fields = KINDS[kind]
+    actor = scene.admin if kind == "past review" else scene.writer
+    elsewhere = _elsewhere(checkpoints)
+    row = outside(checkpoints, 548, reviewed=kind == "ordinary", created=elsewhere)
+    asked = {"repo": OUTSIDE, "checks": ["ci"], **fields}
+    assert ask(checkpoints, actor, 548, **asked) == _refusal("other_workgroup")
+    assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+    assert _audited(checkpoints) == [("refused", "other_workgroup", None)]
+    # the other direction: the scene's workgroup created it, and the row moved to the other one with a push
+    desk.execute(
+        "UPDATE hub.pull_record_pull SET created_wg_id = %s, wg_id = %s WHERE id = %s", str(scene.wg), elsewhere, row
+    )
+    status, made = ask(checkpoints, actor, 548, **asked)
+    assert status == 200, made
+    [item] = device_open(checkpoints)[1][name]
+    assert (item["id"], item["wg_id"]) == (made["id"], str(scene.wg))
+
+
+def test_the_controller_refuses_a_start_outside_whose_workgroup_does_not_bear_the_checks(
+    checkpoints: Checkpoints,
+) -> None:
+    """No session created the pull request: the hub stores the start for the row's workgroup, and the controller, which
+    alone knows the bearer, ends it with its reason, which the person reads."""
+    writer = checkpoints.scene.writer
+    outside(checkpoints, 549, reviewed=True)
+    made = ask(checkpoints, writer, 549, repo=OUTSIDE, checks=["ci"])[1]
+    ended = {"state": "refused", "automatic": False}
+    assert device_end(checkpoints, made["id"], "refused", "other_workgroup") == (200, ended)
+    [shown] = listed(checkpoints, writer, 549, repo=OUTSIDE)[1]["starts"]
+    assert (shown["state"], shown["reason"]) == ("refused", "other_workgroup")
+    assert _audited(checkpoints)[-1] == ("refused", "other_workgroup", None)
 
 
 def test_an_outside_pull_request_of_another_workgroup_or_a_listed_repository_is_unknown(

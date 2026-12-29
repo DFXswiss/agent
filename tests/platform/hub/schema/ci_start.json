@@ -15,7 +15,8 @@
     ["device_id", "uuid"],
     ["rerun", "boolean"],
     ["past_review", "boolean"],
-    ["awaits_head", "boolean"]
+    ["awaits_head", "boolean"],
+    ["awaits_review", "boolean"]
   ],
   "plaintext_allowed": [
     "repo"
@@ -26,7 +27,7 @@
       "hub migration 20261223180000_ci_start: a start of heavy checks as a platform action (ADR-889 comment command beside it)",
       "hub migration 20261227174500_ci_start_by_hub: actor_id null for a start the hub ordered itself (ADR-3419)",
       "hub migration 20261228231658_ci_start_rerun: rerun, a start that runs ended checks again (ADR-889, addendum of 2026-12-29)",
-      "hub migration 20261229161843_ci_start_past_review: past_review, an admin's start of a head without its Review 1, and awaits_head, a start of a head the hub does not keep yet (ADR-4405)"
+      "hub migration 20261229161843_ci_start_past_review: past_review, an admin's start of a head without its Review 1, awaits_head, a start of a head the hub does not keep yet, and awaits_review, one judged by a Review 1 that does not count yet (ADR-4405)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261223180000_ci_start)"

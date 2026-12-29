@@ -30,13 +30,14 @@ calls GitHub and decides nothing (KONZEPT E-58).
 - **A head the hub does not keep yet** (ADR-4405). The hub stores the start `open` with `awaits_head`; the controller
   takes it once the hub keeps that head, and it reads `not_the_head` when the hub then keeps another one.
 - **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it),
-  or, for a pull request in a repository no organization of the user lists, the one of the row its task keeps
-  (`_outside`); a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task
+  or, for a pull request in a repository no organization of the user lists, the one its checks are charged to as the
+  hub knows it: that of the session that created it, else that of the row its task keeps (`_outside`); a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task
   `ci_start_no_task`.
 - **Refusals.** The hub's refusal comes as it is, with its `reason`: `forbidden` (no write rights and no admin),
   `mode_needs_instruction` (an agent acting as a session, shown as `ci_start_session`), `not_found` (the pull request
-  is linked to no task of the workgroup) and `conflict` with `not_open`, `review1_missing` or `duplicate`; a start the
-  controller refused shows its reason in `pr ci-starts` (`unknown_check`).
+  is linked to no task of the workgroup) and `conflict` with `not_open`, `other_workgroup`, `review1_missing` or
+  `duplicate`; a start the controller refused shows its reason in `pr ci-starts` (`unknown_check`, `other_workgroup`,
+  the latter with what to do, `ELSEWHERE`).
 """
 
 from __future__ import annotations
@@ -61,8 +62,10 @@ CHECK_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 """A check name as the comment command reads it (`agent_runner.ci.github.COMMAND`)."""
 CHECKS_MAX = 20
 """The most names one start carries (`agent_hub.cistart.models.CHECKS_MAX`)."""
-CONFLICT_REASONS = ("not_open", "review1_missing", "duplicate")
+CONFLICT_REASONS = ("not_open", "other_workgroup", "review1_missing", "duplicate")
 """Why the hub refuses a start with `409 conflict` (`agent_hub.cistart.store`)."""
+ELSEWHERE = "other_workgroup"
+"""The reason of a start in another workgroup than the one that bears the head's checks."""
 SESSION = "ci_start_session"
 """The hub's `mode_needs_instruction` of a start: an agent acting as a session asked."""
 RERUN_WORDS = "ci rerun re-run retry again restart failed aborted jobs check wiederholen erneut neu starten"
@@ -76,7 +79,7 @@ def enabled(account: Account) -> bool:
 
 
 def _outside(account: Account, orgs: list[str], repo: str, number: int) -> str | None:
-    """The workgroup of a pull request in a repository no organization of the user lists, from the row its task keeps
+    """The workgroup a pull request in a repository no organization of the user lists is started in, from its row
     (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records`); None when none keeps one."""
     owner, name = repo.lower().split("/")
     for org in orgs:
@@ -214,6 +217,11 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
     if isinstance(listed, list):
         starts = [item for item in listed if isinstance(item, dict)]
     lines = [_line(item) for item in starts]
+    if any(item.get("reason") == ELSEWHERE for item in starts):
+        lines.append(
+            "  > other_workgroup: the checks are borne by the workgroup whose session created the pull request; start"
+            f" them there: pr ci-start {repo}#{number} --head <sha> --wg <wg_id>"
+        )
     cut = found.get("cut") is True
     following = str(starts[-1].get("id")) if cut and starts else None
     if following is not None:  # the workgroup it read, given or resolved, so the next page reads the same list

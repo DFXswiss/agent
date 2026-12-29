@@ -110,7 +110,9 @@ def test_a_record_that_does_not_count_yet_names_the_kept_head_and_the_next_step(
         assert {name: value for name, value in named.items() if name != "message"} == answer
         assert named["message"].startswith("review_record=not_counted: The record is stored")
         assert f"keeps the head {head}" in named["message"]
-        assert "github.get_pull_request" in named["message"]
+        assert "wait until five minutes after the last push" in named["message"]
+        assert "read it with github.get_pull_request" in named["message"]
+        assert "give the same verdict once more" in named["message"]
         assert len(named["message"]) <= 1000
     for bad in (
         {"accepted": True, "counts": False},

@@ -536,8 +536,6 @@ def write_pull(
     # read under the row's lock (`_pulls`), so no other write lies between the two times
     before = _changed_at(connection, repo, number) if readied is not None and _only_readied(old, fields) else None
     store_pull(connection, repo, number, old, values=values, seq=seq, now=now)
-    if old is not None and moved:
-        _confirm(connection, repo, number, fields["head_sha"], now)
     after = None if before is None else _changed_at(connection, repo, number)
     if readied is not None and before is not None and after is not None:
         readied.append((before, after))
@@ -546,28 +544,25 @@ def write_pull(
         linked = tasks.link_title(
             connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
         )
+    if old is not None and moved:
+        _confirm(connection, repo, number, fields["head_sha"], now)
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     return True
 
 
 def _confirm(connection: Any, repo: Repo, number: int, head: str, now: datetime) -> None:
-    """The review records given for `head` before the hub kept it count from now on (`agent_hub.records.unseen`), in the
-    transaction that moved the row to it: their merge blockers, and while the records decide in a coordinated repository
-    the review columns (`agent_hub.pulls.records.write_reviews`). It asks for no read of its own; nothing but one
-    statement without such a record."""
+    """The review records given for `head` before the hub kept it count from now on where a verdict would count now
+    (`agent_hub.records.unseen.confirm`), in the transaction that moved the row to it, by the row and the links as the
+    payload leaves them: it names no number of changed files, so only what the hub knew of the head before can say that
+    it changes nothing. While the records decide in a coordinated repository the review columns follow."""
     from agent_hub.automerge import review_columns  # noqa: PLC0415 - auto-merge imports the pulls area
-    from agent_hub.pulls import records  # noqa: PLC0415 - it derives the columns with this module
 
     decides = (
         review_columns.records()
         and connection.execute(record_store.COORDINATED, (repo.id, repo.org_id)).fetchone() is not None
     )
-    if not unseen.confirm(connection, repo.id, number, head, decides=decides, now=now):
-        return
-    unseen.count(connection, repo.id, number, head)
-    if decides:
-        records.write_reviews(connection, repo.id, number, now)
+    unseen.confirm(connection, repo.id, number, head, decides=decides, now=now)
 
 
 def _known_head(connection: Any, repo: Repo, head_sha: str) -> bool:

@@ -2934,8 +2934,8 @@ Deltas of different subscriptions are not merged.
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill).
-  A read counts once per session and pull request; outside the core repositories, while the hub keeps those, a
-  `github.get_pull_request` counts once per head it showed, without naming the repository or the head
+  A read counts once per session and pull request; outside the core repositories, while the hub keeps those, every
+  `github.get_pull_request` that showed a head is registered, without naming the repository or the head
   ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's

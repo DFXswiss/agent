@@ -110,7 +110,7 @@ def test_a_bad_head_or_name_is_refused_before_anything_is_sent(
     assert not [r for r in hub.requests if r.path.endswith("/ci-starts")]
 
 
-@pytest.mark.parametrize("reason", ["not_open", "review1_missing", "duplicate"])
+@pytest.mark.parametrize("reason", ["not_open", "review1_missing", "duplicate", "other_workgroup"])
 def test_the_hubs_refusal_comes_as_it_is(tool: Tool, hub: HubFake, wg: str, reason: str) -> None:
     serve(
         hub,
@@ -175,6 +175,20 @@ def test_the_starts_are_listed_with_the_reason_of_a_refused_one(tool: Tool, hub:
         f"open: {HEAD[:12]} checks=heavy",
     ]
     assert found["next"] is None
+
+
+def test_a_start_of_another_workgroup_names_where_to_start_the_checks(tool: Tool, hub: HubFake, wg: str) -> None:
+    """ADR-4405: the hub refuses it at once, or the controller ends it; both name the workgroup to use."""
+    path = f"/v1/workgroups/{wg}/ci-starts"
+    serve(hub, "POST", path, 409, {"error": "conflict", "detail": {"reason": "other_workgroup"}})
+    told = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]["next"]
+    assert told == NEXT_FOR_REASON[("hub_refused", "other_workgroup")]
+    assert "agent-platform wg list" in told
+    ended = start(state="refused", reason="other_workgroup", ended_at=TIME, device_id=uuid7())
+    serve(hub, "GET", path, 200, {"starts": [ended, start()], "cut": False})
+    lines = tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]["lines"]
+    assert lines[0] == f"refused: {HEAD[:12]} checks=heavy reason=other_workgroup"
+    assert f"pr ci-start {PULL} --head <sha> --wg <wg_id>" in lines[-1]
 
 
 def test_a_cut_page_names_the_next_and_the_next_page_is_asked_before_it(tool: Tool, hub: HubFake, wg: str) -> None:

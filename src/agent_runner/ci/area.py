@@ -725,8 +725,9 @@ class Area:
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The open starts of checks, the members' and the hub's own, and as `automatic` the hub's own alone
         (`ci.starts.HubStarts.open`), None from a hub that does not list them apart, and as `reruns` the members'
-        reruns of ended checks, as `session_reruns` the sessions' and as `past_review` the admins' starts past the
-        review rule, none from a hub that knows none; `unknown_op` while the device is not enrolled, `hub_unavailable`
+        reruns of ended checks, as `session_reruns` the sessions', as `past_review` the admins' starts past the
+        review rule and as `outside` the starts of pull requests outside the core repositories, none from a hub that
+        knows none; `unknown_op` while the device is not enrolled, `hub_unavailable`
         when the hub did not answer. `action`: whether the hub
         offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
         (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
@@ -735,7 +736,7 @@ class Area:
         found = await self.starts.open(fresh=body.get("fresh") is True)
         lists = {"starts": found, "automatic": self.starts.automatic, "reruns": self.starts.reruns}
         apart = {"session_reruns": self.starts.session_reruns, "past_review": self.starts.past_review}
-        return {**lists, **apart, "action": self.starts.on}
+        return {**lists, **apart, "outside": self.starts.outside, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

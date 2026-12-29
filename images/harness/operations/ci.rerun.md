@@ -8,6 +8,8 @@
   A check your change made red you repair instead; the order of the runs (topic `run-order`) holds for a rerun too.
   It needs the write right of the task's owner, and every named check must have a final result `agent/<check>` on the
   head: a check that never ran is refused (`not_ended`), because a session starts no heavy check itself.
+  Outside the listed repositories only the workgroup whose session created the pull request runs them
+  (`other_workgroup`).
   The CI controller takes the order with its next poll, and the new run shows in `get_task` with `ci` and on the head.
   An order no controller took within an hour lapses and one it refused starts nothing: then no new run shows.
   A check a runner restart cut before it ended is started again once by the platform itself.

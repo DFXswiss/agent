@@ -59,7 +59,9 @@ Writes
 - A review record of a head the hub does not keep yet (`NewRecord.unseen`, ADR-4405, migration
   `20261229201500_unseen_review`) is stored under a kind of its own (`lists.UNSEEN`) by the same path and answered as a
   review that is `unseen`: its findings and to-dos are written, and it decides nothing - `decide_review` writes nothing
-  for it and asks for no read - until `agent_hub.records.unseen` writes the review beside it.
+  for it and asks for no read - until `agent_hub.records.unseen` writes the review beside it. Until then it changes no
+  column of the pull request's row, its counts included: the row's `updated_at` outside the core repositories and its
+  `changed_at` in them (`hub.core_pull_changed`) choose what the hub reads of GitHub next (KONZEPT E-93).
 - `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
   that only takes the base branch in or changes only CSV files (ADR-3588), stored under a kind of its own
   (`lists.CARRIED`) and answered as a review that names the reviewed head (`Record.carried`); written by
@@ -352,16 +354,27 @@ two records' counts: a finding has no identity across records, so a blocker both
 condition `merge_blockers` does not read it: it counts the same sum over the review records at exactly the head it
 assesses (`agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, ADR-2294 point 5), reads only whether that sum is above 0, and
 is unknown while that head has no review record."""
-OUTSIDE_COUNTS: LiteralString = (
-    "UPDATE hub.pull_record_pull p SET open_blockers = CASE WHEN p.head_sha = %(head)s THEN"
+_COUNTED_OUTSIDE: LiteralString = (
     " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
     " AND r.kind = 'review' AND r.run = 1), 0)"
     " + COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
     " AND r.kind = 'review' AND r.run = 2), 0)"
-    " ELSE p.open_blockers END, todos_left = p.todos_left + %(opened)s, updated_at = %(now)s WHERE p.id = %(repo)s"
+)
+OUTSIDE_COUNTS: LiteralString = (
+    "UPDATE hub.pull_record_pull p SET open_blockers = CASE WHEN p.head_sha = %(head)s THEN"
+    + _COUNTED_OUTSIDE
+    + " ELSE p.open_blockers END, todos_left = p.todos_left + %(opened)s, updated_at = %(now)s WHERE p.id = %(repo)s"
 )
 """`PULL_COUNTS` of a pull request outside the core repositories, whose row `LOCK_OUTSIDE` holds (primary key; each run
-one probe of `pull_record_outside_review`)."""
+one probe of `pull_record_outside_review`), for a review that counts: it is a change of the row."""
+OUTSIDE_RECOUNTED: LiteralString = (
+    "UPDATE hub.pull_record_pull p SET open_blockers ="
+    + _COUNTED_OUTSIDE
+    + ", todos_left = p.todos_left + %(opened)s WHERE p.id = %(repo)s"
+)
+"""The counts at the head the row keeps after `agent_hub.records.unseen` confirmed a record there (primary key). It
+leaves `updated_at` alone, which would move the row's turn for a read of GitHub (`outside_read.DUE`, KONZEPT E-93): the
+statement that moved the head decides that."""
 INSERT_TODO: LiteralString = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
     " state, state_at) VALUES (%(id)s, %(org)s, %(wg)s, %(task)s, %(position)s, %(origin)s, %(session)s, %(by)s,"
@@ -546,7 +559,7 @@ TODOS_OF_OUTSIDE_BEFORE: LiteralString = (
 OUTSIDE_PULL: LiteralString = (
     "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at,"
     " CASE WHEN state = 'open' AND merge_head = head_sha AND merge_base = facts ->> 'base_ref'"
-    " AND starts_with(merge_failure, 'held:') THEN merge_failure END, merge_built_at, wg_id"
+    " AND starts_with(merge_failure, 'held:') THEN merge_failure END, merge_built_at, COALESCE(created_wg_id, wg_id)"
     " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
 """The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
@@ -569,11 +582,11 @@ REVIEW_RECORDED: LiteralString = (
 )
 """The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record."""
 UNSEEN_RECORDED: LiteralString = (
-    "SELECT id, blockers, todos, hints FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
-    " AND run = %s AND kind = 'unseen_review'"
+    "SELECT id, blockers, todos, hints, task_id FROM hub.pull_record WHERE repo_id = %s AND number = %s"
+    " AND head_sha = %s AND run = %s AND kind = 'unseen_review'"
 )
 UNSEEN_RECORDED_OUTSIDE: LiteralString = (
-    "SELECT id, blockers, todos, hints FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run = %s"
+    "SELECT id, blockers, todos, hints, task_id FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run = %s"
     " AND kind = 'unseen_review'"
 )
 """The review record of a run given for a head before the hub kept it (`pull_record_unseen`,
@@ -1253,7 +1266,7 @@ def insert_record(
                     "todos": [row.todo for row in findings],
                 },
             )
-        if review:
+        if review and not new.unseen:  # an unseen record changes nothing of the pull request's row (module docstring)
             connection.execute(
                 OUTSIDE_COUNTS if new.outside else PULL_COUNTS,
                 {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number, "now": new.at},
@@ -1863,7 +1876,8 @@ class Outside:
     """Why the hub does not merge it (`held:<reason>`), None without a hold."""
     built_at: datetime | None = None
     wg: UUID | None = None
-    """The workgroup of the row, in which its checks are started (`agent_hub.cistart.store`)."""
+    """The workgroup in which its checks are started (`agent_hub.cistart.store`): the one whose session created the pull
+    request, else the one of the row."""
 
     def api(self, merged_by: str | None) -> dict[str, Any]:
         """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes"), its `hold`
@@ -1901,8 +1915,8 @@ def outside_names(connection: Any, pulls: Sequence[UUID]) -> dict[UUID, str]:
     return {row[0]: row[1] for row in connection.execute(OUTSIDE_NAMES, (list(pulls),)).fetchall()}
 
 
-UnseenFacts = tuple[UUID, int, int, int]
-"""A review record of a head the hub does not keep yet: its ID, merge blockers, to-dos and hints."""
+UnseenFacts = tuple[UUID, int, int, int, UUID | None]
+"""A review record of a head the hub does not keep yet: its ID, merge blockers, to-dos and hints, and its task."""
 ReviewFacts = tuple[int, int, tuple[str, ...]]
 """The facts of a review record: merge blockers, to-dos and the model of each lane."""
 
@@ -1924,7 +1938,7 @@ def unseen_recorded_outside(connection: Any, pull: UUID, head: str, run: int) ->
 
 
 def _unseen_facts(row: Sequence[Any] | None) -> UnseenFacts | None:
-    return None if row is None else (row[0], int(row[1]), int(row[2]), int(row[3]))
+    return None if row is None else (row[0], int(row[1]), int(row[2]), int(row[3]), row[4])
 
 
 def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:

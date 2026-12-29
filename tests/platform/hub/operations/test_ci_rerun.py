@@ -198,5 +198,6 @@ def test_hub_and_runner_name_the_same_type_fields_and_reasons() -> None:
         ci_rerun.ANSWER,
     )
     assert set(ci_operations.CiRerun.model_fields) == set(ci_rerun.NAMES)
-    assert set(ci_rerun.MESSAGES) == {"not_open", "not_the_head", "duplicate", "not_ended", "first_refused"}
+    asked = {"not_open", "not_the_head", "other_workgroup", "duplicate", "not_ended", "first_refused"}
+    assert set(ci_rerun.MESSAGES) == asked
     assert UUID(new_id()).version == 7  # the start takes the operation's ID, a UUIDv7 like its own would be

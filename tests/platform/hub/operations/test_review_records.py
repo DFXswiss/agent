@@ -535,9 +535,12 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
 
 
-def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False, head: str = HEAD) -> None:
+def read_pull(
+    ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False, head: str = HEAD, changed: int | None = None
+) -> None:
     """The reader's write of #7 at `head` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
-    the switch the reader passes (`records_decide` for a coordinated repository)."""
+    the switch the reader passes (`records_decide` for a coordinated repository); `changed` the changed files GitHub
+    counted (None: none counted)."""
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
     comments = tuple(Comment(comment_id=500 + n, author="reviewer", at=now, body=body) for n, body in enumerate(bodies))
@@ -565,6 +568,7 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False, 
         comments_cursor=None,
         checks=(),
         checks_cursor=None,
+        changed_files=changed,
     )
     context = pull_store.Context(frozenset(), records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():

@@ -60,7 +60,8 @@
         {
           "type": "string",
           "enum": [
-            "unknown_check"
+            "unknown_check",
+            "other_workgroup"
           ]
         },
         {

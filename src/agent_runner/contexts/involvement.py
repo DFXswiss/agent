@@ -47,10 +47,11 @@ without `pull`, or with `pull` and no head for a repository of the list. A push 
 without a pull request waits as above and names none.
 
 A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
-them, a `github.get_pull_request` counts once per head it showed (`_shown`), so the hub can tell that the read a review
-record names was one of this pull request (ADR-4405). Its row stays as opaque as every read's: it names neither the
-repository nor the head. A `github.create_pull_request` that found the pull
-request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
+them, every `github.get_pull_request` that showed a head is registered (`_shows_head`): the hub proves by the row that
+the read a review record names was one of this pull request, and whether a read is late enough to count depends on
+registrations and reads this device does not know, so it leaves none out (ADR-4405). Such a row stays as opaque as
+every read's: it names neither the repository nor the head. A `github.create_pull_request` that found the pull request
+open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 
@@ -168,9 +169,9 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
             role = NUMBERED[touch.type]
     if repo is None or number is None:
         return "params"
-    if role == "read":
+    if role == "read" and not _shows_head(core, touch, repo):
         async with env.sessions.transaction() as conn:
-            if await store.read_before(conn, touch, repo, number, head=_shown(core, touch, repo)):
+            if await store.read_before(conn, touch, repo, number):
                 return "read_before"
     return repo, number, role
 
@@ -330,14 +331,14 @@ def _core_repo(core: Core, touch: Touch, repo: str) -> bool:
     return _listed(core, touch, repo) and repo.lower() not in core[3]
 
 
-def _shown(core: Core, touch: Touch, repo: str) -> str | None:
-    """The head a `github.get_pull_request` outside the core repositories showed, while the hub keeps those
-    (`all_repositories`); None for every other read, which counts once per session and pull request."""
+def _shows_head(core: Core, touch: Touch, repo: str) -> bool:
+    """Whether the row is a `github.get_pull_request` outside the core repositories that showed a head, while the hub
+    keeps those (`all_repositories`): each is registered. Every other read counts once per session and pull
+    request."""
     if touch.type != "github.get_pull_request" or not core[2] or _core_repo(core, touch, repo):
-        return None
+        return False
     head = touch.result.get("head")
-    found = _sha(head.get("sha")) if isinstance(head, Mapping) else None
-    return None if found is None else found.lower()
+    return isinstance(head, Mapping) and _sha(head.get("sha")) is not None
 
 
 def _sha(value: object) -> str | None:

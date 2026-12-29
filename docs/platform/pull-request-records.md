@@ -165,7 +165,8 @@ A record has two halves.
   When that is another one, the verdict is refused `stale_head`, with the kept head.
   The 3 minutes of that wait run from the first time the verdict came, by a row the hub keeps (`hub.pull_record_wait`).
   After them the record is stored at the head it names as a kind of its own, `unseen_review`, which no decision reads; the answer names `counts: false` and the head the hub keeps.
-  In the transaction in which the hub's row takes that head, the hub writes the `review` with the same facts, time, giver and findings beside it (`agent_hub.records.unseen`), and that one counts as every other.
+  In the transaction in which the hub's row takes that head, the hub writes the `review` with the same facts, giver and findings and the time of that moment beside it (`agent_hub.records.unseen`), and that one counts as every other.
+  It does so only where a verdict of that moment would be accepted, by the same rule (`agent_hub.records.guard`); a refused one stays history and holds no run.
   Outside the core repositories the same verdict given again with a newer read of the session takes that head as well.
   After `stale_head` the session reads the pull request, and gives the verdict once more only when GitHub still names its head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two only while `records_decide` is on, which is turned on in the one activation, so a review is never counted from a record and from a comment.
@@ -770,6 +771,7 @@ Clear columns only; every text is a sealed event.
   The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
   The to-dos left (`todos_left`) are the to-dos the review records of the pull request opened as new to-dos, each once, whatever their state now, as the page of the merged pull request shows them with their state.
+  Those of a record stored for a head the hub does not keep yet enter the count when the record begins to count (ADR-4405).
   A done to-do a finding opens again is counted by the pull request that first left it, not by the pull request whose review reopened it.
 - `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
   From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request.
@@ -923,7 +925,9 @@ Every switch stays off until the one activation turns them on together; no step 
   Only an admin's explicit start (`past_review`) passes over that missing Review 1, for exactly the checks it orders of exactly that head and audited as such ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
   An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
   The action serves a pull request outside the core repositories from its row as well, and an admin gives it in every workgroup of the organization that is not archived.
+  There each start counts only in the workgroup that bears the checks, the one whose session created the pull request (`other_workgroup` in another one).
   A start of another head than the kept one waits until the hub keeps that head, and it ends as `not_the_head` once a later observation of the hub names another.
+  One stored on a Review 1 record that does not count yet waits until the record counts.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
   The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` starts its heavy checks by itself only while the pull request is no draft or carries the label `ci` ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
   On a draft without `ci` it starts none, and there the action still starts the checks it names.
