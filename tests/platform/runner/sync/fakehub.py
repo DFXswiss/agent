@@ -103,6 +103,8 @@ class FakeHub:
     """The header `Agent-Runner-Version` of each upgrade request (KONZEPT E-89)."""
     ws_commits: list[str | None] = field(default_factory=list)
     """The header `Agent-Runner-Commit` of each upgrade request (ADR-075 addendum 12)."""
+    renewal_features: list[str | None] = field(default_factory=list)
+    """The header `Agent-Renewal-Features` of each HTTP request."""
     refuse_ws: int = 0
     redirect_ws: int = 0
     to_send: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
@@ -197,6 +199,7 @@ class FakeHub:
         method = scope["method"]
         parsed = json.loads(body) if body else None
         self.requests.append(Received(method, target, parsed, body))
+        self.renewal_features.append(headers.get("agent-renewal-features"))
         extra: dict[str, str] = {}
         refusal = self.verify(method, target, headers, body)
         if refusal is not None:

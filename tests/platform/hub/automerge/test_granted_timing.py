@@ -11,7 +11,9 @@ refusals have fixed keys after every waiting one in the order of the index (`AFT
 
 Timed around the hub's own call: the statement that changes exactly `PER_STATEMENT` states, rolled back each time so
 every call finds as many; the statement for an account without a refusal; the statement of a page of refusals of
-another account; the statement of a page of decided refusals; and then
+another account; the statement of a page of decided refusals; the statement while another transaction holds
+`HELD_STATES` states of the first page locked (contention, Review 2 of #4187 at 515e2272: they are skipped, never
+waited for); and then
 the job's real runs (`granted.decide_again`), each statement of them timed until no refusal is left: of the seed's
 account and of the account with only decided refusals, each statement reading at most `PER_STATEMENT` rows of the
 partial index, whatever account they belong to. No
@@ -97,6 +99,15 @@ FROM (SELECT wg_id, ordered, row_number() OVER (ORDER BY tag) AS n FROM hub.auto
 """
 """The hub's past requests, an auto-merge state for every link of the seed and the hub's refused request of every
 waiting refusal."""
+HELD_STATES = 10
+"""The states of the first page another transaction holds locked while the statement is timed (`HELD`)."""
+HELD = (
+    "SELECT s.tag FROM hub.auto_merge_state s JOIN (SELECT m.wg_id, m.idempotency_key FROM hub.merge_request m"
+    " WHERE m.wg_id = %(wg)s AND m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = %(reason)s"
+    " ORDER BY m.wg_id, m.idempotency_key LIMIT %(limit)s) m"
+    " ON s.wg_id = m.wg_id AND textcat('auto-', s.ordered::text) = m.idempotency_key FOR UPDATE OF s"
+)
+"""The states of the first `HELD_STATES` refusals of the partial index, locked as a report locks them (contention)."""
 
 
 def timed(call: Any, calls: int = CALLS) -> list[float]:
@@ -201,6 +212,15 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
         measured[f"a page of {granted.PER_STATEMENT} refusals decided before"] = timed(
             lambda: changed(["dfxswiss"], decided)
         )
+        with owner.transaction():
+            # contention (Review 2 of #4187 at 515e2272, finding 3): another transaction - a report - holds states of
+            # the first page locked for every call; the statement skips them and never waits for their lock
+            held = owner.execute(HELD, {"wg": wg, "reason": WORKFLOWS_REFUSED, "limit": HELD_STATES}).fetchall()
+            assert len(held) == HELD_STATES
+            assert changed(["dfxswiss"]) == granted.PER_STATEMENT - HELD_STATES
+            measured[f"a page with {HELD_STATES} of its states locked by another transaction"] = timed(
+                lambda: changed(["dfxswiss"])
+            )
         run, total, probed = run_of(connection, asked, ["dfxswiss"])
         measured[f"the job's run, {len(run)} statements"] = run
         # every refusal for the missing permission probed once: the decided ones and those of other accounts too

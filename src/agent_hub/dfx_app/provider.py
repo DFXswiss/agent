@@ -47,8 +47,11 @@ the merge writer, the coordination writes and the approval check - takes its tok
   and hands it out only while that verification is at most `VERIFY_SECONDS` old; the provider's own is verified again
   first (`_fresh`), another installation's is `unavailable` or `head_read_stale`. A mint keeps its token in the same
   hold of the lock as its request, and the drop runs in the hold that takes the verification, so a token GitHub gave
-  before a withdrawal is never kept after the drop. A failed or unanswered verification drops nothing and proves
-  nothing: then `VERIFY_SECONDS` bounds every use. So a kept token is dropped at the first passing verification whose
+  before a withdrawal is never kept after the drop. A failed or unanswered verification of the provider's own or a
+  further installation drops nothing and proves nothing: then `VERIFY_SECONDS` bounds every use; but a further
+  installation's check takes a withdrawal GitHub showed before a listing that fails after it (`_withdraw_further`),
+  and any failed verification of the head read installation ends it and drops its tokens (`_refuse_head`).
+  So a kept token is dropped at the first passing verification whose
   read of the installation came after the withdrawal (normally within one interval of the job, 300 seconds, and that
   pass), and it is never handed out later than `VERIFY_SECONDS` (600 seconds) after the withdrawal, whatever
   GitHub answers meanwhile; a request it was handed to before runs to its end. It costs no request to GitHub: the
@@ -106,7 +109,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   repositories its account's owners selected are read. A definite refusal, and a name the
   organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
   (`TRANSIENT`) keeps the last verification, whose tokens are refused (`unavailable`) once it is older than
-  `VERIFY_SECONDS`. Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
+  `VERIFY_SECONDS`. A withdrawal GitHub showed for the installation is taken before its repositories are listed: the
+  kept verification keeps only the smaller permissions and every token beyond them is dropped, so a listing that
+  fails after it never brings the larger grant back (`_withdraw_further`, Review 2 of #4357).
+  Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
   provider's own binding ends them all.
 - **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
   which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
@@ -130,7 +136,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
@@ -487,6 +493,10 @@ class DfxAppProvider:
         self._further_decided: dict[int, int] = {}
         """The number of the last check whose definite result was taken, or the next one's when the organization took
         the installation off its list: the result of an earlier check comes too late."""
+        self._further_withdrawn: dict[int, int] = {}
+        """The number of the newest check whose answer of GitHub went through `_withdraw_further`: a good result of an
+        older check never widens the installation after it (`_take_further`, Review 2 of #4390); it holds back no
+        refusal and no narrowing."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
@@ -1259,7 +1269,10 @@ class DfxAppProvider:
         - a definite result that a later check's contradicts, or asked for before the organization took the name off and
           back on, comes too late (`further_overtaken`), be it good or a refusal. What GitHub says now is not known, so
           the installation is open and asked again soon;
-        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends."""
+        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends;
+        - a good result of a check older than the newest one whose answer went through `_withdraw_further` is not taken
+          (Review 2 of #4390), so it never brings back what that newer answer withdrew, also when the newer check's
+          listing failed (`TRANSIENT`); a refusal is never held back by it."""
         if self._further_named.get(installation_id) != account_id:
             return "further_ended" if isinstance(result, Further) else result
         this, still = frozenset({installation_id}), self._further_open or frozenset()
@@ -1268,10 +1281,10 @@ class DfxAppProvider:
             self._further_open = still if verified else still | this
             return result
         if ask < self._further_decided.get(installation_id, 0):
-            if isinstance(result, Further) == verified:
-                return result
-            self._further_open = still | this
-            return "further_overtaken"
+            return self._not_taken(installation_id, result, agrees=isinstance(result, Further) == verified)
+        if isinstance(result, Further) and ask < self._further_withdrawn.get(installation_id, 0):
+            # never a widening after a newer answer's withdrawal: the kept, narrowed verification stays
+            return self._not_taken(installation_id, result, agrees=verified)
         self._further_decided[installation_id] = ask
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
@@ -1281,6 +1294,14 @@ class DfxAppProvider:
             self._end_further(installation_id)
             self._further_open = still - this if ask == self._further_asks[installation_id] else still | this
         return result
+
+    def _not_taken(self, installation_id: int, result: Further | str, *, agrees: bool) -> Further | str:
+        """Under the lock: the answer to a result `_take_further` does not take. One that `agrees` with what is kept is
+        answered as it is; any other leaves the installation open, to be asked again soon (`further_overtaken`)."""
+        if agrees:
+            return result
+        self._further_open = (self._further_open or frozenset()) | frozenset({installation_id})
+        return "further_overtaken"
 
     def verify_further(self) -> dict[int, Further | str]:
         """Verify the further installations the organization named (module docstring, "Further installations"), each on
@@ -1305,6 +1326,8 @@ class DfxAppProvider:
             result: Further | str
             try:
                 account, granted, asked = self._named("further", installation_id, account_id)
+                # a withdrawal GitHub just showed counts before the listing, which may fail after it (`TRANSIENT`)
+                self._withdraw_further(installation_id, account_id, ask, granted)
                 repos = self._installed(installation_id, account.login)
                 if repos is None:
                     raise DfxAppError("invalid_answer")
@@ -1315,6 +1338,29 @@ class DfxAppProvider:
                 self._unrefused(refusals)
                 outcome[installation_id] = self._take_further(installation_id, account_id, ask, result)
         return outcome
+
+    def _withdraw_further(self, installation_id: int, account_id: int, ask: int, granted: Mapping[str, str]) -> None:
+        """Take a withdrawal that GitHub's answer to the check number `ask` of a verified further installation shows
+        (`granted`), before its repositories are listed (Review 2 of #4357, finding 4): its kept verification keeps each
+        permission only at the smaller of its level and the shown one, with its time, and every kept token of it beyond
+        `granted` is dropped, so a listing that fails after it (`TRANSIENT`, which keeps the last verification) never
+        brings the larger grant back. It only ever narrows: a wider grant counts only with a check that passed in full
+        (`_take_further`), and an installation of another account or none verified is left alone.
+
+        It fails closed (Review 2 of #4390, Review 1 of #4420): the number `ask` never holds a narrowing back, so an
+        older check's answer narrows also a newer grant a check confirmed in full, until the next check; that is the
+        safe direction. It only raises `_further_withdrawn` to `ask` when that is larger, so a good result of an older
+        check that ends later never brings back what this answer withdrew (`_take_further`); a refusal still counts as
+        it would without it."""
+        with self._lock:
+            self._further_withdrawn[installation_id] = max(self._further_withdrawn.get(installation_id, 0), ask)
+            kept = self._further.get(installation_id)
+            if kept is None or kept.account.id != account_id:
+                return
+            smaller = _smaller(kept.permissions, granted)
+            if smaller != dict(kept.permissions):
+                self._further = {**self._further, installation_id: replace(kept, permissions=smaller)}
+            self._drop_withdrawn(installation_id, granted)
 
     def _unrefused(self, refusals: int) -> None:
         """Under the lock: raises when the provider's own binding was refused since its count of refusals was
@@ -1514,6 +1560,19 @@ class DfxAppProvider:
 def _kept(key: TokenKey) -> bool:
     """Whether the token of `key` may be kept: not when its permissions name `UNKEPT`."""
     return UNKEPT not in key.permissions
+
+
+def _smaller(kept: Mapping[str, str], granted: Mapping[str, str]) -> dict[str, str]:
+    """Each permission of `kept` (a verification's) at the smaller of its level and the one `granted` shows, without one
+    `granted` no longer shows at any level (`_withdraw_further`)."""
+    smaller: dict[str, str] = {}
+    for permission, level in kept.items():
+        shown = granted.get(permission, "")
+        if shown == level or LEVELS.get(shown, 0) >= LEVELS.get(level, len(LEVELS) + 1):
+            smaller[permission] = level
+        elif LEVELS.get(shown, 0) > 0:
+            smaller[permission] = shown
+    return smaller
 
 
 def _missing(granted: Mapping[str, str], permissions: tuple[tuple[str, str], ...]) -> str | None:

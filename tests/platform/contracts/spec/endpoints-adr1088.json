@@ -3,6 +3,7 @@
   "rights": [
     "org:member",
     "wg:write",
+    "org:admin",
     "device:wg"
   ],
   "auth": [
@@ -22,7 +23,8 @@
       "method": "PUT",
       "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "section": "4.6"
     },

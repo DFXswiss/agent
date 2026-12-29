@@ -25,6 +25,11 @@ device's key, and sent with `POST /v1/device/renewal-handovers`. The hub answers
   of another executor or of the same executor's newer certification - is still open, the hub answers
   `confirmed: false` and the row stays (`agent_hub.central.renewals`).
 
+One request names at most `COPIES` executors, so the row goes to all of them in several (`_told`). The hub takes only
+executors that may write this renewal and answers a request without one `params_invalid`: the next batch is asked then,
+so an executor is reached wherever it sorts. `refused` counts only as the answer to the last batch, because an
+executor of a later one may still open its copy.
+
 A refusal, a transport error or no confirmed central executor leaves the row as it is, says so in the log
 (`runner.central`) and is tried again with the next tick: this device never writes a renewal the hub did not hand
 back to it.
@@ -77,6 +82,8 @@ TARGET = "/v1/device/renewal-handovers"
 CONFIRM = f"{TARGET}/confirm"
 COPIES = 8
 """Central executors one request names (the hub's bound of `items`, `agent_hub.central.renewals`)."""
+NOBODY = "params_invalid"
+"""The hub's refusal of a hand-over none of whose executors may take it."""
 ATTRIBUTE = "central_renewals"
 REFUSED = "refused"
 SENDER_UNKNOWN = "sender_unknown"
@@ -151,13 +158,13 @@ def tells_generations(desired: Mapping[str, Any] | None) -> bool:
 def _items(
     context: Any, desired: Mapping[str, Any] | None, item: Waiting, generation: str | None
 ) -> list[dict[str, Any]]:
-    """The row sealed for every confirmed central executor but this device, at most `COPIES`, by device, each signed for
-    the `generation` when the hub knows it."""
+    """The row sealed for every confirmed central executor but this device, by device, each signed for the `generation`
+    when the hub knows it."""
     identity = context.identity
     own = identity.device.device_id
     found = [executor for device, executor in sorted(role.executors(context, desired).items()) if device != own]
     items: list[dict[str, Any]] = []
-    for executor in found[:COPIES]:
+    for executor in found:
         fields = crypto.renewal_fields(
             sender=own,
             recipient=executor.device,
@@ -179,6 +186,29 @@ def _items(
     return items
 
 
+async def _told(context: Any, body: Mapping[str, Any], items: list[dict[str, Any]]) -> dict[str, object]:
+    """The hub's answer to the hand-over of `items`, in batches of `COPIES` (module docstring): the one that ends the
+    renewal or hands it back, else that to the last batch the hub took; its refusal when it took none."""
+    answer: dict[str, object] | None = None
+    refusal: HubRefusal | None = None
+    for at in range(0, len(items), COPIES):
+        batch = {**body, "items": items[at : at + COPIES]}
+        try:
+            answer = await cache._sync(context).client.request("POST", TARGET, batch)
+        except HubRefusal as exc:
+            if exc.code != NOBODY:
+                raise
+            refusal = exc
+            continue
+        if answer.get("handed") is not True:
+            break
+        if answer.get("confirmed") is True and answer.get("outcome") != REFUSED:
+            break
+    if answer is None:
+        raise refusal or HubTransportError("response_invalid")
+    return answer
+
+
 async def hand[Row: Waiting](
     context: Any, desired: Mapping[str, Any] | None, item: Row, end: Callable[..., Awaitable[None]] = renewal._end
 ) -> bool:
@@ -194,11 +224,11 @@ async def hand[Row: Waiting](
     if not items:
         _line(context, f"handover_waiting id={item.id} reason=no_executor")
         return True
-    body = {"subscription_id": item.id, "owner_id": item.owner, "base_version": item.base_version, "items": items}
+    body = {"subscription_id": item.id, "owner_id": item.owner, "base_version": item.base_version}
     if known:
         body["generation"] = generation
     try:
-        answer = await cache._sync(context).client.request("POST", TARGET, body)
+        answer = await _told(context, body, items)
     except (HubRefusal, HubTransportError) as exc:
         code = f" code={exc.code}" if isinstance(exc, HubRefusal) else ""
         _line(context, f"handover_failed id={item.id} error={type(exc).__name__}{code}")

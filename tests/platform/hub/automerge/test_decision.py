@@ -514,6 +514,33 @@ def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
     assert len(audit_rows(desk, store.AUDIT_SETTING)) == 6
 
 
+@pytest.mark.parametrize("level", ["read", None])
+def test_an_admin_sets_the_link_without_write_access_until_the_workgroup_is_archived(
+    checkpoints: Checkpoints, level: str | None
+) -> None:
+    """ADR-1660, amendment of 2026-12-29: two admins do not differ by the workgroups each was added to; a member who
+    only reads is refused as before."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    linked(checkpoints)
+    key = (scene_.wg, scene_.admin.id)
+    if level is None:
+        desk.execute(
+            "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %s AND user_id = %s",
+            *key,
+        )
+    else:
+        desk.execute("UPDATE hub.wg_access SET access = %s WHERE wg_id = %s AND user_id = %s", level, *key)
+    status, body = setting(checkpoints, "off", actor=scene_.admin)
+    assert (status, body["setting"]) == (200, "off")
+    assert shown(checkpoints)["setting"] == "off"
+    assert [str(row[1]) for row in audit_rows(desk, store.AUDIT_SETTING)] == [scene_.admin.id]
+    unknown = f"/v1/workgroups/{new_id()}/pr-links/1/{TAG}/auto-merge"
+    assert setting(checkpoints, actor=scene_.admin, path=unknown) == (404, {"error": "not_found"})
+    assert setting(checkpoints, actor=scene_.reader)[0] == 403
+    desk.execute("UPDATE hub.wg SET is_default = false, archived_seq = created_seq + 1 WHERE id = %s", scene_.wg)
+    assert setting(checkpoints, actor=scene_.admin) == (403, {"error": "forbidden"})
+
+
 def test_the_rows_of_a_link_go_with_the_link(checkpoints: Checkpoints) -> None:
     """`pr unlink` removes a person's link; its auto-merge setting and state go with it (cascade, as its watch)."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk

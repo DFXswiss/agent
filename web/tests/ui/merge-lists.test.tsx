@@ -391,7 +391,8 @@ describe('the list page of the decision history', () => {
     // could take effect
     const refusal = auditRow('refused', 4);
     const refused = { ...refusal, result: 'denied', detail: { ...refusal.detail, reason: 'github_refused' } };
-    t.client.on(requests(t), () => ({ requests: [request(t)], total: 1 }));
+    const asked = { ...request(t), reason: 'github_refused', cancel_requested: true };
+    t.client.on(requests(t), () => ({ requests: [asked], total: 1 }));
     t.client.on(audit(t), () => ({
       rows: [
         refused,

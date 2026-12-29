@@ -67,6 +67,8 @@ class Secret:
     fields: Mapping[str, Any] = field(default_factory=dict)
     record: Mapping[str, Any] | None = None
     """The sealed record `value` was opened from, None for a secret of another store."""
+    own: bool = False
+    """A further subscription (`shared`) of the session's owner whose sealed use names that person's own sessions."""
 
     def __repr__(self) -> str:
         return "Secret(<redacted>)"

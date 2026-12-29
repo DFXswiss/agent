@@ -908,37 +908,24 @@ def refresh(context: Any, connection: Any) -> Scope | None:
     return found
 
 
-TOKEN_RENEW_SECONDS = 1800
-"""A token of the installation is used for at most half of GitHub's hour."""
 TOKEN_EXPIRY_MARGIN = 300
 """A token GitHub gives with no more than this left before its `expires_at` is refused on every path (`_minted`, the
 shared provider's `RENEW_MARGIN_SECONDS`), and a kept writer token is exchanged again once less than this remains."""
-CHECK_SECONDS = 300.0
-"""A kept writer token whose permissions GitHub last confirmed this long ago - at its exchange or at a verification -
-has the installation verified again at the executor's next pass (`InstallationTokens.verify_due`)."""
-CONFIRM_SECONDS = 600.0
-"""A kept writer token is handed out only while GitHub confirmed its permissions at most this long ago
-(`InstallationTokens.token`): the bound of its use while verifications fail or go unanswered."""
-_LEVELS = {"read": 1, "write": 2}
-"""The order of GitHub's permission levels, as the shared provider's `identity.LEVELS`."""
-
-
-def _granted(granted: Mapping[str, str] | None, permissions: tuple[tuple[str, str], ...]) -> bool:
-    """Whether a verification's permissions (`granted`; None for an installation suspended or gone) grant every one of
-    `permissions` at its level."""
-    return granted is not None and all(
-        _LEVELS.get(granted.get(name, ""), 0) >= _LEVELS.get(level, len(_LEVELS) + 1) for name, level in permissions
-    )
+KEPT_SECONDS = 300.0
+"""The merge executor's token source (`InstallationTokens`) hands a kept token out at most this long after its exchange
+began, then exchanges it anew at the next ask, so GitHub itself judges the installation's present grant (ADR-1759
+section 3, follow-up of #4357): the bound of a withdrawn permission or a suspended installation, without any request of
+its own."""
 
 
 @dataclass(frozen=True)
 class _Kept:
-    """A kept writer token: its value (never shown), when it is exchanged again, and when GitHub last confirmed its
-    permissions (its exchange, or a verification that granted them)."""
+    """A kept writer token: its value (never shown), when its exchange began on the monotonic clock (its age bound,
+    `KEPT_SECONDS`) and the wall-clock time from which less than `TOKEN_EXPIRY_MARGIN` is left before its expiry."""
 
     value: str = field(repr=False)
-    renew_at: float
-    confirmed: float
+    began: float
+    expiring_at: float
 
 
 class InstallationTokens(_AppHttp):
@@ -956,18 +943,19 @@ class InstallationTokens(_AppHttp):
     each write that asks for it, as the shared provider does (`dfx_app.provider.UNKEPT`). Used in the executor's job
     only, never in a request.
 
-    Withdrawn permissions (finding 6 of Review 2 of #4187): no verification of this installation runs elsewhere, so it
-    has one of its own, `verify_due`, called at every pass of the executor's job (every 10 seconds): only while a kept
-    token's permissions were last confirmed by GitHub `CHECK_SECONDS` ago or longer, it reads the installation with the
-    App's JWT (`GET /app/installations/{id}`, the App's own bucket, one request) and drops every kept token whose
-    permissions it no longer grants, and all of them when the installation is suspended or gone (`404`). A failed or
-    unanswered read drops nothing and proves nothing; then `CONFIRM_SECONDS` bounds every use (`token`). An exchange
-    runs outside the lock, so a verification asked after the exchange began decides its token before it is kept:
-    without the permission, or with the installation suspended or gone, it is neither kept nor handed out. So a kept
-    token is dropped at the first verification after the withdrawal - at most `CHECK_SECONDS` and one pass after its
-    last confirmation, 310 seconds - and never handed out later than `CONFIRM_SECONDS` (600 seconds) after the
-    withdrawal; a request it was handed to before runs to its end. It costs at most one request per `CHECK_SECONDS`,
-    and none while no token is kept or every kept one is younger than that."""
+    Withdrawn permissions (finding 6 of Review 2 of #4187; Review 2 of #4357): this source asks GitHub nothing but the
+    exchange, and nothing at all while nothing is asked of it - no read of the installation, also not to verify it
+    (KONZEPT E-93). Every token it keeps, a write token and the token of the writer's reads alike, is handed out at most
+    `KEPT_SECONDS` (300 seconds) after its exchange began, and only up to `TOKEN_EXPIRY_MARGIN` before its expiry;
+    after that the next ask exchanges anew, and GitHub refuses the exchange of a permission the installation no longer
+    grants (`422`, `not_granted`) and every exchange of a suspended or removed one (`scope_refused`), and keeps nothing.
+    So no token is handed out later than 300 seconds after its exchange, whatever was withdrawn meanwhile; a request it
+    was handed to before runs to its end. That bound is looked at again when the exchange answers (Review 2 of #4390,
+    finding 1): a token whose exchange took `KEPT_SECONDS` or longer is dropped and never handed out, then exchanged
+    once more, and a second late answer is `unreachable`, never a loop. The age runs on the monotonic clock, so a step
+    of the wall clock neither lengthens nor shortens it; the expiry GitHub names is judged on the wall clock. In the
+    normal case it costs one exchange per repository and permission set per `KEPT_SECONDS` while the executor writes,
+    and none while it writes nothing; inventory H-02 names what costs more."""
 
     def __init__(
         self,
@@ -976,14 +964,13 @@ class InstallationTokens(_AppHttp):
         *,
         transport: Any = None,
         clock: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(installation, transport=transport, clock=clock)
+        self._monotonic = monotonic
         self._scope = scope
         self._lock = threading.Lock()
         self._tokens: dict[tuple[str, tuple[tuple[str, str], ...]], _Kept] = {}
-        self._seen: tuple[float, Mapping[str, str] | None] | None = None
-        """The newest definite verification (`verify_due`): when it asked GitHub and the permissions it showed, None
-        for an installation suspended or gone."""
 
     def __repr__(self) -> str:
         return f"InstallationTokens(org={self._installation.org_id})"
@@ -997,8 +984,6 @@ class InstallationTokens(_AppHttp):
         return frozenset({self._installation.org_id})
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
-        import httpx  # noqa: PLC0415
-
         from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
 
         if str(org) != self._installation.org_id:  # another organization's request: nothing sent (ADR-1759 section 1)
@@ -1006,13 +991,41 @@ class InstallationTokens(_AppHttp):
         if not self._scope.covers(repo):
             raise TokenUnavailable("repository_refused")
         key = (repo.lower(), tuple(sorted(permissions.items())))
-        now = self._clock()
         with self._lock:
             kept = self._tokens.get(key)
-            # a kept token only before its renewal and while GitHub confirmed it at most `CONFIRM_SECONDS` ago
-            if kept is not None and kept.renew_at > now and now - kept.confirmed <= CONFIRM_SECONDS:
+            # a kept token only less than `KEPT_SECONDS` after its exchange began and before its expiry margin
+            if kept is not None and self._current(kept):
                 return kept.value
             self._tokens.pop(key, None)
+        for _late in range(2):  # one more exchange after a late answer, never a loop
+            began = self._monotonic()
+            token, until = self._exchange(repo, permissions)
+            if self._monotonic() - began < KEPT_SECONDS:
+                break
+            # the exchange took the whole bound: the permission may have been withdrawn meanwhile, so its token is
+            # dropped here and never handed out or kept (Review 2 of #4390, finding 1)
+        else:
+            raise TokenUnavailable("unreachable")
+        if permissions.get("workflows") == "write":
+            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 s. 3)
+        with self._lock:
+            # kept at most `KEPT_SECONDS` after the exchange began, and exchanged again once less than
+            # `TOKEN_EXPIRY_MARGIN` remain
+            self._tokens[key] = _Kept(token, began, until - TOKEN_EXPIRY_MARGIN)
+        return token
+
+    def _current(self, kept: _Kept) -> bool:
+        """Whether a kept token may still be handed out: less than `KEPT_SECONDS` after its exchange began, on the
+        monotonic clock, and more than `TOKEN_EXPIRY_MARGIN` before its expiry, on the wall clock."""
+        return self._monotonic() - kept.began < KEPT_SECONDS and self._clock() < kept.expiring_at
+
+    def _exchange(self, repo: str, permissions: Mapping[str, str]) -> tuple[str, float]:
+        """One exchange for exactly `repo` and `permissions`: the token and its expiry, or `TokenUnavailable` with the
+        code of the class docstring. Called without the lock."""
+        import httpx  # noqa: PLC0415
+
+        from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
+
         try:
             status, minted = self._exchanged(permissions, repo)
         except (httpx.HTTPError, ValueError):
@@ -1021,18 +1034,7 @@ class InstallationTokens(_AppHttp):
             raise TokenUnavailable("not_granted")
         if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
-        token, until = minted
-        with self._lock:
-            seen = self._seen
-            if seen is not None and seen[0] >= now and not _granted(seen[1], key[1]):
-                # a verification asked after this exchange began no longer shows the permission or the installation:
-                # the token GitHub gave before is neither kept nor handed out (the race of `verify_due`)
-                raise TokenUnavailable("not_granted" if seen[1] is not None else "scope_refused")
-            if permissions.get("workflows") == "write":
-                return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 s. 3)
-            # kept at most `TOKEN_RENEW_SECONDS` and exchanged again once less than `TOKEN_EXPIRY_MARGIN` remain
-            self._tokens[key] = _Kept(token, min(now + TOKEN_RENEW_SECONDS, until - TOKEN_EXPIRY_MARGIN), now)
-        return token
+        return minted
 
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         key = (repo.lower(), tuple(sorted(permissions.items())))
@@ -1040,55 +1042,6 @@ class InstallationTokens(_AppHttp):
             kept = self._tokens.get(key)
             if kept is not None and kept.value == token:
                 del self._tokens[key]
-
-    def verify_due(self) -> int | None:
-        """The installation's verification of its kept tokens (class docstring, "Withdrawn permissions"), when due:
-        the number of tokens it dropped, None when none was due or GitHub gave no definite answer (then nothing is
-        dropped). Run by the executor's job outside every request and transaction; its line names the installation and
-        the count, never a token."""
-        import httpx  # noqa: PLC0415
-
-        from agent_hub import github_calls  # noqa: PLC0415 - as the client library of `__init__`
-
-        asked = self._clock()
-        with self._lock:
-            if not any(asked - kept.confirmed >= CHECK_SECONDS for kept in self._tokens.values()):
-                return None
-        installation_id = self._installation.credentials.installation_id
-        try:
-            answer = self._client.get(  # the App's JWT: the App's own bucket, never the installation's
-                f"/app/installations/{installation_id}",
-                headers={"Authorization": f"Bearer {self._jwt()}"},
-                extensions=github_calls.identified(self.app_meter_identity),
-            )
-            self._measure(answer, app=True)
-            found = answer.json() if answer.status_code == 200 else None
-        except (httpx.HTTPError, ValueError):
-            return None
-        granted: Mapping[str, str] | None
-        if answer.status_code == 404:
-            granted = None  # the installation is gone
-        elif isinstance(found, dict) and found.get("id") == installation_id:
-            permissions = found.get("permissions")
-            if found.get("suspended_at") is not None:
-                granted = None
-            elif isinstance(permissions, dict):
-                granted = {str(name): str(level) for name, level in permissions.items()}
-            else:
-                return None
-        else:
-            return None  # no definite answer about the installation: it proves nothing either way
-        with self._lock:
-            if self._seen is None or self._seen[0] <= asked:
-                self._seen = (asked, granted)
-            dropped = 0
-            for key, kept in list(self._tokens.items()):
-                if not _granted(granted, key[1]):
-                    del self._tokens[key]
-                    dropped += 1
-                elif kept.confirmed < asked:
-                    self._tokens[key] = replace(kept, confirmed=asked)
-        return dropped
 
 
 def reset() -> None:

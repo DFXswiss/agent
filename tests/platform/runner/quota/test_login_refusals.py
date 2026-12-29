@@ -572,8 +572,8 @@ def test_a_waiting_renewal_stays_until_the_list_proves_its_record_gone(store_dsn
 
 
 def test_a_waiting_renewal_stays_while_the_record_in_its_place_is_not_read(store_dsn: str) -> None:
-    """The list proves the old record gone, and the read of the new one fails: the row stays, and the next try ends it
-    and measures the new login."""
+    """The list proves the old record gone, and both reads of the owner fail, the one of the list and the one for the
+    new record: the row stays, and the next try ends it and measures the new login."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         old = scene.id
@@ -581,7 +581,7 @@ def test_a_waiting_renewal_stays_while_the_record_in_its_place_is_not_read(store
         listing = scene.hub.listing
 
         def failing(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
-            scene.env.hub.get_refusals.append((503, {"error": "unavailable"}))
+            scene.env.hub.get_refusals.extend([(503, {"error": "unavailable"})] * 2)
             return listing(query)
 
         scene.hub.listing = failing  # type: ignore[method-assign]
@@ -663,7 +663,8 @@ def test_a_primary_login_this_device_does_not_renew_is_replaced_at_a_lower_versi
 
 
 def test_a_primary_login_in_the_place_of_another_is_read_again_after_a_failed_read(store_dsn: str) -> None:
-    """The list proves the old login gone, and the read of the new one fails: the owner is read again."""
+    """The list proves the old login gone, and the read of the new one fails: the old one serves nobody any more, and
+    the next reconcile reads the owner again."""
 
     async def body(scene: Scene, _provider: Provider) -> None:
         context = scene.env.context
@@ -674,9 +675,9 @@ def test_a_primary_login_in_the_place_of_another_is_read_again_after_a_failed_re
         scene.id = scene.hub.add(login_of(PRIMARY, "new"), owner=ALICE, kind=KIND, primary=True)
         scene.env.hub.get_refusals.append((503, {"error": "unavailable"}))
         assert await subscriptions.sync_owner(context, ALICE) is True
-        assert f"primary_fetch_failed owner={ALICE} id={old} error=HubRefusal" in scene.env.log()
+        assert await scene.env.rows("SELECT owner_id FROM runner.credential_cache") == []
         assert cache.unread(context) == {ALICE}
-        assert await subscriptions.sync_owner(context, ALICE) is True
+        await program_records.reread(context, ALICE, {"subscriptions": {"api": scene.api, "primary_renewal": True}})
         [(record_id, version)] = await scene.env.rows(
             "SELECT record->'header'->>'id', version FROM runner.credential_cache"
         )

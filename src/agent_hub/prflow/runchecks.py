@@ -49,7 +49,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -85,6 +85,12 @@ TRIED_FOR = timedelta(hours=1)
 """How long a closed stray is left alone: the delivery of its end takes it out of `_STRAY`."""
 _TRIED: dict[int, datetime] = {}
 """The strays this process closed, until when they are left alone. No fact: after a restart one is closed once more."""
+SCAN = 1_000
+"""The check runs one pass looks through for strays (`_STRAY`); the next pass goes on after them."""
+_START = (datetime.min.replace(tzinfo=UTC), 0)
+_SCANNED: list[tuple[datetime, int]] = [_START]
+"""After which check run the next pass looks for strays, by the time of its delivery and its ID. No fact: after a
+restart the look begins anew."""
 RUNNING, COMPLETED = "in_progress", "completed"
 CANCELLED = "cancelled"
 WORDS: Mapping[str, str] = {
@@ -159,24 +165,34 @@ _KEEP = (
 )
 """What GitHub shows of a run, or may show, and when a failed write is tried again."""
 _STRAY = (
-    "SELECT c.id, COALESCE(d.org_id, l.org_id), r.full_name, c.head_sha, c.name, d.run_id,"
-    " COALESCE(d.conclusion, l.state), l.description, l.target_url"
-    " FROM hub.gh_check_run c JOIN hub.gh_repo m ON m.id = c.repository_id AND m.owner = c.owner"
+    "WITH page AS MATERIALIZED (SELECT c.id, c.repository_id, c.owner, c.head_sha, c.name, c.seq, c.as_of"
+    "   FROM hub.gh_check_run c WHERE c.app_id = %(app)s AND c.status <> 'completed'"
+    "   AND (c.as_of, c.id) > (%(at)s, %(after)s) ORDER BY c.as_of, c.id LIMIT %(scan)s)"
+    " SELECT z.as_of, z.id, (SELECT count(*) FROM page), s.since, s.ident, s.org_id, s.repo, s.sha, s.name,"
+    " s.run_id, s.ended, s.said, s.url"
+    " FROM (SELECT p.as_of, p.id FROM page p ORDER BY p.as_of DESC, p.id DESC LIMIT 1) z LEFT JOIN ("
+    "SELECT c.as_of AS since, c.id AS ident, COALESCE(d.org_id, l.org_id) AS org_id, r.full_name AS repo,"
+    " c.head_sha AS sha, c.name, d.run_id, COALESCE(d.conclusion, l.state) AS ended, l.description AS said,"
+    " l.target_url AS url"
+    " FROM page c JOIN hub.gh_repo m ON m.id = c.repository_id AND m.owner = c.owner"
     " JOIN hub.core_repo r ON r.full_name = m.full_name AND split_part(r.full_name, '/', 1) = m.owner"
-    + checkrun.EXTERNAL
+    + checkrun.EXTERNAL_OF_RUNS
     + " LEFT JOIN hub.core_run_check d ON c.name <> %(light)s AND d.repo_id = r.id AND d.run_id = e.part[1]::bigint"
     " AND d.state = 'completed' AND d.posted_at <= %(settled)s AND NOT starts_with(COALESCE(d.failure, ''), 'unclear:')"
     " LEFT JOIN hub.core_head_light l ON c.name = %(light)s AND l.repo_id = r.id AND l.head_sha = c.head_sha"
     " AND l.state <> 'pending' AND l.posted_at <= %(settled)s AND l.failure IS NULL"
     " AND l.check_run_id IS DISTINCT FROM c.id"
-    " WHERE c.app_id = %(app)s AND c.status <> 'completed' AND (c.name = %(light)s OR NOT starts_with(c.name, %(own)s))"
+    " WHERE (c.name = %(light)s OR NOT starts_with(c.name, %(own)s))"
     " AND (d.run_id IS NOT NULL OR l.head_sha IS NOT NULL) AND c.id <> ALL(%(tried)s) AND NOT EXISTS (SELECT 1"
     "   FROM hub.core_run_check o WHERE o.repo_id = r.id AND o.head_sha = c.head_sha AND o.check_run_id = c.id)"
-    " ORDER BY c.as_of, c.id LIMIT %(limit)s"
+    ") s ON true ORDER BY s.since, s.ident"
 )
 """The displays that say something goes although no row names them, while the row of their run or of the light checks of
-their commit says how it ended (`gh_check_run_app_open`): the check run of a creation without an answer whose delivery
-came only after another one had been made."""
+their commit says how it ended: the check run of a creation without an answer whose delivery came only after another one
+had been made. They are looked for among the next `SCAN` check runs of the App that have not ended, after a position
+(`gh_check_run_app_open`): the `queued` entries of heads pushed over stay until GitHub ends them after 14 days, so tens
+of thousands can stand at once and one statement never reads them all (ADR-1191). Every row begins with the last
+position of the page and the number of its check runs; a page without a stray is one row with no more than that."""
 STATEMENTS = (_PAGE, _NEW, _OPEN, _KEEP, _STRAY, checkrun.ORPHAN)
 """`tests/platform/hub/prflow/test_runchecks_timing.py` times each; `cistatus` times that of the titles."""
 
@@ -444,13 +460,18 @@ class Stray:
         return {**found, "details_url": self.url, "completed_at": stamp(now), "output": output}
 
 
-def _strays(pool: Any, now: datetime) -> list[Stray]:
+def _strays(pool: Any, now: datetime) -> tuple[list[Stray], tuple[datetime, int]]:
+    """The strays among the next check runs (`_SCANNED`), and the position after them: the start again behind the last
+    one."""
     for ident in [ident for ident, again in _TRIED.items() if again <= now]:
         del _TRIED[ident]
-    params = {"app": display.app()[0], "light": cistatus.CONTEXT, "own": display.OWN_PREFIX, "limit": PAGE}
-    params |= {"settled": now - SETTLED, "tried": list(_TRIED)}
+    at, after = _SCANNED[0]
+    params = {"app": display.app()[0], "light": cistatus.CONTEXT, "own": display.OWN_PREFIX, "scan": SCAN}
+    params |= {"at": at, "after": after, "settled": now - SETTLED, "tried": list(_TRIED)}
     with transaction(pool) as connection:
-        return [Stray.of(row) for row in connection.execute(_STRAY, params).fetchall()]
+        rows = connection.execute(_STRAY, params).fetchall()
+    more = bool(rows) and int(rows[0][2]) == SCAN
+    return [Stray.of(row[4:]) for row in rows if row[4] is not None], (rows[0][0], int(rows[0][1])) if more else _START
 
 
 def _place(one: Shown) -> tuple[bool, bool]:
@@ -461,9 +482,10 @@ def _place(one: Shown) -> tuple[bool, bool]:
 def _close(
     pool: Any, now: datetime, writer: Any, budget: live.Pace, permitted: Callable[[str, str], bool]
 ) -> dict[str, int]:
-    """End the strays with what is left of the budget."""
+    """End the strays with what is left of the budget. Only a pass that got through all it found goes on after them."""
     counted: dict[str, int] = {}
-    for one in _strays(pool, now):
+    found, position = _strays(pool, now)
+    for one in found:
         if not permitted(one.org, one.repo):
             continue
         if not budget.room(now, live.ENTRY_KEEP):
@@ -475,6 +497,8 @@ def _close(
             budget.hold(now + live.HOLD)
             break
         _TRIED[one.ident] = now + TRIED_FOR
+    else:
+        _SCANNED[0] = position
     return counted
 
 

@@ -21,8 +21,9 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 MESSAGES = {
     "no_grant": (
-        "The hub asked no merge: the person this task acts for has no merge grant of this repository and base. A merge"
-        " manager of the organization grants it (agent-platform merge grant-set); the agent never grants itself."
+        "The hub asked no merge: the person this task acts for has no merge grant of this repository and base. An"
+        " admin or a merge manager of the organization grants it (agent-platform merge grant-set); the agent never"
+        " grants itself."
     ),
     "release_pull": (
         "The pull request goes into a release branch (staging or main): a release is never merged through github.merge;"
@@ -35,7 +36,7 @@ MESSAGES = {
     "not_open": "The pull request is not open any more.",
     "base_mismatch": "The base branch of the pull request changed; read it again.",
     "stale_head": "The head of the pull request is no longer head_sha as the hub keeps it; ask for the new head.",
-    "frozen": "The organization's merges are frozen by its merge manager; nothing was asked.",
+    "frozen": "The organization's merges are frozen by an admin or a merge manager; nothing was asked.",
     "duplicate": "A merge request of this pull request is live already; the hub carries that one out.",
     "idempotency_mismatch": "This operation's request names another pull request or head than before.",
     "repo": "The repository is not of the form owner/name.",

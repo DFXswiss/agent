@@ -298,7 +298,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "certificates": store.valid_certificates(request.connection, root) if platform else [],
         "operations": _operations(request) if executor else [],
         "routed": _routed(request) if platform else [],
-        "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
+        "renewals": (
+            renewals.listed(request.connection, request.device_id, root, named=request.named) if executor else []
+        ),
         "minted": minted.listed(request.connection, request.device_id, root) if executor else [],
         **({} if head is None else {"platform_head": head[0]}),
     }

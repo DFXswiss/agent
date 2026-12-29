@@ -52,6 +52,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.central.renewals import may_hand_over
 from agent_hub.credentials import claims, notices, orgkas, records
 from agent_hub.credentials.eligibility import eligible_device_ids, writes_for
 from agent_hub.credentials.given import NONE, Given
@@ -736,6 +737,11 @@ def put_item(
         version=stored.version,
         now=now,
         may_write=lambda device: writes_for(connection, device, source, root_key),
+    ) or claims.reopened_waits(
+        connection,
+        record_id,
+        now=now,
+        may_hand_over=lambda sender: may_hand_over(connection, sender, source, root_key),
     ):
         raise HubError("conflict", detail={"reason": "in_use"})  # its device could write nothing after the move
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:

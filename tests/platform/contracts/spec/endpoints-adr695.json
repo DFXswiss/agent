@@ -39,7 +39,8 @@
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "section": "4.6"
     }

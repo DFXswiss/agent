@@ -20,7 +20,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - The card says what the hub does and offers no control that asks for a merge: no confirmation of a merge, no button for one, no word of a request that is missing.
 - It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
 - It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
-- The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
+- The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access, or an admin of the organization while the workgroup is not archived, approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
 - It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
 
 ## The tree of the merge conditions
@@ -76,12 +76,12 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - A grant: `id`, `person_id`, `repo`, `base`, `release` (true exactly for a release base), `until`, `set_by`, `set_at`, `revoked_by`, `revoked_at`.
 - The freeze: `frozen`, `set_by`, `set_at`.
 - A merge manager: `id`, `person_id`, `set_by`, `set_at`, `ended_by`, `ended_at` (an end names its time).
-- `can_manage` of the grants, the freeze and the managers: whether the reader is a live merge manager; the clients show the controls of grants and the freeze exactly then, and a hub without it gives no control.
+- `can_manage` of the grants, the freeze and the managers: whether the reader is an admin of the organization (since 2026-12-29) or a live merge manager; the clients show the controls of grants and the freeze exactly then, and a hub without it gives no control.
 - Fields the clients do not know are kept and not shown (`grant_id`, `order_id`, `policy_version`, `attempts`, `ended_at`), so a later field of the hub breaks no client.
 
-## Who manages grants and the freeze (the owner's decision of 2026-12-18)
+## Who manages grants and the freeze (the owner's decisions of 2026-12-18 and 2026-12-29)
 
-- Setting and revoking grants and freezing merges is a dedicated right, a merge manager of the organization, not `org:admin` itself; an admin of the organization appoints and ends merge managers, never a session.
+- Every active admin of the organization sets and revokes grants and freezes merges, and so does a merge manager, a right an admin gives a member who is no admin; an admin appoints and ends merge managers, never a session.
 - The hub refuses a grant or freeze change of anyone else with `403 forbidden` and the reason `not_merge_manager`; the clients say it in words.
 - The agent tool: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end <manager> --org`; the hub refuses the last two only to an agent acting as a session (`mode_needs_instruction`), and the user's hosted orchestrator has them like the user's local agents (ADR-1750).
 - The web client: the section "Merge managers" in the merge part of the workgroup settings, the list for every reader, appointing and ending for an admin, ending confirmed in the shared dialog of destructive changes.
@@ -90,9 +90,13 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 
 - The reason codes of ADR-1660 as a closed list in `contracts/enums/`; the clients have words for each, and an unknown code is shown as "another reason" with the code on request.
   - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
-  - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `opt_out`, `task_closed`, `no_merge_account`, `link_conditions` (the last three only for the origin `coordinator`), `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.
+  - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `opt_out`, `task_closed` (only for the origin `coordinator`), `no_merge_account` and `link_conditions` (only for the origins `coordinator` and `owner`), `link_opened` (only for the origin `owner`), `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.
     The workgroup's own criteria refusing exactly the head (ADR-1316 D-7): `branch_protected`, `checks_not_green`, `approvals_missing`.
-  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the hub's shared credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `attempts_exhausted`; a request waits without a reason while the hub has no writer (ADR-1660 section 7).
+  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `owner_changed`, `writer_unavailable` (the credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub gave no answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
+    A request waits without a reason while the hub has no writer (ADR-1660 section 7).
+    `owner_changed`: a merge owner's exemption its assessment lifted no longer holds, so the request goes back to `queued` and is assessed again (ADR-695, addendum of 2026-12-29).
+    `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.
+    The request waits up to 10 minutes for the hub's synced facts (KONZEPT E-93), then ends `merged`, or `failed` with `merge_unconfirmed`, never `refused`; after `failed` auto-merge may ask again with a new request.
     It also fails with `workflows_permission_missing`: GitHub refused a merge that changes or may change a workflow file for the missing permission `workflows`, or the installation does not grant it for good for a head whose facts name a workflow change (ADR-1759 section 3).
     That request stays ended.
     Once the organization grants `workflows`, a new request follows by itself only for a request auto-merge ordered (origin `auto_merge` or `merge_order`) whose link is still a candidate and not stopped, while the hub's shared provider serves the organization.
