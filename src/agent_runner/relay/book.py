@@ -194,6 +194,8 @@ class Observation:
     owner_id: str = ""
     subscription_id: str | None = None
     kind: str | None = None
+    copy: Mapping[str, Any] | None = None
+    """The sealed record the answer's token was opened from, which a `quota` reading names (`quota.reading.copy_of`)."""
 
 
 class Reports:

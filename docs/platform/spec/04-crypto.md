@@ -2458,6 +2458,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
 - Data: The run a session's `github.rerun` names (ADR-3800, `rerun_target` of the registration), of any repository: the repository, the run's ID, the event, the branch and the workflow file, and whether the run is of a pull request of the task or of a fork; the hub decides on them and stores none of them
   - Purpose: deciding whether the session may re-run the run (check H4d)
+- Data: The release branches of an organization (ADR-3800, amendment of 2026-12-29, `hub.org_release_branches`): at most 10 names of branches, no repository, with the admin who set them and when; the audit row `org.release_branches` names them before and after
+  - Purpose: deciding whether a session may re-run a run (check H4d)
 - Data: An admin's re-run in a repository outside the list the hub coordinates (ADR-3800, `hub.workflow_run_outside`): the repository, the run's ID and attempt, its branch, workflow file and commit as far as the hub's mirror holds them, whether only the failed jobs run again,
   who asked with which agent, the key that marks a repetition (`idempotency_key`, chosen by the caller), the state with its reason and the times
   - Purpose: judging the request, telling a repetition from a new request, sending it to GitHub once, showing its state to the user who asked and to the organization's admins

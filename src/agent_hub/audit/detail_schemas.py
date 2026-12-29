@@ -2805,6 +2805,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["before_count", "count"],
     },
+    "org.release_branches": {
+        "properties": {
+            "before": [
+                {"type": "string", "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$", "maxLength": 256},
+                {"type": "null"},
+            ],
+            "after": [
+                {"type": "string", "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$", "maxLength": 256},
+            ],
+        },
+        "required": ["before", "after"],
+    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -3801,6 +3813,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.release_branches": {"properties": {}, "required": []},
     "read.org.release_reviews": {"properties": {}, "required": []},
     "read.org.repairs": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},

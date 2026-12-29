@@ -5,13 +5,18 @@ job `device.decision_carry` that carries it over answer within 100 ms on every r
 The push writes one row of `hub.device_decision_carry` and nothing else for the alert; the job writes the override with
 its audit row. Volume: 8,000 decisions of 2,000 other devices and 2,000 closed carries of other devices
 (the foreign keys are dropped in this test's own database, so no device row is needed for them). Each round withdraws
-the measured device's override and its carry first, so every push asks again and every run carries over again."""
+the measured device's override and its carry first, so every push asks again and every run carries over again.
+
+The test judges only these times, so it is marked `timing` and runs only in a measuring run (ADR-3753); what the push
+and the job do is proved in every run by `test_operator_root_carry.py`."""
 
 from __future__ import annotations
 
 import json
 import time
 import uuid
+
+import pytest
 
 from agent_hub.device import decisions
 from tests.platform.hub.conftest import HubDatabase
@@ -46,6 +51,7 @@ def _seed(migrated_db: HubDatabase) -> None:
         connection.execute("ANALYZE hub.device_decision_carry")
 
 
+@pytest.mark.timing
 def test_the_push_and_the_carry_stay_within_100_ms(outbox: Outbox, migrated_db: HubDatabase) -> None:
     outbox.desk.execute("UPDATE hub.device SET kind = 'org' WHERE id = %s", outbox.device.id)
     _seed(migrated_db)

@@ -132,6 +132,13 @@ async def own_login_worked(context: Any, record_id: str) -> None:
         await _tidy(conn, record_id)
 
 
+async def forget(context: Any, record_id: str) -> None:
+    """Another login was stored under the ID of a removed record (`replaced`): its versions count from 1 again, so no
+    mark of the former one holds."""
+    async with store_session(context.pool) as conn:
+        await conn.execute("DELETE FROM runner.login_refusal WHERE id = %s", (record_id,))
+
+
 async def _tidy(conn: AsyncConnection[Any], record_id: str) -> None:
     """Delete the row once it holds nothing."""
     await conn.execute(

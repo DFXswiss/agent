@@ -31,6 +31,8 @@ SUBSCRIPTION, API_KEY = CLAUDE.kinds["subscription"], CLAUDE.kinds["api_key"]
 PLATFORM = families.FAMILIES["openrouter"].kinds["platform"]
 PROGRAM_SUBSCRIPTION = families.FAMILIES["openai"].kinds["subscription"]
 """The injection of the second program's subscription (`openai_subscription`)."""
+SEALED = {"header": {"id": RECORD, "version": 1}, "sig": "s", "ct": "c"}
+"""The sealed record a secret is opened from: a reading names it (`quota.reading.copy_of`)."""
 ACCOUNT = {"account_id": "test-account-1"}
 """What a login of the second program carries beside its token."""
 both_programs = pytest.mark.parametrize(
@@ -81,9 +83,9 @@ def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception) ->
     async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
         if isinstance(body, Exception):
             raise body
-        yield {"id": RECORD, "version": 1}, body
+        yield SEALED, body
 
-    monkeypatch.setattr(cache, "opened_header", fake)
+    monkeypatch.setattr(cache, "opened_copy", fake)
 
 
 def run(found: resolver.ExecutorResolver, item: books.Listed, injection: families.Injection) -> Any:
@@ -113,6 +115,7 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     opened(monkeypatch, {"token": "OWNTOKEN"})
     found = run(make(context), own, SUBSCRIPTION)
     assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER, "record_id": RECORD})
+    assert found.record == SEALED
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
     # the owner's words and the use beside the login change nothing; a body without its secret does not open
@@ -135,7 +138,7 @@ def shared_record(
     fetch: Any = None,
 ) -> None:
     found = subscriptions.Subscription(
-        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record={}
+        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record=SEALED
     )
 
     async def cached_of(_conn: Any, _record: str, _kind: str) -> Any:
@@ -170,6 +173,7 @@ def test_a_further_subscription_with_its_sealed_use(
     found = run(make(context, sealed=sealing(monkeypatch, context, granted=False)), listed(SHARED), injection)
     assert found.value == "SHAREDTOKEN"
     assert found.fields == {"owner_id": "01a269d0-0000-7000-8000-00000000000b", **account}
+    assert found.record == SEALED
 
 
 @pytest.mark.parametrize(

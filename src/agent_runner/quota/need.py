@@ -369,6 +369,15 @@ def watch_for(context: Any, name: str) -> Watch:
     return watch
 
 
+def forget(context: Any, record_id: str) -> None:
+    """Another login was stored under the ID of a removed record (`replaced`): no reread of it failed yet, and every
+    poller's `Watch` begins anew."""
+    _rereads(context).pop(record_id, None)
+    watches = getattr(context, WATCH, None)
+    for watch in watches.values() if isinstance(watches, dict) else ():
+        watch.since.pop(record_id, None)
+
+
 def unmeasurable(context: Any) -> list[tuple[str, float, Need]]:
     """Every record of the daemon that cannot be measured: (record ID, since, need), by ID."""
     found = getattr(context, WATCH, None)

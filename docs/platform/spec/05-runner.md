@@ -4154,6 +4154,10 @@ An entry under `models` opens no access: the second program's models are listed 
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
 - `fetched_at` is the time the read of that record began, not the start of the round, which reads many records one after the other (`quota/reading.py`, ADR-1892 §6d); the schedules count from the round.
   Towards a hub whose state carries `subscriptions.read_copies` every item but one with `unopened` names the record that was read: `read_copy {id, sig}`, for both programs, a person's record and an organization's.
+  So do the readings the model relay takes from the headers of an answer (`relay/loop.py`, `quota_body`): they name the record whose token was sent, and the readings of another login that took its place are counted on their own.
+- A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
+  Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
+  No item judged of the former login is sent once the next one is cached.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.

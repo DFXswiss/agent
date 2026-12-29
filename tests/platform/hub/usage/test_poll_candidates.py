@@ -116,10 +116,13 @@ def _record(meter: Meter, owner: Actor) -> str:
     return str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", owner.id)[0][0])
 
 
-def _unopened(meter: Meter, device: Actor, record: str, version: int = 1) -> tuple[str, str | None]:
-    """The device says that it cannot open the writer's record at `version`."""
+def _unopened(
+    meter: Meter, device: Actor, record: str, version: int = 1, *, at: str | None = None
+) -> tuple[str, str | None]:
+    """The device says (`at`: said, now without it) that it cannot open the writer's record at `version`."""
     writer = meter.scene.writer.id
-    body = {"owner_id": writer, "subscription_id": record, "unopened": version, "fetched_at": meter.outbox.now(-1)}
+    said = at or meter.outbox.now()
+    body = {"owner_id": writer, "subscription_id": record, "unopened": version, "fetched_at": said}
     return meter.status("quota", body, device)
 
 
@@ -158,6 +161,24 @@ def test_a_device_that_cannot_open_a_record_gives_the_duty_up_and_gets_it_back(
     assert _elected(meter) == [meter.low.id]
     assert _unopened(meter, meter.low, record) == ("ok", None)  # a late word about the former version
     assert _elected(meter) == [meter.low.id]
+
+
+@pytest.mark.parametrize(("kind", "_family"), PROGRAMS)
+def test_a_late_word_about_a_record_removed_since_says_nothing_of_the_login_stored_in_its_place(
+    meter: Meter, kind: str, _family: str | None
+) -> None:
+    """The login stored again under the same ID has the version the device named: only the time tells the two apart."""
+    writer = meter.scene.writer
+    meter.login(writer, kind)
+    record, before = _record(meter, writer), meter.outbox.now()
+    _runners(meter, 21, 20)
+    meter.hub.clock.advance(1)
+    meter.execute("UPDATE hub.credential SET created_at = %s WHERE id = %s", meter.hub.clock(), record)
+    assert _unopened(meter, meter.low, record, at=before) == ("ok", None)
+    assert meter.rows("SELECT 1 FROM hub.quota_unopened") == []
+    assert _elected(meter) == [meter.low.id]
+    assert _unopened(meter, meter.low, record) == ("ok", None)
+    assert _elected(meter) == [meter.high.id]
 
 
 def _further(meter: Meter, owner: Actor) -> str:
@@ -229,7 +250,13 @@ def test_a_central_executor_that_cannot_open_a_record_yields_to_another_central_
     now = meter.hub.clock()
     with meter.hub.pool.connection() as connection, connection.transaction():
         polling.opened_failed(
-            connection, record=UUID(record), owner=UUID(writer.id), device=UUID(meter.low.id), version=1, now=now
+            connection,
+            record=UUID(record),
+            owner=UUID(writer.id),
+            device=UUID(meter.low.id),
+            version=1,
+            at=now,
+            now=now,
         )
     assert _elected(meter, (meter.low,)) == [meter.low.id]  # the other device is no central executor
     assert _elected(meter, (meter.low, meter.high)) == [meter.high.id]

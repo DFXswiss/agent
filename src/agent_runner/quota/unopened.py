@@ -59,6 +59,11 @@ def opened(context: Any, record_id: str, version: int) -> None:
         del failing[record_id]
 
 
+def forget(context: Any, record_id: str) -> None:
+    """Another login was stored under the ID of a removed record (`replaced`): it has not failed yet."""
+    _failing(context).pop(record_id, None)
+
+
 async def refused(context: Any, desired: Mapping[str, Any] | None, owners: Collection[str], now: float) -> None:
     """Count the fetches since the last round whose record this device refused (`cache.refused`), of the `owners` the
     hub names it for (module docstring); only subscription logins, as the hub elects nobody for another kind."""

@@ -940,6 +940,7 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
   platform_devices:number run_at:time run_after:uuid run_counts:json
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
 org_merge_owner: corepulls | org_id:uuid person_id:uuid set_by:uuid set_at:time ended_at:time
+org_release_branches: logs | org_id:uuid branches:codes set_by:uuid set_at:time
 org_rotation_record: credentials | org_id:uuid user_id:uuid rotation_id:uuid credential_id:uuid kind:code
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes author_key:bytes created_at:time
 org_task_handling: tasks | org_id:uuid orchestrator_model:word executor_model:word session_model:word

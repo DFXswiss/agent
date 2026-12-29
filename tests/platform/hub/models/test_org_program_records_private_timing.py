@@ -1,10 +1,10 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the reviewer and the model picker of an admin's private
 organization that is served for the organization (ADR-1907) answer within 100 ms for every single call, at the most
 candidates the volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it, on the organization's records and
-the volume of `test_org_program_records_timing` (its fixture `alone`). Split from that file so each file stays within
-one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`). Every statement the hub runs over the
-bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: CI runs it without
-coverage tracing."""
+the volume of `test_org_program_records_timing` (its fixture `alone`). Split from that file so each file fits
+a run of its own. Every statement the hub runs over the
+bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: it runs only in a
+measuring run."""
 
 from __future__ import annotations
 

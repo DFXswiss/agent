@@ -9,8 +9,8 @@ address and `ENDED` ended limits, the primary one under both of its access keys.
 of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the first
 one of the list right after a restart (`_restart`) and the ones without any kept signature check included, of which the
 request makes none (`_lists`), and so is every statement
-(`agent_hub.http.timing`), the slowest one named per route (`Routes`). Marked `timing`: CI runs it without coverage
-tracing."""
+(`agent_hub.http.timing`), the slowest one named per route (`Routes`). Marked `timing`: it runs only in a measuring
+run."""
 
 from __future__ import annotations
 

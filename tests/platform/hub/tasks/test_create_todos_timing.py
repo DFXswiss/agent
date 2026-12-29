@@ -19,7 +19,7 @@ Not measured here: the cost of the creation that does not depend on the to-dos (
 new main session, measured by the timing tests V7 names), and the
 append of the audit chain at a production-sized `hub.audit`.
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
