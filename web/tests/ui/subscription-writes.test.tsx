@@ -1942,7 +1942,7 @@ describe('the form "Use"', () => {
     },
   );
 
-  it.each(FURTHER)('opens without a choice for the one of the own sessions ($provider)', async (one) => {
+  it.each(FURTHER)('opens with the own sessions chosen for the one that serves them ($provider)', async (one) => {
     const w = await manageWorld();
     const item: Subscription = {
       id: one.id,
@@ -1963,7 +1963,8 @@ describe('the form "Use"', () => {
     const found = await act(one.id, 'use');
     expect(found.getByTestId('subuse.own')).toBeVisible();
     expect(found.getByTestId('subuse.measure')).not.toBeChecked();
-    expect(found.getByTestId('subuse.shared')).not.toBeChecked();
+    expect(found.getByTestId('subuse.shared')).toBeChecked();
+    expect(found.getByTestId('subuse.own-sessions')).toBeChecked();
     expect(found.getByTestId('subuse.save')).toBeDisabled();
   });
 
