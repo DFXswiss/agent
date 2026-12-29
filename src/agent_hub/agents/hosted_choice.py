@@ -160,11 +160,16 @@ def combination(connection: Connection, asked: choice.Asked) -> Combination:
     if found is None:
         asked = replace(asked, hosted=True)
         if ended:
-            asked = replace(asked, kind=combinations.SUBSCRIPTION, ended=SECOND in ended)
+            asked = replace(asked, kind=combinations.SUBSCRIPTION, ended=any(_of(name).further for name in ended))
         return choice.decide(connection, asked, combinations.FULL_PROGRAMS)
-    chosen = combinations.find(found, BY_PROGRAM[found].family, combinations.SUBSCRIPTION)
-    assert chosen is not None  # both programs run on a subscription
-    return replace(chosen, by_hub=True, gated=SECOND in ended)
+    return replace(_of(found), by_hub=True, gated=any(_of(name).further for name in ended))
+
+
+def _of(name: str) -> Combination:
+    """The program `name` on a subscription; the walk of a session without a pin reads no record of a `further` one."""
+    found = combinations.find(name, BY_PROGRAM[name].family, combinations.SUBSCRIPTION)
+    assert found is not None  # both programs run on a subscription
+    return found
 
 
 def program(
