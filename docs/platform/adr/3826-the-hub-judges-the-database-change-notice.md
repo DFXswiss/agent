@@ -94,3 +94,27 @@ Points 2, 3, 4 and 5 of the decision change as follows and point 6 is new; the r
 6. **Every stored rule counts (new).**
    An admin's save leaves an organization at most 100 rules, but a migration that seeds a rule adds it whatever was stored, so an organization at the bound holds more.
    The readers of one repository's rules that a build enforces (`mergerules.gated`, `repairing`, `noticing`) take no bound; every read of all rules is bounded by `mergerules.STORED_MAX`, the 100 and the at most 10 rules the migrations seed, which a test counts from the migrations.
+
+## Amendment of 2026-12-29: unproven evidence, a moved merge base and kept facts of an earlier judgement
+
+On the findings of Review 2 of #3884.
+Points 3 and 5 of the amendment of 2026-12-28 change as follows, and point 7 is new; the rest stands.
+
+1. **An entry whose creator does not read is unproven (amends point 3).**
+   In GitHub's list of the head's statuses, an entry of the context `agent/ci` above the CI controller's newest one whose creator does not read (no `creator`, no login, or a login that is no text) may be the controller's own newer failure.
+   It is no longer passed over: the list answers nothing (`hubfacts._newest_own`), the head is held as `aggregate_unread` and the build notes that fault, so it is neither counted nor remembered.
+   An entry that reads as another account's is passed over and never counts, as before.
+2. **A moved base proves the judged files (amends point 5).**
+   GitHub lists the files of a pull request since the merge base of its base and its head.
+   A base that moves during a build can bring another merge base, with an ordinary file swapped for a migration while the number of files, the added and deleted lines and the definition of the checks stay the same.
+   A build whose base the notice's rule selects therefore compares, where its last read names another base SHA than its first, the new base's SHA with the head (`GET …/compare/{base}...{head}`) and raises `Moved` unless that comparison names exactly the files it judged, by name, old name and state (`hubfacts._files_moved`).
+   A comparison that does not read, names another number of files or cannot name them all on its one page (more than 300 files) moves the build as well; the next build reads the new list.
+   The comparison of two SHAs is kept for good (`SETTLED`), so it costs one request per new base and head, and only such a build asks it: a base that did not move, a cut list (judged as the worst case already) and every other build read nothing more.
+3. **Kept facts carry the version of the judged evidence (new, point 7).**
+   Facts that a hub before the current judgement kept as green may say green where the current build holds the head.
+   Every build that judges the aggregate or the notice keeps the version of that judgement (`hubfacts.EVIDENCE_CHECK`, `EVIDENCE_VERSION`), following the precedent of the state of the rows of the heavy runs ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+   No decision takes facts of another version, nor facts without one of a repository whose light checks the platform runs (`hubfacts.fresh`, `decidable`, `evidenced`).
+   Every deciding reader therefore names the pull request's repository: `kept_many`, the merge executor and its assessment, the constraints, the hub's own path for pull requests without a link, the coordinator, and the assessor of Ready and the pull request flow (`agent_hub.prflow.facts`).
+   `due` builds such facts at once, ranked like aged ones (`hubfacts._UNNAMED`), so after a deployment that changes the version the facts of the hub before it are rebuilt in the first passes instead of standing until they age.
+   The version is no part of the facts key, so no attempt is ordered again for it alone.
+   A change of what the judgement accepts takes a new version.
