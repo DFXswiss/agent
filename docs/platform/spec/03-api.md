@@ -4061,6 +4061,7 @@ For an `openai_subscription` record a former owner with an active `program.login
 A `claude_subscription` record is refused in the same way while its former owner has a `claude.login` that did not end, the person's own or one an active admin sent for the organization.
 A record of either kind is refused in the same way, in both directions, while a device may still write a renewal it claimed for the stored version (`renewal_claim`, at most 7 days): it may hold the only new refresh token.
 Only the claim of a device that may write for the owner now counts, not one of a removed device or of one without the owner's credential key.
+A record of either kind is refused in the same way while a renewal of it that the hub opened again waits (`renewal_handover.reopened`, at most 7 days), because its executor drops it once the record is another owner's.
 The claim ends with its device's write or return, with a login of the person, and with a newer claim of another device whose renewal is stored (`renewed`).
 A move after which the record serves someone it did not serve before (its use, or its person as the primary record) continues the tasks it then serves, as a use does that releases it further; a repeat of a done item continues none.
 What that record becomes is judged here again by what the new owner holds now, with the refusals `exists` and `second_program_full` of the start.
@@ -5422,9 +5423,16 @@ judges only the newest of each device, the one with the highest `seq`.
     A generation that is the one of the present record has that record's kind.
     For any other renewal the row stores no kind when a deleted record of the same ID was of the other kind, because the renewal may be of that one, unless an earlier copy of the same generation names it.
     The kind is known before anything is stored: a renewal of unknown kind goes only to an executor that announced `central.program_renewal`, and while none of the owner's did, `handed` is `false`, so `handed: true` always names a renewal an executor can be listed, but for the next case.
-    A renewal the hub opened again (`hub.renewal_handover.reopened`, 02-data-model.md §2.7) goes only to an executor that announced `central.renewal_freshness`; while none of the owner's executors did, nothing is stored and the answer is `handed: true`, `confirmed: false`: it waits for such an executor, and the device keeps its row.
+    A renewal the hub ever opened again (`hub.renewal_handover.reopened_at`, 02-data-model.md §2.7) goes only to an executor that announced `central.renewal_freshness`, also after a copy of it was refused.
+    While the owner has executors that take the measurement but none of them takes the kind and announced it, nothing is stored and the answer is `handed: true`, `confirmed: false`, for both kinds alike: it waits for such an executor, and the device keeps its row.
+    The answer is the same while the owner has no executor and the request does not name `central.renewal_freshness` either, because `handed: false` would let the device write the renewal without the check.
+    The header `Agent-Renewal-Features` names what the asking runner does with handed renewals (`central.program_renewal`, `central.renewal_freshness`; every runner of this release sends it with every request of its hub client, a hub of before ignores it).
+    The features of the live channel do not tell that: after a rollback the older runner of the same certificate asks before its channel is back.
+    A renewal that ended (`written`, `gone`, `superseded`) gets no further copy, also for an executor certified or joined since: the answer is `handed: true` with `confirmed: true` and its `outcome`, also while no executor would get it.
+    Only a request without a generation after a deletion of the ID is still stored, because the hub cannot tell which login it means.
     The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
-    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
+    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused` and every executor that may get the renewal has one (a request names at most 8, so a device with more sends several): the device deletes its row.
+    While one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
@@ -6357,7 +6365,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
     Since `api` 4 an entry of `renewals` also carries `generation` and `generation_sig` when its sender named them (§4.16a); an older executor ignores both, and a runner deletes a handed renewal only on the word of a hub of `api` 4 or more.
     A renewal whose stored kind is `openai_subscription`, or unknown, is listed only to an executor that announced `central.program_renewal`, whatever its record is now.
-    A renewal the hub opened again (`reopened`) is listed only to an executor that announced `central.renewal_freshness`.
+    A renewal the hub ever opened again (`reopened_at`) is listed only when the request itself names `central.renewal_freshness` in the header `Agent-Renewal-Features` (§4.16a).
+    With the header it also decides about the `openai_subscription` renewals.
+    A request without it is one of an older runner: it is listed those only while the device's last announcement has `central.program_renewal` and not `central.renewal_freshness`, because a runner that announces the second names its abilities.
     Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
     `relay?` for a central executor that announced `central.relay`: `{sessions, runs}` (ADR-538 §3a, §4.16a; `runs` ADR-2970: the live test runs that asked for model access and whose lease holds, at most 100, those with a grant first, then the oldest).
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
@@ -6575,6 +6585,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `{owner_id,subscription_id,version,returned?,claim_id?}` → `{claimed,claim_id?}`: the device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider (ADR-092 §2, `agent_hub.credentials.claims`).
     `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record, nor one of the last 24 hours on the login it still holds; the same device may claim again.
     `claimed: false` changes nothing, and the device asks the provider for nothing.
+    It is also the answer to every device while a renewal of the record that the hub opened again waits for its central executor, at most 7 days from `hub.renewal_handover.reopened_at` (ADR-092 §2), unless the claims prove a later login (02-data-model.md §2.7, `renewal_claim`).
+    The executor that carries that renewal out writes it without a claim.
     A granted claim has a `claim_id` of its own.
     `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
     A return that arrives after the device claimed again changes nothing; one without `claim_id`, of an older runner, ends the claim the device holds.

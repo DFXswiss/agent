@@ -1962,6 +1962,11 @@ agent-platform claude sync                                       # store the loc
                                              # `unknown` may hold this login. While `waiting` names a released one, its
                                              # login goes stale: log each of `unknown` in again (`subscriptions login
                                              # --id <id>`) or let your user remove it; `claude connect` does not renew it
+                                             # `own_unproven`: nothing was stored, because the provider did not name the
+                                             # account of this login; the subscriptions in `waiting` keep their former one.
+                                             # Sync again later; if it stays, your user signs in to Claude Code again
+                                             # `renewed`: further equal subscriptions that got the login as well; one in
+                                             # `waiting` beside a stored login gets it from the next sync
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then

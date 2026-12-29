@@ -4331,6 +4331,7 @@ Every runner of this release announces the features `central.requests` and
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 It also holds `central.renewal_freshness`: before a pending renewal of either kind is written into a record that changed meanwhile, the runner checks that the record holds no newer access token of the same refresh token (`quota.renewal.outdated`), and such a renewal ends as `superseded`.
 The hub gives a renewal it opened again only to an executor that announced it.
+Every request of the hub client names these two abilities in the header `Agent-Renewal-Features` (`sync.ws.RENEWAL_FEATURES`, `sync.runtime.build`): the hub lists such a renewal by the request, not by the last announcement, which after a rollback is that of the newer runner.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
@@ -4345,7 +4346,8 @@ and no valid certificate names this installation, the `quota` task does not writ
 `runner.subscription_renewal` (Claude) or `runner.program_renewal` (ChatGPT).
 Both kinds go the same way; a renewal of a primary record is not handed over.
 On every tick (30 s) it seals each row for every central executor it confirmed
-(at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`.
+(by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`, one request for every 8 executors.
+The hub refuses a request without an executor that may take the renewal with `params_invalid`, and the next one is sent; an end or `handed: false` needs no further one, and `refused` counts only as the answer to the last.
 The hub's
 answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
 stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
