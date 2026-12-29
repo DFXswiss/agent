@@ -23,7 +23,10 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   Whether a subscription was its owner's own is decided by its use at the time of each request, which its owner may
   change within a window. So where the hub charges by that (`model.usage`), an item keeps the requests it adds up in
   `parts`, each with its `at` and `delta`; it holds at most `MAX_PARTS` of them, only deltas that both have them merge,
-  and a single one is written without.
+  and a single one is written without. A row that was merged for a hub that took them is written without them once
+  the device state says that the hub does not, for example after a way back of the hub: it judges the item by its `at`.
+  An item that was already written then is refused as a whole; the pusher reports it once more without them
+  (`sync.resync.without_parts`).
 - `flush(conn, env, every=False)`: writes the outbox items of the rows whose first delta is `WINDOW_S` old or whose
   session has ended (`stopped`, `failed`, or no longer known), all rows with `every` - each that no journal page holds
   at that moment (below). The daemon task `usage_merge`
@@ -49,6 +52,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner.model import served
 from agent_runner.model.gateways import running_service
 from agent_runner.sessions.journal import MAX_COUNT
 from agent_runner.sessions.records import FINAL
@@ -91,9 +95,12 @@ def merged(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     return {**new, **kept, **parts, "delta": delta}
 
 
-def _written(item: Mapping[str, Any]) -> dict[str, Any]:
-    """The outbox body of a pending `item`: one request needs no `parts`."""
-    return {name: value for name, value in item.items() if name != "parts" or len(value) > 1}
+def _written(env: Any, item: Mapping[str, Any]) -> dict[str, Any]:
+    """The outbox body of a pending `item`: one request needs no `parts`, and a hub that says it does not take them
+    gets none. Before the first device state of this process nobody knows: they stay."""
+    desired = getattr(env, "desired", None)
+    keeps = len(item.get("parts", ())) > 1 and (desired is None or served.takes_parts(desired))
+    return {name: value for name, value in item.items() if name != "parts" or keeps}
 
 
 async def _lock(conn: AsyncConnection[Any]) -> None:
@@ -110,11 +117,11 @@ async def add(conn: AsyncConnection[Any], env: Any, item: Mapping[str, Any]) -> 
     row = await cur.fetchone()
     if row is not None and not mergeable(row[0], item):
         # another model, access or day, or no room for its parts: the pending item is complete
-        await env.outbox.enqueue(conn, "usage", _written(row[0]))
+        await env.outbox.enqueue(conn, "usage", _written(env, row[0]))
         row = None
     body, first = (dict(item), now) if row is None else (merged(row[0], item), float(row[1]))
     if now - first >= WINDOW_S:
-        await env.outbox.enqueue(conn, "usage", _written(body))
+        await env.outbox.enqueue(conn, "usage", _written(env, body))
         await conn.execute("DELETE FROM runner.usage_pending WHERE session_id = %s", (session_id,))
         return
     await conn.execute(
@@ -136,7 +143,7 @@ async def flush(conn: AsyncConnection[Any], env: Any, every: bool = False) -> in
     )
     rows = await cur.fetchall()
     for session_id, body in rows:
-        await env.outbox.enqueue(conn, "usage", _written(body))
+        await env.outbox.enqueue(conn, "usage", _written(env, body))
         await conn.execute("DELETE FROM runner.usage_pending WHERE session_id = %s", (session_id,))
     return len(rows)
 

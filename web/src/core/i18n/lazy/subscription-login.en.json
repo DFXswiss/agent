@@ -73,7 +73,7 @@
   "use.doubt": "In doubt: {names}. An earlier save may have changed it, so what is shown here may be out of date. A choice you do not change here stays as it is stored; “Only measure” withdraws it.",
   "use.save": "Save the use",
   "use.renewing": "The login is being renewed right now. Nothing was saved. Try again in about 15 minutes.",
-  "use.too-many": "At most {max} organizations can use a subscription, counting the ones another device added meanwhile. Nothing was saved. Close the use, open it again and choose fewer.",
+  "use.too-many": "At most {max} places can use a subscription: organizations, and your own sessions count as one. The ones another device added meanwhile are counted. Nothing was saved. Close the use, open it again and choose fewer.",
   "title": "Claude and ChatGPT subscriptions",
   "automatic": "Sign in through my mailbox (no code to paste)",
   "email": "Address to sign in with (empty: the mailbox's own)",

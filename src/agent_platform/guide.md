@@ -1941,7 +1941,7 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
                                              # answer names that one, and its `use` stays as it is; when that leaves
-                                             # the own sessions out, `next` names the login that serves them first.
+                                             # the own sessions out, `next` names what releases it to them (`--own`).
                                              # When only the address matches and it is not clear whose login it is
                                              # (several with different uses, a released one of an unknown account, or
                                              # a released one while another subscription of your user does not open),
@@ -2899,9 +2899,11 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any of them the same way, also the one named `own sessions`: after it that one has the use you gave it, like any other.
+`use` takes any of them the same way, also the one named `own sessions`: after it that one is like any other.
+Name every `--org` and `--pool` the subscription keeps with each `use`: what you do not name ends.
+Only the own sessions stay without being named; `--no-own` beside another place, or `--measure`, ends them.
 `mailbox` takes a subscription of either provider by its `--id` as well.
-The one named `own sessions` was written by `claude login`, `claude connect` or `program login` and serves your user's own sessions until you give it another use.
+The one named `own sessions` was written by `claude login`, `claude connect` or `program login` and serves your user's own sessions, unless its use leaves them out.
 `use --own` gives any number of your user's other ones that use too.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),

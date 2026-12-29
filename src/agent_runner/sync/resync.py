@@ -36,6 +36,11 @@ with its next device state.
 
 Null is named only to a hub that takes it (`RESETS`), and never in answer to a transition whose null may be the reason.
 So one transition is followed by at most two reports, the second without a null, and the answers end.
+
+A `usage` item is followed up in one case (`without_parts`): it names the requests it adds up (`parts`), and a hub that
+was rolled back to one from before that field refuses the whole body. The refusal counted nothing, so the same item goes
+once more, as a new one and without them. An item whose refusal was lost is answered `replayed` and not repeated: the
+hub that took it answers the same, and a repeat would count twice.
 """
 
 from __future__ import annotations
@@ -59,6 +64,19 @@ REPLAYED = "replayed"
 REJECTED = "rejected"
 SCHEMA_REFUSAL = "request_invalid"
 """The code of a body the hub cannot read; its state machine refuses with the same code and names its `state`."""
+
+
+USAGE = "usage"
+PARTS = "parts"
+
+
+def without_parts(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The `usage` body that follows a refusal of `sent` as one the hub cannot read (module docstring); None for every
+    other item and answer."""
+    refused = result.get("status") == REJECTED and result.get("error") == SCHEMA_REFUSAL
+    if item_kind != USAGE or PARTS not in sent or not refused:
+        return None
+    return {name: value for name, value in sent.items() if name != PARTS}
 
 
 def time_text(seconds: float) -> str:

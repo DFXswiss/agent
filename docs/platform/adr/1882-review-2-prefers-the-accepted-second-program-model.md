@@ -1039,6 +1039,7 @@ A person with several subscriptions could not say that a second one serves the o
 7. The web and the agent tool name such a use the own sessions and never list the person among the organizations.
    The form "Use" offers it as a place of every own subscription, and the tool as `use --own`; for the marked record both start from the own sessions as chosen, so its owner adds an organization without losing them.
    A write of the use gives them to the marked record before what the person changed is written onto it, as such a write ends the mark.
+   A marked record that leaves its owner out (point 9) serves no own session, so both start from the use it holds, and only the owner's choice gives them.
    Only the person's own choice ends it: in the web the box or "Only measure", in the tool `--no-own` or `--measure`.
    In the tool only `use --own` gives it: the person's own ID as an organization of `use`, `add` or `add-many` stays refused.
    What ends with a move to an organization, the section above says.

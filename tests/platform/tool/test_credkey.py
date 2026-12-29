@@ -514,9 +514,10 @@ def test_a_token_entered_by_hand_goes_into_the_own_record_of_its_account(
     said = {"stored": True, "version": 2, "kind": subscription_kind, "email": "seat@example.com"}
     expected = {**said, **credentials.whom(held, words.get("use", NOBODY))}
     assert (code, answer | expected) == (0, answer), answer
-    # its use leaves the own sessions out: a login of their own comes before the command for an organization
+    # its use leaves the own sessions out: what releases it to them comes before the command for an organization
     assert (answer["own_sessions"], "replaced" in answer) == (False, False)
-    assert answer["next"].startswith(credentials.OWN_LOGIN)
+    assert answer["next"].startswith(credentials.OWN_USE)
+    assert "--own" in answer["next"]
     assert answer["next"].endswith(f"agent-platform subscriptions use --id {held} --org <org_id>")
     assert further_body(hub, account, held) == {**new, **words}
     assert version_of(hub, other) == 1

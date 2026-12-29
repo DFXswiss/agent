@@ -79,6 +79,7 @@ import {
   isOwnMailbox,
   isProgramSubscriptionBody,
   isSubscriptionBody,
+  leavesOwnOut,
   listOwnKeys,
   mailboxSignsIn,
   namedPart,
@@ -211,7 +212,8 @@ export interface Subscription extends HeldMailbox {
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
-  /** `null` for the primary record (own sessions) and for an unverifiable one. */
+  /** `null` for the primary record that serves the own sessions and for an unverifiable one; a primary one that
+   *  leaves them out (`leavesOwnOut`) has the use it holds. */
   readonly use: SubscriptionUse | null;
   readonly reading: SubscriptionReading | null;
   /** Why its newest measurement failed, also beside a reading (`failureOf`). */
@@ -480,6 +482,9 @@ export async function entryFrom(
   const stored = addressEntries(held).get(meta.id);
   const email = emailOf(opened.provider, body) ?? (await storedAddress(owner, keys, stored, version));
   if (email === null && holdsNone(held, meta.id)) return null;
+  // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
+  // out: no device then gives it to them, and its use is the one it holds
+  const servesMark = meta.primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
   const item = {
     ...base,
     // the signed kind of an opened record names its provider
@@ -490,8 +495,7 @@ export async function entryFrom(
     name: textOr(body.name),
     note: textOr(body.note),
     email,
-    // an organization's subscription serves its own sessions, a primary one the user's own
-    use: meta.primary || org !== undefined ? null : use,
+    use: org !== undefined || servesMark ? null : use,
     ...heldMailbox(body),
   };
   return { item, body };
@@ -1229,9 +1233,11 @@ async function changeOnce(
   if (sealedForMark) delete body.use;
   const login = loginOf(body);
   // a write of the use ends the mark of the own sessions, so the record first gets the use the mark stands for:
-  // the edit changes that one, and the own sessions end only by it
+  // the edit changes that one, and the own sessions end only by it. One that leaves them out has no such use to keep:
+  // the edit starts from the one it holds, and gives them only when the person chooses them
   const primaryNow = org === undefined && (answer as Record<string, unknown>).primary === true;
-  if (released && primaryNow) body.use = soleUse(userId);
+  const servedOwn = primaryNow && !leavesOwnOut(kindOfProvider(provider), opened.body, userId);
+  if (released && servedOwn) body.use = soleUse(userId);
   edit(body, provider, primary);
   // over such a mailbox only its removal is written: any other edit, a new one in its place too, would lose settings
   // nobody saw here
