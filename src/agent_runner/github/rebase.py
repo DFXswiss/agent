@@ -64,7 +64,8 @@ Executor:
 Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the
 number of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of
 each of them, newest first, FIX-03). This device's plain `result` column alone also keeps `head_repo_id`, GitHub's
-immutable ID of the fork from the pre-check's `GET /repos/{repo}` (absent where it named none; `records.DEVICE_ONLY`).
+immutable ID of the fork from the pre-check's `GET /repos/{repo}` (absent where it named none or the response cache
+gave it without asking GitHub, `ops.confirmed`; `records.DEVICE_ONLY`).
 `github.rebase` has no `signing` parameter and its pre-check refuses an identity whose commits could not be signed
 (`commit.commit_identity`), so every commit it writes is signed. The upstream's tip must be readable in the fork
 (forks share their network's objects at GitHub); histories without a common commit are `not_found`, GitHub's answer

@@ -205,7 +205,7 @@ async def find(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | 
             if passes_on(error):
                 raise
             raise Unreachable(named, error) from None
-        fork = answer.data
+        fork = ops.confirmed(answer) if isinstance(answer.data, dict) else answer.data  # its `id` only if answered now
         if not isinstance(fork, dict) or not isinstance(fork.get("full_name"), str):
             raise LookupFailed(f"GET /repos/{named}", ops.invalid())
         return fork

@@ -82,6 +82,7 @@ from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import x25519_public_raw
 from agent_runner.crypto.log.platform import CERTIFIED
+from agent_runner.operations import records
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
@@ -608,6 +609,7 @@ class Executor:
         own = x25519_public_raw(self.kem)
         ids = {"executor": self.device, "operation_id": routed.operation, "session_id": routed.session}
         fields = handover.result_fields(**ids, recipient=self.device)
+        result = records.stripped(result) if isinstance(result, Mapping) else result  # `records.DEVICE_ONLY`
         sealed = handover.seal_result(own, fields, op_type=routed.type, result=result)
         kept = None
         if gitstate is not None:
@@ -631,6 +633,7 @@ class Executor:
         ids = {"executor": self.device, "operation_id": operation, "session_id": session}
         own = handover.result_fields(**ids, recipient=self.device)
         op_type, result = handover.open_result(self.kem, own, copy.result)
+        result = records.stripped(result) if isinstance(result, Mapping) else result  # a copy kept before the rule
         fields = handover.result_fields(**ids, recipient=handover.BOOT)
         sealed = handover.seal_result(boot_public, fields, op_type=op_type, result=result)
         if not handover.in_relay(sealed):

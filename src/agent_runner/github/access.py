@@ -56,7 +56,7 @@ async def client(request: PrecheckRequest) -> AsyncIterator[GitHubClient]:
 
 async def repository(github: GitHubClient, repo: str, *, write: bool = False) -> dict[str, Any]:
     """The repository answer; with `write` the write must be possible, directly or through the identity's fork
-    (`fork.route`: `repo_read_only` when neither is)."""
+    (`fork.route`: `repo_read_only` when neither is). Its `id` only where GitHub answered it now (`ops.confirmed`)."""
     try:
         answer = await github.request("GET", f"/repos/{repo}")
     except GitHubError as error:
@@ -67,7 +67,7 @@ async def repository(github: GitHubClient, repo: str, *, write: bool = False) ->
             finally:
                 del refused
         raise
-    found = ops.obj(answer.data)
+    found = ops.confirmed(answer)
     if write:
         await fork.route(github, repo, found)
     return found

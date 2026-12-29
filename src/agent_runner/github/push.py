@@ -37,7 +37,9 @@ pre-check runs once more with the identity that writes the repository, else it i
 
 The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
 the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent
-where none named it. Only this device's plain `result` column keeps it (`records.DEVICE_ONLY`): the session's answer
+where none named it, and where the response cache gave that answer without asking GitHub (`ops.confirmed`: the name may
+name a repository made anew since, Review 2 of #4439). Only this device's plain `result` column keeps it
+(`records.DEVICE_ONLY`): the session's answer
 and the event never name it. `contexts.involvement` finds the push's pull request by it where the pull request's row
 names one too - a rename of the fork changes its name, never its ID -, else by the names as before.
 """

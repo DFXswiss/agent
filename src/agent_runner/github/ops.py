@@ -47,6 +47,7 @@ from agent_runner.github.client import (
     TOKEN_RE,
     GitHubClient,
     GitHubError,
+    GitHubResponse,
     HubMismatchRefused,
     ReadyRefused,
     TextRefused,
@@ -497,6 +498,15 @@ def repo_id(repository: object) -> int | None:
     if not isinstance(found, int) or isinstance(found, bool) or not 1 <= found <= MAX_GITHUB_ID:
         return None
     return found
+
+
+def confirmed(answer: GitHubResponse) -> dict[str, Any]:
+    """A repository answer (`GET /repos/{r}`), without its `id` where the response cache gave it without asking GitHub
+    (`GitHubResponse.kept`): the repository may have been deleted and made anew under its name since, with another ID,
+    and nothing of the operation confirms the kept one (Review 2 of #4439). A write then names no `head_repo_id`, and
+    the names decide (`contexts.store.pull_of_branch`); no further request is sent for it."""
+    found = obj(answer.data)
+    return {key: value for key, value in found.items() if key != "id"} if answer.kept else found
 
 
 def obj(value: object) -> dict[str, Any]:

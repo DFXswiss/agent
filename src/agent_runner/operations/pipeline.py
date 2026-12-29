@@ -1605,8 +1605,9 @@ class Pipeline:
                 "operation_id": op.id,
                 "status": "duplicate",
                 "duplicate_of": op.duplicate_of,
-                # an original of another device is known by its stored form only (`contentfree.answer`)
-                "result": contentfree.answer(op.type, outcome.result or {}),
+                # an original of another device is known by its stored form only (`contentfree.answer`); never a
+                # device-only key, whatever form the original is known by (`records.DEVICE_ONLY`)
+                "result": contentfree.answer(op.type, records.stripped(outcome.result or {})),
             }
         assert outcome.error is not None
         return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error, refused=False)}
