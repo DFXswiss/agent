@@ -5,7 +5,7 @@ deliveries, pull requests, comments and reviews of a large organization.
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
 ledger has open gaps, refused deliveries and a long past, and the kept facts of a renewal lie among those of many. The
 statements are timed by the hub's own figures (`agent_hub.http.timing`), which name the slowest single execution. A
-module of its own: its seeding is heavy. Marked `timing`: CI runs it without coverage tracing."""
+module of its own: its seeding is heavy. Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

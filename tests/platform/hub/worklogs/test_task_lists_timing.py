@@ -10,7 +10,7 @@ request is held to the bound - no percentile, no second round (ADR-1191 section 
 every statement of those requests (`agent_hub.http.timing`) as well. The figures go to the job summary of the GitHub
 Actions run and are printed for `pytest -s`.
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

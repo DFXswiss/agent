@@ -2,7 +2,7 @@
 "Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
 
 - `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
-  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3); a body of a further subscription is
+  cache (`credentials.cache.opened_copy`, the platform key of ADR-470 section 3); a body of a further subscription is
   no own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
   ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
   and open on this path exactly as the first program's, the subscription with the login's account
@@ -139,20 +139,20 @@ class ExecutorResolver:
         """The owner's own record of `kind` under `CK` - the first program's and the second program's (module
         docstring): the same opening, the same refusals."""
         try:
-            # the header of the very record the body was opened from: the relay names it with the answers it serves
-            async with cache.opened_header(self.context, owner, kind) as (header, body):
+            # the very record the body was opened from: the relay names it with the answers it serves
+            async with cache.opened_copy(self.context, owner, kind) as (record, body):
                 if provision.further(kind, body):
                     return orders.ABSENT
                 secret = provision.owner_secret(kind, body)
                 account = provision.owner_account(kind, body)
-                fields = {"owner_id": owner, "record_id": str(header["id"])}
+                fields = {"owner_id": owner, "record_id": str(record["header"]["id"])}
         except cache.CredentialUnavailable as exc:
             return orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE
         if secret is None:
             return orders.UNREADABLE
         if account is not None:
             fields[provision.ACCOUNT_FIELD] = account
-        return families.Secret(secret, fields)
+        return families.Secret(secret, fields, record)
 
     async def _ordered_shared(self, listed: books.Listed, kind: str) -> families.Secret | str:
         """An order `shared` (module docstring): the organization's subscription of the second program for its kind,
@@ -246,4 +246,4 @@ class ExecutorResolver:
         fields = {"owner_id": found.owner}
         if account is not None:
             fields[provision.ACCOUNT_FIELD] = account
-        return families.Secret(str(token), fields)
+        return families.Secret(str(token), fields, found.record)

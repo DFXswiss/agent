@@ -8,7 +8,7 @@ The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget
 repository, `OWN` of them about the measured pull request, told to its task and not delivered; the others about further
 pull requests, half of them delivered. The figures go to the job summary and to the log (`test_task_todos_timing`).
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

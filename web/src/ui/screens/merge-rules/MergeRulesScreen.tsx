@@ -4,7 +4,8 @@
 // store as well, so nothing is removed here. Two calm pages (06-web.md section 12.3c):
 //
 // - `/o/:org/settings/merge-rules`, the landing page: the first ten rules, read as these ten alone (C3), "Show all {n}"
-//   and, for an admin, "Set a rule", both to the full list.
+//   and, for an admin, "Set a rule", both to the full list. Below them the organization's release branches
+//   (`ReleaseBranches.tsx`, ADR-3800).
 // - `/o/:org/settings/merge-rules/all`, the full list (C4) with search and order and, for an admin, the form that adds
 //   to it: one rule at a time (`PUT`), which counts with the hub's next decision. The form shows the stored values of the
 //   chosen repository and base, so it stands where every rule is read.
@@ -37,6 +38,7 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { useOrgView } from '../tasks/hooks';
+import { ReleaseBranchesCard } from './ReleaseBranches';
 
 type Read =
   | { readonly status: 'loading' }
@@ -430,6 +432,7 @@ export function MergeRulesScreen() {
           )}
         </>
       )}
+      <ReleaseBranchesCard org={org} admin={admin} />
     </Page>
   );
 }

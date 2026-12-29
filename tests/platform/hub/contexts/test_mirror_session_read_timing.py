@@ -6,7 +6,7 @@ reviews of a large organization.
 Measured as `test_core_pull_read_timing` does: `Timer` around the hub app's whole ASGI stack, and every statement from
 the hub's own figures under the route's owner. The pull request read has 200 comments and 200 reviews,
 each with a text of the size of a review record, so a page is as large as a page gets. A module of its own: its seeding
-is heavy. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+is heavy. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

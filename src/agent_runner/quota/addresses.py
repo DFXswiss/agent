@@ -53,7 +53,7 @@ from agent_runner.crypto.subaddress import (
 )
 from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import need, outcome
+from agent_runner.quota import need, outcome, replaced
 from agent_runner.quota.account import read_address
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import POLL_S
@@ -82,6 +82,8 @@ class AddressWriter:
     """Record ID -> the version whose provider named no address: another login is asked about anew."""
     unread: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version whose provider gave no answer."""
+    signed: replaced.Signed = field(default_factory=dict)
+    """The login last seen of each record (`replaced`); it stays while the record is gone."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -119,6 +121,7 @@ class AddressWriter:
         held = await self._held(owner)
         versions = {record_id: item.version for record_id, item in held.items()}
         view = self.owners.setdefault(owner, OwnerView())
+        self._stored_again(owner, view, held)
         if versions and view.versions == versions and now < view.next_at:
             return
         before, judged = need.unnamed(self.context).get(owner, {}), need.judged(self.context)
@@ -140,6 +143,16 @@ class AddressWriter:
         judged[owner] = {name: version for name, version in versions.items() if kept.get(name, version) == version}
         if len(judged[owner]) < len(versions):
             view.versions = {}  # a version that still waits for its reading is asked about with the next round
+
+    def _stored_again(self, owner: str, view: OwnerView, held: dict[str, Subscription]) -> None:
+        """Another login under the ID of a removed record (`replaced`) is asked about at once, and one nobody named
+        before waits for the answer like a new version (`unnamed` keeps 0 for it, which is no version)."""
+        for record_id in [name for name, item in held.items() if replaced.seen(self.signed, item.login)]:
+            view.versions = {}
+            self.absent.pop(record_id, None)
+            nameless = need.unnamed(self.context).get(owner, {})
+            if record_id in nameless:
+                nameless[record_id] = 0
 
     async def _listed(self, sync: Any, listed: list[Any], held: dict[str, Subscription]) -> dict[str, int]:
         """Write what the hub's list names due; the marked records nobody names, with their versions."""
