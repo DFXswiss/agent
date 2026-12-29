@@ -1,6 +1,7 @@
-"""The request body of a start or re-run of a workflow (`agent_hub.workflowruns`), strict like its contract
-(`api/org-workflow-run-requests-post.request.json`): an unknown field or value is `400 request_invalid`, and so is a
-field of the other action, also with the value null."""
+"""The request bodies of `agent_hub.workflowruns`, strict like their contracts: an unknown field or value is
+`400 request_invalid`. Of a start or re-run of a workflow (`api/org-workflow-run-requests-post.request.json`) so is a
+field of the other action, also with the value null; `api/org-release-branches-put.request.json` names the release
+branches of an organization."""
 
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from agent_hub.automerge.models import Branch, Repo
+
+from .releasebranches import NAMES_MAX
 
 WorkflowFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,95}\.ya?ml$")]
 """A workflow's file name below `.github/workflows/`, no path."""
@@ -40,3 +43,10 @@ class RunRequest(BaseModel):
         if not whole or self.model_fields_set & OF_THE_OTHER[self.action]:
             raise ValueError("a start names workflow and branch, a re-run names run_id and may name all")
         return self
+
+
+class ReleaseBranchesRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/release-branches`: the whole list, each name in any case (`releasebranches.put`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    branches: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._/-]{1,100}$")]] = Field(max_length=NAMES_MAX)

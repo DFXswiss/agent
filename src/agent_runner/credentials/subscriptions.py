@@ -131,6 +131,9 @@ State = tuple[int, str | None]
 """Exactly one stored state of a record: its version and its signature (`cache.signature`). A record deleted and created
 again under its ID has the same version, never the same signature."""
 
+Login = tuple[str, int, str | None]
+"""One stored login: the record ID and its `State`."""
+
 
 def state_of(version: int, record: object) -> State:
     return version, cache.signature(record)
@@ -160,6 +163,10 @@ class Subscription:
     @property
     def state(self) -> State:
         return state_of(self.version, self.record)
+
+    @property
+    def login(self) -> Login:
+        return self.id, *self.state
 
 
 COLUMNS = "id::text, owner_id::text, is_primary, version, record"
@@ -197,26 +204,26 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
     return [_row(row) for row in await cur.fetchall()]
 
 
-async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, state: State) -> bool:
-    """The record `record_id` of `owner` is still cached in exactly this `state`, by its ID or as the owner's primary
-    one: what was judged of it is about the login the record holds. One deleted and created again under its ID and
-    version has another signature. In a transaction of the caller it stays so until
-    the end of it: the row is locked against every writer (`cache.login_of` with `hold`), which locks no other row of
-    the two caches and never the outbox in the same transaction, so nobody waits in a circle."""
-    version, sig = state
+async def stands(conn: AsyncConnection[Any], owner: str, login: Login) -> bool:
+    """The record of `owner` is still cached as `login`, by its ID or as the owner's primary one: what was judged of it
+    is about the login the record holds. Without a signature the version alone tells it. In a transaction of the caller
+    it stays so until the end of it: the row is locked against every writer (`cache.login_of` with `hold`), which locks
+    no other row of the two caches and never the outbox in the same transaction, so nobody waits in a circle."""
+    record_id, version, sig = login
+    values = {"id": record_id, "owner": owner, "version": version, "sig": sig}
     # two statements: PostgreSQL takes no row lock in a UNION
     cur = await conn.execute(
-        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s"
-        " AND record->>'sig' IS NOT DISTINCT FROM %s FOR SHARE",
-        (record_id, owner, version, sig),
+        "SELECT 1 FROM runner.subscription_cache WHERE id = %(id)s::uuid AND owner_id = %(owner)s"
+        " AND version = %(version)s AND record->>'sig' = COALESCE(%(sig)s::text, record->>'sig') FOR SHARE",
+        values,
     )
     if await cur.fetchone() is not None:
         return True
     cur = await conn.execute(
         "SELECT 1 FROM runner.credential_cache"
-        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s"
-        " AND record->>'sig' IS NOT DISTINCT FROM %s FOR SHARE",
-        (owner, record_id, version, sig),
+        " WHERE owner_id = %(owner)s AND record->'header'->>'id' = %(id)s::uuid::text AND version = %(version)s"
+        " AND record->>'sig' = COALESCE(%(sig)s::text, record->>'sig') FOR SHARE",
+        values,
     )
     return await cur.fetchone() is not None
 

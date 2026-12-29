@@ -28,7 +28,7 @@ section 2).
 The seed, its marks, the second key epoch, the links the routes name and the copies of the involvement rows'
 operation are written by the fixtures `marked`, `pending` and `writes` before the test's call, as marked fixture setup
 (`tests/platform/hub/statement_budget.py`): the test's own bulk SQL, reported with the test when it is slow, not hub
-work. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+work. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

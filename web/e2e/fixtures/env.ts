@@ -1,7 +1,8 @@
 // Locations, ports and lanes of the Playwright suite. The hub test server listens on WP_PORT_BASE+2 when the work
 // package environment is set (ADR-027 section 7), else on WEB_E2E_PORT or 8790; every further lane takes two ports
 // above the performance servers (decisions/HOT-21.md).
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const WEB_DIR = fileURLToPath(new URL('../../', import.meta.url));
@@ -87,23 +88,88 @@ export function directorOrigin(env: NodeJS.ProcessEnv = process.env): string {
  */
 export const isAfterSuite = (project: string): boolean => /^performance(-|$)/i.test(project);
 
-/** The lanes a run needs: those of the projects named with `--project` (all without one, with a pattern or with a
- *  project that runs after the suite, `isAfterSuite`, without `--no-deps`); `main` always. Like Playwright,
- *  `--project` takes every following value up to the next option and names are matched without regard to case. */
-export function lanesOf(argv: readonly string[]): string[] {
+type Patterns = string | RegExp | readonly (string | RegExp)[];
+
+/** A project of the Playwright configuration, as far as the choice of its lane reads it. */
+export interface LaneProject {
+  readonly name?: string;
+  readonly testMatch?: Patterns;
+  readonly testIgnore?: Patterns;
+}
+
+/** The options of a run that take no value; a value behind any other one may be that option's own. */
+const FLAGS: readonly string[] = ['--no-deps', '--headed'];
+
+/** The names behind `--project`: like Playwright, it takes every following value up to the next option. The other values
+ *  that are no option are `rest`; `open` says that one of them may be the value of the option before it. */
+function argumentsOf(argv: readonly string[]): { named: string[]; rest: string[]; open: boolean } {
   const named: string[] = [];
-  let taking = false;
-  for (const arg of argv) {
+  const rest: string[] = [];
+  let open = false;
+  let option = '';
+  for (const arg of argv.slice(argv.indexOf('test') + 1)) {
     if (arg.startsWith('--project=')) named.push(arg.slice('--project='.length));
-    if (arg.startsWith('-')) taking = arg === '--project';
-    else if (taking) named.push(arg);
+    if (arg.startsWith('-')) option = arg.includes('=') || FLAGS.includes(arg) ? '' : arg;
+    else if (option === '--project') named.push(arg);
+    else {
+      rest.push(arg);
+      open ||= option !== '';
+    }
   }
-  const suite = !argv.includes('--no-deps') && named.some(isAfterSuite);
-  if (!named.length || suite || named.some((project) => project.includes('*'))) return [...LANES];
+  return { named, rest, open };
+}
+
+/** Every spec file of the suite, from `web/`. */
+const specFiles = (): string[] =>
+  readdirSync(`${WEB_DIR}e2e`, { recursive: true, encoding: 'utf8' })
+    .filter((name) => name.endsWith('.spec.ts'))
+    .map((name) => `e2e/${name}`);
+
+/** The spec files the values `rest` of a command name, each read as Playwright does: a pattern of the whole path, with
+ *  `:line` or `:line:column` behind it. Null when one of them is no spec file (a directory): then the files of the run
+ *  are not known here. */
+function filesNamed(rest: readonly string[]): string[] | null {
+  const names = rest.map((arg) => arg.replace(/(:\d+){1,2}$/, ''));
+  if (!names.length || !names.every((name) => name.endsWith('.spec.ts'))) return null;
+  const patterns = names.map((name) => new RegExp(name, 'i'));
+  return specFiles().filter((file) => patterns.some((pattern) => pattern.test(WEB_DIR + file)));
+}
+
+/** Whether one of `patterns` fits `file`; like Playwright, a pattern without a directory fits in every one. */
+const fits = (patterns: Patterns, file: string): boolean =>
+  [patterns]
+    .flat()
+    .some((pattern) =>
+      typeof pattern === 'string'
+        ? matchesGlob(file, pattern.startsWith('**/') ? pattern : `**/${pattern}`)
+        : pattern.test(file),
+    );
+
+/**
+ * The lanes a run needs: those of the projects named with `--project`, whose names are matched without regard to case.
+ * Without one or with a pattern every project counts; a project that runs after the suite (`isAfterSuite`) brings every
+ * lane, unless `--no-deps`. When the command names spec files, but no pattern of projects, and `projects` is given,
+ * only the projects that hold one of these files count: each hub keeps at least 21 connections to PostgreSQL open, so
+ * five of them, one for each named project and `main`, exceed the 100 a server admits by default.
+ */
+export function lanesOf(argv: readonly string[], projects: readonly LaneProject[] = []): string[] {
+  const { named, rest, open } = argumentsOf(argv);
+  const suiteBefore = (names: readonly string[]) => !argv.includes('--no-deps') && names.some(isAfterSuite);
+  if (suiteBefore(named) || named.some((project) => project.includes('*'))) return [...LANES];
   const lower = named.map((project) => project.toLowerCase());
-  return LANES.filter(
-    (lane) => lane === 'main' || Object.keys(PROJECT_LANES).some((p) => PROJECT_LANES[p] === lane && lower.includes(p)),
-  );
+  const files = projects.length && !open ? filesNamed(rest) : null;
+  if (!files && !named.length) return [...LANES];
+  const holders = files
+    ? projects
+        .filter(({ testMatch = '*.spec.ts', testIgnore = [] }) =>
+          files.some((file) => fits(testMatch, file) && !fits(testIgnore, file)),
+        )
+        .map(({ name = '' }) => name)
+        .filter((name) => !named.length || lower.includes(name.toLowerCase()))
+    : lower;
+  if (suiteBefore(holders)) return [...LANES];
+  const needed = holders.map(laneOf);
+  return LANES.filter((lane) => needed.includes(lane));
 }
 export const REPO_DIR = fileURLToPath(new URL('../../../', import.meta.url));
 

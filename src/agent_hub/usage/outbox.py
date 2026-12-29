@@ -425,6 +425,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             owner=UUID(body.owner_id),
             device=item.device,
             version=body.unopened,
+            at=moment(body.fetched_at),
             now=item.now,
         )
         return
@@ -438,7 +439,8 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         or not _counts(item, body, subscription, fetched)
         or _gave_none(item, body, subscription, fetched)
     ):
-        return  # the stored reading, limit and need stay as they are
+        item.dropped = True  # the stored reading, limit and need stay as they are, for the next handler too
+        return
     if body.family is not None:
         if body.account_ref is not None:
             _name_account(item, body, subscription, fetched, kind=kind_of(body.family))

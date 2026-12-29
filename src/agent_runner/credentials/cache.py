@@ -190,13 +190,12 @@ async def cached(
     return None if row is None else (int(row[0]), cast(dict[str, Any], row[1]))
 
 
-Login = tuple[str, int, str | None]
-"""Exactly one stored state of an owner's record: its ID, its version and its signature (`signature`)."""
-
-
-async def login_of(conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False) -> Login | None:
-    """The `Login` of the cached record: another record may take its place at the same version, also one created again
-    under its ID, with `hold` only after the end of the caller's transaction."""
+async def login_of(
+    conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False
+) -> tuple[str, int, str | None] | None:
+    """`(record ID, version, signature)` of the cached record: another record may take its place at the same version,
+    also one stored under the same ID after it was removed (`subscriptions.Login`), with `hold` only after the end of
+    the caller's transaction."""
     current = await cached(conn, owner, kind, hold=hold)
     return None if current is None else (str(current[1]["header"]["id"]), current[0], signature(current[1]))
 

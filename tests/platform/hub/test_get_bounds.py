@@ -120,6 +120,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/merge-rules": "capped:100",
     # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
     "/v1/orgs/{org}/merge-owners": "capped:100",
+    # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names
+    "/v1/orgs/{org}/release-branches": "capped:10",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
