@@ -26,6 +26,7 @@ import pytest
 from agent_hub.central import build_rules
 from agent_hub.centralbuilds import jobs, store
 from agent_hub.features import CENTRAL_BUILDS
+from agent_hub.http import timing
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_placed_run_lock_volume import _statements
 from tests.platform.hub.credentials.support import Desk
@@ -94,8 +95,7 @@ def test_the_reports_and_the_check_for_kept_builds_at_production_volume(
         assert jobs.run(context) == 0
         passes.append(time.perf_counter() - begun)
     ran = {text for _seconds, _owner, text in statements}
-    assert any("hub.build_rule" in text for text in ran)
-    assert any("hub.central_build " in text for text in ran)
+    assert {timing.shape_of(query).text for query in (build_rules.NEWEST, store.NEWEST)} <= ran
     _figures("centralbuilds.loop with nothing running", passes, statements)
     with desk.hub.pool.connection() as connection:
         rules = sorted(store.views(connection))
