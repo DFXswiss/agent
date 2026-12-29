@@ -1000,7 +1000,7 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     ticket answers its placement, a ticket with a live placement that placement (its lease settled, the ticket's time
     renewed), a ticket before its retry time its wait. A new ticket and an open one without a live placement whose
     retry time passed go to the judged path; one that became due after the unlocked read is handed over the same way,
-    after the savepoint is rolled back, so the request takes the placement lock while it holds no row. While another
+    after the savepoint is rolled back: the hub's worker judges it (`agent_hub.capacity.later`). While another
     transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
     it, under the task's and the session's rows and only to a request of the ticket's cores (`starts.same`);
     `starts.Ended` when the session is over then, the placement waits to be settled (its lease ran out, or it is
