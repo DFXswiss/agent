@@ -368,6 +368,7 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     read = desk.client(studio.scene.other_device).get(f"/v1/device/credentials/{studio.org}/{KIND}")
     assert (read.status_code, read.json()) == (200, {"record": moved})
     # the way back: the same record under the person's own key again
+    _own_words(studio)
     back = _job(studio, admin, "to_user", record_id, f"back={job}")
     returned = studio.desk.record(admin, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
     assert _item(studio, admin, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3}

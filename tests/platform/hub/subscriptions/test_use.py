@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_PERSONAL
+from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL
 from agent_hub.models import limits
 from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import store
@@ -297,6 +297,8 @@ def test_the_reading_and_the_used_up_marks_of_a_primary_record_move_with_it(desk
     organization, so no session is placed on a used-up login there, and back to the owner when it returns as the
     primary one; a second move finds each mark once."""
     studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
     admin, nobody = studio.scene.admin, {"pool": False, "orgs": []}
     record_id = str(uuid7())
     assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
