@@ -2,7 +2,7 @@
 // are treated the same): one control, which opens the login flow (`LoginFlow.tsx`) on a device that can run it, manual
 // or automatic with a stored mailbox. A finished login closes the flow, and the address of the account it connected
 // stands above the control. The one of the second program is shown only while the hub has `multi_agent` on (its caller).
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Program } from '../../../../core/credentials/subscriptions';
 import { useI18n } from '../../../i18n';
 import { PRIMARY } from './DevicePicker';
@@ -31,7 +31,7 @@ export function ProgramLogin({
   readonly asked: boolean;
   /** A stable function. */
   readonly onOpened: (program: Program) => void;
-  /** The login is stored; `email` is the address the device named, if it did. */
+  /** A stable function: the login is stored; `email` is the address the device named, if it did. */
   readonly onDone: (program: Program, email: string | null) => void;
 }) {
   const { t } = useI18n();
@@ -41,16 +41,21 @@ export function ProgramLogin({
   useEffect(() => {
     if (asked) onOpened(program);
   }, [asked, onOpened, program]);
+  // stable: the login reports its end from an effect, which must not run again because this control rendered
+  const finish = useCallback(
+    (email: string | null) => {
+      setOpen(false);
+      onDone(program, email);
+    },
+    [onDone, program],
+  );
   if (open)
     return (
       <LoginFlow
         program={program}
         automatic={automatic}
         stored={login.stored}
-        onDone={(email) => {
-          setOpen(false);
-          onDone(program, email);
-        }}
+        onDone={finish}
         onClose={() => setOpen(false)}
       />
     );

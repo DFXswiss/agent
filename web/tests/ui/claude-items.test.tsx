@@ -1096,12 +1096,6 @@ describe('prompts, sessions and the frame of the tab', () => {
     }
   });
 
-  it('draws no logo of a program the registry does not name', async () => {
-    const combination = { agent_program: 'future-cli', provider_family: 'x', access_kind: 'api_key', model_id: null };
-    await tab({ task: { combination } });
-    expect((await screen.findByTestId('claude.header')).querySelector('[aria-hidden="true"]')).toBeNull();
-  });
-
   it.each([
     ['claude-opus-5-5', undefined, 'Opus 5.5'],
     ['model-x-1', 'Model X 1', 'Model X 1'],
@@ -1123,7 +1117,8 @@ describe('prompts, sessions and the frame of the tab', () => {
     };
     const t = await tab({ task: { combination }, session: { agent_version: '0.166.0' } });
     const name = within(await screen.findByTestId('claude.header')).getByTestId('claude.header.name');
-    expect(name).toHaveTextContent(/^Codex v0\.166\.0$/);
+    // behind the row of its logo
+    expect(name).toHaveTextContent(/Codex v0\.166\.0$/);
     const cut = { name: 'Write', input: '{"file_path":"/srv/sessions/x/work/b.ts"}', is_error: true };
     put(t, event(t, 'session.tool', { ...cut, tool_use_id: 'cut', result_summary: 'interrupted' }));
     expect(await screen.findByText('Interrupted · What should Codex do instead?')).toBeInTheDocument();
@@ -1292,6 +1287,15 @@ describe('every branch of the renderers, rendered on their own', () => {
     );
     return t;
   }
+
+  it('draws no logo of a program the registry does not name', async () => {
+    const Countdown = renderer('countdown');
+    const combination = { agent_program: 'future-cli', provider_family: 'x', access_kind: 'api_key', model_id: null };
+    await show(<Countdown item={timeline('countdown', { task: TASK })} />, (t) =>
+      putTasks(t.store, [taskRow(t, { combination }) as never]),
+    );
+    expect(screen.getByTestId('claude.header').querySelector('[aria-hidden="true"]')).toBeNull();
+  });
 
   it('leaves out what the store does not hold and draws malformed bodies as neutral text', async () => {
     const Countdown = renderer('countdown');

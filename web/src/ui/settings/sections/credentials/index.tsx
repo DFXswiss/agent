@@ -115,15 +115,18 @@ export function CredentialsSection() {
   // token that ends while the page is open shows as ended
   const now = useNow(true, CLOCK_MS);
   // the address a device does not name is the one of the record it stored, known once the records are read again
-  const done = (program: Program, email: string | null) => {
-    setConnected((current) => ({ ...current, [program]: { email, read: false } }));
-    load(() =>
-      setConnected((current) => {
-        const known = current[program];
-        return known === undefined ? current : { ...current, [program]: { ...known, read: true } };
-      }),
-    );
-  };
+  const done = useCallback(
+    (program: Program, email: string | null) => {
+      setConnected((current) => ({ ...current, [program]: { email, read: false } }));
+      load(() =>
+        setConnected((current) => {
+          const known = current[program];
+          return known === undefined ? current : { ...current, [program]: { ...known, read: true } };
+        }),
+      );
+    },
+    [load],
+  );
   if (loadError !== null)
     return (
       <div className="flex flex-col gap-2">
