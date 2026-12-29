@@ -103,9 +103,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy `develop` starves none.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
-  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). An
-  entry out of form on either side proves no file and moves it as well; a build whose own list has one judges the
-  notice as for a cut list and compares nothing (`_formed`, `_judged_files`, Review 2 of #4212).
+  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
+  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name, or a
+  path named twice) proves no file and moves it as well; a build whose own list is out of form judges the notice as
+  for a cut list and compares nothing (`_formed`, `_formed_files`, `_judged_files`, Reviews 2 of #4212 and #4245).
   The next pass builds again from what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
@@ -2508,7 +2509,7 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     # the definition of the aggregate at the base's SHA of this very answer, never by the base's name (ADR-3826)
     definition = await _definition(read, repo, base.get("sha")) if platform_light.platform_runs(repo) else None
-    judged_files = _judged_files(files)  # a list with an entry out of form is judged as cut (Review 2 of #4212)
+    judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
         triage=triage, files=files, definition=definition, verified_rows=verified_rows,
