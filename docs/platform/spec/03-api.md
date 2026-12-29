@@ -788,6 +788,16 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Only an admin of the organization changes a rule, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same values again change nothing.
     A change counts with the hub's next decision, one of `release_gate`, `repair_ignores` or `verified_rows` with the next build of the pull request's facts, and sends the frame `pulls`.
     Audit `org.merge_rule {repository, base, before_merge_after, before_pulls, before_repair_ignores, before_verified_rows, merge_after, pulls, repair_ignores, verified_rows}`, which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.merge_rules`
+- Endpoint: `GET /v1/orgs/{org}/release-branches` / `PUT /v1/orgs/{org}/release-branches` **(ADR-3800, amendment of 2026-12-29)**
+  - Right: org:member / org:admin
+  - Request → Response: → `{branches, set_by, set_at}` / `{branches}` → the answer of `GET`: the branches whose workflow runs a session never re-runs outside the pull requests of its own task (`hub.org_release_branches`, check H4d of §8.3).
+    `branches` holds at most 10 names in lower case, in order; `null` without a stored setting, and then every branch counts as one.
+    An organization starts with `main`, `master` and `staging`, `set_by` null.
+    `PUT` replaces the whole list, an empty one too; the names may come in any case (`^[A-Za-z0-9._/-]{1,100}$`, else `400 request_invalid`).
+    `400 params_invalid` at `/branches/<i>` for a name that stands there twice, and at `/branches` when the names joined by commas are longer than 256 characters.
+    Only an admin of the organization changes it, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same list again changes nothing.
+    A change counts with the next registration of a `github.rerun`.
+    Audit `org.release_branches {before, after}` (the names joined by commas, `before` null without a setting), which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.release_branches`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-grants` / `POST …/merge-grants` / `POST …/merge-grants/{grant}/revoke` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: wg:read / org:member and a live merge manager / org:member and a live merge manager
   - Request → Response: `?before=&limit=&state=&person=` (each optional) → `{grants:[merge_grant], cut, can_manage, next_before?, total?}` / `{person_id, repo, base, release?, until?}` → `merge_grant` / → `merge_grant`.
@@ -4540,6 +4550,7 @@ row a reader does not see.
     Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     Since ADR-1191 V52 it also includes those of `PUT /v1/github-identities/{id}/installation` (its `github.installation` and the same two of its write log).
     Since the amendment of 2026-12-26 of ADR-1153 it also includes those of `PUT /v1/orgs/{org}/merge-rules`.
+    Since the amendment of 2026-12-29 of ADR-3800 it also includes those of `PUT /v1/orgs/{org}/release-branches`.
     `readwait.ROUTES` names every write route whose rows wait there.
     It also counts, as one row each, the windows of accepted pieces in `hub.audit_piece_window` that are over and whose row no sweep has written yet (`agent_hub.audit.pieces.unwritten`), for example because the sweep fails; an open window is not over and is not counted.
     The time of such a window is that of its earliest request, the `at` its row will have.
@@ -8108,7 +8119,7 @@ H4d, the run of a re-run (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a 
 A run of the task's own pull request (`own`) passes.
 Another one is `rejected` with `rights_denied` and its reason (`rerun_target:{refused}`), in this order:
 `fork`; `release_event` (event `release`, `deployment`, `deployment_status`); `unknown` (event or branch `null`, or the workflow file of a run of any event but `push`);
-`release_branch` (`main`, `master`, `staging`, or a name that holds a word of the hard deny); `release_workflow` (a run of any event but `push` whose workflow file the hard deny holds, whichever branch GitHub names); `coordinated` (a listed, coordinated repository of the task's organization);
+`release_branch` (a name that holds a word of the hard deny, or one of the organization's release branches, `hub.org_release_branches`; every branch while it has no such setting); `release_workflow` (a run of any event but `push` whose workflow file the hard deny holds, whichever branch GitHub names); `coordinated` (a listed, coordinated repository of the task's organization);
 `tag` (the run is a tag's) or `unknown` (nothing proves that it is a branch's) by the deliveries the hub keeps; every other run passes.
 A run is a branch's when a pull request made it; when an event that always runs on the default branch made it and the mirror keeps the named branch as the default one; and when a stored `push` delivery around the run's creation names `refs/heads/<branch>` at the run's commit and none names `refs/tags/<branch>` (`agent_hub.workflowruns.origin`).
 A push run is `unknown` while GitHub's list of the webhook's deliveries, as the ledger compares it, shows a push the hub missed around then, or was not compared up to 65 seconds after the run was made.

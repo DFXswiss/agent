@@ -664,6 +664,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_current_name": ("entity", "at most one per org: its current unique name (ADR-2813)"),
+        "org_release_branches": ("entity", "one per org: its release branches, at most 10 names (ADR-3800)"),
         "org_unique_name": (
             "record",
             "every name an organization ever had, at most 20 per organization, append-only (ADR-2813)",

@@ -2,12 +2,16 @@
 // jsdom against the core task world and a fake hub - the first ten rules, read as ten, with the ways to the full list;
 // the full list with search and order and an admin's form of one rule (the stored values of the chosen repository and
 // base, both reviews without a rule, `both` for every pull request, the release gate for `main` alone), a refused save, read-only for a member, a failed
-// read with "Reload"; the core reads refuse an answer outside the contract.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+// read with "Reload"; the core reads refuse an answer outside the contract. On the landing page also the card of the
+// organization's release branches (ADR-3800, amendment of 2026-12-29).
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { loadMergeRules } from '../../src/core/repos/mergeRules';
+import { loadReleaseBranches } from '../../src/core/repos/releaseBranches';
 import { MergeRulesAllScreen, MergeRulesScreen } from '../../src/ui/screens/merge-rules/MergeRulesScreen';
+import { ReleaseBranchesCard } from '../../src/ui/screens/merge-rules/ReleaseBranches';
 import { taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { withoutLazyScreens } from './lazy-screens';
@@ -27,6 +31,8 @@ const RULE = {
   set_at: '2026-12-26T12:00:00.000Z',
 };
 const ANSWER = { rules: [RULE], total: 1, repos: ['example-org/agent', 'example-org/app'] };
+const RELEASES = { branches: ['main', 'master', 'staging'], set_by: null, set_at: '2026-12-29T12:00:00.000Z' };
+const MISSING = { branches: null, set_by: null, set_at: null };
 
 interface Options {
   readonly member?: boolean;
@@ -34,6 +40,8 @@ interface Options {
   readonly landing?: boolean;
   readonly read?: () => unknown;
   readonly save?: (body: unknown) => unknown;
+  readonly releases?: () => unknown;
+  readonly saveReleases?: (body: unknown) => unknown;
 }
 
 async function page(options: Options = {}) {
@@ -43,6 +51,11 @@ async function page(options: Options = {}) {
   t.client.on(
     `PUT /v1/orgs/${t.org}/merge-rules`,
     options.save ?? ((body) => ({ ...ANSWER, rules: [{ ...RULE, ...(body as object) }] })),
+  );
+  t.client.on(`GET /v1/orgs/${t.org}/release-branches`, options.releases ?? (() => RELEASES));
+  t.client.on(
+    `PUT /v1/orgs/${t.org}/release-branches`,
+    options.saveReleases ?? ((body) => ({ ...RELEASES, ...(body as object) })),
   );
   mount(
     t,
@@ -333,4 +346,135 @@ describe('the core read of the rules', () => {
       await expect(loadMergeRules(t.context, t.org)).rejects.toThrow('response_invalid');
     }
   });
+});
+
+/** The card of one organization, then of another. */
+function Switching({ from, to }: { readonly from: string; readonly to: string }) {
+  const [org, setOrg] = useState(from);
+  return (
+    <>
+      <button type="button" onClick={() => setOrg(to)} data-testid="switch" />
+      <ReleaseBranchesCard org={org} admin />
+    </>
+  );
+}
+
+describe('the release branches', () => {
+  const part = (name: string) => screen.getByTestId(`release-branches.${name}`);
+  const sent = (t: Awaited<ReturnType<typeof page>>['t']) =>
+    t.client.of(`PUT /v1/orgs/${t.org}/release-branches`).map((call) => call.body);
+
+  it('shows the stored list and saves the whole of it', async () => {
+    const { t } = await page({ landing: true });
+    expect(await screen.findByTestId('release-branches.stored')).toHaveTextContent('main, master, staging');
+    expect(part('names')).toHaveValue('main, master, staging');
+    fireEvent.change(part('names'), { target: { value: ' main,trunk  staging ' } });
+    fireEvent.click(part('save'));
+    expect(await screen.findByTestId('release-branches.saved')).toBeInTheDocument();
+    expect(sent(t)).toEqual([{ branches: ['main', 'trunk', 'staging'] }]);
+    expect(part('stored')).toHaveTextContent('main, trunk, staging');
+  });
+
+  it('saves an empty list only once it is confirmed and says what still counts', async () => {
+    const { t } = await page({ landing: true });
+    await screen.findByTestId('release-branches.form');
+    expect(screen.queryByTestId('release-branches.empty')).toBeNull();
+    fireEvent.change(part('names'), { target: { value: ' , ' } });
+    expect(part('save')).toBeDisabled();
+    fireEvent.click(part('empty'));
+    // another line asks again
+    fireEvent.change(part('names'), { target: { value: '' } });
+    expect(part('empty')).not.toBeChecked();
+    fireEvent.click(part('empty'));
+    fireEvent.click(part('save'));
+    expect(await screen.findByTestId('release-branches.none')).toBeInTheDocument();
+    expect(sent(t)).toEqual([{ branches: [] }]);
+  });
+
+  it('says a refused save and keeps the line', async () => {
+    await page({
+      landing: true,
+      saveReleases: () => {
+        throw new HubError('params_invalid', 400, { pointers: ['/branches/1'] });
+      },
+    });
+    await screen.findByTestId('release-branches.form');
+    fireEvent.change(part('names'), { target: { value: 'main, MAIN' } });
+    fireEvent.click(part('save'));
+    expect(await screen.findByTestId('release-branches.failed')).toHaveAttribute('data-code', 'params_invalid');
+    expect(part('names')).toHaveValue('main, MAIN');
+  });
+
+  it('keeps the list of another organization when a save of the first one ends late', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-0000000000b2';
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    t.client.on(`GET /v1/orgs/${t.org}/release-branches`, () => RELEASES);
+    t.client.on(`GET /v1/orgs/${other}/release-branches`, () => ({ ...RELEASES, branches: ['trunk'] }));
+    t.client.on(`PUT /v1/orgs/${t.org}/release-branches`, async (body) => {
+      await held;
+      return { ...RELEASES, ...(body as object) };
+    });
+    mount(t, [{ path: '/', element: <Switching from={t.org} to={other} /> }], '/');
+    await screen.findByTestId('release-branches.form');
+    fireEvent.change(part('names'), { target: { value: 'main' } });
+    fireEvent.click(part('save'));
+    fireEvent.click(screen.getByTestId('switch'));
+    expect(await screen.findByTestId('release-branches.stored')).toHaveTextContent('trunk');
+    await act(async () => {
+      release();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sent(t)).toEqual([{ branches: ['main'] }]);
+    expect(part('stored')).toHaveTextContent('trunk');
+    expect(part('names')).toHaveValue('trunk');
+    expect(screen.queryByTestId('release-branches.saved')).toBeNull();
+  });
+
+  it('is read-only for a member', async () => {
+    await page({ landing: true, member: true });
+    expect(await screen.findByTestId('release-branches.readonly')).toBeInTheDocument();
+    expect(screen.queryByTestId('release-branches.form')).toBeNull();
+  });
+
+  it('says that every branch counts without a setting, and stores no empty list with one click', async () => {
+    const { t } = await page({ landing: true, releases: () => MISSING });
+    expect(await screen.findByTestId('release-branches.missing')).toBeInTheDocument();
+    expect(part('names')).toHaveValue('');
+    expect(part('save')).toBeDisabled();
+    fireEvent.submit(part('form'));
+    expect(part('missing')).toBeInTheDocument();
+    expect(sent(t)).toEqual([]);
+    fireEvent.click(part('empty'));
+    fireEvent.click(part('save'));
+    expect(await screen.findByTestId('release-branches.none')).toBeInTheDocument();
+    expect(sent(t)).toEqual([{ branches: [] }]);
+  });
+
+  it('says a failed read and reads again', async () => {
+    let reads = 0;
+    await page({
+      landing: true,
+      releases: () => {
+        reads += 1;
+        if (reads === 1) throw new HubError('unavailable', 503);
+        return RELEASES;
+      },
+    });
+    expect(await screen.findByTestId('release-branches.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    // what is stored is not known: there is nothing to save
+    expect(screen.queryByTestId('release-branches.form')).toBeNull();
+    fireEvent.click(part('reload'));
+    expect(await screen.findByTestId('release-branches.stored')).toBeInTheDocument();
+  });
+
+  it.each([null, {}, { ...RELEASES, branches: [1] }, { ...RELEASES, branches: null }, { ...RELEASES, set_at: null }])(
+    'refuses the answer %j outside the contract',
+    async (answer) => {
+      const t = await taskWorld({ member: false });
+      t.client.on(`GET /v1/orgs/${t.org}/release-branches`, () => answer);
+      await expect(loadReleaseBranches(t.context, t.org)).rejects.toThrow('response_invalid');
+    },
+  );
 });

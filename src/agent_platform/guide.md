@@ -1513,6 +1513,15 @@ agent-platform repo merge-rule list --org <org_id>                   # the rules
 agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off
 ```
 
+**The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.
+An organization starts with `main`, `master` and `staging`; a branch whose name holds `deploy`, `release`, `prd`, `prod` or `publish` is one with every list, and without a stored setting every branch is one.
+A change counts with the next re-run.
+
+```sh
+agent-platform repo release-branches show --org <org_id>             # the list, who set it and when
+agent-platform repo release-branches set --org <org_id> --branch <name>...   # org admins; the whole list, --branch per name; --none for an empty one
+```
+
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
 For a pull request such a person opened on github.com from an own confirmed account, or that a task of such a person created, neither a protected path, nor the class, nor the author's role holds the merge.
 The reviews as the merge rule asks them, green checks, no conflict, no requested change, the text, the merge method, the workgroup's switch and criteria, a fork, `off` on any link, a draft hold, `waits_for`, an open earlier pull request, the merge freeze, `staging`, `main` and a base outside `auto_merge.bases` still do.
