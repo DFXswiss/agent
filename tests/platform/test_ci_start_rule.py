@@ -78,10 +78,6 @@ BY_ORDER = CALLED_SUITES | {HEAVY_RESULTS_FILE, DUE_TESTS_FILE}
 HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
 """The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
 `queue: max` a third waiting job would silently cancel the second one."""
-HEAVY_RUNNER_OF = {
-    "platform-hub-volume.yml": {**HEAVY_RUNNER, "group": "heavy-runner-${{ inputs.ref || github.ref_name }}"}
-}
-"""`HEAVY_RUNNER` of the workflow that tests another branch than the one it is started on."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
@@ -163,9 +159,9 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "15070b505f3a64d64bddc4a0059c1df611a289cf140715d14063b08c5ff3c3f2",
-    "platform-release-source.yml": "acfeb8225df53cf17e13a99860c4079a2ebe98cc9352ac383fd696769d9c362c",
-    RELEASE_GATE_FILE: "27a96fdea2e597895bb2fc7cf525d4ce52f22bc93ddbc5ae068bb7495614f938",
+    "auto-release-pr.yaml": "0e76bd7b7517b42f8dca3bf59a1d43b757e1031fd6da71cbb8f1fa77473f8641",
+    "platform-release-source.yml": "34e01827838debcfc69b66daaabcc6fa8eaa6298e86e252ec5536cde6afd9bd2",
+    RELEASE_GATE_FILE: "298743aabc5970518fbe3c715ea4d3b06706d69c7a35a843747e9ee886f8a731",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -198,7 +194,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "e559235a915e25bcc0d643907bd47f3f52e2aa2d6ad0cc5bd93b3b93f581c0bb",
+    f"{WF}ci-after-review-1.yml": "534186ad76e2c960bef1e5e6fcd4d5d37037c66ec717cbb1b4779e00a9307725",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -207,9 +203,9 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "0a6357afd12d10d2a7f0f331da596da6b7d8e3e25fe75d9a4b5f83aa98041b20",
-    f"{WF}{RELEASE_GATE_FILE}": "147f0ab5beae63aa9c73a0d69d4f998d71e739fc8ec4bc12695e769c09f7085c",
-    f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
+    f"{WF}platform-release-source.yml": "77898d66da2418732660c5fc5a4d1ebb915f5e294814ac6c140c067f0133e899",
+    f"{WF}{RELEASE_GATE_FILE}": "e78a715ce01dc385a1cb38f2d5b25229a7a4ce7c44d625e0218a429fdf8d1cb3",
+    f"{WF}{HEAVY_CHECK_FILE}": "cb1d1198956d4be02634dabaf6795049661b8bf6405b0df288fbbdbd28947482",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -220,7 +216,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "503e05ede04b553551ebb9390019e33cafff3e27b84c4437654f159a0d4d3170"
+GATE_SCRIPT_SHA256 = "41a87913435096c058d712c8f248b3b99194bafc47bad46ce1a7199f199f23fc"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -636,8 +632,9 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
     # by hand only: the heavy test runs a branch touches, or the ones the input names (ADR-2968)
     DUE_TESTS_FILE: {"workflow_dispatch": {"inputs": ["runs"]}},
-    "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
-    # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`
+    # its caller names its own commit status, which a repeat of the failed guest tests alone takes off (ADR-3794)
+    "platform-guest-linux.yml": {"workflow_dispatch": {}, "workflow_call": {"inputs": ["commit", "suite"]}},
+    # the volume run of the hub: by hand, with the name of its own branch from the hub, or called by `heavy-results.yml`
     "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
@@ -1711,7 +1708,7 @@ def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]
     if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
         return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
     if name in BY_ORDER:
-        return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
+        return _heavy_runner_breaches(where, job, HEAVY_RUNNER)
     if "concurrency" in job and name not in CANCEL_LINKS:
         return [f"{where}: job-level concurrency"]
     return []
@@ -3728,7 +3725,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "K-heavy-job-in-a-group-of-its-own",
         "platform-hub-volume.yml",
-        lambda d: next(iter(d["jobs"].values())).update({"concurrency": dict(HEAVY_RUNNER)}),
+        lambda d: next(iter(d["jobs"].values()))["concurrency"].update({"group": "heavy-runner-${{ inputs.ref }}"}),
         "not in the group of the one heavy runner",
     ),
     (
@@ -4271,29 +4268,24 @@ def _status(workflow: str, state: str, description: str) -> list[str]:
     ]  # fmt: skip
 
 
-PENDING = "dispatched after Review 1; waiting for the run"
 REFUSED = "the gate's dispatch failed"
 REPORTING = frozenset(
     name
     for name in LIGHT_FILES
     if f"CONTEXT: {dispatch_status.GATE_CONTEXTS[name]}" in (WORKFLOWS / name).read_text(encoding="utf-8")
 )
-"""The committed light workflows whose file names the context the gate posts, so the gate posts `pending` for them."""
+"""The committed light workflows whose file names the context the gate posts, so the gate posts `error` for a refused
+dispatch of them."""
 
 
-def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path) -> None:
-    """ADR-2111: the gate marks the head `pending` with the light job's context right before each dispatch, so the pull
-    request shows the check from the start; the dispatched run then posts its own result under the same context."""
+def test_a_dispatch_posts_no_status(tmp_path: Path) -> None:
+    """ADR-3794: a `pending` status is the yellow dot of something that waits, so the gate posts none for a run it
+    starts: the hub's check run shows that it goes, and the run posts its own result (ADR-2111)."""
     writes: list[list[str]] = []
     calls = run_gate(tmp_path, comments=[review_comment()], writes=writes)
     assert _dispatched(calls) == sorted(LIGHT_FILES)
-    expected: list[list[str]] = []
-    for call in calls:
-        # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
-        if call[2] in REPORTING:
-            expected.append(_status(call[2], "pending", PENDING))
-        expected.append(call)
-    assert writes == expected
+    assert writes == calls
+    # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
     assert sorted(REPORTING) == ["platform-pr-check.yml"]
 
 
@@ -4301,13 +4293,14 @@ def test_a_refused_dispatch_posts_error_and_fails_the_gate(tmp_path: Path) -> No
     writes: list[list[str]] = []
     refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
     assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False, writes=writes) == []
-    first = sorted(LIGHT_FILES)[0]
-    assert writes == [_status(first, "pending", PENDING), _status(first, "error", REFUSED)]
+    assert writes == [_status(sorted(LIGHT_FILES)[0], "error", REFUSED)]
 
 
-def test_a_refused_status_fails_the_gate_before_its_dispatch(tmp_path: Path) -> None:
+def test_a_refused_status_fails_the_gate_too(tmp_path: Path) -> None:
     writes: list[list[str]] = []
-    assert run_gate(tmp_path, comments=[review_comment()], refuse_status=True, ok=False, writes=writes) == []
+    refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
+    found = run_gate(tmp_path, comments=[review_comment()], refuse=refuse, refuse_status=True, ok=False, writes=writes)
+    assert found == []
     assert writes == []
 
 
@@ -4322,14 +4315,14 @@ def test_an_already_dispatched_workflow_gets_no_status(tmp_path: Path) -> None:
     writes: list[list[str]] = []
     calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-static.yml": [run]}, writes=writes)
     assert _dispatched(calls) == ["platform-pr-check.yml"]
-    assert writes == [_status("platform-pr-check.yml", "pending", PENDING), calls[0]]
+    assert writes == calls
 
 
 def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) -> None:
     writes: list[list[str]] = []
     (tmp_path / "a").mkdir()
     run_gate(tmp_path / "a", comments=[review_comment()], workflow_files={"platform-static.yml": None}, writes=writes)
-    assert [call for call in writes if call[0] == "api"] == [_status("platform-pr-check.yml", "pending", PENDING)]
+    assert [call for call in writes if call[0] == "api"] == []
     writes.clear()
     (tmp_path / "b").mkdir()
     run_gate(tmp_path / "b", comments=[review_comment(OLDER)], writes=writes)
@@ -4347,13 +4340,13 @@ def _without_report(name: str) -> str:
         if not line.strip().startswith("CONTEXT: ") or line.strip() == develop
     ]
     contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
-    assert len(kept) == len(text.splitlines(keepends=True)) - 2 * len(contexts)
+    assert len(kept) == len(text.splitlines(keepends=True)) - len(contexts)
     return "".join(kept)
 
 
 def test_a_head_without_the_report_step_is_dispatched_without_a_status(tmp_path: Path) -> None:
     """ADR-2111: the gate runs from the default branch; a head whose light workflow posts no status itself would keep
-    the gate's `pending` for good and hold the head, so the gate posts none there and dispatches as before."""
+    the gate's `error` for good and hold the head, so the gate posts none there and dispatches as before."""
     writes: list[list[str]] = []
     output: list[str] = []
     files = {name: _without_report(name) for name in LIGHT_FILES}
@@ -4372,19 +4365,14 @@ def test_a_refused_dispatch_of_a_head_without_the_report_step_posts_no_status(tm
     assert writes == []
 
 
-def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> None:
+def test_the_gate_names_who_posts_the_status_of_a_quiet_workflow(tmp_path: Path) -> None:
     writes: list[list[str]] = []
     # the committed platform-static.yml names no context since ADR-2775, so it is its own copy without the report
     files = {"platform-static.yml": _without_report("platform-static.yml")}
     assert files["platform-static.yml"] == (WORKFLOWS / "platform-static.yml").read_text(encoding="utf-8")
     output: list[str] = []
     calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
-    by_name = {call[2]: call for call in calls}
-    assert writes == [
-        _status("platform-pr-check.yml", "pending", PENDING),
-        by_name["platform-pr-check.yml"],
-        by_name["platform-static.yml"],
-    ]
+    assert writes == calls
     # the gate's line names who posts the context instead (ADR-2775), not a branch from before ADR-2111 alone
     assert (
         f"ci after review 1: platform-static.yml at {HEAD} posts no commit status itself: the part `platform` of "
@@ -7440,7 +7428,7 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
         assert jobs[name]["name"] == title
         assert jobs[name]["timeout-minutes"] == 10
     assert normal(jobs["web"]["if"]) == normal(LIGHT_GATE)
-    assert jobs["web"]["permissions"] == {"contents": "read"}
+    assert jobs["web"]["permissions"] == dispatch_status.WEB_PERMISSIONS
     assert jobs["check"]["needs"] == list(PARTS_JOBS)
     steps = _pr_check_steps()
     step = _web_check_step()
@@ -7611,7 +7599,10 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     start = lines.index(ALONE_RULE[0])
     assert lines[start : start + len(ALONE_RULE)] == ALONE_RULE
     assert need["run"].count("alone=") == 3
-    assert all(item.get("if") == NEED_CONDITION for item in steps[2:])
+    # the two steps for a repeated run ask besides whether it is one (ADR-3794)
+    assert steps[2:4] == dispatch_status.light_replace("web")
+    assert all(item["if"].startswith(f"{NEED_CONDITION} && ") for item in steps[2:4])
+    assert all(item.get("if") == NEED_CONDITION for item in steps[4:])
     verdict = _named_step(None, "check", "Every part that had to run passed")
     assert "alone" not in verdict["run"]
     assert set(verdict["env"]) == {"PLATFORM", "WEB"}

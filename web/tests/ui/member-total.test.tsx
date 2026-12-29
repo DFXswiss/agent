@@ -4,6 +4,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { loadMemberTotal } from '../../src/core/org/member-count';
 import { useMemberTotal } from '../../src/ui/screens/members/useMemberTotal';
 import { type AppEnv, AppEnvProvider } from '../../src/ui/shell/context';
 
@@ -35,6 +36,11 @@ describe('the number of the members', () => {
     const t = setup(() => ({ total: 10_001, admins: null, members: null }));
     t.rerender({ listed: 11 });
     await waitFor(() => expect(t.result.current).toBe(10_001));
+  });
+
+  it('is null, and no error, when the answer names none', async () => {
+    const context = { client: { request: async () => ({ admins: 1, members: 2 }) } };
+    await expect(loadMemberTotal(context as never, 'org-1')).resolves.toBeNull();
   });
 
   it('is unknown for a malformed answer and after a failed read', async () => {

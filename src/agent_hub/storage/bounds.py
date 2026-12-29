@@ -746,6 +746,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
+        "core_run_check": ("record", "one per dispatched workflow run on a head of a core pull request (ADR-3794)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -770,6 +771,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
+        "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (

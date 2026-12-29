@@ -5,6 +5,7 @@ import {
   endMark,
   NEAR_END_MARGIN,
   nearView,
+  rowHeldOn,
   scrollParent,
   watchEdges,
   watchEnds,
@@ -65,6 +66,22 @@ describe('endMark', () => {
     expect(endMark(null, end, true)).toBe(end);
     list.innerHTML = '';
     expect(endMark(list, end, false)).toBe(end);
+  });
+});
+
+describe('rowHeldOn', () => {
+  const row = (key: string, index: number) => ({ key, index, offset: index * 40, loadedAbove: index });
+  const view = { rows: [row('a', 0), row('b', 1), row('c', 2)], loaded: ['a', 'b', 'c'] };
+  const among = (keys: readonly string[]) => (key: string) => (keys.includes(key) ? keys.indexOf(key) : undefined);
+
+  it('is the held row, or the next one that stays when it goes', () => {
+    expect(rowHeldOn(view, 'b', among(['a', 'b', 'c']))).toBe(view.rows[1]);
+    expect(rowHeldOn(view, 'b', among(['a', 'c']))).toBe(view.rows[2]);
+  });
+
+  it('is none when neither the held row nor one below it stays', () => {
+    expect(rowHeldOn(view, 'b', among(['a']))).toBeUndefined();
+    expect(rowHeldOn(view, 'b', among([]))).toBeUndefined();
   });
 });
 

@@ -330,11 +330,11 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "due-tests.yml": {**OFF, "digest": "064320f5e8d7b3f5"},
     # every heavy suite on one commit of develop, by hand only
     "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
-    "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
+    "platform-guest-linux.yml": {**SUITE, "digest": "da9374c5e69c5b18"},
     # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
     # the volume run of the hub (ADR-1191 section 7): by hand only
-    "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
+    "platform-hub-volume.yml": {**OFF, "digest": "d8ce750a43efe883"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "2824c69bfa3a2391"},
     "platform-release-gate.yml": {
         **_cells("release PR", "CI dispatch", NONE),

@@ -4,6 +4,7 @@ Status: Proposed.
 It amends [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) decision 6 of the amendment on runners of their own (the job `check` compares the whole event with the budget, no longer its own run with a share) and its decision 3 (the part `platform` also posts the status of the static checks).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the pinned actions of the light jobs include `actions/cache/restore` and `actions/cache/save`, and the job `static` uses none).
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `platform` of `platform-pr-check` posts the status `platform-static / static (workflow_dispatch)`, whose `pending` names no usual time, since the usual time of the script is that of whole runs of the workflow).
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): that status has no `pending` any more, only its result.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

@@ -3,6 +3,7 @@
 // first; and the sentence of a search without a match.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { uuid7 } from '../../../src/core/encoding/ids';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskBoard } from '../../../src/core/whiteboards/location';
@@ -74,6 +75,33 @@ describe('the page of the whiteboard of a task', () => {
     expect(await screen.findByTestId('whiteboard.none')).toHaveTextContent('No entry matches this selection.');
     search('');
     await waitFor(() => expect(shown()).toHaveLength(3));
+  });
+
+  it('finds a deleted note and one that cannot be read by the sentence they show', async () => {
+    const t = await world();
+    const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK };
+    const gone = { ...at, kind: 'whiteboard.delete', ref: 'ref-0', author: t.ada.id };
+    const unread = { header: { ...at, kind: 'whiteboard.entry', ref: '' } };
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, t.wg, 30, gone, { base_event_id: uuid7() }),
+        { ...entry(t, t.wg, 31, {}, null), event: unread, header: null, status: 'locked' },
+      ]),
+    );
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    search('was deleted');
+    await waitFor(() => expect(shown()).toEqual(['ref-0']));
+    search('not readable');
+    await waitFor(() => expect(shown()).toHaveLength(1));
+    expect(screen.getByTestId('whiteboard.item')).toHaveAttribute('data-type', 'locked');
+  });
+
+  it('says of a search without a match that further entries are not read yet', async () => {
+    await world(new Promise<void>(() => undefined));
+    search('nowhere');
+    expect(await screen.findByTestId('whiteboard.none')).toHaveTextContent(
+      'No entry loaded so far matches this selection.',
+    );
   });
 
   it('lists every version of an entry on the page behind it and leads back to the board', async () => {

@@ -284,8 +284,9 @@ def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> No
     whole = PLAN.outputs(FULL, True, REPO_ROOT)
     assert "pgdata" not in whole["realhub_parts"]
     assert jobs["runner"]["if"] == "${{ needs.plan.outputs.shards != '0' }}"
-    assert "needs.runner.result != 'success'" in jobs["combine"]["steps"][0]["if"]
-    assert jobs["combine"]["steps"][0]["run"].rstrip().endswith("exit 1")
+    _replaced, judged, *_steps = jobs["combine"]["steps"]  # after the step that only a repeated run runs (ADR-3794)
+    assert "needs.runner.result != 'success'" in judged["if"]
+    assert judged["run"].rstrip().endswith("exit 1")
     # the job `realhub` ends a compared part with the server's time beside each slow statement, and only a compared part
     printed = [
         [step for step in jobs[name]["steps"] if "slow_statements.py" in str(step.get("run"))]

@@ -49,6 +49,10 @@ EVENTS = (
 )
 
 
+KEPT = ("state", "description", "url", "run_id", "at", "form", "ident", "tries", "next_at")
+"""What a stored entry sets, in the order of `cistatus._POSTED` after the key."""
+
+
 @dataclass(frozen=True)
 class Pull:
     head: str
@@ -90,6 +94,8 @@ class World:
     runs: list[Made] = field(default_factory=list)
     kept: dict[str, dict[str, Any]] = field(default_factory=dict)
     shown: dict[str, Entry] = field(default_factory=dict)
+    checks: dict[int, bool] = field(default_factory=dict)
+    """The check runs of the App by their ID, True once one ended."""
     fails: bool = False
     failed: frozenset[str] = frozenset()
     """The commits a write failed for."""
@@ -104,6 +110,7 @@ class World:
             runs=list(self.runs),
             kept=dict(self.kept),
             shown=dict(self.shown),
+            checks=dict(self.checks),
             posted=[],
         )
 
@@ -185,19 +192,27 @@ class World:
     def permits(self, _org: str, _repo: str) -> bool:
         return True
 
-    def post(self, _org: str, _repo: str, sha: str, entry: Entry) -> str:
+    def send(self, _org: str, _repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
+        """GitHub shows the newest check run of the name, which never changes back once it ended."""
+        sha = str(body["head_sha"])
         if self.fails:
             self.fails, self.failed = False, self.failed | {sha}
-            return "held:unreachable"
+            return "held:unreachable", None
+        assert ident is None or self.checks[ident] is False
+        made = len(self.checks) + 1 if ident is None else ident
+        assert ident is not None or sha not in self.shown or self.shown[sha].state != PENDING, "two of them wait"
+        self.checks[made] = body["status"] == "completed"
+        state = {end: name for name, end in cistatus.CONCLUSIONS.items()}.get(body.get("conclusion", ""), PENDING)
+        entry = Entry(state, body["output"]["title"], body["details_url"])
         self.shown[sha] = entry
         self.posted.append((sha, entry))
-        return "done"
+        return "done", made
 
     # the job's database
 
     def execute(self, statement: str, params: Any = None) -> Answer:
         if statement == cistatus._POSTED:
-            self._stored(params, ("state", "description", "url", "run_id", "at", "tries", "next_at"))
+            self._stored(params, KEPT)
             return Answer()
         if statement == cistatus._FAILED:
             self._stored(params, ("tries", "next_at"))
@@ -219,7 +234,7 @@ class World:
         return [(False,)]
 
     def _stored(self, params: tuple[Any, ...], names: tuple[str, ...]) -> None:
-        empty = dict.fromkeys(("state", "description", "url", "run_id", "at", "tries", "next_at"))
+        empty = {**dict.fromkeys(KEPT), "form": cistatus.CHECK_RUN}
         self.kept[params[1]] = {**(self.kept.get(params[1]) or empty), **dict(zip(names, params[5:], strict=False))}
 
     def _entry(self, sha: str) -> list[Any]:
@@ -229,13 +244,18 @@ class World:
             return [None, None, None, None, 0, None]
         return [kept[name] for name in ("state", "description", "url", "run_id", "tries", "next_at")]
 
+    def _form(self, sha: str) -> list[Any]:
+        """How the kept entry shows, and the ID of its check run."""
+        kept = self.kept.get(sha)
+        return [None, None] if kept is None else [kept["form"], kept["ident"]]
+
     def _head(self, number: int) -> list[Any]:
         sha = self.pulls[number].head
         row = [ORG, REPO_ID, number, REPO, None, sha, "develop", BRANCHES[number], [], False, True, None, None, None]
         row += [False, 70, "invented-org"]
         newest = [start for start in self.starts if (start.number, start.head) == (number, sha)][-1:]
         row += [newest[0].at, newest[0].at, list(newest[0].outcomes)] if newest else [None, None, None]
-        row += [*self._entry(sha), bool(newest), False, self._noted(sha), None]
+        row += [*self._entry(sha), bool(newest), False, self._noted(sha), None, *self._form(sha)]
         return [*row, "no_defect", True, None, None, None, None, None]
 
     def _noted(self, sha: str) -> bool:
@@ -267,7 +287,7 @@ class World:
             if sha not in opened:
                 *entry, tries, next_at = self._entry(sha)
                 row = [ORG, REPO_ID, number, REPO, sha, ["ci.yml"], 70, "invented-org", *entry]
-                rows.append([*row, tries, next_at, at, number, self._noted(sha)])
+                rows.append([*row, tries, next_at, at, number, self._noted(sha), *self._form(sha)])
         return rows
 
     def _run(self, run: Made) -> tuple[Any, ...]:
