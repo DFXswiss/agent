@@ -4,6 +4,9 @@ hub call inventory), the try of that lock and its bounded wait (`agent_hub.sched
 Another placement holds the placement lock while a request is sent: the request answers at once that its ticket waits,
 with `poll_after_ms`, and the hub's one worker judges the ticket once the lock is free. The next poll finds the
 judgement.
+
+In the running hub every judgement comes after the answer (#4170); here one that finds the lock free is made in its
+request (`work_start_tries` of `tests/platform/hub/conftest.py`). `test_work_start_left.py` covers the hub's own path.
 """
 
 from __future__ import annotations
