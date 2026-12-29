@@ -359,7 +359,8 @@ def test_the_view_reads_the_kept_facts_as_the_enforcement_reads_them(
         viewed = connection.execute(conditions.PULL, named).fetchone()
         named = {"org": UUID(str(desk.org)), "repo": repo, "number": NUMBER}
         enforced = connection.execute(constraints.FACTS_BEFORE, named).fetchone()
-    assert viewed is not None and enforced is not None
+    assert viewed is not None
+    assert enforced is not None
     for name in (*conditions.VIEWED, mergerules.NOTICE_OWED):
         assert (name in viewed[9], viewed[9].get(name)) == (name in enforced[2], enforced[2].get(name)), name
     # the states as the view judges them (`conditions.source`) and as the enforcement does, asked for both constraints

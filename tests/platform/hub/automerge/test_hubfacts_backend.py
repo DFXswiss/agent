@@ -764,13 +764,22 @@ OLD_NAMES: list[tuple[str, dict[str, Any]]] = [
 MOVED_STATES = ("renamed", "copied")
 PLACED_STATES = ("added", "removed", "modified", "changed", "unchanged")
 """The states of GitHub's diff entry (REST API, `status`): the first with an old name, the others without."""
+
+
+def as_github_sends(state: str, label: str) -> bool:
+    """GitHub names the old name of a renamed or copied file as a text, and none of any other."""
+    return (label == "an old name") is (state in MOVED_STATES)
+
+
 FORMS: list[tuple[str, Any, bool]] = [
     *(
-        (f"{state}, {label}", {"filename": "migration/1700000000001-New.js", "status": state, **old}, proves)
+        (
+            f"{state}, {label}",
+            {"filename": "migration/1700000000001-New.js", "status": state, **old},
+            as_github_sends(state, label),
+        )
         for state in (*MOVED_STATES, *PLACED_STATES)
         for label, old in OLD_NAMES
-        # GitHub names the old name of a renamed or copied file, and none of any other
-        for proves in [(label == "an old name") is (state in MOVED_STATES)]
     ),
     *(
         (f"an unknown state, {label}", {"filename": "src/a.ts", "status": "moved", **old}, False)
