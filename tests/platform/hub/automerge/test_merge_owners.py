@@ -27,6 +27,7 @@ from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import requests as merge_requests
 from agent_hub.merging.policy import Pinned
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, facts, setting
@@ -477,13 +478,18 @@ def test_an_owners_pull_request_without_a_link_is_ordered_once_per_head(checkpoi
     unlink(checkpoints)
     assert hub_pass(checkpoints) == 1
     _ident, origin, _kind, _state, key, repo, number, base = request_of(checkpoints)
-    assert (origin, key, repo, number, base) == ("owner", unlinked.key_of(sha_of(HEAD), 1), OTHER, NUMBER, "develop")
+    assert (origin, key, repo, number, base) == ("owner", key_of(), OTHER, NUMBER, "develop")
     again()
     assert hub_pass(checkpoints) == 0  # the head was asked for
     unlink(checkpoints, closed=False)  # a link appears later: it orders nothing for the same head
     again()
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
+
+
+def key_of(attempt: int = 1, number: int = NUMBER) -> str:
+    """The key of the `attempt`-th request of this path for the scene's head on the pull request `number`."""
+    return unlinked.key_of(OTHER, number, sha_of(HEAD), attempt)
 
 
 def owner_requests(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -517,11 +523,10 @@ def test_a_refusal_that_passes_lets_a_new_request_follow_at_most_three_times(
     switched(checkpoints, facts(**PROTECTED))
     named(checkpoints, creator(checkpoints))
     unlink(checkpoints)
-    head = sha_of(HEAD)
     for attempt in range(1, store.MAX_REFUSALS + 1):
         again()
         assert hub_pass(checkpoints) == 1
-        assert owner_requests(checkpoints)[-1] == ("owner", unlinked.key_of(head, attempt), "queued")
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
         ended(checkpoints, "refused", reason)
     again()
     assert hub_pass(checkpoints) == 0  # bounded: no loop
@@ -561,6 +566,27 @@ def test_a_link_after_a_refusal_that_passes_orders_the_head(checkpoints: Checkpo
     again()
     assert hub_pass(checkpoints) == 1
     assert sorted(origin for origin, _key, _state in owner_requests(checkpoints)) == ["auto_merge", "owner"]
+
+
+def test_a_locked_queue_is_audited_as_a_wait_for_the_hub(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`busy` (the executor's queue was locked when the pass asked) passes by itself: the next pass asks again. Red
+    before: it was audited as a wait for a person (`merged_by` `person`)."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+
+    def locked(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise psycopg.errors.LockNotAvailable("lock timeout")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(merge_requests, "enqueue_automatic", locked)
+        assert hub_pass(checkpoints) == 0
+    assert held_rows(checkpoints) == [("busy", "hub", "pull")]
+    again()
+    assert hub_pass(checkpoints) == 1  # the next pass asks again
+    assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
 
 
 WAITING = 11
@@ -614,7 +640,31 @@ def test_pull_requests_that_wait_hide_no_finished_older_one(
     assert hub_pass(checkpoints) == 0  # the ten newest wait for their checks
     assert len(unlinked.LEFT) == unlinked.PER_PASS
     assert hub_pass(checkpoints) == 1  # those are left alone on the same build: the older finished one is reached
-    assert owner_requests(checkpoints) == [("owner", unlinked.key_of(sha_of(HEAD), 1), "queued")]
+    assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
+
+
+def test_two_pull_requests_with_the_same_head_each_get_a_request(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    """The key names the pull request, not only its head (`unlinked.key_of`). Red before: the second pull request with
+    the same head met the first one's key and was refused `idempotency_mismatch` with every pass."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, 1)  # the same head on the pull request NUMBER + 1
+    repo, _number = pull_of(checkpoints)
+    owner_role.execute(
+        "UPDATE hub.core_pull_facts f SET facts = o.facts FROM hub.core_pull_facts o"
+        " WHERE o.repo_id = f.repo_id AND o.number = %s AND f.repo_id = %s AND f.number = %s",
+        (NUMBER, str(repo), NUMBER + 1),
+    )  # finished as well
+    assert hub_pass(checkpoints) == 2
+    assert owner_requests(checkpoints) == sorted(
+        [("owner", key_of(), "queued"), ("owner", key_of(number=NUMBER + 1), "queued")]
+    )
+    assert key_of() != key_of(number=NUMBER + 1)
+    assert unlinked.key_of(OTHER.upper(), NUMBER, sha_of(HEAD)) == key_of()  # the repository's name without case
+    assert all(len(key) <= 64 for key in (key_of(), key_of(store.MAX_REFUSALS, 2**31 - 1)))
 
 
 def test_a_write_that_lets_it_pass_decides_a_left_alone_one_again_at_once(
@@ -698,7 +748,7 @@ def test_a_pull_request_the_pass_did_not_reach_heads_the_next_window(
     assert hubdecide._UNLINKED_AFTER == {}  # the scene's one heads the window: nothing passed
     assert hub_pass(checkpoints) == 0  # the next one
     assert hub_pass(checkpoints) == 1  # the scene's one
-    assert owner_requests(checkpoints) == [("owner", unlinked.key_of(sha_of(HEAD), 1), "queued")]
+    assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
 
 
 def test_why_a_head_without_a_link_waits_is_audited_once(checkpoints: Checkpoints) -> None:

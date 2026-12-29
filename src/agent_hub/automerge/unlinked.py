@@ -42,6 +42,7 @@ account, or whose task ended, has no link auto-merge would still take and so was
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from datetime import datetime, timedelta
@@ -186,10 +187,15 @@ def released(base: str) -> bool:
     return base.lower() in RELEASE or is_release(base)
 
 
-def key_of(head_sha: str, attempt: int = 1) -> str:
-    """The idempotency key of the `attempt`-th request of a head (`merging.requests.enqueue_automatic`): two passes
-    that ask for the same attempt meet in the one request of the key."""
-    return f"owner-{head_sha}-{attempt}"
+def key_of(repo: str, number: int, head_sha: str, attempt: int = 1) -> str:
+    """The idempotency key of the `attempt`-th request of the head of one pull request (`repo` its full name,
+    `merging.requests.enqueue_automatic`): two passes that ask for the same attempt meet in the one request of the key,
+    and a second pull request with the same head (another base or repository) gets a key of its own - with the head
+    alone it met the first one's key and was refused `idempotency_mismatch` for good. The key column takes at most 64
+    characters (`^[A-Za-z0-9_-]{8,64}$`), so the pull request and its head are hashed into 20 bytes:
+    `owner-<40 hex>-<attempt>`."""
+    digest = hashlib.blake2b(f"{repo.lower()}#{number}#{head_sha}".encode(), digest_size=20).hexdigest()
+    return f"owner-{digest}-{attempt}"
 
 
 def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime) -> None:
@@ -220,9 +226,10 @@ def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str
 
 
 WAITS_FOR_THE_HUB = frozenset(
-    {"checks", "checks_pending", "review2", "facts", "frozen", "duplicate", "executor_unavailable", "draft"}
+    {"checks", "checks_pending", "review2", "facts", "frozen", "duplicate", "executor_unavailable", "draft", "busy"}
 )
-"""The reasons after which the hub goes on by itself once they pass (`merged_by` `hub`); every other one waits for a
+"""The reasons after which the hub goes on by itself once they pass (`merged_by` `hub`), `busy` among them (the
+executor's queue was locked when the pass asked, `_hand_over`: the next pass asks again); every other one waits for a
 person's step (an `off`, a draft hold, the switch, a missing merge account, a release base, a conflict, a review with a
 defect)."""
 
@@ -248,7 +255,7 @@ def _hand_over(connection: Connection, row: tuple[Any, ...], number: int, now: d
                 number=number,
                 base=base,
                 head_sha=head,
-                key=key_of(head, attempt),
+                key=key_of(repo, number, head, attempt),
                 now=now,
             )
             connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
