@@ -2,12 +2,14 @@
   "columns": [
     ["owner_id", "uuid"],
     ["since", "timestamp with time zone"],
-    ["device_id", "uuid"]
+    ["device_id", "uuid"],
+    ["refused_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "the subscription refuses the read of its quotas (KOR-40, migration 0016)"
+      "the subscription refuses the read of its quotas (KOR-40, migration 0016)",
+      "refused_at: the newest refused reading, `since` the start (migration 20261229080600_quota_unreadable_refused_at)"
     ]
   }
 }

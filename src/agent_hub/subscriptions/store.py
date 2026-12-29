@@ -76,9 +76,9 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.own_quotas import quota_rows
 from agent_hub.models.quotas import further_state, own_usage, unread
-from agent_hub.subscriptions import need, outcomes
+from agent_hub.subscriptions import need, order, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.reported import by_owner
+from agent_hub.subscriptions.reported import by_owner, kind_of
 from agent_hub.subscriptions.shared import released_in, walk_kinds
 
 Connection = psycopg.Connection[Any]
@@ -154,14 +154,19 @@ PLACE = (int, int)
 """The types of `place`, for the cursor of a page."""
 
 
-def _primary_reading(connection: Connection, user: UUID) -> dict[str, Any] | None:
-    unreadable = connection.execute(
-        "SELECT since, device_id FROM hub.quota_unreadable WHERE owner_id = %s", (user,)
+def _refusal(connection: Connection, user: UUID) -> tuple[datetime, datetime, UUID] | None:
+    """The refusal of the reading that is kept with its owner: its start, its newest one and the device of that one."""
+    return connection.execute(
+        f"SELECT since, {order.NEWEST}, device_id FROM hub.quota_unreadable WHERE owner_id = %s", (user,)
     ).fetchone()
-    if unreadable is not None:
+
+
+def _primary_reading(connection: Connection, user: UUID) -> dict[str, Any] | None:
+    refusal = _refusal(connection, user)
+    if refusal is not None:
         return {
-            "fetched_at": format_time(unreadable[0]),
-            "device_id": str(unreadable[1]),
+            "fetched_at": format_time(refusal[1]),
+            "device_id": str(refusal[2]),
             "unreadable": True,
             "windows": [],
         }
@@ -355,32 +360,51 @@ def rows_for(
 _INSERT_READING = (
     "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id,"
     " unreadable_since) SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s,"
-    " CASE WHEN %(unreadable)s THEN %(fetched)s::timestamptz END FROM hub.credential c"
+    " CASE WHEN %(unreadable)s THEN {start} END FROM hub.credential c"
 )
-_REPLACING = (
-    " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, unreadable_since ="
+_REPORTED = _INSERT_READING.format(start="%(fetched)s::timestamptz")
+_START = "COALESCE(hub.subscription_quota.unreadable_since, hub.subscription_quota.fetched_at)"
+_NEWER = order.newer(
+    "EXCLUDED.fetched_at",
+    "EXCLUDED.unreadable",
+    than="hub.subscription_quota.fetched_at",
+    than_refused="hub.subscription_quota.unreadable",
 )
-_WHERE_NEWER = " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
-_FIRST_REFUSAL = (
-    " CASE WHEN EXCLUDED.unreadable AND hub.subscription_quota.unreadable"
-    " THEN COALESCE(hub.subscription_quota.unreadable_since, hub.subscription_quota.fetched_at)"
-    " ELSE EXCLUDED.unreadable_since END"
+_INTERRUPTS = (
+    "(hub.subscription_quota.unreadable AND NOT EXCLUDED.unreadable AND "
+    + order.interrupts("EXCLUDED.fetched_at", start=_START, newest="hub.subscription_quota.fetched_at")
+    + ")"
 )
-_NEWER_READING = _REPLACING + _FIRST_REFUSAL + _WHERE_NEWER
-"""A newer reading replaces the stored one. `unreadable_since` is the first refusal in a row: a further refusal keeps
-it - of a row from before the column (migration `20261229030002_subscription_quota_unreadable_since`) the time of the
-reading it holds -, and a reading that worked ends it, as `hub.quota_unreadable` does for a reading kept with its
-owner. The hub before the column writes neither: after a rollback the column stays as this hub left it, so where a good
-reading and a new refusal came under that hub, the refusal counts from the older start until the next good reading."""
-_FURTHER_READING = (
-    _INSERT_READING
-    + " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+
+
+def _by_order(further: str) -> str:
+    """The end of a statement that keeps a reading by the rule of `agent_hub.subscriptions.order`: a newer one replaces
+    the stored one, and one that worked during the stored refusal moves only its start. `further`: the start after a
+    newer refusal of a refused reading."""
+    kept = ", ".join(
+        f"{name} = CASE WHEN {_NEWER} THEN EXCLUDED.{name} ELSE hub.subscription_quota.{name} END"
+        for name in ("windows", "unreadable", "fetched_at", "device_id")
+    )
+    return (
+        f" ON CONFLICT (credential_id) DO UPDATE SET {kept}, unreadable_since ="
+        f" CASE WHEN NOT {_NEWER} THEN hub.subscription_quota.fetched_at"
+        f" WHEN EXCLUDED.unreadable AND hub.subscription_quota.unreadable THEN {further}"
+        f" ELSE EXCLUDED.unreadable_since END WHERE {_NEWER} OR {_INTERRUPTS}"
+    )
+
+
+_NEWER_READING = _by_order(_START)
+"""A reported reading beside the stored one. A refused row from before the column (migration
+`20261229030002_subscription_quota_unreadable_since`) starts with the reading it holds. The hub before the column writes
+no start: after a rollback the column stays as this hub left it, so where a good reading and a new refusal came under
+that hub, the refusal counts from the older start until the next good reading."""
+_FURTHER = " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND NOT c.is_primary"
+UPSERT_READING = _REPORTED + _FURTHER + _NEWER_READING
+CARRIED_READING = (
+    _INSERT_READING.format(start="%(since)s::timestamptz") + _FURTHER + _by_order("EXCLUDED.unreadable_since")
 )
-UPSERT_READING = _FURTHER_READING + _NEWER_READING
-CARRIED_READING = _FURTHER_READING + _REPLACING + " EXCLUDED.unreadable_since" + _WHERE_NEWER
-"""The reading its owner kept (`carry`): its time is already the first refusal in a row. A refusal the record holds from
-before it was the primary one is no part of that row, since a reading that worked may lie between them."""
+"""The refusal its owner kept (`carry`), with its own start. A refusal the record holds from before it was the primary
+one is no part of it, since a reading that worked may lie between them."""
 
 
 def store_reading(
@@ -391,15 +415,17 @@ def store_reading(
     windows: list[dict[str, Any]] | None,
     fetched_at: datetime,
     device: UUID,
-    carried: bool = False,
+    since: datetime | None = None,
 ) -> None:
-    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `carried` the one
-    its owner kept until now (`CARRIED_READING`)."""
+    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `since` the start of
+    a refusal its owner kept until now (`CARRIED_READING`)."""
     connection.execute(
-        CARRIED_READING if carried else UPSERT_READING,
+        UPSERT_READING if since is None else CARRIED_READING,
         {
+            "since": since,
             "id": subscription,
             "owner": owner,
+            "kind": kind_of(None),
             "windows": None if windows is None else Jsonb(json.loads(json.dumps(windows))),
             "unreadable": windows is None,
             "fetched": fetched_at,
@@ -422,6 +448,7 @@ def carry(
         limits.end_reported(connection, owner, now)
     reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
     if reading is not None:
+        refusal = _refusal(connection, owner) if reading["unreadable"] else None
         store_reading(
             connection,
             subscription=record_id,
@@ -429,7 +456,7 @@ def carry(
             windows=None if reading["unreadable"] else reading["windows"],
             fetched_at=datetime.fromisoformat(reading["fetched_at"]),
             device=UUID(reading["device_id"]),
-            carried=True,
+            since=None if refusal is None else refusal[0],
         )
 
 
@@ -441,12 +468,12 @@ _READ_BACK = (
     " ON CONFLICT DO NOTHING"
 )
 _UNREADABLE_BACK = (
-    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %(owner)s,"
-    " COALESCE(q.unreadable_since, q.fetched_at), q.device_id FROM hub.subscription_quota q"
+    "INSERT INTO hub.quota_unreadable (owner_id, since, refused_at, device_id) SELECT %(owner)s,"
+    " COALESCE(q.unreadable_since, q.fetched_at), q.fetched_at, q.device_id FROM hub.subscription_quota q"
     " WHERE q.credential_id = %(id)s AND q.unreadable ON CONFLICT DO NOTHING"
 )
-"""The newest reading of a record, kept by its owner from now on (`carry_back`); a refused one with the first
-refusal in a row."""
+"""The newest reading of a record, kept by its owner from now on (`carry_back`); a refused one with its start and its
+newest refusal."""
 
 
 def carry_back(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
@@ -463,7 +490,7 @@ def carry_back(connection: Connection, record_id: UUID, owner: UUID, kind: str, 
         connection.execute(_UNREADABLE_BACK, names)
 
 
-_UPSERT_PROGRAM_READING = _INSERT_READING + " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
+_UPSERT_PROGRAM_READING = _REPORTED + " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
 UPSERT_RECORD_READING = _UPSERT_PROGRAM_READING + "c.id = %(id)s" + _NEWER_READING
 """The reading of exactly the owner's record of a further program an item names (`subscription_id` with `family`)."""
 UPSERT_FAMILY_READING = _UPSERT_PROGRAM_READING + "c.is_primary" + _NEWER_READING

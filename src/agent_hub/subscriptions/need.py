@@ -91,16 +91,17 @@ REFUSED = (
     f" SELECT c.id, c.owner_id, '{UNREADABLE}', '{MANUAL}', %(fetched)s, %(fetched)s, %(device)s"
     " FROM hub.credential c WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
-    " WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at > %(fetched)s)"
+    " WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at >= %(fetched)s)"
     f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
-    " WHERE s.owner_id = c.owner_id AND s.fetched_at > %(fetched)s))"
+    " WHERE s.owner_id = c.owner_id AND s.fetched_at >= %(fetched)s))"
     " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, record_version = NULL"
     " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"
     f" AND (hub.subscription_need.cause = '{UNREADABLE}' OR %(replace)s)"
     " RETURNING credential_id"
 )
-"""The hub's own need of a refused reading (module docstring); none for a refusal older than a reading that worked."""
+"""The hub's own need of a refused reading (module docstring); none for a refusal that is not newer than a
+reading that worked (`agent_hub.subscriptions.order`)."""
 
 
 SKEW = timedelta(seconds=TIME_WINDOW_SECONDS)
