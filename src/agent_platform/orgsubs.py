@@ -147,10 +147,6 @@ def _base(org: str) -> str:
     return f"/v1/orgs/{segment(org)}"
 
 
-def _now() -> str:
-    return format_time(datetime.now(UTC))
-
-
 def _sealed(
     account: Account,
     record_id: str,
@@ -161,9 +157,18 @@ def _sealed(
     key: bytes,
     body: dict[str, Any],
     kind: str,
+    after: object,
 ) -> dict[str, Any]:
+    """The next version of a record, never signed before `after`, the `ts` of the one it replaces, when it is a
+    subscription (`sublist.signed_at`)."""
     fields = new_header(
-        id=record_id, owner=owner, kind=kind, version=version, epoch=epoch, author=account.actor, ts=_now()
+        id=record_id,
+        owner=owner,
+        kind=kind,
+        version=version,
+        epoch=epoch,
+        author=account.actor,
+        ts=sublist.signed_at(kind, after),
     )
     return seal_credential(key, fields, body_json(body), account.signer.sig)
 
@@ -542,7 +547,7 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
     (`not_compared`), and `address_fallback` as well when a stored address decided that the organization does not hold
     the account (`_compared`)."""
     try:
-        kind, version, body, _sig = _open(account, record_id, None)
+        kind, version, body, _signed = _open(account, record_id, None)
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     try:
@@ -593,16 +598,16 @@ def _address(kind: str, body: dict[str, Any]) -> object:
     return subaddresses.program_address(body) if kind == PROGRAM_KIND else body.get("email")
 
 
-def _open(account: Account, record_id: str, org: str | None) -> tuple[str, int, dict[str, Any], str]:
-    """The kind, version, body and signature of a subscription of either provider where it lies now: the caller's own,
-    or with `org` the organization's; `not_found` when it is not there (any more)."""
+def _open(account: Account, record_id: str, org: str | None) -> tuple[str, int, dict[str, Any], tuple[str, str]]:
+    """The kind, version, body and `(signature, ts)` of a subscription of either provider where it lies now: the
+    caller's own, or with `org` the organization's; `not_found` when it is not there (any more)."""
     answer = subscriptions.fetch(account, record_id)
     if answer is None or answer.get("owner_id") != (account.user_id if org is None else org):
         raise subscriptions.Unverifiable("not_found")
     keys = account.cred_keys() if org is None else account.org_cred_keys(org)
     kind = sublist.kind_of(answer)
     header, body = subscriptions.open_own(account, record_id, answer, keys, org=org, kind=kind)
-    return kind, int(str(header["version"])), body, str(answer["record"]["sig"])
+    return kind, int(str(header["version"])), body, (str(answer["record"]["sig"]), str(header["ts"]))
 
 
 def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -716,7 +721,7 @@ def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict
             continue
         shown = {"id": meta["id"], "provider": meta.get("provider", subscriptions.FIRST_PROVIDER)}
         try:
-            kind, _version, body, _sig = _open(account, meta["id"], None)
+            kind, _version, body, _signed = _open(account, meta["id"], None)
         except subscriptions.Unverifiable as error:
             found.append({**shown, "unverifiable": error.code})
             continue
@@ -835,7 +840,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
     before: subscriptions.ReadRecord | None = None
     while True:
         try:
-            kind, version, body, sig = _open(account, record_id, org if target is not None else None)
+            kind, version, body, (sig, ts) = _open(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
             return _failed_item(account, url, record_id, error.code)
         now = subscriptions.read_record(kind, (version, sig), body)
@@ -860,7 +865,9 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
             _seal_use(body, org, account.user_id, kind, back=target is not None)
-            record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
+            record = _sealed(
+                account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind, after=ts
+            )
             used = _item_use(body, target)
         finally:
             body.pop("mailbox", {}).clear()
@@ -1158,7 +1165,7 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
     """Every record of the organization opened with its key: its subscriptions of both providers, its KAS login (kind
     `kas`, ADR-418 as amended on 2026-12-23) and its company GitHub records, as `(kind, version, body)` with the record
-    ID in `body["__id"]`. The sealed records come with the list, in one request, also those it does not name yet
+    ID in `body["__id"]` and, but for GitHub, the `ts` of its header in `body["__ts"]`. The sealed records come with the list, in one request, also those it does not name yet
     (`_every`); one the list names without its record is `not_found`, and nothing is rotated without it."""
     found: list[tuple[str, int, dict[str, Any]]] = []
     answer = sublist.of_org(account, org, sealed=True)
@@ -1176,7 +1183,7 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
         # the KAS login of an author that left is rotated by the remaining admins (`former_reader_key`)
         former = (org, skip) if item.get("kind") == KAS else None
         version, opened = opened_org_record(log, readers, keys, record, former=former)
-        found.append((str(item["kind"]), version, {**opened, "__id": str(header.get("id"))}))
+        found.append((str(item["kind"]), version, {**opened, "__id": str(header.get("id")), "__ts": header["ts"]}))
     identities, _defaults = list_identities(account)
     for meta in identities:
         if meta.owner_kind != ORG or meta.owner_id != org:
@@ -1281,11 +1288,11 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     wraps = [make_wrap(account.signer, WrapSlot(CRED, org, epoch, reader), kems[reader], key) for reader in readers]
     records: list[dict[str, Any]] = []
     for kind, version, body in opened:
-        record_id = body.pop("__id")
-        fields = new_header(
-            id=record_id, owner=org, kind=kind, version=version + 1, epoch=epoch, author=account.actor, ts=_now()
+        record_id, ts = body.pop("__id"), body.pop("__ts", None)
+        record = _sealed(
+            account, record_id, org, version=version + 1, epoch=epoch, key=key, body=body, kind=kind, after=ts
         )
-        records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
+        records.append(record)
     if len(records) <= ROTATED_AT_ONCE and sum(len(record["ct"]) for record in records) <= PART_BYTES:
         account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
     else:

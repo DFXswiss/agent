@@ -197,7 +197,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -237,7 +237,7 @@ from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
+from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
@@ -1221,6 +1221,7 @@ def _seal_put(
     named: dict[str, Any] | None = None,
     primary: bool = False,
     same_login: bool = False,
+    after: object = None,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
@@ -1229,6 +1230,7 @@ def _seal_put(
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
     so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
     The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use.
+    `after` is the `ts` of the version it replaces, before which it is never signed (`sublist.signed_at`).
     The answer is the hub's with the signature of the record written (`sig`)."""
     latest = max(keys)
     fields = new_header(
@@ -1238,7 +1240,7 @@ def _seal_put(
         version=version + 1,
         epoch=latest,
         author=account.actor,
-        ts=format_time(datetime.now(UTC)),
+        ts=sublist.signed_at(kind, after),
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
@@ -2013,6 +2015,7 @@ def change(
                 named=named,
                 primary=primary,
                 same_login=same,
+                after=header["ts"],
             )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:

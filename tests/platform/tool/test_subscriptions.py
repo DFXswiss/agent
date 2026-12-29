@@ -65,7 +65,7 @@ def sealed(
         version=opt.get("version", 1),
         epoch=opt.get("epoch", 1),
         author=author or user.id,
-        ts=now_ms_text(),
+        ts=opt.get("ts") or now_ms_text(),
     )
     signer = hub.platform_devices[author].sig if author in hub.platform_devices else user.identity.sig
     return seal_credential(opt.get("key") or user.cred_keys[1], fields, body_json(content), signer)
@@ -1245,6 +1245,53 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
         assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, "name": "Seat"})
     else:
         assert (len(sent), hub.credentials[(account.id, kind)]["record"]) == (1, again)
+
+
+AHEAD, BEHIND = "2999-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"
+"""The signed times of a clock that ran far ahead and of a version from long ago."""
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("before", [AHEAD, BEHIND])
+def test_a_change_is_never_signed_before_the_version_it_replaces(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, before: str
+) -> None:
+    """Review 1 of #4265: a device refuses what was signed before the login that was stored again, so a release that is
+    withdrawn after a version of a clock that ran ahead has to name that time; else it is the own time."""
+    rid = add(hub, account.id, sealed(hub, account, login_of(kind, name="Team"), kind=kind, ts=before))
+    changes = (("use", "--measure"), ("rename", "--name", "New"), ("logout",))
+    for version, (command, *options) in enumerate(changes, start=2):
+        code, done = tool.run("subscriptions", command, "--id", rid, *options)
+        assert (code, done.get("version")) == (0, version), done
+        ts = state_of(hub).records[rid]["record"]["header"]["ts"]
+        assert ts == AHEAD if before == AHEAD else BEHIND < ts <= now_ms_text()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("stored_as", ["ahead", "closed", "behind", "forged", "none"])
+def test_a_login_by_its_kind_is_never_signed_before_the_one_it_replaces(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, stored_as: str
+) -> None:
+    """Also over a record whose author is known but which does not open here (`closed`). A time nobody signed counts for
+    nothing (`forged`), and a first login has the own time."""
+    rid = own_login(hub, account, kind)
+    login = held(hub, account, kind)
+    key = b"w" * 32 if stored_as == "closed" else None
+    ts = BEHIND if stored_as == "behind" else AHEAD
+    record = sealed(hub, account, login, kind=kind, record_id=rid, ts=ts, key=key)
+    if stored_as == "forged":
+        record = {**record, "sig": record["sig"][::-1]}
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    if stored_as == "none":
+        del hub.credentials[(account.id, kind)]
+    writer = Account.open(Home.from_env(tool.env))
+    try:
+        written = put_record(writer, kind, {**login, "token": "new-token"})
+    finally:
+        writer.close()
+    assert written == {"stored": True, "version": 1 if stored_as == "none" else 2}
+    signed = hub.credentials[(account.id, kind)]["record"]["header"]["ts"]
+    assert signed == AHEAD if stored_as in {"ahead", "closed"} else BEHIND < signed <= now_ms_text()
 
 
 def test_a_pasted_login_whose_address_misses_an_organization_names_what_is_stored(

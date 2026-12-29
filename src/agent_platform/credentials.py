@@ -20,7 +20,7 @@ written over: the write is refused (`author_not_writer`) - the rotation re-signs
 A subscription (`subaddresses.KINDS`) is written only with the address of its account, sealed for the user and for the
 organizations the user is a member of (`subaddresses.address_fields`, ADR-1892 section 6e); a body that names none is
 refused before anything is sent (`email_required`). A new login keeps the name, the note, the use and the mailbox of
-the record it replaces (`KEPT`).
+the record it replaces (`KEPT`), and is signed no earlier than that one (`sublist.signed_at`).
 """
 
 from __future__ import annotations
@@ -28,14 +28,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 from agent_platform import subaddresses, sublist
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
+from agent_runner.crypto.encoding import body_json, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
@@ -654,6 +654,19 @@ def _replaced(account: Account, kind: str, record: dict[str, Any], current: dict
     return _opened(account, kind, record, lambda _writer: author) or {}
 
 
+def _replaced_ts(account: Account, kind: str, record: dict[str, Any] | None) -> object:
+    """The `ts` the stored subscription a new login replaces was signed with (`sublist.signed_at`), also of one that
+    does not open here; None without one, for another kind and when its signature does not verify: the hub alone could
+    have named that time."""
+    if record is None or kind not in subaddresses.KINDS:
+        return None
+    author = author_key(account, record["header"].get("author"))
+    try:
+        return None if author is None else verify_credential(record, author)["ts"]
+    except CryptoError:
+        return None
+
+
 @dataclass
 class ReadFirst:
     """The record a write read first, over all its attempts: a later attempt that finds another record in its place is
@@ -724,7 +737,7 @@ def _put(
         version=version + 1,
         epoch=epoch,
         author=account.actor,
-        ts=format_time(datetime.now(UTC)),
+        ts=sublist.signed_at(kind, _replaced_ts(account, kind, record)),
     )
     further: list[str] = []
     email: str | None = None

@@ -709,6 +709,8 @@ commands and options as `agent-platform <group> --help` lists them):
     Such a change is repeated once after `version_conflict`, and only over a later version of the record it opened first: a higher version with the same login, or with the same address and no two different accounts.
     Any other record under the ID may be one deleted and created again: the change ends as `hub_refused` with `subscription_replaced`, and nothing is written into it.
     The same holds for the one repetition of a login stored by its kind (`claude connect`, `sync`, `setup-token`, `credentials set-subscription`); a record that did not open is repeated only over the same state.
+    A new version of a subscription is signed at the own time, but never before the `ts` of the version it replaces, by every command that seals one: a login, a change, a move, the rotation of a credential key and the re-seal after it.
+    A device refuses what was signed before the login that was stored again, so after a version of a clock that ran ahead a withdrawn release would else never reach it; a new record has the own time, as every record of another kind.
     A first login, over no stored record, names no signature and is stored there as before.
     A record that names no address is known by the one the hub keeps beside it, as long as its signature is the same before and after that one is read; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
     The own records are those the hub lists and those only `own_addresses` names (a record before its first measurement, or one whose account nobody names).
