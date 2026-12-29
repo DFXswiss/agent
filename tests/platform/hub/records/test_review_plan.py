@@ -323,7 +323,7 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
                 review_records.PULL_RESPONSIBLE_HELD: ("b" * 40, True, RESPONSIBLE, False),
             },
             RESPONSIBLE,
-            "stale_head",
+            "head_not_seen",  # while it waits, and after it: no reconciliation named another head yet
         ),
         (
             {

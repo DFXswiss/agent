@@ -710,6 +710,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # repository, number, head and task in the clear, of one organization and behind the switch
         # `pull_records_all_repositories`; its records and to-dos name that row instead of a core repository
         ("pull_record_pull",),
+        # when a verdict that waits for its head first came (ADR-4405, migration `20261229224200_pull_record_wait`): the
+        # operation and its organization, no repository, number or head
+        ("pull_record_wait",),
         # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_note",),
         # who a pull request waits for (`agent_hub.personwaits`, migration `20261227120033_pull_person_wait`): the hub's

@@ -880,8 +880,11 @@ def _outside_refused(
     """The reason the row of a pull request outside the core repositories (`outside.held`) takes no review record of
     the head and run of `facts`, in the order of the reasons (module docstring, "Outside the core repositories"):
     another head than the row's a reason of `OTHER_HEAD` (`_outside_head`), then the one rule of a record that counts
-    (`agent_hub.records.guard.outside`); None when the row takes it."""
+    (`agent_hub.records.guard.outside`); None when the row takes it. A head that is not outdated and that the hub's
+    newest read found without a change waits for nothing: that rule refuses it."""
     head = _KNOWN if pull.head == facts.head_sha else _outside_head(connection, pull, facts, asked)
+    if head.refused == "head_not_seen" and pull.no_change(facts.head_sha):
+        head = _KNOWN
     if head.refused is not None:
         return head.refused, head
     return guard.outside(connection, pull, given, facts.head_sha, facts.run), head
