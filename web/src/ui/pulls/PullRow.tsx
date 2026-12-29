@@ -404,7 +404,7 @@ export function PullRow({
           data-testid="pulls.unknown-reason"
           data-reason={display.reason}
         >
-          {t(`pulls.unknown.${display.reason}`)}
+          {t(`pulls.unknown.reason.${display.reason}`)}
         </span>
       )}
       {pull === null && (

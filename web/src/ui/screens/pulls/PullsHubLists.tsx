@@ -250,7 +250,7 @@ function HubUnknown({ scope }: { readonly scope: PullsScope }) {
       {
         key: REASON_KEY,
         label: t('pulls.unknown.filter'),
-        options: UNKNOWN_REASONS.map((value) => ({ value, label: t(`pulls.unknown.${value}`) })),
+        options: UNKNOWN_REASONS.map((value) => ({ value, label: t(`pulls.unknown.reason.${value}`) })),
       },
     ],
     [t],
