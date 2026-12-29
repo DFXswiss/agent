@@ -475,6 +475,49 @@ describe('putCredential', () => {
     expect(sigs().slice(3)).toEqual([undefined]);
   });
 
+  it('retries once after a version conflict or a stale epoch', async () => {
+    const t = await credWorld();
+    let conflicts = 1;
+    t.client.on('PUT /v1/me/credentials/mailbox', (body) => {
+      if (conflicts-- > 0) throw new HubError('version_conflict', 409);
+      return t.hub.put('mailbox', body as never);
+    });
+    expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(1);
+    expect(t.client.of('PUT /v1/me/credentials/mailbox')).toHaveLength(2);
+    t.client.on('PUT /v1/me/credentials/mailbox', () => {
+      throw new HubError('epoch_stale', 400);
+    });
+    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('epoch_stale');
+    t.client.on('PUT /v1/me/credentials/mailbox', () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('forbidden');
+    t.client.on('PUT /v1/me/credentials/mailbox', () => {
+      throw new TypeError('network');
+    });
+    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBeUndefined();
+  });
+
+  it('refuses invalid bodies and unexpected answers, and takes a fresh ID when the stored one is unreadable', async () => {
+    const t = await credWorld();
+    expect(await codeOf(() => putCredential(t.context, 'mailbox', { ...MAILBOX, imap_port: 0 }))).toBe(
+      'params_invalid',
+    );
+    t.client.on('PUT /v1/me/credentials/mailbox', () => ({ version: 9 }));
+    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('unavailable');
+    t.client.on('PUT /v1/me/credentials/mailbox', () => null);
+    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('unavailable');
+    t.hub.records.set('mailbox', { record: { header: 'x' } as never, version: 3, epoch: 1, updated_at: TS });
+    t.client.on('PUT /v1/me/credentials/mailbox', (body) => ({
+      version: (body as { record: { header: { version: number } } }).record.header.version,
+    }));
+    expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(4);
+    const sent = t.client.of('PUT /v1/me/credentials/mailbox').at(-1)!.body as { record: { header: { id: string } } };
+    expect(sent.record.header.id).toMatch(/^[0-9a-f-]{36}$/);
+    t.hub.records.set('mailbox', { record: { header: { id: 7 } } as never, version: 3, epoch: 1, updated_at: TS });
+    expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(4);
+  });
+
   /** The world with the routes of a subscription's record by its kind. */
   async function subscriptionWorld(kind: (typeof LOGINS)[number][0]) {
     const t = await credWorld();
@@ -538,49 +581,6 @@ describe('putCredential', () => {
     // a first login needs none
     t.hub.records.delete(kind);
     expect(await putCredential(t.context, kind, body)).toBe(1);
-  });
-
-  it('retries once after a version conflict or a stale epoch', async () => {
-    const t = await credWorld();
-    let conflicts = 1;
-    t.client.on('PUT /v1/me/credentials/mailbox', (body) => {
-      if (conflicts-- > 0) throw new HubError('version_conflict', 409);
-      return t.hub.put('mailbox', body as never);
-    });
-    expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(1);
-    expect(t.client.of('PUT /v1/me/credentials/mailbox')).toHaveLength(2);
-    t.client.on('PUT /v1/me/credentials/mailbox', () => {
-      throw new HubError('epoch_stale', 400);
-    });
-    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('epoch_stale');
-    t.client.on('PUT /v1/me/credentials/mailbox', () => {
-      throw new HubError('forbidden', 403);
-    });
-    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('forbidden');
-    t.client.on('PUT /v1/me/credentials/mailbox', () => {
-      throw new TypeError('network');
-    });
-    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBeUndefined();
-  });
-
-  it('refuses invalid bodies and unexpected answers, and takes a fresh ID when the stored one is unreadable', async () => {
-    const t = await credWorld();
-    expect(await codeOf(() => putCredential(t.context, 'mailbox', { ...MAILBOX, imap_port: 0 }))).toBe(
-      'params_invalid',
-    );
-    t.client.on('PUT /v1/me/credentials/mailbox', () => ({ version: 9 }));
-    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('unavailable');
-    t.client.on('PUT /v1/me/credentials/mailbox', () => null);
-    expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('unavailable');
-    t.hub.records.set('mailbox', { record: { header: 'x' } as never, version: 3, epoch: 1, updated_at: TS });
-    t.client.on('PUT /v1/me/credentials/mailbox', (body) => ({
-      version: (body as { record: { header: { version: number } } }).record.header.version,
-    }));
-    expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(4);
-    const sent = t.client.of('PUT /v1/me/credentials/mailbox').at(-1)!.body as { record: { header: { id: string } } };
-    expect(sent.record.header.id).toMatch(/^[0-9a-f-]{36}$/);
-    t.hub.records.set('mailbox', { record: { header: { id: 7 } } as never, version: 3, epoch: 1, updated_at: TS });
-    expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(4);
   });
 });
 

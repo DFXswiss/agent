@@ -15,8 +15,7 @@
 //   not move: `address_required`, before any job is started.
 // - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
-//   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once, if
-//   it continues the login that was opened first (`replaced.ts`): else the move ends `subscription_replaced`.
+//   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
 // - One account, one record: a login of either provider whose account the organization already holds is refused before
 //   any job (`same_account`), since both would share one quota, and compared again before a second write. The
 //   organization's records of the provider that do not open here cannot be compared, nor two logins of which one names
@@ -25,7 +24,8 @@
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
 // - The write replaces only the record that was opened, by its signature. A hub that does not compare it stores nothing
-//   and the move ends `signature_hub_outdated` (`newer.ts`).
+//   and the move ends `signature_hub_outdated` (`newer.ts`). A second write goes only over a continuation of the login
+//   that was opened first (`replaced.ts`), else the move ends `subscription_replaced`.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
