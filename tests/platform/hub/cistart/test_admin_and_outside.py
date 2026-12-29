@@ -106,10 +106,9 @@ def _elsewhere(checkpoints: Checkpoints) -> str:
     """Another workgroup of the organization, without a grant of the admin (nobody holds one)."""
     wg = new_id()
     checkpoints.outbox.desk.execute(
-        "INSERT INTO hub.workgroup SELECT (jsonb_populate_record(w, jsonb_build_object('id', %s::text))).*"
-        " FROM hub.workgroup w WHERE w.id = %s",
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)",
         wg,
-        str(checkpoints.scene.wg),
+        str(checkpoints.scene.org),
     )
     return wg
 
@@ -132,7 +131,7 @@ def test_an_admin_reaches_every_workgroup_of_the_organization(checkpoints: Check
     status, page = error(admin.browser.get(path, params=query))
     assert (status, [item["id"] for item in page["starts"]]) == (200, [made["id"]])
     clock.advance(1)
-    desk.execute("UPDATE hub.workgroup SET archived_at = %s WHERE id = %s", clock(), wg)
+    desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", wg)
     assert error(admin.browser.post(path, json=body)) == (403, {"error": "forbidden"})
     unknown = f"/v1/workgroups/{new_id()}/ci-starts"
     clock.advance(1)

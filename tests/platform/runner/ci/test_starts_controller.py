@@ -1745,7 +1745,8 @@ def test_an_admins_start_past_the_review_rule_runs_the_checks_of_a_head_without_
     assert any(line.startswith("ci.review_passed_over number=7") for line in logs)
     key = control.config.repositories[0].key
     assert (control.past_review, _ledger(tmp_path)["past_review"]) == ({(key, 7): SHA}, [[key, 7, SHA]])
-    again, _link, _github, _clock, _logs = _controller(tmp_path)
+    again, _link, _github, ticker, _logs = _setup(tmp_path)
+    _ticks(again, ticker, 1)  # the ledger is loaded at the first poll
     assert again.past_review == {(key, 7): SHA}
     github.open = [replace(github.open[0], sha=NEW)]
     _ticks(control, clock, 3)

@@ -11,7 +11,8 @@ accepted), the first page of its records with the row and the records of its hea
 records of its earlier heads with their total, the findings of the round's record, the first page of its to-dos, a
 person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's
 review facts of the round's head with and without the number and of the round's earlier head without it (`GET
-/v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). Every request and every
+/v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). After the rounds the verdicts
+of a head the hub does not keep yet and of another task (`_true_heads`, ADR-4405). Every request and every
 statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
 hub call inventory. The test marked `timing` holds the bound; the test of every run (ADR-3753) makes one round of the
 same calls beside a few pull requests, with the same answers and statements, and judges no time."""
@@ -44,6 +45,7 @@ from tests.platform.hub.contexts.conftest import (
 )
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.contexts.test_ready_outside_hub import by_admin
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
@@ -53,6 +55,8 @@ from tests.platform.hub.quiet import quiet
 PULLS, RECORDS, TODOS, BUSY = 20_000, 4, 2, 400
 ROUNDS = 20
 BOUND_MS = 100.0
+GRACE_S = 301
+"""A little more than `agent_hub.records.outside.GRACE`: a read of the session counts again after a push."""
 REPO = "example-org/measured"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
@@ -185,10 +189,43 @@ def _calls(
         took.setdefault("todos", []).append(ms)
         took.setdefault("todo done", []).append(_todo_done(writer, task, head))
         _device_reads(ops.fleet.client(ops.device), head, _head(ROUNDS + 1), took)
+    _true_heads(ops, owner, session, took)
     _reads_the_list(figures)
     _reads_the_rows(figures)
     assert figures.snapshot().failures == 0
     return figures, took
+
+
+def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
+    """The verdicts of ADR-4405, `ROUNDS` times each: one of a head the hub does not keep yet, which waits for its read
+    (`503`), the same head with the session's own read of GitHub, which moves the row, one of another task
+    (`other_task`), and one of another task of an admin, which stores the record."""
+    other, stranger = ops.session()
+    # a row the hub reads, so a verdict of another head waits for that read
+    owner.execute(
+        "UPDATE hub.pull_record_pull SET state = 'open', read_at = %s WHERE org_id = %s AND repo = %s",
+        (ops.hub.clock(), ops.desk.org, REPO),
+    )
+    for round_ in range(ROUNDS):
+        ops.hub.clock.advance(GRACE_S)
+        named = {"repo": REPO, "number": 1, "head_sha": _head(ROUNDS + 2 + round_)}
+        body = verdict(ops, session, **named)
+        waiting, ms = _timed(partial(ops.register, body))
+        assert waiting.status_code == 503, waiting.text
+        took.setdefault("record that waits", []).append(ms)
+        read = {"operation_id": done(ops, session, "github.get_pull_request"), "head_sha": named["head_sha"]}
+        body = verdict(ops, session, **named, read=read, details=True)
+        moved, ms = _timed(partial(ops.register, body))
+        assert told(moved.json()) == ACCEPTED
+        took.setdefault("record of a head the session read", []).append(ms)
+        by_admin(ops, other, admin=False)
+        refused, ms = _timed(partial(ops.register, verdict(ops, stranger, **named, run=2)))
+        assert told(refused.json())[2] == {"refused": "other_task"}
+        took.setdefault("record of another task", []).append(ms)
+        by_admin(ops, other)
+        stored, ms = _timed(partial(ops.register, verdict(ops, stranger, **named, run=2)))
+        assert told(stored.json()) == ACCEPTED
+        took.setdefault("record of an admin's other task", []).append(ms)
 
 
 def _vacuumed(database: HubDatabase, *tables: str) -> None:

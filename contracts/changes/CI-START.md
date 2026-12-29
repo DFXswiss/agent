@@ -103,7 +103,7 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `api/device-ci-starts.response.json`: new required list `past_review` in the form of `starts`: those starts, which stand in no other list; the five lists together hold at most 20.
   An older runner or controller does not read it, so such a start waits for a newer one or expires after an hour.
 - `audit/pr.ci_start.json`: new optional detail `passed_over` (`review1_missing`).
-- The refusal `409 conflict` `not_the_head` of the start names the kept head as `head_sha` in its detail.
+- The refusal `409 conflict` `not_the_head` of the start names the kept head as `head_sha` in its detail (`common.json`, `error.detail`).
 - The routes serve a pull request of a repository the organization does not list from its row of `hub.pull_record_pull`, and an admin in every workgroup of the organization that is not archived.
 - `hub.ci_start.past_review` (boolean, default false; migration `20261229161843_ci_start_past_review`).
 - Fixtures: `past-review`, `passed-over`, `passed-over-other`.

@@ -2012,8 +2012,8 @@ class Controller:
 
     @staticmethod
     def _heads_of(entries: object) -> list[tuple[str, int, str]]:
-        """The heads of the ledger's `gated` (`_gate`, ADR-1145) or `past_review` (`_start_end`, ADR-4405); an entry that
-        does not fit is left out."""
+        """The heads of the ledger's `gated` (`_gate`, ADR-1145) or `past_review` (`_start_end`, ADR-4405); an entry
+        that does not fit is left out."""
         found: list[tuple[str, int, str]] = []
         for entry in entries if isinstance(entries, list) else []:
             if not isinstance(entry, list) or len(entry) != 3:

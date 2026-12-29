@@ -176,6 +176,7 @@ def test_a_verdict_does_not_wait_for_a_read_that_does_not_come(ops: Ops, why: st
     elif why == "never read":
         ops.hub.clock.advance(outside_read.NEW_SECONDS + 1)
     body = verdict(ops, session, **PULL, head_sha=NEWER)
+    ops.hub.clock.advance(1)  # the read of `created` began before the verdict first came
     if why == "waited":
         waits(ops, body, review_records.AGAIN_S)
         ops.hub.clock.advance(review_records.WAIT.total_seconds() + 1)
@@ -252,7 +253,7 @@ def test_a_core_pull_request_the_read_leaves_at_its_head_is_stale(
     _repo, session, _queue = core(ops, monkeypatch)
     body = verdict(ops, session, head_sha=NEWER, findings=[], details=True)
     if why == "not read":
-        ops.desk.execute("UPDATE hub.core_repo SET reader = 'throttled'")
+        ops.desk.execute("UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now()")
     else:
         waits(ops, body, review_records.CORE_AGAIN_S)
         ops.hub.clock.advance(5 if why == "read" else review_records.CORE_WAIT.total_seconds() + 1)
