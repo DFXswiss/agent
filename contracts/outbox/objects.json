@@ -400,6 +400,11 @@
                         "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
                       },
                       "maxItems": 4
+                    },
+                    "base_sha": {
+                      "description": "with boundaries: the head of the default branch the walk passed over (the push result's base); the hub counts the boundaries only while it is one of the default branch's heads since its last rewrite (hub.core_default_head); absent: the boundaries prove nothing",
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
                     }
                   },
                   "required": [

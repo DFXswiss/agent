@@ -773,8 +773,13 @@ def _push(hand: Hand) -> list[Read]:
     ref = hand.payload.get("ref")
     if not isinstance(ref, str) or not ref.startswith("refs/heads/") or _text(ref[11:], BRANCH_MAX) is None:
         return []
+    from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
     branch, after = ref[11:], _sha(hand.payload.get("after"))
     before = _sha(hand.payload.get("before"))
+    # the line of the default branch's heads a merge owner's head proof rests on (ADR-695 addendum of 2026-12-29)
+    forced = hand.payload.get("forced")
+    heads.default_pushed(connection, repo.id, branch, before=before, after=after, forced=forced, now=hand.now)
     reads: list[Read] = []
     if branch in repo.branches:
         plain = hand.payload.get("forced") is False and after is not None

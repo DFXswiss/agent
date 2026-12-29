@@ -2004,15 +2004,27 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_request.owner_exempt` boolean NOT NULL DEFAULT false (hub migration `20261229120000_owner_head_writes`): the request's last assessment lifted such a person's exemption, so the executor asks that person's authority again right before the write and at each look in GitHub's merge queue (ADR-695 addendum of 2026-12-29, `merging.executor._owner_gone`).
     Hub migration `20261229142415_owner_head_write_repairs` sets it on every request still waiting in GitHub's merge queue (`queued` with `enqueued_at`) that was enqueued before the column came, whose exemption no column recorded
 - Table: `core_head_write`
-  - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters, counted so since `20261229142415_owner_head_write_repairs`), `head_sha` text (40 or 64 hex), `before_sha` text NULL (40 or 64 hex), `created` boolean (only with `before_sha` NULL), `boundaries` text[] NULL (at most 4), `at` timestamptz
-  - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`), (`repo_id`, `head_sha`) INCLUDE (`task_id`, `boundaries`)
+  - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters, counted so since `20261229142415_owner_head_write_repairs`), `head_sha` text (40 or 64 hex), `before_sha` text NULL (40 or 64 hex), `created` boolean (only with `before_sha` NULL), `boundaries` text[] NULL (at most 4), `at` timestamptz, `base_sha` text NULL (40 or 64 hex)
+  - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`), (`repo_id`, `head_sha`) INCLUDE (`task_id`, `boundaries`, `base_sha`)
   - Notes: the head a succeeded `github.push`, `github.rebase` or `github.create_branch` of a session published in a listed core repository (ADR-695 addendum of 2026-12-29, hub migration `20261229120000_owner_head_writes`, `agent_hub.automerge.heads`): what its `succeeded` transition named (`written`).
     `before_sha` and `created` are kept for the record and prove nothing; `boundaries` are a push's boundary commits (03-api.md, `written`), null when the device named none, so the row proves nothing.
-    The function `core_head_chain(repo, branch, head)` answers the task of the newest row with boundaries of the head and, recursively, of each boundary (one row per head, the newest by `at`).
-    It answers null when the proof breaks (a head or boundary no row with boundaries names, a head that rests on itself or on a head its proof already rests on, more than 200 heads with a head reached on two ways counted twice); the branch plays no part.
+    `base_sha` (hub migration `20261229160000_core_default_head`) is the head of the default branch the push's walk passed over (03-api.md, `written`); a row counts as proof only while it lies on the default branch's current line (`core_default_head`), and a row without it proves nothing.
+    The function `core_head_chain(repo, branch, head)` answers the task of the newest such row with boundaries of the head and, recursively, of each boundary (one row per head, the newest by `at` whose `base_sha` lies on the current line).
+    It answers null when the proof breaks (a head or boundary no such row names, a head that rests on itself or on a head its proof already rests on, more than 200 heads with a head reached on two ways counted twice); the branch plays no part.
     A merge owner's exemption (`owners.HEAD_OWN`) holds only while every such task is a task of that person and no row of a task of anybody else names the branch since two days before the pull request was opened: every commit the branch carries besides the default branch is then the work of that person's tasks.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
+- Table: `core_default_head`
+  - Columns: PK `id` bigint (identity), `org_id` (the repository's organization), `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex; null for a deleted branch), `line` bigint (at most `id`), `at` timestamptz
+  - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `line`) INCLUDE (`branch`, `sha`)
+  - Notes: one row per delivered push to a listed core repository's default branch (ADR-695 addendum of 2026-12-29, hub migration `20261229160000_core_default_head`, `agent_hub.automerge.heads.default_pushed` from `agent_hub.pulls.handoff`).
+    `line` is the `id` of the row that began the run of pushes that were not forced and each started where the one before ended, as `core_branch.linear_since` keeps it by time.
+    A forced push, a deleted branch, a lost delivery or one out of order, and the first push after GitHub's default branch changed begin a new line with the row's own `id`; a second hook's copy of the newest push adds no row.
+    The order is the `id`, never a clock; within a line every head is an ancestor of the newest one.
+    The current line is the line of the repository's newest row while that row names the branch `core_repo` names as default.
+    The migration seeds the line from `core_branch.pushed_sha` where the default branch is a listed branch; any other repository begins one with its next push to the default branch.
+    A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them.
+    The backup carries the rows of the organization with those of `core_head_write`; without them no proof counts
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
     `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);

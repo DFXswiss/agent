@@ -1399,6 +1399,15 @@ class Estate:
                 " ARRAY[repeat('c', 40)], %s)",
                 (new_id(), org, self.task, core_repo, now),
             ),
+            (
+                # a delivered push to the core repository's default branch that began its line (ADR-695, addendum of
+                # 2026-12-29), numbered by its sequence, which the restore continues after the highest ID
+                "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)"
+                " SELECT n.id, r.org_id, r.id, 'main', repeat('c', 40), n.id, %s"
+                " FROM hub.core_repo r CROSS JOIN (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
+                " WHERE r.id = %s",
+                (now, core_repo),
+            ),
             # the organization's unique name and a former one (ADR-2813)
             (
                 "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
