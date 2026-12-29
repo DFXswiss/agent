@@ -807,21 +807,26 @@ def _carried(db: room.Connection, operation: UUID, seq: int, now: datetime) -> d
     return runplace.of_operation(db, operation, seq)
 
 
-def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
-    """The targets of a placed run in the order of a decision (ADR-1452, `scheduler.core.order`), from the devices that
-    hold the test VM's disk and CPU and offer its size (`_admit_run`): online, at the minimum runner version,
-    not an unpaid platform device, with a fresh load score, and without repeated start failures while another one
-    has none (point 8 of `scheduler.core`). Never the points of a new session - its room, a class that offers its size
-    (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys - which a test VM does not
-    need (ADR-1774 section 1)."""
-    rows = [
-        (item.load.score, item, item.fit())
+def run_open(candidates: list[Candidate], now: datetime) -> list[Candidate]:
+    """Of `candidates`, devices that may take a placed run by everything asked before (`_admit_run`), those a decision
+    weighs: online, at the minimum runner version, not an unpaid platform device, with a fresh load score, and without
+    repeated start failures while another one has none (point 8 of `scheduler.core`). So a device that may not take the
+    run must not be among `candidates`: it would push out one that may. Never the points of a new session - its room, a
+    class that offers its size (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys
+    - which a test VM does not need (ADR-1774 section 1)."""
+    found = [
+        item
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
-    if failing and len(failing) < len(rows):
-        rows = [row for row in rows if row[1].device_id not in failing]
+    sound = [item for item in found if item.start_failures < FAILING_THRESHOLD]
+    return sound or found
+
+
+def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
+    """The targets of a placed run (`run_open`) in the order of a decision (ADR-1452, `scheduler.core.order`), from the
+    devices that hold the test VM's disk and CPU and offer its size (`_admit_run`)."""
+    rows = [(item.load.score, item, item.fit()) for item in run_open(candidates, now) if item.load is not None]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
     return [item for _score, item, _fit in order(rows, weights, strain=False)]
 
@@ -1701,7 +1706,7 @@ def _held_move(
         answer = waited(source_max(db, device), disk_need, req.cpus, now - counted_from, MOVING)
         return _end(db, seq, MOVING, answer, now)
     db.execute(
-        f"UPDATE hub.work_start SET retry_at=%s,reason=%s,{COUNTED_SQL} WHERE seq=%s",
+        f"UPDATE hub.work_start SET retry_at=%s,reason=%s,held=NULL,{COUNTED_SQL} WHERE seq=%s",
         (now + RETRY, MOVING, counted_from, seq),
     )
     return {"state": "moving", **rollout}
@@ -2148,9 +2153,12 @@ def _rollout(db: room.Connection, seq: int, since: datetime, now: datetime) -> t
 ELSEWHERE_SQL = "room_elsewhere=COALESCE(room_elsewhere OR %s::boolean, room_elsewhere, %s::boolean)"
 """The record of room elsewhere (module docstring), its judgement given twice: true once true, false only while it
 was never true, unchanged by a grant (None)."""
-HELD_SQL = "held=COALESCE(%s::jsonb, held)"
+HELD_SQL = "held=%s::jsonb"
 """The figures of a judgement without a grant (`agent_hub.capacity.held.kept`), written with its reason and without a
-statement more; None (a grant, an end that judged nothing) keeps those of the last judgement."""
+statement more; None (a grant, an end that judged nothing) clears them, as every other statement that writes a reason
+does, so no figures of an earlier judgement stand beside the same reason when it comes again."""
+TOLD_SQL = "held=COALESCE(held, %s::jsonb)"
+"""In the place of `HELD_SQL` where an end only tells the judgement the ticket holds already (`_end`, `told`)."""
 
 
 _UNTOLD: ContextVar[bool] = ContextVar("work_start_untold", default=False)
@@ -2187,16 +2195,19 @@ def _end(
     *,
     elsewhere: bool | None = None,
     held: Jsonb | None = None,
+    told: bool = False,
 ) -> dict[str, Any]:
     """A final answer: the ticket is closed, so no poll waits for it and the monitoring no longer counts it; a judgement
-    that ended it records room elsewhere (`elsewhere`, module docstring) and its figures (`held`, `HELD_SQL`), the end
-    of a held move changes neither. The worker's `impossible` leaves the ticket open for the request that tells it
-    (`untold`)."""
+    that ended it records room elsewhere (`elsewhere`, module docstring) and its figures (`held`, `HELD_SQL`); an end
+    that judged nothing, as that of a held move, clears the figures. `told`: `reason` is the one the ticket's last
+    judgement wrote (`agent_hub.capacity.later`), so its figures stay (`TOLD_SQL`). The worker's `impossible` leaves
+    the ticket open for the request that tells it (`untold`)."""
     if answer["state"] == IMPOSSIBLE and _UNTOLD.get():
         db.execute(UNTOLD_SQL, (now, reason, elsewhere, elsewhere, held, sorted(BOUNDED), now, seq))
         return answer
     db.execute(
-        f"UPDATE hub.work_start SET closed_at=%s,reason=%s,{ELSEWHERE_SQL},{HELD_SQL} WHERE seq=%s",
+        f"UPDATE hub.work_start SET closed_at=%s,reason=%s,{ELSEWHERE_SQL},{TOLD_SQL if told else HELD_SQL}"
+        " WHERE seq=%s",
         (now, reason, elsewhere, elsewhere, held, seq),
     )
     return answer

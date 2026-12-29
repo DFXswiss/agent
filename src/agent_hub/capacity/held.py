@@ -183,6 +183,6 @@ def held_back(
 
 def kept(found: Mapping[str, Any], now: datetime) -> Jsonb:
     """What the ticket keeps of `held_back`'s answer `found` of the judgement at `now` (`hub.work_start.held`): the
-    reason it belongs to, the time and the figures, never the sentence. A reader shows them only while the ticket still
-    has that reason: a later reason without a judgement of its own (a refusal of the device) has no figures."""
+    reason it belongs to, the time and the figures, never the sentence. Every statement that writes a reason without a
+    judgement of its own (a refusal of the device, a placement) clears them."""
     return Jsonb({"at": format_time(now), "reason": found["reason"], **{name: found[name] for name in RESOURCES}})

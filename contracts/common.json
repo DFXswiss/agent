@@ -4906,7 +4906,7 @@
     },
     "refused_vm_start": {
       "type": "object",
-      "description": "a start of a work VM or test VM that has no VM (agent_hub.analysis.starts)",
+      "description": "a start of a work VM or test VM that has no VM (agent_hub.analysis.starts); a start on its session's own device without a grant time that ended without a reason is not listed, since the hub cannot tell whether it had a grant",
       "properties": {
         "operation_id": {
           "anyOf": [
@@ -4949,7 +4949,7 @@
         },
         "device_id": {
           "$ref": "#/$defs/uuid",
-          "description": "the device that asked, whose figures disk, memory and cores are"
+          "description": "the device that asked; judged_at, disk, memory and cores are the figures of this device alone, also for a start the hub may place on another one"
         },
         "device_name": {
           "anyOf": [
@@ -4959,7 +4959,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "the name of the device while it serves the workgroup now; null once it left, or without a name"
         },
         "created_at": {
           "$ref": "#/$defs/time"
@@ -4984,7 +4985,7 @@
               "type": "null"
             }
           ],
-          "description": "what held the start at its last judgement (hub.work_start.reason): turn, busy, disk, moving, refused or ineligible today; null for a start never judged"
+          "description": "what held the start at its last judgement (hub.work_start.reason): turn, busy, disk, moving, refused or ineligible today; of a start the hub places it covers every device that may take it, not only the one that asked; null for a start never judged, or whose grant ended without a new judgement"
         },
         "room_elsewhere": {
           "anyOf": [
@@ -5006,7 +5007,7 @@
               "type": "null"
             }
           ],
-          "description": "when the figures were read; null without kept figures"
+          "description": "when the figures were read; null without kept figures, as where the reason came from no judgement (a device refused the VM)"
         },
         "disk": {
           "anyOf": [
@@ -5105,7 +5106,7 @@
               "type": "null"
             }
           ],
-          "description": "the cores asked and the cores of the device; null without kept figures of this reason"
+          "description": "the cores asked and all cores of the device, never its free ones; null without kept figures of this reason"
         }
       },
       "required": [

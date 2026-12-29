@@ -1,5 +1,6 @@
 -- 20261229040702_work_start_refusals: why a VM start got no VM, kept for its workgroup (ADR-097)
 -- requires: 20261228133052_work_start_vault_items
+-- requires: 20261219213156_work_start_granted_at
 --
 -- A session reads why the hub gave a test VM or a work VM of its workgroup none (`agent_hub.analysis.starts`).
 -- `held` is the reason, the time and the figures of disk, memory and cores of the ticket's last judgement, written by

@@ -23,10 +23,12 @@ from agent_hub.analysis import starts as views
 from agent_hub.capacity import disk, starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.paging import encode_cursor
+from agent_hub.runplace import store
+from agent_hub.scheduler import health
 from agent_hub.vm_size import memory_mib
 from tests.platform.hub.analysis.support import NOT_FOUND, Reads, invalid, pages_read
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_run_placement import FULL, GIB, ROOMY, operation, poll, scene
+from tests.platform.hub.capacity.test_run_placement import FULL, GIB, REPORT, ROOMY, operation, poll, scene
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.conftest import HubDatabase
@@ -149,6 +151,57 @@ def test_only_figures_of_the_reason_are_shown(scene: Moves) -> None:
     assert _starts(scene) == [{**judged, "reason": None, **NO_FIGURES}]
 
 
+@pytest.mark.parametrize("event", ["refused", "judged"])
+def test_figures_of_an_earlier_judgement_never_come_back(scene: Moves, event: str) -> None:
+    """A run waited for the disk, was placed, and its target refused it: the figures of the first wait are gone, also
+    when the reason `disk` comes again without figures; a new judgement brings its own."""
+    _, session = scene.task(state="working")
+    _full(scene)
+    op = operation(scene, session)
+    assert poll(scene, session, op).json()["reason"] == "disk"
+    scene.desk.hub.clock.advance(RETRY)
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    answer = poll(scene, session, op).json()
+    assert answer["state"] == "placed"
+    assert scene.desk.rows("SELECT reason, held FROM hub.work_start") == [(None, None)]
+    target = scene.short if answer["device_id"] == scene.short.id else scene.room
+    report = {"placement_id": answer["placement_id"], "event": "refused", "reason": "disk"}
+    assert scene.fleet.client(target).post(REPORT, json=report).json()["state"] == "refused"
+    assert scene.desk.rows("SELECT held FROM hub.work_start") == [(None,)]
+    if event == "refused":
+        scene.desk.execute("UPDATE hub.work_start SET reason = 'disk'")
+        [row] = _starts(scene)
+        assert {name: row[name] for name in ("reason", *NO_FIGURES)} == {"reason": "disk", **NO_FIGURES}
+        return
+    scene.desk.hub.clock.advance(int(store.REFUSAL_HOLD.total_seconds()) + 1)
+    _full(scene)
+    assert poll(scene, session, op).json()["reason"] == "disk"
+    [row] = _starts(scene)
+    assert (row["reason"], row["judged_at"]) == ("disk", format_time(scene.now()))
+
+
+def test_the_name_of_a_device_that_left_the_workgroup_is_not_shown(scene: Moves) -> None:
+    """The device that asked serves another workgroup now and has a new name there: the start stays listed with the ID
+    of the device, without its name; a start of a device that still serves the workgroup keeps the name."""
+    _, session = scene.task(state="working")
+    _full(scene)
+    poll(scene, session, operation(scene, session))
+    path = f"/v1/device/workgroups/{scene.desk.wg}/operations"
+    reader = scene.fleet.client(scene.room)
+    [before] = reader.get(path, params={"view": "refused_starts"}).json()["refused_starts"]
+    assert before["device_name"] is not None
+    # the move: unassigned here, and the new name it has in another workgroup
+    gone = "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s"
+    scene.desk.execute(gone, scene.short.id)
+    scene.desk.execute("UPDATE hub.device SET name_hint = 'other-room' WHERE id = %s", scene.short.id)
+    answer = reader.get(path, params={"view": "refused_starts"})
+    assert answer.json()["refused_starts"] == [{**before, "device_name": None}]
+    assert "other-room" not in answer.text
+    listed = reader.get(path, params={"view": "devices"}).json()["devices"]
+    assert [row["device_id"] for row in listed] == [scene.room.id]
+
+
 def test_starts_that_got_a_vm_are_not_listed(scene: Moves) -> None:
     """A placed run, a second ticket of its operation, and a CI check are no refused starts; a run whose placement was
     refused before its VM started is one again."""
@@ -173,6 +226,31 @@ def test_a_granted_start_is_not_listed(scene: Moves) -> None:
         scene.desk.online(device, ROOMY)
     scene.desk.offline(scene.room)
     assert scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 1)).json()["state"] == "grant"
+    assert _starts(scene) == []
+
+
+def test_a_start_whose_grant_the_hub_cannot_rule_out_is_not_listed(scene: Moves) -> None:
+    """A start on its own device without a grant time: ended without a reason it may have been granted (a grant clears
+    the reason, and rows from before the column have no time), so it is not listed. One that waits, or ended with a
+    reason, is; so is one whose placement tells that its VM never started."""
+    _, session = scene.task(state="working")
+    _full(scene)
+    sent = scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 1))
+    assert sent.json()["state"] == "waiting"
+    assert [row["state"] for row in _starts(scene)] == ["waiting"]
+    scene.desk.execute("UPDATE hub.work_start SET closed_at = %s", scene.now())
+    assert [(row["state"], row["reason"]) for row in _starts(scene)] == [("closed", "disk")]
+    scene.desk.execute("UPDATE hub.work_start SET reason = NULL, held = NULL")
+    assert _starts(scene) == []
+    scene.desk.execute(
+        "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
+        " disk_mib, state, created_at, expires_at, ended_at) SELECT %s, w.seq, w.session_id, s.task_id, w.caller,"
+        " w.caller, 1, 2048, 15360, 'refused', w.created_at, w.created_at, w.created_at"
+        " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id",
+        new_id(),
+    )
+    assert [row["reason"] for row in _starts(scene)] == [None]
+    scene.desk.execute("UPDATE hub.work_placement SET state = 'ended', started_at = created_at")
     assert _starts(scene) == []
 
 
@@ -285,6 +363,20 @@ def test_the_devices_that_take_a_test_vm_now(scene: Moves) -> None:
     assert [row["takes_test_vms"] for row in _read(scene, "devices")["devices"]] == [False, False]
 
 
+def test_a_device_that_may_take_no_run_pushes_out_none_that_may(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The devices are weighed after the ineligible ones are gone, as a placement does: `short` had start failures and
+    is the only one that takes placed runs, so it is the target, although `room` had none."""
+    _full(scene)
+    monkeypatch.setattr(health, "failures", lambda *_args, **_more: {scene.short.id: health.FAILING_THRESHOLD})
+    both = {row["device_id"]: row["takes_test_vms"] for row in _read(scene, "devices")["devices"]}
+    assert both == {scene.short.id: False, scene.room.id: True}
+    scene.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, 'run.placed') WHERE id = %s", scene.room.id
+    )
+    one = {row["device_id"]: row["takes_test_vms"] for row in _read(scene, "devices")["devices"]}
+    assert one == {scene.short.id: True, scene.room.id: False}
+
+
 def test_a_device_without_a_class_offers_no_size_and_the_list_says_when_it_is_cut(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -299,25 +391,33 @@ def test_a_device_without_a_class_offers_no_size_and_the_list_says_when_it_is_cu
 # --- time ------------------------------------------------------------------------------------------------------------
 
 STARTS = 200_000
+SESSIONS = 40
 CALLS = 20
 BOUND_MS = 100.0
-PAGES = 12_000
-"""At most this many visits of a page of a table or an index per request: a page looks at 501 starts, each with its
-session, its device and the four probes of its placements."""
+PAGES = 6_000
+"""At most this many visits of a page of a table or an index per request: a page looks at 251 starts, each with the
+probes of its placements."""
 _SEED = """
 WITH made AS (
   INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at, retry_at,
     closed_at, disk_mib, reason, operation_id, held)
-  SELECT s.id, s.device_id, lpad(to_hex(i), 16, '0'), 1, 2048, 'run', at.at, at.at, at.at, at.at, 15360, 'disk',
-    overlay(overlay(md5('op-' || i) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, %(held)s
-  FROM hub.session s CROSS JOIN generate_series(1, %(rows)s) i
+  SELECT s.id, s.device_id, lpad(to_hex(i), 16, '0'), 1, 2048, CASE WHEN i %% 2 = 0 THEN 'run' ELSE 'work' END,
+    at.at, at.at, at.at, at.at, 15360, 'disk', CASE WHEN i %% 2 = 0 THEN
+    overlay(overlay(md5('op-' || i) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid END, %(held)s
+  FROM generate_series(1, %(rows)s) i JOIN hub.session s ON s.id = (%(sessions)s::uuid[])[1 + i %% %(many)s]
     CROSS JOIN LATERAL (SELECT %(now)s - i * %(step)s AS at) at
-  WHERE s.id = %(session)s RETURNING seq, operation_id, session_id, caller, created_at
+  RETURNING seq, ticket, kind, operation_id, session_id, caller, created_at
+), works AS (
+  INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,
+    disk_mib, state, created_at, expires_at, started_at, ended_at)
+  SELECT overlay(overlay(md5('wp-' || seq) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, seq,
+    session_id, %(task)s, caller, caller, 1, 2048, 15360, 'ended', created_at, created_at, created_at, created_at
+  FROM made WHERE kind = 'work' AND ('x' || ticket)::bit(64)::bigint %% 201 <> 0
 )
 INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
   disk_mib, state, created_at, expires_at, started_at, ended_at)
 SELECT operation_id, seq, operation_id, session_id, %(task)s, caller, caller, 1, 2048, 15360, 'ended', created_at,
-  created_at, created_at, created_at FROM made WHERE seq %% 200 <> 0
+  created_at, created_at, created_at FROM made WHERE kind = 'run' AND ('x' || ticket)::bit(64)::bigint %% 200 <> 0
 """
 
 
@@ -325,11 +425,11 @@ SELECT operation_id, seq, operation_id, session_id, %(task)s, caller, caller, 1,
 def test_every_request_of_the_views_stays_within_100_ms_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """200,000 test runs of one workgroup in 91 days, of which one of 200 got no VM: a page reads its 500 starts and
-    ends there, however few of them it lists."""
+    """200,000 test runs and work VMs of 40 sessions in 91 days, of which about one of 130 got no VM: a page reads its
+    250 starts and ends there, however few of them it lists."""
     reads = Reads.build(world, fleet)
     task = reads.task(reads.ago(days=92))
-    session = reads.session(task, reads.ago(days=92))
+    sessions = [reads.session(task, reads.ago(days=92)) for _ in range(SESSIONS)]
     held = {
         "at": format_time(reads.now()),
         "reason": "disk",
@@ -339,7 +439,8 @@ def test_every_request_of_the_views_stays_within_100_ms_at_volume(
     }
     with migrated_db.admin() as admin:
         step = (reads.now() - reads.ago(days=91)) / STARTS
-        seed = {"now": reads.now(), "step": step, "rows": STARTS, "session": session, "task": task, "held": Jsonb(held)}
+        seed = {"now": reads.now(), "step": step, "rows": STARTS, "task": task, "held": Jsonb(held)}
+        seed |= {"sessions": sessions, "many": SESSIONS}
         admin.execute(_SEED, seed)
     quiet(migrated_db, "hub.work_start", "hub.run_placement", "hub.work_placement")
     first, last = reads.ago(days=92), reads.now() + timedelta(seconds=1)
@@ -363,7 +464,7 @@ def test_every_request_of_the_views_stays_within_100_ms_at_volume(
             took, body = ask("operations", **query)
             slowest[label] = max(slowest.get(label, 0.0), took)
         if label != "devices":
-            assert 1 <= len(body["refused_starts"]) <= 3
+            assert 1 <= len(body["refused_starts"]) <= 6
             assert body["next_before"] is not None
     started = time.perf_counter()
     page, listed, requests = reads.ok("operations", view="refused_starts", limit="200", since=since), 0, 0

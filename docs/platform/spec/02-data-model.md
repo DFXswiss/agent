@@ -477,7 +477,8 @@ Size limits from `04-crypto.md` E8.
   - Column `vault_items` uuid[] NULL (hub migration `20261228133052_work_start_vault_items`, ADR-1776 section 5): the IDs of the vault items a `test.run` named with the first poll of its ticket, sorted, never a value; NULL without items, on another kind and on a ticket whose runner did not name them.
     Written once with the ticket and never changed; it decides where the run may be placed and which items its target may open (`agent_hub.runplace.store.opens_item`).
   - Column `held` jsonb NULL (hub migration `20261229040702_work_start_refusals`): `at`, `reason`, `disk`, `memory` and `cores` of the ticket's last judgement without a grant, the figures of `held_back` (`agent_hub.capacity.held.kept`), written by the statement that writes `reason`.
-    NULL on a ticket judged by an older hub; a reader takes the figures only while their `reason` is the ticket's (`agent_hub.analysis.starts`).
+    Every statement that changes `reason` without a judgement of its own (a grant, a placement, a refusal by a device) sets it NULL, so figures never stand beside a later reason; a close keeps both.
+    NULL also on a ticket judged by an older hub; a reader takes the figures only while their `reason` is the ticket's (`agent_hub.analysis.starts`).
     The history trigger does not watch it: it moves with every judgement, every 3 s, and only the figures of the last one are asked for; the device's own figures over time are in the metric series.
   - Column `wg_id` uuid NOT NULL (the same migration): the workgroup of the session, set by the trigger `work_start_wg` before every insert, so no writer names it.
   - Partial index `work_start_wg` (`wg_id`, `created_at` DESC, `seq` DESC) WHERE `granted_at` NULL AND `kind` in (`work`,`run`): the starts without a grant of a workgroup, newest first (03-api.md §6.1, `view=refused_starts`).

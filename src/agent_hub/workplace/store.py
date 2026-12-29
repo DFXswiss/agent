@@ -468,7 +468,7 @@ def place(
     )
     db.execute(
         "UPDATE hub.work_start SET target = %s, granted_at = NULL, memory_mib = %s, disk_mib = %s, reason = NULL,"
-        " expires_at = %s WHERE seq = %s",
+        " held = NULL, expires_at = %s WHERE seq = %s",
         (target, memory_mib, disk_mib, expires, work_start),
     )
     return Placement(
@@ -566,7 +566,7 @@ def _give_back(db: Connection, work_start: int, now: datetime) -> None:
     (`starts.counted`): the ticket held a place until now, however long the placement lived."""
     db.execute(
         "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'refused',"
-        " rollout_at = %s WHERE seq = %s AND closed_at IS NULL",
+        " held = NULL, rollout_at = %s WHERE seq = %s AND closed_at IS NULL",
         (now, now, work_start),
     )
 

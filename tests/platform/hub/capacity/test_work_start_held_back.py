@@ -71,7 +71,7 @@ def test_a_disk_wait_names_the_disk_with_its_figures(scene: Moves) -> None:
 
 def test_the_ticket_keeps_the_figures_of_its_last_judgement(scene: Moves) -> None:
     """`hub.work_start.held`: the figures of the answer with the reason they belong to and the time, those of the next
-    judgement after it, and still those once the start got a grant."""
+    judgement after it, and none once a grant cleared the reason."""
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
     client = scene.fleet.client(scene.short)
@@ -86,7 +86,7 @@ def test_the_ticket_keeps_the_figures_of_its_last_judgement(scene: Moves) -> Non
         scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.short, ROOMY)
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
-    assert scene.desk.rows(kept) == [(row,)]
+    assert scene.desk.rows(kept) == [(None,)]
 
 
 def test_a_wait_says_when_another_device_had_room(scene: Moves) -> None:
