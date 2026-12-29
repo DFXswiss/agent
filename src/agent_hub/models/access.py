@@ -91,7 +91,7 @@ free access:
   more than on a device that opens it - with nothing else free the session waits there for the next try, as for every
   own record its device cannot use (`Step.shut`). An own subscription of the other agent program its owner logged out
   of bars the paid DFX access in the same way for a session without a pin, though its walk reads no record of that
-  program; for a hosted orchestrator so does every access of the second program (`Reader.ended`);
+  program (`Reader.ended`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`, the same for both programs): never an own access and never DFX access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
@@ -2142,20 +2142,6 @@ def _logins(connection: Connection, facts: Facts, records: frozenset[UUID]) -> s
     return found
 
 
-def _second_access(connection: Connection, facts: Facts) -> bool:
-    """A hosted orchestrator of the first agent program has an access of the second one, with a login or without: its
-    owner's own record, or subscriptions an organization would serve it with there (`pool_org` for that program). The
-    hub chooses its program among the accesses of both (`agent_hub.agents.hosted_choice`), and its next attempt
-    chooses again. False for every other session."""
-    if facts.depth != 0 or not _orchestrator(connection, facts):
-        return False
-    kept = None if facts.verified is None else facts.verified.shared
-    kinds = [record_kind(step, pinning.SECOND.family) for step in OWN_STEPS]
-    if any(has_record(connection, facts.owner, kind, kept) for kind in kinds):
-        return True
-    return pool_org(connection, replace(facts, pinned=pinning.SECOND)) is not None
-
-
 def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
     """The organizations whose subscriptions serve a session of an admin's private organization besides its own
     (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
@@ -2232,9 +2218,8 @@ class Reader:
 
     def ended(self, step: str) -> bool:
         """An access whose record the walk reads in no step bars the paid DFX access `step` without the crossing
-        (`walk`): an own subscription of either agent program its owner logged out of (`logged_out`), and for a hosted
-        orchestrator every access of the second program (`_second_access`). Judged at every decision, so no later
-        write - an API key deleted, a logout, a release taken back - opens DFX access. Only a walk that passes the
+        (`walk`): an own subscription of either agent program its owner logged out of (`logged_out`). Judged at every
+        decision, so no later write - an API key deleted, a logout - opens DFX access. Only a walk that passes the
         subscriptions on its way to DFX access asks, so only one without a pin, and only where there is such an access:
         an owner who prefers DFX access and a session bound to its family keep it."""
         facts = self.facts
@@ -2242,8 +2227,7 @@ class Reader:
             return False
         if self.look(step).state == MISSING:
             return False
-        kept = None if facts.verified is None else facts.verified.shared
-        return logged_out(self.connection, facts.owner, kept) or _second_access(self.connection, facts)
+        return logged_out(self.connection, facts.owner, None if facts.verified is None else facts.verified.shared)
 
     def _read(self, step: str) -> Step:
         if step in OWN_STEPS:

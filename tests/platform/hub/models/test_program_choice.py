@@ -2340,8 +2340,9 @@ def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_takes_no
     assert _order(keys, first)[0] == ("platform" if crossing else None)
 
 
-def _created(keys: Keys, task: str) -> None:
-    """The hosted orchestrator gets the combination of a new one, its private organization a live DFX key before."""
+def _created(keys: Keys, task: str, model: str | None = None) -> None:
+    """The hosted orchestrator gets the combination of a new one, whose request names `model`, its private organization
+    a live DFX key before."""
     [(org, wg)] = keys.rows(
         "SELECT o.id::text, o.default_wg FROM hub.org o JOIN hub.task t ON t.org_id = o.id WHERE t.id = %s", task
     )
@@ -2349,11 +2350,13 @@ def _created(keys: Keys, task: str) -> None:
     config, now = keys.hub.config, keys.hub.clock()
     creator = pinning.Creator(UUID(keys.bill.scene.writer.id), config.platform_root_key, now=now)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        found, _model = pinning.for_new_task(
-            connection, wg, pinning.NONE, None, config.model_catalog, creator=creator, orchestrator=True
+        found, chosen = pinning.for_new_task(
+            connection, wg, pinning.NONE, model, config.model_catalog, creator=creator, orchestrator=True
         )
         if found is not None:
             pinning.store(connection, UUID(task), found, now)
+    if model is not None:
+        keys.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", chosen, task)
 
 
 def _old_key(keys: Keys, kind: str) -> None:
@@ -2524,41 +2527,50 @@ def test_a_logout_after_the_start_opens_no_paid_access(keys: Keys, kind: str, cr
         _continued(keys, second, ended, kind, login)
 
 
-@both
 @CROSSES
 @pytest.mark.parametrize("path", ["further", "released"])
 def test_a_logout_of_the_organization_after_the_start_opens_no_paid_access(
-    keys: Keys, kind: str, crossing: bool, path: str
+    keys: Keys, crossing: bool, path: str
 ) -> None:
     """The orchestrator was created without a pin, before the organization had the subscription. One of the first
-    program serves it also without a login, whatever the crossing says. Red before: beside one of the second program it
-    went on to DFX access without the crossing."""
+    program serves it also without a login, whatever the crossing says."""
     task, first = _orchestrator(keys)
     _settings(keys, own_to_dfx=crossing)
     _created(keys, task)
     assert _combinations(keys, task) == []
-    _logged_out(keys, _serves(keys, kind, path))
+    _logged_out(keys, _serves(keys, FIRST, path))
     _decided_again(keys, first)
-    assert _order(keys, first)[0] == ("platform" if crossing and kind == SECOND else None)
+    assert _order(keys, first)[0] is None
 
 
-@CROSSES
-@pytest.mark.parametrize("given", ["subscription", "api_key", "further", "released"])
-def test_a_later_access_of_the_second_program_opens_no_paid_access_to_the_first(
-    keys: Keys, crossing: bool, given: str
+@pytest.mark.parametrize("path", ["own", "further"])
+def test_a_later_login_of_the_second_program_keeps_the_paid_access_of_an_orchestrator_that_worked(
+    keys: Keys, path: str
 ) -> None:
-    """A hosted orchestrator without a pin has it all the same: its next attempt chooses the program again. Red before:
-    its walk reads no record of the second program and went on to DFX access without the crossing."""
+    """It never chooses its program again, so without DFX access it would get no access any more."""
     task, first = _orchestrator(keys)
-    _settings(keys, own_to_dfx=crossing)
     _created(keys, task)
-    assert _combinations(keys, task) == []
-    if given in {"subscription", "api_key"}:
-        _holds(keys, SECOND, given)
-    else:
-        _serves(keys, SECOND, given)
     _decided_again(keys, first)
-    assert _order(keys, first)[0] == ("platform" if crossing else None)
+    assert _order(keys, first)[0] == "platform"
+    _working(keys, first)
+    assert keys.rows("SELECT first_working_at IS NOT NULL FROM hub.session WHERE id = %s", first) == [(True,)]
+    _serves(keys, SECOND, path)
+    keys.hub.clock.advance(1)
+    _desk(keys).transition(first, "failed", decision.UNAVAILABLE)
+    assert _mains(keys, task) == [first]
+    second = _started(keys, task, _guards)
+    assert _combinations(keys, task) == []
+    assert _order(keys, second)[0] == "platform"
+
+
+def test_a_named_model_of_the_first_program_starts_on_paid_access_beside_a_login_of_the_second(keys: Keys) -> None:
+    """The model decided the program, so the owner's only access, a subscription of the other one, serves nothing."""
+    task, first = _orchestrator(keys)
+    _own(keys, SECOND, 10)
+    _created(keys, task, keys.hub.config.model_catalog.platform_default)  # one that DFX access runs
+    assert _combinations(keys, task) == []
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] == "platform"
 
 
 @both
