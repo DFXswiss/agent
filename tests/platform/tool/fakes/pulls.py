@@ -214,7 +214,7 @@ def listed(row: Json) -> Json:
     untold = {"untold": row["untold"]} if "untold" in row else {}
     owed = {"obligation": row["obligation"]} if "obligation" in row else {}
     # the stored state once a test set it (PULLS-LINK-STATES; absent like from a hub before it)
-    kept = {key: row[key] for key in ("state", "state_reason", "age") if key in row}
+    kept: Json = {key: row[key] for key in ("state", "state_reason", "age") if key in row}
     return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed, **kept}
 
 

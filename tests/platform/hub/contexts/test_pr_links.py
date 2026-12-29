@@ -848,8 +848,8 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     # the told conflict, the fresh ones or the closed task's; waiting those with a stored `waiting` and a reason the hub
     # can act on: 11 and 13 (`checks`), 12 (`unread`)
     assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 3, "stale": 6}
-    stored = store.counts(owner, wg, store.Choice(state="open"))
-    assert {name: stored[name] for name in read} == read
+    figures = store.counts(owner, wg, store.Choice(state="open"))
+    assert {name: figures[name] for name in read} == read
     # `waiting` in SQL (`automerge.WAITING_SQL`) decides every open link as `view` does, not only the total
     waiting = (
         f"SELECT pr_link.epoch, pr_link.tag FROM hub.pr_link{automerge.WAITING_JOINS}"

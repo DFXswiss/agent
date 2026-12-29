@@ -327,8 +327,8 @@ def test_a_request_answers_the_stored_rows_and_figures_as_they_stand(checkpoints
                     value,
                 )
     for who, chosen in ((everybody, {}), (person, {"person": person})):
-        for hours, name in ((0, None), (24, "24h"), (72, "3d"), (168, "7d")):
-            query = {**chosen, **({} if name is None else {"age": name}), "total": "true"}
+        for hours, older in ((0, ""), (24, "24h"), (72, "3d"), (168, "7d")):
+            query = {**chosen, **({"age": older} if older else {}), "total": "true"}
             first = page(checkpoints, state="open", **query)
 
             def of(figure: str, at: int = hours, whose: str = who) -> int:

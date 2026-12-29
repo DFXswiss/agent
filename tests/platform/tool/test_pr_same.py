@@ -84,7 +84,7 @@ def test_a_link_whose_state_changes_between_the_two_lists_is_counted_once(
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
     row = listed(device_link(hub, account, new_task(tool, wg), "Octo/Repo", 5))
-    both = {"items": [row], "next_cursor": None, "titles": {}}
+    both: dict[str, Any] = {"items": [row], "next_cursor": None, "titles": {}}
     hub.hooks[("GET", f"/v1/workgroups/{wg}/pr-links")] = lambda body, request: (200, both)
     requests = named(hub)
     code, found = tool.run("pr", "same", "--wg", wg)
