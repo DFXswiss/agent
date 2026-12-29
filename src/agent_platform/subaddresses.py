@@ -14,7 +14,9 @@ moves a record carries, beside the sealed record,
 Without an address nothing is sent (`email_required`), nor without the current member key of a required organization
 (`address_key_missing`). The hub refuses such a write as well (`address_required`, `explain_required`). A change of a
 stored record - name, note, mailbox, use, logout - keeps its account and with it the stored addresses, and brings only
-those of the organizations it is newly released to.
+those of the organizations it is newly released to. A write that brings `address` ends every address stored before and
+names at most `MAX_WRITE` organizations: the others follow right after it (`store_beyond`), and the address of a record
+that named none is stored for all of them before the record is replaced (`store_sealed`).
 
 **The one name.** Every subscription is named by its address, never by its owner's member name and never by another
 text:
@@ -543,6 +545,36 @@ def _put(
         if "address" in body:
             stored["own"] = True
     return stored, None
+
+
+def store_sealed(account: Any, record_id: str, opened: tuple[int, str], email: str, own: dict[str, Any]) -> None:
+    """Stores the address `email` of the caller's own record in the state `opened` (its version and signature) for its
+    owner (`own`, `owner_field`) and for every organization of the caller whose member key it holds, in as many
+    requests as that takes (`_put`). A refusal is raised, so the caller does not go on to replace the record:
+    `version_conflict` when the record is in another state by now, else the code of the refusal."""
+    items, _unread = _sealed(account, Opener(account), record_id, email, own_orgs(account))
+    _stored, refused = _put(account, record_id, opened, items, own)
+    if refused is not None:
+        code = "version_conflict" if refused["reason"] == "stale" else refused["code"]
+        raise PlatformError("hub_refused", hub_error=code)
+
+
+def store_beyond(account: Any, record_id: str, opened: tuple[int, str], email: object, named: dict[str, Any]) -> None:
+    """Stores the address of a record that was just written (`opened`: its new version and signature) for the caller's
+    organizations the write itself could not name: a write that brings `address` ends every address stored before and
+    names at most `MAX_WRITE` (`named`: its fields). A record another write replaced since has its own addresses; any
+    other refusal is `addresses_incomplete`, whose next step stores the ones still due."""
+    sent = named.get("addresses", [])
+    if "address" not in named or len(sent) < MAX_WRITE:
+        return
+    done = {item["org_id"] for item in sent}
+    rest = [org for org in own_orgs(account) if org not in done]
+    items, _unread = _sealed(account, Opener(account), record_id, str(email), rest)
+    if not items:
+        return
+    _stored, refused = _put(account, record_id, opened, items, None)
+    if refused is not None and refused["reason"] != "stale":
+        raise PlatformError("hub_refused", reason="addresses_incomplete", cause=refused["code"])
 
 
 def _owner_due(owner: Owner, entry: dict[str, Any], email: str) -> dict[str, Any] | None:

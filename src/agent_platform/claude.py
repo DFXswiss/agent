@@ -26,9 +26,12 @@ start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. When 
 one of them is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`,
 which `watch` reports once), because nobody asked for a second record; `connect` and `setup-token`, which a person asks
 for, create one then. The answer names the record that holds the login, whom it serves (`use`) and the command that
-changes that (`_whom`), because a record that is only measured serves no session. A record of the same token that names
-no address gets the login's, sealed for the user and the user's organizations in the same write
-(`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
+changes that (`_whom`), because a record that is only measured serves no session. The address the hub keeps beside a
+record counts only for the record of the same signature (`_stored_addresses`), and a hub that does not compare the
+signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and created again
+under the same ID could lose the login of another account. A record that names no address gets the login's, sealed for
+the user and all organizations of the user before the record is replaced (`subscriptions.change`); `sync` writes for
+that by the rule of an unchanged token below.
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
@@ -76,6 +79,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from dataclasses import replace as replaced
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -338,15 +342,33 @@ class _Held(Exception):
         self.login = login
 
 
-def _stored_address(account: Account, entry: dict[str, Any] | None, version: int) -> str | None:
-    """The address the hub keeps beside an own record whose body names none (`entry` of `own_addresses`)."""
-    owner = subaddresses.Owner(str(account.user_id), account.cred_keys())
-    return subaddresses.stored_address(subaddresses.Opener(account), owner, entry, version)
+class _Moved(Exception):
+    """An own record is not in the state it was opened in any more (`_stored_addresses`): `store` compares again."""
+
+
+def _stored_addresses(account: Account, nameless: list[OwnLogin]) -> dict[str, str | None]:
+    """The address the hub keeps beside each own record whose body names none, by the record's ID. The list names a
+    version and no signature, and a record deleted and created again under its ID may hold another account at the same
+    version. So the list is read after the records were opened and each record once more after the list: one with the
+    same signature both times is the one the list spoke of; any other one is `_Moved`."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    entries: dict[str, dict[str, Any]] = {}
+    subscriptions.listing(account, entries)
+    opener, owner = subaddresses.Opener(account), subaddresses.Owner(str(account.user_id), account.cred_keys())
+    found: dict[str, str | None] = {}
+    for login in nameless:
+        answer = subscriptions.fetch(account, login.id)
+        if answer is None or sublist.seen(answer.get("record")) != login.seen:
+            raise _Moved
+        found[login.id] = subaddresses.stored_address(opener, owner, entries.get(login.id), login.seen[0])
+    return found
 
 
 def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
     """The user's own records of `kind` but the primary one, also those the hub does not list
-    (`subscriptions.own_records`), and whether the account of one of them is not known."""
+    (`subscriptions.own_records`), and whether the account of one of them is not known. `_Moved` when one changed while
+    its stored address was read."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     found: list[OwnLogin] = []
@@ -360,13 +382,15 @@ def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
             continue
         email, token = body["email"], body.get("token")
         digest = token_digest(token) if isinstance(token, str) else None
-        address = email or _stored_address(account, record.entry, record.seen[0])
-        login = OwnLogin(record.id, str(body["kind"]), email, address, digest, record.shown(account), record.seen)
+        login = OwnLogin(record.id, str(body["kind"]), email, email, digest, record.shown(account), record.seen)
         found.append(login)
-        unknown = unknown or address is None
         (body.pop("mailbox", None) or {}).clear()
         body.clear()
-    return found, unknown
+    nameless = [item for item in found if item.address is None]
+    if nameless:
+        stored = _stored_addresses(account, nameless)
+        found = [replaced(item, address=item.address or stored.get(item.id)) for item in found]
+    return found, unknown or any(item.address is None for item in found)
 
 
 def _whom(record_id: str, use: object) -> dict[str, Any]:
@@ -422,7 +446,7 @@ def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace
     if kept_login is not None:
         return kept_login
     # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves; the login's
-    # for a record that names none, sealed with this write (`subscriptions.change`)
+    # for a record that names none, stored sealed before the record is replaced (`subscriptions.change`)
     email = held.email or login["email"]
 
     def edit(body: dict[str, Any]) -> None:
@@ -512,6 +536,8 @@ def store(
             result = put_record(account, kind, body, guard, fields, new_id=fresh)
         except _Skipped as skipped:
             return {"stored": False, "reason": skipped.reason, "email": None}
+        except _Moved:
+            continue
         except _Held as held:
             written = _into(account, held.login, body, replace=replace)
             if written is None:
@@ -619,7 +645,8 @@ def watch(
             if error.code in ("agent_revoked", "not_paired", "state_damaged"):
                 raise
             if error.code != DUPLICATE:
-                print(f"agent-platform: claude sync failed: {error.code}", file=sys.stderr)
+                reason = f" ({error.fields['reason']})" if "reason" in error.fields else ""
+                print(f"agent-platform: claude sync failed: {error.code}{reason}", file=sys.stderr)
                 continue
             found = error.detail["refusal"]
             assert isinstance(found, Refusal)

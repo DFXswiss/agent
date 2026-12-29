@@ -666,6 +666,9 @@ def _put(
     except PlatformError as error:
         subaddresses.explain_required(error)
         raise
+    if kind in subaddresses.KINDS:  # the organizations beyond the ones a single write names
+        opened = (version + 1, str(sealed["sig"]))
+        subaddresses.store_beyond(account, record_id, opened, subaddresses.body_address(kind, body), extra)
     return {"stored": True, "version": answer.get("version")}
 
 

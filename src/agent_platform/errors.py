@@ -854,6 +854,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
         "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
     ),
+    ("hub_refused", "signature_hub_outdated"): (
+        "The hub must be updated first: before that it cannot tell a subscription that was removed and created again "
+        "under the same ID from the one this command read, so the write could replace the login of another account; "
+        "this write changed nothing. Run the command again once the platform is updated."
+    ),
+    ("hub_refused", "addresses_incomplete"): (
+        "The change is stored, but the address of the subscription did not reach all of your organizations: run "
+        "`agent-platform subscriptions addresses`, which stores the ones still due."
+    ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
         "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "

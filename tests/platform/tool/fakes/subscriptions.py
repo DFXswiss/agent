@@ -12,7 +12,10 @@
 - `GET /v1/subscriptions/{id}`: an own record, also one of `unlisted`, which the list leaves out, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
-  `address` (`400 request_invalid`, reason `address_required`; ADR-1892 section 6e);
+  `address` (`400 request_invalid`, reason `address_required`; ADR-1892 section 6e), and only over the record whose
+  signature it names; a write that brings `address` ends the addresses stored before (`sealed`), as in the hub;
+- `PUT /v1/subscriptions/{id}/addresses`: the addresses of an own record in the state named (`409 version_conflict` for
+  another one), at most 50 in one request; none stored before ends;
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
@@ -35,6 +38,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -51,6 +55,10 @@ KIND = onelist.FIRST_KIND
 SECOND_KIND = onelist.SECOND_KIND
 PROGRAM_KIND = SECOND_KIND
 KINDS = (KIND, SECOND_KIND)
+
+
+def _nothing() -> None:
+    """No other writer (`Subscriptions.refused_field`)."""
 
 
 @dataclass
@@ -76,6 +84,16 @@ class Subscriptions:
     puts: list[Json] = field(default_factory=list)
     kind_puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
+    address_puts: list[Json] = field(default_factory=list)
+    """The bodies of `PUT /v1/subscriptions/{id}/addresses`, refused ones too."""
+    sealed: dict[str, set[str]] = field(default_factory=dict)
+    """Record ID -> the organizations the hub keeps an address of the record for."""
+    refuse_addresses: int = 0
+    """The request of this number to the route of the addresses is answered `403 forbidden` (0: none)."""
+    knows_signature: bool = True
+    """False: a hub before `expected_sig`, which refuses the field of a PUT by the ID and points at the body."""
+    refused_field: Callable[[], object] = _nothing
+    """Runs when such a hub refused that field (another writer, before the tool answers it)."""
     conflicts: int = 0
     """The next PUTs answered `409 version_conflict` regardless."""
     raw_list: Json | None = None
@@ -280,6 +298,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     def put(request: Request, body: Json, record_id: str) -> tuple[int, Any]:  # noqa: PLR0911
         user = hub.users[cast(str, request.user)]
         found.puts.append(body)
+        if not found.knows_signature and "expected_sig" in body:
+            found.refused_field()
+            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
         if found.refuse_put:
             return 403, {"error": "forbidden"}
         if found.conflicts:
@@ -307,15 +328,33 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             # the identical record again (a resend whose first answer was lost) is answered as unchanged, as in the
             # hub (`agent_hub.credentials.records`)
             return 200, {"version": version}
-        if body["expected_version"] != version:
+        sig = None if row is None else row["record"]["sig"]
+        if (body["expected_version"], body.get("expected_sig", sig)) != (version, sig):
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         if version == 0 and (body.get("address") or {}).get("epoch") != checked["epoch"]:
             detail = {"pointers": ["/address"], "reason": "address_required"}
             return 400, {"error": "request_invalid", "detail": detail}
         found.records[record_id] = {"owner_id": user.id, "record": record}
+        kept: set[str] = set() if "address" in body else found.sealed.get(record_id, set())
+        found.sealed[record_id] = kept | {item["org_id"] for item in body.get("addresses", [])}
         if row is not None and row["primary"]:  # its owner chose its use: it is a record like any other from now on
             del hub.credentials[(user.id, row["kind"])]
         return 200, {"version": checked["version"]}
+
+    def put_addresses(request: Request, body: Json, record_id: str) -> tuple[int, Any]:
+        found.address_puts.append(body)
+        if len(found.address_puts) == found.refuse_addresses:
+            return 403, {"error": "forbidden"}
+        row = own(cast(str, request.user), record_id)
+        if row is None:
+            return 404, {"error": "not_found"}
+        if len(body["addresses"]) > 50:  # `agent_hub.subscriptions.addresses.MAX_WRITE`
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/addresses"]}}
+        if (body["version"], body["sig"]) != (row["version"], row["record"]["sig"]):
+            return 409, {"error": "version_conflict"}
+        orgs = {item["org_id"] for item in body["addresses"]}
+        found.sealed[record_id] = found.sealed.get(record_id, set()) | orgs
+        return 200, {"written": len(orgs), "unchanged": 0}
 
     def delete(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
         user = cast(str, request.user)
@@ -438,4 +477,5 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("GET", r"/v1/me/subscriptions/summary", summary)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)
+    hub.add_route("PUT", path + "/addresses", put_addresses)
     hub.add_route("DELETE", path, delete)

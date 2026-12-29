@@ -1046,8 +1046,12 @@ The agent tool opens the person's own records before it creates one from the log
 The name, the note, the use and the mailbox stay.
 `connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
-A record of the same token that names no address gets the login's, sealed for the person and the person's organizations in the same write, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
-A record whose body names no address is known by the one the hub keeps beside it.
+A record that names no address gets the login's, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+The tool stores it sealed for the person and all the person's organizations before it replaces the record, in as many requests as that takes, each bound to the version and the signature of the record it read.
+The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
+A write by the kind has to bring the address, so the tool stores it for the organizations beyond the first 50 right after it (`addresses_incomplete` when that fails; `agent-platform subscriptions addresses` stores the ones still due).
+A record whose body names no address is known by the one the hub keeps beside it, and only while it is the record the hub kept that one for.
+The list names a version and no signature, so the tool reads the list after the record and the record once more after the list, and compares again from the start when the signature changed.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
 Only the same token settles before the provider is asked that nothing is stored; the address in the local file may belong to another account than the token, so an address is compared once the provider was asked.
 The watching tool keeps the provider's answer for its token for an hour, so it still sends no request in every round.
@@ -1284,6 +1288,9 @@ It also found that a login was taken back although the record it was compared wi
    This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
 5. **An older hub** refuses a field it does not know and changes nothing.
    The caller then writes again without it, held by the version alone as before.
+   The agent tool no longer leaves out `expected_sig` in a write by the record's ID or in a move (amendment of 2026-12-29, from Review 2 of #4201): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
+   Such a hub stores nothing then, and the tool answers `signature_hub_outdated`: the hub must be updated first.
+   A write by the kind still goes without the field, because the hub refuses a record with another ID than the stored one there.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 
 ## What remains before the preferred model applies

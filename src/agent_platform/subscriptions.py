@@ -655,14 +655,13 @@ OWN_SESSIONS = "own_sessions"
 @dataclass(frozen=True)
 class OwnRecord:
     """One of the user's own records as the hub serves it by its ID (`own_records`): its row of the list (None: the
-    list leaves it out), its entry of `own_addresses` and what it holds; `header` and `body` are None when it does not
-    open."""
+    list leaves it out) and what it holds; `header` and `body` are None when it does not open. The address the hub keeps
+    beside it is not among them: the list was read before the record and may speak of another one of the same ID."""
 
     id: str
     kind: str
     primary: bool
     row: dict[str, Any] | None
-    entry: dict[str, Any] | None
     seen: sublist.Seen | None
     header: dict[str, Any] | None
     body: dict[str, Any] | None
@@ -709,7 +708,6 @@ def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]
             kind=kind,
             primary=answer.get("primary") is True,
             row=rows.get(record_id),
-            entry=entries.get(record_id),
             seen=sublist.seen(answer.get("record")),
             header=header,
             body=body,
@@ -1196,7 +1194,8 @@ def _seal_put(
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
     so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
-    The user's own primary login of the second provider (`primary`) goes where the hub takes it, which knows no use."""
+    The user's own primary login of the second provider (`primary`) goes where the hub takes it, which knows no use.
+    The answer is the hub's with the signature of the record written (`sig`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -1212,7 +1211,8 @@ def _seal_put(
     own_second = primary and org is None and kind == PROGRAM_KIND
     if not own_second and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    return sublist.store(account, record_id, put, own_second=own_second, same_login=same_login)
+    stored = sublist.store(account, record_id, put, own_second=own_second, same_login=same_login)
+    return {**stored, "sig": record["sig"]}
 
 
 def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, dict[int, bytes]]:
@@ -1761,19 +1761,36 @@ def _released(
     return subaddresses.org_fields(account, str(header["id"]), email, [item for item in new if item in members], new)
 
 
-def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> dict[str, Any]:
-    """`address` and `addresses` of a write that names the account of a user's own record: one that gives an address to
-    a record that named none (`change`), and one that changes the login of the user's own primary record of the second
-    provider - a logout: the hub takes it for a new login (`sublist.store`), which it stores only with its account's
-    address (ADR-1892 section 6e). `email` is the one the record named before the change or names since, else the stored
-    one is read; a record whose account nobody names is refused (`address_unknown`)."""
+def _new_login(
+    account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]
+) -> tuple[str, dict[str, Any]]:
+    """The account of a write that changes the login of the user's own primary record of the second provider - a logout
+    -, and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores
+    only with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or
+    names since, else the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
         raise PlatformError("invalid_argument", reason=subaddresses.UNKNOWN, subscription_id=record_id)
     latest = max(keys)
     sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
-    return subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
+    return email, subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
+
+
+def _address_first(account: Account, record_id: str, opened: sublist.Seen, email: str, keys: dict[int, bytes]) -> None:
+    """Stores the address a change gives to a user's own record that named none, before the record is replaced: for the
+    user and every organization of the user, however many. The change itself then names no address, so the hub keeps
+    every stored one; a write that brought it would end them all and name only the first `subaddresses.MAX_WRITE`. A
+    refusal is raised and nothing is replaced, so no subscription loses an address (ADR-1892 section 6e)."""
+    latest = max(keys)
+    own = subaddresses.owner_field(subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest]), email)
+    subaddresses.store_sealed(account, record_id, opened, email, own)
+
+
+def _compared_field(compared: sublist.Compared) -> dict[str, Any]:
+    """The other record a write names with the state it was compared in (`change`)."""
+    other, (version, sig) = compared
+    return {"compared": {"id": other, "version": version, "sig": sig}}
 
 
 def change(
@@ -1798,8 +1815,8 @@ def change(
     primary one of either provider is written by its ID with that use, and the hub ends its mark. Every write names the
     signature of the record it opened, so one deleted and created again meanwhile is `version_conflict` like a newer
     version. `only`: the change is made to the record in this state alone, in every attempt; `compared`: and only while
-    that other record is in its state (`sublist.Compared`). An edit that gives an address to a record of the user that
-    named none brings it sealed in the same write (`_new_login`)."""
+    that other record is in its state (`sublist.Compared`). The address an edit gives to a record of the user that
+    named none is stored sealed before the record is replaced (`_address_first`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1826,11 +1843,13 @@ def change(
         try:
             named = _released(account, header, body, before, org)
             given = subaddresses.body_address(kind, body) if email is None else None
-            if org is None and (given is not None or (primary and not same)):
-                named = _new_login(account, header, email or given, keys)
-            named = {**named, "expected_sig": answer["record"]["sig"]}
-            if compared is not None:
-                named["compared"] = {"id": compared[0], "version": compared[1][0], "sig": compared[1][1]}
+            sig = str(answer["record"]["sig"])
+            if org is None and primary and not same:
+                email, named = _new_login(account, header, email or given, keys)
+            elif org is None and given is not None:
+                _address_first(account, record_id, (version, sig), given, keys)
+            other = {} if compared is None else _compared_field(compared)
+            named = {**named, "expected_sig": sig, **other}
             stored = _seal_put(
                 account,
                 record_id,
@@ -1853,6 +1872,7 @@ def change(
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
+        subaddresses.store_beyond(account, record_id, (version + 1, stored["sig"]), email, named)
         return {"subscription_id": record_id, "version": stored.get("version")}
     raise PlatformError("hub_refused", hub_error="version_conflict")
 

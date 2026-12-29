@@ -17,7 +17,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from agent_hub.http.handlers import pointers
-from agent_platform import orgsubs, subscriptions
+from agent_platform import orgsubs, sublist, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -49,17 +49,18 @@ def _log() -> VerifiedLog:
 
 
 class OlderItemBody(BaseModel):
-    """`agent_hub.subscriptions.routes.TransferItemBody` as it was before 2026-12-27, without `use`."""
+    """`agent_hub.subscriptions.routes.TransferItemBody` as it was before it took `expected_sig`."""
 
     model_config = ConfigDict(extra="forbid")
     record: Json | None = None
     expected_version: int | None = None
     failed: str | None = None
+    use: Json | None = None
 
 
 def _older_pointers(body: Json) -> list[str]:
-    """What a hub from before 2026-12-27 names in its refusal of `body`: the errors of its schema through the hub's own
-    error handler, which adds the request part `body` in front as the framework does."""
+    """What a hub from before `expected_sig` names in its refusal of `body`: the errors of its schema through the hub's
+    own error handler, which adds the request part `body` in front as the framework does."""
     with pytest.raises(ValidationError) as refused:
         OlderItemBody.model_validate(body)
     return pointers([{**error, "loc": ("body", *error["loc"])} for error in refused.value.errors()])
@@ -96,8 +97,8 @@ class Hub:
         """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
         self.further: dict[str, Json] = {}
         """The user's further records of that kind, which only a hub with the one list names."""
-        self.knows_use = True
-        """False: a hub from before 2026-12-27, which refuses the field `use` of an item."""
+        self.knows_signature = True
+        """False: a hub from before `expected_sig`, which refuses that field of an item."""
         self.uses: dict[str, Json | None] = {}
         """The `use` the last write of an item named, by record; None for an item without one."""
         self.renewal: Callable[[Json], Json] | None = None
@@ -304,7 +305,7 @@ class Hub:
             return {"state": "failed"}
         header = body["record"]["header"]
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
-        if "use" in body and not self.knows_use:
+        if "expected_sig" in body and not self.knows_signature:
             refused = PlatformError("hub_refused", hub_error="request_invalid", status=400)
             refused.detail = {"pointers": _older_pointers(body)}
             raise refused
@@ -641,38 +642,33 @@ def test_one_subscription_of_an_account_the_organization_holds_is_refused_by_its
     assert stopped.value.fields["transfer_id"] in set(account.hub.jobs) - jobs
 
 
-@pytest.mark.parametrize("known", [True, False])
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("use", [None, {"pool": True, "orgs": []}])
-def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, use: Json | None, known: bool) -> None:
+def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, use: Json | None) -> None:
     """Owner order of 2026-12-27: a further subscription of either program moves by its ID, both ways, and its item
     names the use its record holds sealed. Without one a record of the first program names the organization it moves
     to, since an older runner refuses one that names none, and that use ends on the way back; one of the second program
-    names none there. A person's record without a use names the empty one. An older hub refuses the field, and the
-    record moves without it. A hub before the one list holds no further record of the second program."""
+    names none there. A person's record without a use names the empty one. A hub before the one list holds no further
+    record of the second program."""
     if account.hub.older and kind == PROGRAM:
         return
     _with_key(account)
     words = {} if use is None else {"use": use}
     rid, other = account.own("seat@example.com", kind, **words), account.own("other@example.com", kind)
     account.hub.own_program = _own_program(account, _login())
-    account.hub.knows_use = known
     planned = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)  # type: ignore[arg-type]
     assert ([row["id"] for row in planned["subscriptions"]], account.hub.jobs) == ([rid], {})
     moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
     served = use or ({"pool": False, "orgs": [account.org]} if kind == KIND else None)
-    # an older hub did not take the use: the answer says so, but not where the item named none
-    assert [item.get("use_not_taken") for item in moved["moved"]] == [True if served and not known else None]
-    assert account.hub.uses == {rid: served if known else None}
+    assert account.hub.uses == {rid: served}
     assert _own_ids(account) == {other}
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
     assert _open_org(account, held).get("use") == served
     back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
-    assert account.hub.uses == {rid: (use or {"pool": False, "orgs": []}) if known else None}
-    assert [item.get("use_not_taken") for item in back["moved"]] == [None if known else True]
-    # no job is left behind, at the older hub either
+    assert account.hub.uses == {rid: use or {"pool": False, "orgs": []}}
+    # no job is left behind
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
     assert _opened(account, rid, account.ck[1]).get("use") == use
@@ -696,16 +692,38 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_hub_that_does_not_compare_the_signature_moves_nothing(account: Account, kind: str) -> None:
+    """A record removed and created again under its ID has the same version: a move without the signature could take the
+    login of another account. The item stays pending, so the job goes on once the hub is updated."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    rid = account.own("seat@example.com", kind)
+    account.hub.knows_signature = False
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields["reason"]) == ("hub_refused", sublist.SIGNATURE_OUTDATED)
+    assert (account.hub.uses, rid in _own_ids(account)) == ({}, True)
+    [job] = account.hub.jobs.values()
+    assert [item["state"] for item in job["items"]] == ["pending"]
+    account.hub.knows_signature = True
+    args = _one_args(account, rid, id=None, job=job["transfer"]["id"])
+    assert orgsubs.transfer(account, args, None)["moved"][0]["state"] == "done"  # type: ignore[arg-type]
+
+
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
-    """`_put_item` leaves the use out only where the hub does not know a field of the body: `/use` is a hub that knows
-    the field and refuses this use."""
-    assert _older_pointers({"record": {}, "expected_version": 1, "use": {}}) == [""]
+    """`sublist.put_over` names an outdated hub only where that hub does not know a field of a body with the signature:
+    `/use` is a hub that knows the field and refuses this use."""
+    assert _older_pointers({"record": {}, "expected_version": 1, "use": {}, "expected_sig": "s"}) == [""]
+    signed: Json = {"use": {}, "expected_sig": "s"}
     refusals: list[tuple[Json, Json]] = [
-        ({"pointers": ["/record"]}, {"use": {}}),
-        ({"pointers": ["/use"]}, {"use": {}}),
-        ({"pointers": ["", "/record"]}, {"use": {}}),
-        ({"pointers": [""]}, {}),
-        ({}, {"use": {}}),
+        ({"pointers": ["/record"]}, signed),
+        ({"pointers": ["/use"]}, signed),
+        ({"pointers": ["", "/record"]}, signed),
+        ({"pointers": [""]}, {"use": {}}),
+        ({}, signed),
     ]
     for detail, item in refusals:
         calls: list[Json] = []
@@ -718,7 +736,7 @@ def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
 
         account.hub.call = call  # type: ignore[method-assign, assignment]
         with pytest.raises(PlatformError) as refused:
-            orgsubs._put_item(account, "/v1/x", dict(item))  # type: ignore[arg-type]
+            sublist.put_over(account, "/v1/x", dict(item))  # type: ignore[arg-type]
         assert (refused.value.fields["hub_error"], len(calls)) == ("request_invalid", 1)
 
 

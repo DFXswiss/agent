@@ -618,6 +618,32 @@ def test_a_record_due_in_many_organizations_is_written_in_requests_of_at_most_fi
     assert [item["org_id"] for _path, body in puts(account) for item in body["addresses"]] == sorted(orgs)
 
 
+def test_a_refused_address_stops_the_change_before_it_and_not_the_write_it_follows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before a record is replaced every refusal is raised; after a write only one that is not another write's newer
+    record, which has its own addresses."""
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    account = Account()
+    account.stale.add(REC)
+    email, own = "own@example.com", {"epoch": CRED_EPOCH, "sealed": "x"}
+    with pytest.raises(PlatformError) as moved:
+        subaddresses.store_sealed(account, REC, (3, SIG), email, own)
+    assert moved.value.fields == {"hub_error": "version_conflict"}
+    named: dict[str, Any] = {"address": own, "addresses": [{"org_id": OTHER_ORG}]}
+    subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+    assert [(body["version"], len(body["addresses"])) for _path, body in puts(account)] == [(3, 1), (4, 1)]
+    # a write without the owner's address ended none, and one below the limit named every organization
+    subaddresses.store_beyond(account, REC, (4, SIG), email, {"addresses": named["addresses"]})
+    subaddresses.store_beyond(account, REC, (4, SIG), email, {"address": own})
+    assert len(puts(account)) == 2
+    account.stale.clear()
+    account.refusals[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
+    with pytest.raises(PlatformError) as refused:
+        subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+    assert refused.value.fields == {"reason": "addresses_incomplete", "cause": "forbidden"}
+
+
 @pytest.mark.parametrize(
     ("refusal", "reason", "fields"),
     [
