@@ -813,7 +813,9 @@ async def _kept(
         if not manual:
             raise RecordRefused("version_conflict")
         try:
-            words = await program_records._previous(context, current.owner, kind, current.record, former=True)
+            words = await program_records._previous(
+                context, current.owner, kind, current.record, former=True, primary=current.primary
+            )
         except CredentialUnavailable:
             return await new_fields(context, current.owner, kind)
         try:

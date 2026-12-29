@@ -251,13 +251,16 @@ async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id:
     return own[1]
 
 
-async def _previous(context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool) -> dict[str, Any]:
+async def _previous(
+    context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool, primary: bool
+) -> dict[str, Any]:
     """The opened body whose words a login over the hub's `record` keeps. A `former` one (`cache.replaceable`) is no
     word of the owner any more: a login that kept its words would sign a release its owner withdrew anew. So the words
     come from the login of the same record this device holds (`_present`), and none are kept without one
     (`CredentialUnavailable`). The former one may be the owner's last word all the same, signed by a slower clock, so
     only the use both logins name is kept. Below the version of the login this device holds no release is kept at all,
-    only the permission for the owner's own sessions both name (`cache.own_use`)."""
+    only the permission for the owner's own sessions both name (`cache.own_use`). Where only one of the two names no
+    use, that one says what it allows without it as the owner's `primary` record or a further one (`cache.allowed`)."""
     if not former:
         return await cache.open_record(context, owner, kind, record)
     async with session(context.pool) as conn:
@@ -265,11 +268,12 @@ async def _previous(context: Any, owner: str, kind: str, record: Mapping[str, An
     if present is None:
         raise CredentialUnavailable("missing")
     refused = await cache.open_record(context, owner, kind, record)
-    named, use = "use" in refused, refused.get("use")  # a null use denies the own sessions, an absent one does not
+    named = "use" in refused  # a null use denies the own sessions, an absent one does not
+    use = cache.allowed(owner, kind, refused, primary=primary)
     refused.clear()
     previous = await cache.open_record(context, owner, kind, present)
     if named or "use" in previous:
-        both = cache.common_use(previous.get("use"), use)
+        both = cache.common_use(cache.allowed(owner, kind, previous, primary=primary), use)
         lower = record["header"]["version"] < present["header"]["version"]
         previous["use"] = cache.own_use(owner, both) if lower else both
     return previous
@@ -304,7 +308,7 @@ async def _store_primary(
             version, current = int(record["header"]["version"]), str(record["header"]["id"])
             sig = cache.signature(record)
             try:
-                previous = await _previous(context, owner, kind, record, former=former)
+                previous = await _previous(context, owner, kind, record, former=former, primary=True)
             except CredentialUnavailable:
                 if same_account:
                     raise CredentialUnavailable("invalid") from None

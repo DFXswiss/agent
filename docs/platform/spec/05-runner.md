@@ -4211,7 +4211,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login a person asks for over a former version of a primary record keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
   A version is a former one when this device refused it as a rollback, or took it although the other place or a login gone from one knows a newer login (`cache.replaceable`, `cache.superseded`).
   Below the version of the login the device holds it keeps no release at all, only the permission for the owner's own sessions that both name (`cache.own_use`).
-  The login it holds is the newer one of the copy under the owner and the copy by the ID, never one this device knows a newer login of, also when that one has left its cache (`_present`); a use that is missing, null or out of form on either side releases nothing.
+  The login it holds is the newer one of the copy under the owner and the copy by the ID, never one this device knows a newer login of, also when that one has left its cache (`_present`).
+  A use that is null or out of form on either side allows nothing, and one that is missing on one side allows what the rule above says (`cache.allowed`): the own sessions of a primary record that serves its owner without one, else nothing.
   The write names the signature of the refused version, so the hub refuses it when another login was stored since, and the next attempt reads that login and keeps its words.
   That holds also when the request names the ID of the primary record (`credentials/subscriptions.py`, `store_login`).
   A login over a refused version of a further record fails instead, and so does every login no person asked for.

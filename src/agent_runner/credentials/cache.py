@@ -463,9 +463,9 @@ async def _stands_in(
     Any other write begins none, whatever time it is signed at: a login this device knows at its version or a higher
     one shows that the hub had served a former version, and that login - a withdrawn release, for example - is taken
     again once the hub returns to it at a version above this write. One at the very version of this write, signed
-    before it, stays refused until its next version (`former`). Until then the write is what the hub holds, so the logins above it leave both
-    caches, and none of them supersedes it (`superseded`). The owner is read again with the next reconcile, which
-    brings a login another device stored right after this write."""
+    before it, stays refused until its next version (`former`). Until then the write is what the hub holds, so the
+    logins above it leave both caches, and none of them supersedes it (`superseded`). The owner is read again with the
+    next reconcile, which brings a login another device stored right after this write."""
     record_id, header = _generation_id(record), record["header"]
     if record_id is None or header["version"] == 1:
         return not await former(conn, record)
@@ -1251,17 +1251,17 @@ def narrowed(
 ) -> dict[str, object]:
     """`body` with no more release than the `newest` login of the record names too (`common_use`); without a copy of
     that login it releases nothing to anybody else (`own_use`). A `use` neither names stays absent: absent and null are
-    not the same. Where only one of the two names none, that one says what it allows without it (`_allowed`):
+    not the same. Where only one of the two names none, that one says what it allows without it (`allowed`):
     `primary` tells whether the record is held as its owner's primary one."""
     if newest is None:
         return {**body, "use": own_use(owner, body["use"])} if "use" in body else dict(body)
     if "use" not in body and "use" not in newest:
         return dict(body)
-    one, other = (_allowed(owner, kind, words, primary=primary) for words in (body, newest))
+    one, other = (allowed(owner, kind, words, primary=primary) for words in (body, newest))
     return {**body, "use": common_use(one, other)}
 
 
-def _allowed(owner: str, kind: str, body: Mapping[str, object], *, primary: bool) -> object:
+def allowed(owner: str, kind: str, body: Mapping[str, object], *, primary: bool) -> object:
     """The use `body` names. Without one a primary record serves the own sessions of its owner where
     `model.operator.serves_owner` says so, and that permission is all it allows; a further one is measured only."""
     from agent_runner.model import operator  # noqa: PLC0415 - it imports the credentials

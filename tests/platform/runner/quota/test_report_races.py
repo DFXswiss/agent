@@ -23,7 +23,7 @@ from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sync.runtime import SyncRuntime
 
 from ..credentials.kit import ALICE, WALL
-from ..credentials.subscription_kit import KIND
+from ..credentials.subscription_kit import KIND, PROGRAM_KIND
 from .test_addresses import AddressHub, state_of
 from .test_login_refusals import DENIED, EDITED, OWN_LOGIN, login_ticks, own_login, own_logins, ticks
 from .test_need import MAILBOX, settled
@@ -317,7 +317,10 @@ def test_a_login_stored_again_after_a_seen_removal_is_measured_whatever_clock_si
         scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + at, **again)
         await scene.notice()
         await scene.tick(NOW)
-        assert (provider.reads, await scene.items()) == (["access-new"], [(True, None)])
+        assert provider.reads == ["access-new"]
+        # the second program's renewer says once by an item of its own that a record needs nothing
+        nothing = [(False, None)] if scene.record_kind == PROGRAM_KIND else []
+        assert await scene.items() == [(True, None), *nothing]
 
     run(store_dsn, kind, owner, body)
 

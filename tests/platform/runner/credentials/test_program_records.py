@@ -858,8 +858,8 @@ NOTHING = {"use": {"pool": False, "orgs": []}}
     ("refused", "held", "kept"),
     [
         (IN_FORM, IN_FORM, OWN),
-        (NO_USE, IN_FORM, NOTHING),
-        (IN_FORM, NO_USE, NOTHING),
+        (NO_USE, IN_FORM, OWN),
+        (IN_FORM, NO_USE, OWN),
         ({"use": {"pool": True, "orgs": [ALICE], "more": 1}}, IN_FORM, NOTHING),
         (IN_FORM, {"use": {"pool": True, "orgs": [ALICE, ALICE]}}, NOTHING),
         (NULL_USE, NO_USE, NOTHING),
@@ -877,11 +877,11 @@ NOTHING = {"use": {"pool": False, "orgs": []}}
         "neither",
     ],
 )
-def test_a_login_over_a_former_version_releases_nothing_unless_both_uses_are_in_form(
+def test_a_login_over_a_former_version_keeps_the_own_sessions_unless_a_use_denies_them(
     store_dsn: str, kind: str, refused: dict[str, Any], held: dict[str, Any], kept: dict[str, Any]
 ) -> None:
-    """A null use denies the own sessions too, and an absent one does not, so the two are told apart. The refused
-    version is below the one held, so of two uses in form only the permission for the own sessions stays."""
+    """A null use or one out of form denies the own sessions too, and an absent one does not, so the two are told
+    apart. The refused version is below the one held, so at most the permission for the own sessions stays."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(ALICE)
@@ -892,6 +892,43 @@ def test_a_login_over_a_former_version_releases_nothing_unless_both_uses_are_in_
         fresh = login("fresh")
         assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
         assert hub.opened(record) == {**fresh, **kept}
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_a_login_over_the_version_before_the_first_name_keeps_the_own_sessions(store_dsn: str, kind: str) -> None:
+    """The first name sealed the owner's permission with version 5, which only the copy by ID holds. The hub is set
+    back to version 4, which served its owner without a use: the login keeps the name and the permission."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        named = login("present", name="Seat", **OWN)
+        record = hub.add(named, owner=ALICE, kind=kind, primary=kind == KIND, version=5)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        hub.add(login("former"), owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
+        assert hub.opened(record) == {**fresh, "name": "Seat", **OWN}
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_a_login_over_a_former_version_of_a_further_record_allows_nothing_without_a_use(
+    store_dsn: str, kind: str
+) -> None:
+    """A further record without a use is measured only, so the login signs no permission the newer one does not name."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        record = hub.add(login("former", **IN_FORM), owner=ALICE, kind=kind, version=3)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        hub.add(login("present"), owner=ALICE, kind=kind, primary=True, record_id=record, version=6, ts=WALL + 10)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(login("former", **IN_FORM), owner=ALICE, kind=kind, record_id=record, version=4, ts=WALL + 5)
+        fresh, request = login("fresh"), person_request(env)
+        assert await program_records.store_login(env.context, ALICE, record, fresh, request, kind=kind) == 5
+        assert hub.opened(record) == {**fresh, **NOTHING}
 
     run(store_dsn, body)
 
