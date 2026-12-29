@@ -1136,19 +1136,21 @@ def test_a_record_the_owners_list_no_longer_names_is_gone_under_its_owner_too(
 
 
 @EVERY_KIND
-@pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
 @pytest.mark.parametrize("held", [False, True], ids=["new", "held"])
 @pytest.mark.parametrize("stored", [False, True], ids=["read-under-way", "being-stored"])
-@pytest.mark.parametrize("way", ["owner", "id", "kind-unknown"])
+@pytest.mark.parametrize(
+    ("way", "primary"),
+    [("owner", True), ("id", True), ("id", False), ("kind-unknown", True), ("kind-unknown", False)],
+    ids=["owner", "id-primary", "id-further", "kind-unknown-primary", "kind-unknown-further"],
+)
 def test_a_read_that_began_before_a_list_without_the_record_stores_nothing(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, stored: bool, held: bool, way: str
 ) -> None:
     """The list comes while the answer is on its way, or right when the transaction that stores it ends, unseen by
     whoever looked for copies. Whether this device `held` the login before or not, nothing stays; the sessions that hold
-    it hear of it, by the listeners of a purge or, for a copy by ID of the first program, by the pool."""
+    it hear of it, by the listeners of a purge or, for a copy by ID of the first program, by the pool. The owner's read
+    answers the primary record alone, so it has no case of a further one."""
     under = way == "owner" or (primary and kind != KIND)  # where the record is cached
-    if way == "owner" and not primary:
-        pytest.skip("the owner's read answers the primary record alone")
 
     async def fetched(env: Env, record: str) -> None:
         if way == "owner":
