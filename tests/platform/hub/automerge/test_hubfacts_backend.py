@@ -780,6 +780,44 @@ def test_a_list_whose_order_is_not_newest_first_holds_the_head(
     assert faults == [hubfacts.UNREAD]
 
 
+NO_CREATOR = object()
+"""The entry names no `creator` at all (`unidentified`)."""
+
+
+def unidentified(state: str, ident: int, creator: object = NO_CREATOR) -> dict[str, Any]:
+    """An entry of the aggregate's context whose creator does not read: `creator` stands in its place."""
+    item = posted(state, ident=ident)
+    del item["creator"]
+    return item if creator is NO_CREATOR else {**item, "creator": creator}
+
+
+@pytest.mark.parametrize(
+    "creator",
+    [NO_CREATOR, None, {}, {"login": None}, {"login": ""}, {"login": 7}],
+    ids=["no creator", "null", "empty", "no login", "empty login", "no text"],
+)
+def test_a_newer_entry_of_an_unidentified_creator_leaves_the_aggregate_unread(
+    rules: JudgedRules, creator: object
+) -> None:
+    """Merge blocker of Review 2 of #3884: a newer `agent/ci` failure whose creator does not read may be the
+    controller's own; it is unproven, so the head is held as unread and the build notes `UNREAD`. Before, the entry was
+    passed over and the controller's older success counted."""
+    listed = [unidentified("failure", 80, creator), posted("success", ident=70)]
+    facts, faults = built_with_faults(listing(finished(), listed), triage=True)
+    assert (facts["checks"], facts["light_missing"], facts["triage"]["checks"]) == ("pending", True, "pending")
+    assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
+    assert faults == [hubfacts.UNREAD]
+
+
+def test_an_unidentified_entry_below_the_controllers_newest_one_changes_nothing(rules: JudgedRules) -> None:
+    """Only an entry above the controller's newest status is unproven; one below it is older and decides nothing, and
+    an entry readably of another account is passed over as before."""
+    foreign = posted("success", login="someone-else", ident=90)
+    listed = [foreign, posted("success", ident=80), unidentified("failure", 70)]
+    facts, faults = built_with_faults(listing(finished(), listed))
+    assert (facts["checks"], held(facts), faults) == ("success", [], [])
+
+
 def test_a_page_out_of_form_holds_the_head(rules: JudgedRules) -> None:
     read = finished()
     read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = {"statuses": []}

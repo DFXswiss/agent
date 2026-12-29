@@ -1592,8 +1592,13 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
     above it would instead lose the item that a later status pushed over the border, with the IDs still descending, so
     no page after the first is ever asked ahead (`learn` keeps none for `warm`, `_ahead`), and no other answer of these
     pages outlives its build (`_COMMON_RE`, `_fixed`, `heldchecks.Head.answer` take none; `AppRead.again` asks only
-    the pull request; a conditional request gives GitHub's current page). None where the order does not hold or the
-    status of `login` is not found within `CHECK_PAGES` full pages; `(newest, None)` where the list ends without one."""
+    the pull request; a conditional request gives GitHub's current page). An entry of the context whose creator does
+    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text) above the first one of
+    `login` is unproven: it may be the controller's own newer failure, so the older status below it never counts and
+    the answer is None, never that older one (merge blocker of Review 2 of #3884). An entry readably of another account
+    is passed over as before and never counts. None where the order does not hold, such an unidentified entry stands
+    above the status of `login`, or that status is not found within `CHECK_PAGES` full pages; `(newest, None)` where
+    the list ends without one."""
     path = f"/repos/{repo}/commits/{head}/statuses"
     newest: dict[str, Any] | None = None
     below: int | None = None
@@ -1609,8 +1614,11 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
             status = gate.status_of(item)
             if status.context != platform_light.STATUS:
                 continue
+            creator = status.creator
+            if not isinstance(creator, str) or not creator:
+                return None  # whose it is does not read: an older status of `login` below it proves nothing
             newest = item if newest is None else newest
-            if status.creator == login:
+            if creator == login:
                 return newest, item
         if len(page) < PAGE:
             return newest, None
@@ -1651,8 +1659,9 @@ async def _aggregate(
     head is held as unread with the failed entry either named (`_failed_of`), and the build notes `DISAGREED`, so it is
     not remembered and is built again. Of the controller's newest status its state counts where its description
     carries the digest (`gate.version_in`); a status of any other account never counts, whatever its state. An unknown
-    account, or a definition or list that does not read, counts none, names why and notes `UNREAD`, so such a build is
-    not remembered and is built again soon."""
+    account, a status of the context above the controller's newest one whose creator does not read (`_newest_own`), or
+    a definition or list that does not read, counts none, names why and notes `UNREAD`, so such a build is not
+    remembered and is built again soon."""
     shown = next((status for status in combined if status["context"] == platform_light.STATUS), None)
     login = platform_light.controller()
     try:
