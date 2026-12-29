@@ -519,9 +519,9 @@ def _family_access(
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
     held = access.has_record(connection, user, access.record_kind("subscription", family))
-    held = held and not opening.yields_in(
-        connection, user, family, org, lambda: platform, private=bool(admin)
-    ).everywhere
+    held = (
+        held and not opening.yields_in(connection, user, family, org, lambda: platform, private=bool(admin)).everywhere
+    )
     refused = held and _own_refused(connection, user, now, family)
     return {
         "user": user,
@@ -660,9 +660,7 @@ def org_models(
     admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
     pool = shared_with(connection, org, platform, now, admin)
     held = access.has_record(connection, user, "claude_subscription")
-    held = held and not opening.yields_in(
-        connection, user, None, org, lambda: platform, private=bool(admin)
-    ).everywhere
+    held = held and not opening.yields_in(connection, user, None, org, lambda: platform, private=bool(admin)).everywhere
     refused = held and _own_refused(connection, user, now)
     accesses = {
         "refused": refused,

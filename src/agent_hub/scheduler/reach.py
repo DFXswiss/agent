@@ -405,9 +405,7 @@ def _own_yields(
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
         return None
     if devices is None:
-        found = opening.yields_in(
-            connection, person, family, asked.org, lambda: asked.platform, private=asked.private
-        )
+        found = opening.yields_in(connection, person, family, asked.org, lambda: asked.platform, private=asked.private)
         return None if found.everywhere else frozenset()
     yields = opening.yields_on(
         connection, person, family, devices, lambda: asked.platform, org=asked.org, private=asked.private

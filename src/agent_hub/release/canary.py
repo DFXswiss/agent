@@ -282,9 +282,7 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     elif walk.kind == combinations.API_KEY:
         kind = reach.OWN_API_KEY if walk.program is None else walk.program.credential_kind
         return connection.execute(OWN_KEY, (user, kind)).fetchone() is not None
-    if walk.kind == reach.AUTO and reach.paid_barred(
-        connection, user, walk, org, lambda: platform, private=admin_on
-    ):
+    if walk.kind == reach.AUTO and reach.paid_barred(connection, user, walk, org, lambda: platform, private=admin_on):
         return False
     return walk.kind in (reach.AUTO, combinations.PLATFORM) and not credit.exhausted(connection, org, now)
 

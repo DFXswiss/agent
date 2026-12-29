@@ -324,9 +324,7 @@ def _access(
     subscribed = only in (None, combinations.SUBSCRIPTION)
     placed, own = _Placed(connection, org, family), _Own()
     if subscribed and access.has_record(connection, owner, kind):
-        own = _own_login(
-            connection, placed, task=task, owner=owner, kind=kind, model=model, now=now, admin_on=admin_on
-        )
+        own = _own_login(connection, placed, task=task, owner=owner, kind=kind, model=model, now=now, admin_on=admin_on)
     quota = own.quota
 
     @cache
