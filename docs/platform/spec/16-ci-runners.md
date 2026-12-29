@@ -2339,7 +2339,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    a followed head posts a new status on the same commit and context, when GitHub refuses it for good - `not_found`,
    `unprocessable`, `gone` -, after 1 h, the oldest beyond 200 waiting, and all of them when the controller restarts,
    which keeps them in memory only), so it does not stay `pending`.
-   A `success` that waits is not dropped for an older status of another pull request: it is posted after it.
+   A `success` that waits is not dropped for an older status of another pull request: it waits on.
+   It does not wait where the check ended in a newer `failure` or `error` for whichever pull request on the commit, also
+   when GitHub refused that status and it gave way since.
    Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
    that context itself, its earlier turn posts no last word there: the newer status stays.
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's

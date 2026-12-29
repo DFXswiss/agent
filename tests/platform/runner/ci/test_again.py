@@ -1624,6 +1624,39 @@ def test_a_newer_success_that_waits_is_not_lost_to_an_older_error(tmp_path: Path
     assert _of(github, SHA, "agent/unit")[-1][0] == "success"
 
 
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("state", ["failed", "error"])
+def test_a_success_never_hides_a_newer_result_that_gave_way(tmp_path: Path, state: str, late: bool) -> None:
+    """Review 1 of #4237 (security): GitHub took the `failure` of 9, then refuses every status. 8 passes and the check
+    of 7 fails after it. 7 gets a newer head, so its result gives way to 9, and then 8 does. The older `success` of 8 is
+    not posted over the `failure` of 9, whether GitHub accepts at once or a tick `late`r."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[9], "failed")
+    _tick(control, poll=False)
+    assert _results(github) == ["failure"]
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    if state == "failed":
+        link.finish(checks[7], "failed")
+    else:
+        link.finish(checks[7], "error", reason="vm_lost", duration_ms=0, summary=None)
+    _tick(control, poll=False)
+    ninth = github.open[-1]
+    github.open = [Pull(7, NEW, "develop", draft=True), Pull(8, SHA, "main"), ninth]
+    asyncio.run(control.poll())
+    github.open = [Pull(7, NEW, "develop", draft=True), Pull(8, NEW, "main"), ninth]
+    asyncio.run(control.poll())
+    assert _waiting(control) == []
+    if late:
+        _tick(control, poll=False)
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "failure"]
+
+
 def test_an_older_failure_is_not_repeated_after_a_newer_success_as_the_last_word(tmp_path: Path) -> None:
     """Review 1 of #4148: GitHub took the `failure` of 7 and refused the later `success` of 9. In one poll 8, whose
     check runs, and then 9 get a newer head: 7 is to post its `failure` again, but the `success` goes first and is the
@@ -1877,6 +1910,11 @@ def test_a_success_is_kept_only_while_an_older_failure_may_give_way_to_it(tmp_pa
         _tick(control)
     assert control.passed == {}
     assert control.settled == {}
+    assert [place[2] for place in control.fallen] == ["agent/unit"]
+    github.open = []
+    for _ in range(2):
+        _tick(control)
+    assert control.fallen == {}
 
 
 def test_a_success_that_is_not_posted_replaces_no_failure(tmp_path: Path) -> None:

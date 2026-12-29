@@ -1495,6 +1495,9 @@ class Controller:
     """By place (`Leftover.place`) a followed head reports or a last word waits for: the order (`_order`) of the newest
     `failure` GitHub took there, and whether it is still the newest status. Until GitHub takes a `success`, whatever
     ends or goes there, nobody posts an older `success` once more (`_taken`, `_ask_again`)."""
+    fallen: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    """By place as in `settled`: the order (`_order`) of the newest `failure` or `error` a check reported there, also
+    when GitHub refused it and it gave way. No older `success` waits as the newest result (`_yields`, `_overtake`)."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
@@ -1696,6 +1699,7 @@ class Controller:
         used = {(head.repository.key, head.sha, run.check.context) for head in self.heads.values() for run in head.runs}
         used |= {item.place for item in self.leftovers}
         self.settled = {place: failed for place, failed in self.settled.items() if place in used}
+        self.fallen = {place: order for place, order in self.fallen.items() if place in used}
         failing = self._failing()
         self.passed = {place: newest for place, newest in self.passed.items() if place in failing}
         if self.advanced_at is None:
@@ -3053,8 +3057,8 @@ class Controller:
         unchanged. A `failure` that stays for another pull request (`Leftover.stays`), and what is held behind it, goes
         only with a `success`: every other `state` is no result that could count instead, and drops only the head's own
         last words. Where a `failure` that stayed goes, the statuses it stopped are owed again (`Run.withheld`). A
-        `success` of another pull request that is newer than the check's status posted now waits on and follows it:
-        dropped, it would be lost, and the check could stay `pending`."""
+        `success` of another pull request that is newer than the check's status posted now and than every `failure` and
+        `error` there (`fallen`) waits on: dropped, it would be lost, and the check could stay `pending`."""
         posted = (head.repository.key, head.sha, context)
         there = [item for item in self.leftovers if item.place == posted]
         if state != "success" and any(item.stays not in (None, head.number) for item in there):
@@ -3068,6 +3072,7 @@ class Controller:
                 for item in there
                 if item.state == "success"
                 and item.number != head.number
+                and self.fallen.get(posted, 0) < item.order
                 and any(order < item.order for order in orders)
             ]
         self.leftovers = [item for item in self.leftovers if item.place != posted or item in newer]
@@ -3916,6 +3921,8 @@ class Controller:
             return run.order
         state, description = run.want
         place = (head.repository.key, head.sha, run.check.context)
+        if state in ("failure", "error"):
+            self.fallen[place] = run.order
         if state == "failure":
             self.passed.pop(place, None)
         elif state == "success" and place in self._failing():
@@ -4036,11 +4043,12 @@ class Controller:
         since the last one GitHub took may be of `number`; an old last word would replace it, and nothing would post it
         again. While a `failure` that stays waits there, nobody posts again and `item` is held instead (`_held`). Beside
         a `failure` GitHub took (`settled`) `item` gives way to it as well while that is the newest status, but for a
-        newer `success` that nothing of another pull request followed."""
+        newer `success` that nothing of another pull request followed, also no result that gave way since (`fallen`)."""
         if self._held(item):
             return False
         failed = self.settled.get(item.place)
-        if failed is not None and item.state == "success" and item.order > failed[0]:
+        newest = max(failed[0] if failed is not None else 0, self.fallen.get(item.place, 0))
+        if failed is not None and item.state == "success" and item.order > newest:
             others = [run for _head, run in self._reporters(item, number) if run is not None]
             if all(run.order < item.order for run in others):
                 return False
