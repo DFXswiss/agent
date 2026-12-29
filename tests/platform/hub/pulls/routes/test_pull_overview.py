@@ -783,6 +783,12 @@ def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(de
     alone = get(desk, f"{counts_path(desk)}?person={w['writer']}", actor=desk.scene.admin)
     assert alone["total"] == 1
     assert alone == get(desk, f"{counts_path(desk)}?wg={default}&person={w['writer']}", actor=desk.scene.admin)
+    # every member reads the default workgroup until that access is withdrawn
+    assert get(desk, f"{counts_path(desk)}?person={w['writer']}") == alone
+    seed.run(
+        "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s",
+        {"wg": default, "user": desk.scene.reader.id},
+    )
     refused = desk.scene.reader.browser.get(counts_path(desk), params={"person": w["writer"]}, extensions=NOT_CONTRACT)
     assert refused.status_code == 404
 

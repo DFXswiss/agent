@@ -416,7 +416,9 @@ def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> N
     # two days without a snapshot: the job settles each slot that is over as missing and says that the line stands
     desk.hub.clock.advance(2 * 86400)
     assert job(desk) == 0
-    answers = {days: get(desk, f"?days={days}") for days in history.DAYS}
+    # read as the route reads it: the browser sign-in of the scene ended within these two days
+    with desk.hub.pool.connection() as connection:
+        answers = {days: history.history(connection, UUID(str(desk.scene.org)), days=days) for days in history.DAYS}
     assert [answer["stale"] for answer in answers.values()] == [True] * 3
     # one day back from the newest settled slot: the first snapshot lies before it, every slot is missing
     assert values(answers[1]) == [(None, "missing")] * 48
