@@ -98,11 +98,13 @@ SHORT_WAIT = ("mac restore",)
 LIVE_SESSION = ("wg mac-booking",)
 # Commands whose placeholder has a form of its own, unlike the ID of the same name in the other examples: the value put
 # in for it there, well-formed and unknown.
+CURSOR = paging.encode_cursor(datetime(2026, 12, 1, tzinfo=UTC), str(uuid7()))  # the hub's own form of a position
 OWN_FORM = {
     "deploy sign": {"<request_id>": "a" * 64},  # the SHA-256 of a deploy request
     "workflow-run rerun": {"<run_id>": "4242"},  # a run of GitHub Actions
     "measure stop": {"<run_id>": str(uuid7())},
-    "monitor list": {"<next_before>": paging.encode_cursor(datetime(2026, 12, 1, tzinfo=UTC), str(uuid7()))},
+    "monitor list": {"<next_before>": CURSOR},
+    "community mutes": {"<next_before>": CURSOR},
 }
 REFUSED = {"invalid_argument", "internal"}
 # `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
