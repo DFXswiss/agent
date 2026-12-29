@@ -1166,6 +1166,26 @@ def test_another_own_record_of_the_same_version_reaches_the_gateway(
     assert len(delivered) == 1
 
 
+@pytest.mark.parametrize(("held", "again"), [("former", True), ("present", False), (None, False)])
+def test_a_login_stored_again_at_its_version_is_another_provisioning(
+    cached: dict[str, Any], held: str | None, again: bool
+) -> None:
+    """The own record was removed and stored again under its ID, at the version the gateway holds: the signature tells
+    the two logins apart. A stamp without one, of a session whose record is not known, is kept."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
+    cached["rows"]["openai_subscription"] = (5, {"header": {"id": "own-a", "version": 5}, "sig": "present"})
+    stamp = access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a", signature=held)
+    access.provisions(env.context).stamps[session.id] = stamp
+    found = asyncio.run(gateways.owner_target(env, session, desired()))  # type: ignore[arg-type]
+    assert not isinstance(found, str)
+    assert found is not None
+    assert (found[1] is not None) is again
+    assert access.unchanged(stamp, replace(stamp, signature="present")) is not again
+
+
 def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     """`gateways.changes_holder`: another owner, another known record, another entry of the organization's pool or a
     move between the pool and an owner's record (the first program's switch); never a new version of the same record
@@ -1812,24 +1832,24 @@ def test_a_deleted_record_is_withdrawn_only_from_the_sessions_of_its_family(
 def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review 1 of #2311 at 1c9925ac: the ID and version of a further family's own record are those of the header of
-    the very record the secret was opened from (`cache.opened_header`), never a second read of the cache that a fetch
-    may have moved meanwhile - the cached row is not read at all."""
+    """Review 1 of #2311 at 1c9925ac: the ID, version and signature of a further family's own record are those of
+    the very record the secret was opened from (`cache.opened_copy`), never a second read of the cache that a fetch may
+    have moved meanwhile - the cached row is not read at all."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
     @asynccontextmanager
-    async def opened_header(_context: Any, _owner: str, _kind: str) -> Any:
+    async def opened_copy(_context: Any, _owner: str, _kind: str) -> Any:
         login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
-        yield {"id": ORG_RECORD, "version": 3}, login
+        yield {"header": {"id": ORG_RECORD, "version": 3}, "sig": "signature"}, login
 
     async def row(_conn: Any, _owner: str, _kind: str) -> Any:
         raise AssertionError("the cached row was read again")
 
-    monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(cache, "opened_copy", opened_copy)
     monkeypatch.setattr(cache, "cached", row)
     env = SimpleNamespace(context=SimpleNamespace(pool=None), log=lambda _text: None)
     found = asyncio.run(access.owner_opened(env, OWNER, "openai_subscription"))
-    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD, ORG_RECORD)
+    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD, ORG_RECORD, "signature")
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:

@@ -18,6 +18,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
+from agent_runner.orgs import audit
 from agent_runner.quota.reader import QuotaOptions
 from agent_runner.sessions import service as session_service
 from agent_runner.sync.http import HubRefusal
@@ -370,6 +371,71 @@ def test_the_clocks_of_a_record_never_stored_again_are_not_compared(store_dsn: s
 
 @EITHER_KIND
 @EITHER_CACHE
+@pytest.mark.parametrize("asked", [True, False], ids=["owner-asked", "id-asked"])
+def test_an_earlier_login_of_the_same_version_is_refused_without_a_known_reset(
+    store_dsn: str, kind: str, primary: bool, asked: bool
+) -> None:
+    """The device sees the record for the first time after it was stored again, so it knows of no generation. The former
+    version 1 is refused in either cache all the same, and the next write passes, also one a slower clock signed."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 1
+        present = (record, 1, hub.served[record].record["sig"])
+        _offer(hub, record, kind, 1, at=0, primary=asked)
+        assert await _read(env, record, kind, primary=asked) == (1 if asked == primary else None)
+        assert "code=version_conflict" in env.log()
+        assert await _stands(env, present, primary=primary)
+        _offer(hub, record, kind, 2, at=-10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 2
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+def test_an_earlier_login_answered_uncached_is_refused_as_well(store_dsn: str) -> None:
+    """The primary record of the second program, asked for by its ID: the owner's copy is the later one."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, PROGRAM_KIND, 1, at=10, primary=True)
+        assert await _read(env, record, PROGRAM_KIND, primary=True) == 1
+        _offer(hub, record, PROGRAM_KIND, 1, at=0, primary=True)
+        with pytest.raises(RecordRefused, match="version_conflict") as refused:
+            await subscriptions.fetch(env.context, record, PROGRAM_KIND)
+        assert refused.value.primary_of == ALICE
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
+def test_a_login_served_after_a_seen_removal_stands_whatever_clock_signed_it(
+    store_dsn: str, kind: str, primary: bool
+) -> None:
+    """The device held none of the record any more, so what the hub serves then is the present login, and every report
+    about it is stored, although its author's clock is behind the one of the login that left."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 5, at=0, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 5
+        del hub.served[record]
+        env.hub.records.pop((ALICE, kind), None)
+        assert await _read(env, record, kind, primary=primary) is None
+        _offer(hub, record, kind, 1, at=-10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 1
+        assert await _stands(env, (record, 1, hub.served[record].record["sig"]), primary=primary)
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
 def test_a_removal_the_device_saw_begins_a_generation_as_well(store_dsn: str, kind: str, primary: bool) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -612,6 +678,42 @@ def test_a_generation_ends_once_the_deleted_record_is_long_gone(store_dsn: str, 
             await cache.lock_generation(other, hub.served[record].record)
             assert await after(2) == (0, 1)  # its record is being written: left to the next round
         assert await after(0) == (1, 0)
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
+def test_the_retention_never_ends_a_generation_right_after_a_refusal(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, primary: bool
+) -> None:
+    """The boundary is old and the record in no cache. A round of the retention runs once the former version was refused
+    and before that is audited: the time of the refusal is stored already."""
+    rejects = audit.reject
+    deleted: list[int] = []
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        async def reject(*args: Any, **kwargs: Any) -> None:
+            async with env.pool.connection() as conn, conn.transaction():
+                deleted.append(await cache.prune_generations(conn))
+            await rejects(*args, **kwargs)
+
+        await env.add_ck()
+        record = uuid7()
+        for version, at in ((5, 0.0), (1, 10.0)):
+            _offer(hub, record, kind, version, at=at, primary=primary)
+            assert await _read(env, record, kind, primary=primary) == version
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.credential_cache")
+            await conn.execute("DELETE FROM runner.subscription_cache")
+            await conn.execute(
+                "UPDATE runner.subscription_generation SET changed_at = changed_at - make_interval(days => %s)",
+                (cache.GENERATION_KEEP_DAYS + 1,),
+            )
+        monkeypatch.setattr(audit, "reject", reject)
+        _offer(hub, record, kind, 4, at=-10, primary=primary)
+        assert [await _read(env, record, kind, primary=primary) for _ in range(2)] == [None, None]
+        assert deleted == [0, 0]
 
     run(store_dsn, body)
 
@@ -1071,5 +1173,57 @@ def test_the_reconcile_step_and_the_hint_list_the_changed_owners_subscriptions(s
             found = await subscriptions.cached(conn, record_id)
         assert found is not None
         assert found.version == 2
+
+    run(store_dsn, body)
+
+
+def _asked(env: Env, record: str) -> int:
+    """How often the hub was asked for the record by its ID."""
+    return sum(item.method == "GET" and record in item.target for item in env.hub.requests)
+
+
+@EITHER_KIND
+def test_a_notice_finds_a_further_login_stored_again_at_its_version(store_dsn: str, kind: str) -> None:
+    """The list names the version alone, which did not change: only the notice makes the device read the record,
+    once."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=0, primary=False)
+        assert await _read(env, record, kind, primary=False) == 1
+        _offer(hub, record, kind, 1, at=10, primary=False)
+        present, asked = (record, 1, hub.served[record].record["sig"]), _asked(env, record)
+        assert await subscriptions.sync_owner(env.context, ALICE, kind)
+        assert (await _stands(env, present, primary=False), _asked(env, record)) == (False, asked)
+        subscriptions.noticed(env.context, ALICE)
+        for _list in range(3):
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            assert (await _stands(env, present, primary=False), _asked(env, record)) == (True, asked + 1)
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+def test_what_a_notice_owes_is_repeated_only_while_the_hub_cannot_answer(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        answers = [HubRefusal(503, "unavailable"), HubRefusal(403, "forbidden")]
+        tried: list[str] = []
+
+        async def fetch(_context: Any, record_id: str, _kind: str = KIND) -> None:
+            tried.append(record_id)
+            raise answers.pop(0)
+
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=0, primary=False)
+        assert await _read(env, record, kind, primary=False) == 1
+        monkeypatch.setattr(subscriptions, "fetch", fetch)
+        subscriptions.noticed(env.context, ALICE)
+        for expected in (1, 2, 2):  # `503`: again with the next list; `403`: that would fail again
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            assert tried == [record] * expected
 
     run(store_dsn, body)

@@ -23,6 +23,7 @@ from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sync.runtime import SyncRuntime
 
 from ..credentials.kit import ALICE, WALL
+from ..credentials.subscription_kit import KIND
 from .test_addresses import AddressHub, state_of
 from .test_login_refusals import DENIED, EDITED, OWN_LOGIN, login_ticks, own_login, own_logins, ticks
 from .test_need import MAILBOX, settled
@@ -254,6 +255,41 @@ def test_a_copy_that_is_behind_lets_no_report_about_the_former_login_through(
         await subscriptions.fetch(context, scene.id)
         login = (scene.id, *state_of(scene.hub, scene.id))
         assert [item["unopened"] for item in await report()] == [version]  # both hold it: the report was due
+
+    run(store_dsn, PRIMARY, ALICE, body)
+
+
+@pytest.mark.parametrize("version", [3, 2, 1], ids=["next-version", "same-version", "lower-version"])
+def test_a_reading_of_the_owners_copy_is_dropped_once_the_copy_by_id_is_newer(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, version: int
+) -> None:
+    """The first program caches its primary record twice. Right before the reading is stored only the copy by ID gets
+    the login that replaced the measured one: the hub would count the reading for that one, so it is not sent."""
+    stores = SubscriptionPoller.enqueue
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context, provider.refused = scene.env.context, set()
+        scene.store_login(login_of(PRIMARY, "0"), 2)
+        await scene.notice()
+
+        async def enqueue(poller: SubscriptionPoller, item: dict[str, Any], read: int | None = None) -> bool:
+            new = login_of(PRIMARY, "new")
+            scene.hub.add(new, owner=ALICE, primary=True, version=version, record_id=scene.id, ts=WALL + 1)
+            await subscriptions.fetch(context, scene.id)
+            return await stores(poller, item, read)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(SubscriptionPoller, "enqueue", enqueue)
+            await scene.tick(NOW)
+        assert (provider.reads, await scene.items()) == (["access-0"], [])
+        assert f"item_dropped owner={ALICE}" in scene.env.log()
+        async with session(scene.env.pool) as conn:
+            own = await cache.cached(conn, ALICE, KIND)
+        assert own is not None
+        assert own[0] == 2  # the owner's copy alone would have let it through
+        await scene.notice()
+        await scene.tick(NOW + 1)
+        assert (provider.reads, await scene.items()) == (["access-0", "access-new"], [(True, None)])
 
     run(store_dsn, PRIMARY, ALICE, body)
 

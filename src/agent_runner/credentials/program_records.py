@@ -29,7 +29,8 @@ that record:
   hub yet, notes the owner for the next round (`cache.unread`), since the read of the primary record clears the same
   notice.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
-  owner (`cache.unread`) until a round read everything.
+  owner (`cache.unread`) until a round read everything. The notice itself makes the lists read every record once
+  (`subscriptions.noticed`, which its two callers mark); a round for an owner of `cache.unread` reads only what is left.
 - `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The primary record is read only when the list names another ID or version of it than this
@@ -238,12 +239,12 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
 
 async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> Mapping[str, Any] | None:
     """The newest login of the owner's record `record_id` this device holds, under the owner or by the ID
-    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.outlived`) is none: only
-    one of the two caches may have seen that one, and it may have left it again."""
+    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.superseded`) is none:
+    only one of the two caches may have seen that one, and it may have left it again."""
     own, copy = await cache.cached(conn, owner, kind), await subscriptions.cached(conn, record_id, kind)
-    if own is not None and (_id(own[1]) != record_id or await cache.outlived(conn, own[1])):
+    if own is not None and (_id(own[1]) != record_id or await cache.superseded(conn, own[1])):
         own = None
-    if copy is not None and (copy.owner != owner or await cache.outlived(conn, copy.record)):
+    if copy is not None and (copy.owner != owner or await cache.superseded(conn, copy.record)):
         copy = None
     if own is None or (copy is not None and subscriptions.newer(copy, *own)):
         return None if copy is None else copy.record

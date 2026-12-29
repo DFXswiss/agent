@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from agent_runner.credentials import cache, program_records, subscriptions
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
@@ -71,6 +71,13 @@ def org_request(env: Env) -> str:
     """An open login request the hub accepts for the organization's records."""
     request_id = uuid7()
     env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": ORG_A, "follows": ""}})
+    return request_id
+
+
+def person_request(env: Env) -> str:
+    """An open login request of the person `ALICE`."""
+    request_id = uuid7()
+    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": ALICE, "follows": ""}})
     return request_id
 
 
@@ -636,10 +643,14 @@ def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: st
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
 @pytest.mark.parametrize("held", [True, False])
-def test_a_login_over_a_former_version_never_signs_its_words_anew(store_dsn: str, kind: str, held: bool) -> None:
+@pytest.mark.parametrize("named", [True, False], ids=["by-id", "without-an-id"])
+def test_a_login_over_a_former_version_never_signs_its_words_anew(
+    store_dsn: str, kind: str, held: bool, named: bool
+) -> None:
     """The hub serves a version from before a reset, which releases the record to an organization. The login a person
-    asks for goes over it, but keeps the words of the login this device holds, or none without one, and of its use only
-    what the refused version names too: that one may be a withdrawal a slower clock signed."""
+    asks for goes over it, also one that names the record, but keeps the words of the login this device holds, or none
+    without one, and of its use only what the refused version names too: that one may be a withdrawal a slower clock
+    signed."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(ALICE)
@@ -653,10 +664,39 @@ def test_a_login_over_a_former_version_never_signs_its_words_anew(store_dsn: str
             async with env.pool.connection() as conn:
                 await conn.execute("DELETE FROM runner.credential_cache")
         hub.add(released, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
-        fresh = login("fresh")
-        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
+        fresh, asked = login("fresh"), (record, person_request(env)) if named else (None, None)
+        assert await program_records.store_login(env.context, ALICE, asked[0], fresh, asked[1], kind=kind) == 5
         words = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}} if held else {}
         assert hub.opened(record) == {**fresh, **words}
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
+def test_a_former_version_is_overwritten_by_no_other_login_that_names_its_record(
+    store_dsn: str, kind: str, primary: bool
+) -> None:
+    """Only a login a person asked for goes over the refused version, and only over the primary record: neither the
+    platform's own login does, nor any login of a further record."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("former"), owner=ALICE, kind=kind, primary=primary, version=5)
+        for version, ts in ((5, WALL), (1, WALL + 10), (4, WALL - 10)):
+            hub.add(login("one"), owner=ALICE, kind=kind, primary=primary, record_id=record, version=version, ts=ts)
+            with contextlib.suppress(RecordRefused):
+                if primary:
+                    await cache.fetch(env.context, ALICE, kind)
+                else:
+                    await subscriptions.fetch(env.context, record, kind)
+        ways: list[tuple[str | None, dict[str, Any]]] = [(None, {}), (None, {"same_account": True})]
+        if not primary:
+            ways.append((person_request(env), {}))
+        for request, how in ways:
+            with pytest.raises(RecordRefused, match="version_conflict"):
+                await program_records.store_login(env.context, ALICE, record, login("one"), request, kind=kind, **how)
+        assert hub.served[record].record["header"]["version"] == 4
 
     run(store_dsn, body)
 

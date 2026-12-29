@@ -562,6 +562,7 @@ owner (browser) or a device that holds `CK` and acted on a device request of the
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
 For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
+Of two logins at the same version it keeps the one signed later, whichever the hub served first.
 From then on it refuses every version of the ID signed before that one, however high its number, also after a restart.
 A former version signed by a clock that was ahead can still take the place of a newer login when the hub serves it, and a device that holds nothing of the record takes what the hub serves first.
 The device forgets the start once, for 90 days, neither of its caches held the record and the hub served no former version of it; from then on it is a device that holds nothing of the record.

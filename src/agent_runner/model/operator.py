@@ -64,7 +64,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.platform import PlatformState
@@ -566,16 +566,25 @@ def _expiry(value: object) -> float | None:
 async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) -> bool:
     """Read one listed shared subscription into the pool; True when it is an entry now. A token that expired is never
     handed out again from the device's copy: the record is fetched from the hub first (a renewal on another device
-    whose hint this device missed, HOT-26); while the hub has nothing newer the entry stays out."""
+    whose hint this device missed, HOT-26); while the hub has nothing newer the entry stays out. Neither is one of a
+    login this device knows a newer one of (`cache.superseded`): the copy is read anew, and one that is still a former
+    login is no entry."""
     name = SHARED_PREFIX + record_id
     async with store_session(context.pool) as conn:
-        found = await subscriptions.cached(conn, record_id)
-    if found is None:
-        found = await _fetch(context, pool, record_id, stale=False)
+        held = found = await subscriptions.cached(conn, record_id)
+        behind = held is not None and await cache.superseded(conn, held.record)
+    if held is None or behind:
+        found = await _fetch(context, pool, record_id, stale=behind)
     elif _stale(pool, name):
-        found = await _fetch(context, pool, record_id, stale=True) or found
+        found = await _fetch(context, pool, record_id, stale=True) or held
     if found is None or found.owner != owner or found.primary:
         return False
+    if found is not held:
+        async with store_session(context.pool) as conn:
+            behind = await cache.superseded(conn, found.record)
+        if behind:
+            pool.note(f"shared:{record_id}", "former", f"shared_unusable id={record_id} reason=former")
+            return False
     known, (_version, sig) = pool.uses.get(name), found.state
     same = known is not None and known.version == found.version and pool.read.get(name, sig) == sig
     if same and name in pool.shared:
