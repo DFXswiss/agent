@@ -39,7 +39,7 @@ from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions,
 from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import KINDS, each_kind
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 DEEPSEEK = CATALOG["access"]["platform"]["allowed"][0]
@@ -410,12 +410,12 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
 
 def _obeys(keys: Keys, session: str, obeys: bool = True) -> None:
     """The runner of the session's device announced (or not) that it carries the access orders out; what it opens of
-    the second program's records (`model.program_records`) stays as announced."""
+    the records of every kind (`shared.OPENS`) stays as announced."""
     keys.execute(
-        "UPDATE hub.device SET features = %s::text[] || ARRAY(SELECT f FROM unnest(features) f WHERE f = %s)"
+        "UPDATE hub.device SET features = %s::text[] || ARRAY(SELECT f FROM unnest(features) f WHERE f = ANY(%s))"
         " WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
         [MODEL_ACCESS_ORDER] if obeys else [],
-        PROGRAM_RECORDS,
+        list(OPENS),
         session,
     )
 
@@ -438,7 +438,30 @@ def _session(keys: Keys, device: Actor | None = None, **columns: Any) -> str:
     if columns:
         changes = ", ".join(f"{name} = %s" for name in columns)
         keys.execute(f"UPDATE hub.session SET {changes} WHERE id = %s", *columns.values(), session)
+    if keys.kind != KINDS[0]:
+        _pin(keys, str(session), device or keys.device)
     return str(session)
+
+
+def _pin(keys: Keys, session: str, device: Actor) -> None:
+    """Pin the session's task to the program of `keys.kind` on its subscription, on a device whose runner opens the
+    records of every kind. A session of the registry's first kind names no program, so it needs no pin."""
+    entry = BY_KIND[keys.kind]
+    keys.execute(
+        "UPDATE hub.device SET features = array(SELECT f FROM unnest(features) f WHERE f <> ALL(%s::text[]))"
+        " || %s::text[] WHERE id = %s",
+        list(OPENS),
+        list(OPENS),
+        device.id,
+    )
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, %s, 'subscription', %s FROM hub.session WHERE id = %s ON CONFLICT (task_id) DO NOTHING",
+        entry.program,
+        entry.family,
+        T0,
+        session,
+    )
 
 
 def _child(keys: Keys, parent: str, device: Actor | None = None, **columns: Any) -> str:
@@ -471,15 +494,15 @@ def _further(
     orgs: list[str] | None = None,
     pool: bool = False,
     forged: bool = False,
-    kind: str = "claude_subscription",
+    kind: str | None = None,
 ) -> str:
-    """A further subscription of `owner` of `kind` released for the organization (or `orgs`, or the pool) with a
-    reading whose five-hour window is `used` percent full (or with `windows`; without either: never read); its record
-    ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it
-    verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key
-    instead. The record is written now, at the hub's time, as the credential routes write it
-    (`agent_hub.models.limits` judges a refusal by that time)."""
-    record = uuid7()
+    """A further subscription of `owner` of `kind` (default: `keys.kind`) released for the organization (or `orgs`, or
+    the pool) with a reading whose five-hour window is `used` percent full (or with `windows`; without either:
+    never read); its record ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's
+    registered identity, so it verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged`
+    signs it with a stranger's key instead. The record is written now, at the hub's time, as the credential routes
+    write it (`agent_hub.models.limits` judges a refusal by that time)."""
+    record, kind = uuid7(), kind or keys.kind
     header, ct, sig = _sealed(keys, record, owner, forged=forged, kind=kind)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
@@ -1314,15 +1337,15 @@ def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
 
 def _own_offered(keys: Keys, kind: str) -> set[bool]:
     """Whether the writer's model picker offers the models of the kind's family on the own subscription: every one a
-    subscription of the family runs. One its provider runs on an API key alone is `not_offered` there whatever the
-    login, for either program."""
+    subscription of the family runs and its provider has not retired (a retired one is offered on no access). One its
+    provider runs on an API key alone is `not_offered` there whatever the login, for either program."""
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
     assert response.status_code == 200, response.text
     family = BY_KIND[kind].family
     found = {
         model["model_id"]: entry
         for model in response.json()["models"]
-        if model["provider_family"] == family
+        if model["provider_family"] == family and (model["retires"] is None or model["retires"] > f"{T0:%Y-%m-%d}")
         for entry in model["access"]
         if entry["kind"] == "subscription"
     }
