@@ -96,6 +96,9 @@ PROGRAM_PARALLEL, PROGRAM_SCREEN = "program_parallel", "program_screen"
 PROGRAM_PURPOSES = frozenset({PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN})
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
+PROGRAM_LOGIN_FEATURE, PROGRAM_OPTIONS_FEATURE = "login.program", "login.program_options"
+"""The features of a device that runs the second program's login, and of every runner that knows it: the latter
+without the former says that a login program is missing there (`agent_runner.sync.ws.PROGRAM_LOGIN`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
@@ -485,18 +488,27 @@ def serving_reason(
 ) -> str:
     """Why no device serves `purpose`: `device_not_assigned` (no device at all, or the verified logs do not confirm
     the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
-    `login_cli_missing` (the named device, or without a name one of the devices, announced that its login program is
-    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says; that announcement concerns the
-    first program's login only, never `PROGRAM_PURPOSES`) or `device_outdated` (no device can serve it, or the
-    named one cannot)."""
+    `login_cli_missing` (the login program of `purpose` is missing on the named device, or without a name on one of
+    the devices, `_lacks_program`: install it there as runner-installation.md §1 says) or `device_outdated` (no device
+    can serve it, or the named one cannot: an older one announces nothing of its login program)."""
     if serves or not rows:
         return "device_not_assigned"
     if device is None and any(purpose in row["can"] for row in rows):
         return "device_offline"
     named = [row for row in rows if device is None or str(row.get("device_id")) == chosen]
-    if purpose not in PROGRAM_PURPOSES and any(LOGIN_CLI_MISSING in _features(row) for row in named):
+    if any(_lacks_program(_features(row), purpose) for row in named):
         return "login_cli_missing"
     return "device_outdated"
+
+
+def _lacks_program(features: list[str], purpose: str) -> bool:
+    """Whether a device with these features cannot serve `purpose` because a login program is missing there: the first
+    program's (`LOGIN_CLI_MISSING`, without which a device offers the login of neither), or the second's, whose login a
+    runner that knows it then leaves out of its features. The web decides alike (`missingCause`)."""
+    if LOGIN_CLI_MISSING in features:
+        return True
+    known = purpose in PROGRAM_PURPOSES and PROGRAM_OPTIONS_FEATURE in features
+    return known and PROGRAM_LOGIN_FEATURE not in features
 
 
 def _features(row: dict[str, Any]) -> list[str]:

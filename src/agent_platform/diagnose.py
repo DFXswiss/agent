@@ -77,7 +77,7 @@ REASONS: dict[str, str] = {
         "Run `agent-platform program login` again, or store a new token of your ChatGPT login (`agent-platform"
         " credentials set-subscription --family openai`)."
     ),
-    "openai_unreadable": "Store the OpenAI login again (`agent-platform program login`).",
+    "openai_unreadable": "Store the ChatGPT login again (`agent-platform program login`).",
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
 # Waiting reasons of a `scheduling` task (ADR-075 section 7, `contracts/enums/task-states.json`).

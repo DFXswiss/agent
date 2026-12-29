@@ -32,8 +32,9 @@ export function useModel(id: string | null): string | null {
   const label = entry?.row.model_label;
   if (bound !== null) {
     const { family, modelId } = bound;
-    const model =
-      modelId === null ? t('claude.binding.default') : labelledModel(modelId, modelId === running ? label : null);
+    // an older hub names the running model only
+    const named = bound.label ?? (modelId === running ? label : null);
+    const model = modelId === null ? t('claude.binding.default') : labelledModel(modelId, named);
     return t(`claude.binding.${family}`, { model });
   }
   return running === null ? null : labelledModel(running, label);

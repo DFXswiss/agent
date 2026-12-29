@@ -35,7 +35,7 @@ from agent_runner.subscription_kinds import SUBSCRIPTIONS
 PERMITTED_ACCESS = ACCESS_KINDS
 """The model accesses of a permitted provider family that may read production logs: the owner's own `api_key` and
 `subscription` of its family (and the organization's subscriptions, recorded as `subscription`) - never `platform`."""
-PROVIDER_NAMES = " and ".join(entry.name for entry in SUBSCRIPTIONS if entry.family in LOG_PROVIDERS)
+PROVIDER_NAMES = " and ".join(entry.company for entry in SUBSCRIPTIONS if entry.family in LOG_PROVIDERS)
 """The permitted providers as a person reads them (the registry of the subscription kinds)."""
 NOT_PERMITTED = (
     f"Production logs may only be read by sessions that run on an own model access of the providers {PROVIDER_NAMES},"

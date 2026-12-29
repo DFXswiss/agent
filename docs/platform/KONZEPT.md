@@ -464,7 +464,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-23
 - **Regel:** Jeder Kunde kann alles Weitere vollautomatisch von seinem KI-Agenten einrichten lassen – auch sein
-  Abo (Claude oder OpenAI) durch Übertragen des vorhandenen Auth-Tokens; nichts davon setzt ein Terminal beim Nutzer voraus.
+  Abo (Claude oder ChatGPT) durch Übertragen des vorhandenen Auth-Tokens; nichts davon setzt ein Terminal beim Nutzer voraus.
 - **Wortlaut:** „das muss aber auch mittels übertragung der auth token ganz unkompliziert möglich sein! zwingend! und
   alles vollautomatisch von dir erledigt, nicht dass ich das selber machen will!!! jeder Kunde von uns muss dass alles
   vollautomatisch von seinem ki agent einrichten lassen können, das einzige was der nutzer noch selber macht ist ein
@@ -974,7 +974,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-31 – Alle Abos zentral anmelden, nichts läuft lokal
 
 - **Datum:** 2026-11-25
-- **Regel:** Jedes Abo eines Nutzers, ob Claude oder OpenAI, hat eine eigene Anmeldung auf einem Plattformgerät, wird dort gemessen und
+- **Regel:** Jedes Abo eines Nutzers, ob Claude oder ChatGPT, hat eine eigene Anmeldung auf einem Plattformgerät, wird dort gemessen und
   erneuert und nie auf einen Rechner des Nutzers übertragen; genutzt wird es nur für die Sitzungen, für die der
   Inhaber es einzeln einschaltet (Voreinstellung: nur messen).
 - **Wortlaut:** „… das will ich! und zwar zentral, und zwar für alle meine abos! ich will nichts local laufen lassen,
@@ -5246,7 +5246,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
     Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
-    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das OpenAI-Abo einer Organisation.
+    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das ChatGPT-Abo einer Organisation.
     Es teilt diese Lücke mit ihren Claude-Abos (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
     Auch das Lesen der Kontingente teilt die Lücke, für Personen wie Organisationen: Beide Anbieter haben eine Wahl des messenden Geräts und eine Regel für seine Berichte (`agent_hub.usage.polling.polls_for`), das gewählte Gerät misst und erneuert die Abos beider Anbieter, auch die eigene Hauptanmeldung einer Person.
     Ohne geeigneten zentralen Ausführer ist das ein Gerät, das den Schlüssel des Owners nach der bestehenden Regel schon hält; kein weiteres Gerät bekommt dafür einen Schlüssel.

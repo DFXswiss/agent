@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/handling/task.py",
-  "why": "The handling of a task is fixed for one program.",
-  "found": {
-    "provider": 1
-  }
-}

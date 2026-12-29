@@ -10,9 +10,13 @@ Every registered kind of subscription (`contracts/subscriptions/kinds.json`) is 
   A model the catalog does not name keeps its id as its name and null for the two others.
 - `model-catalog.example.json`: the models of the family `openai` have a label, and `gpt-5.2-codex` its end date.
 - `api/org-models.response.json` and `api/config.response.json`: from its end day (`retires`) on a model of any provider is no longer among the models; the first names it under `withheld` with the reason `retired`.
+- `api/objects.json` `session_row`, `session_binding` and `start_session`, and `totals.models` of `api/session-starts.response.json`: optional `model_label`, the name of the model in the hub's catalog, for a model of every provider; null for one the catalog does not name.
 - `api/device-state.response.json`: `model_id_pref`, `binding.model_id` and `program.model_id` never name a model its provider retired.
 
 `providers` is whole in every answer, also in one page of `quotas` or with `limit`.
 The fields beside it stay as they were: they name the one kind whose reading is kept with its owner, for the clients of before this change.
 An older client ignores `providers`; a newer one reads its absence as an answer of an older hub.
 The subscription-only field `limited` is new for `GET /v1/me/quotas` and has the form it has in `GET /v1/orgs/{org}/quotas`.
+
+A device that announces the feature `login.program_options` without `login.program` lacks the login program of the second agent program.
+The clients name the cause `login_cli_missing` for it, as for a device that announces `login.cli_missing`; no feature is new, and an older runner, which announces neither, reads as outdated as before.

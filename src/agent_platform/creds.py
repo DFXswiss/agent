@@ -69,7 +69,7 @@
   another one the answer is `no_device` with `login_cli_missing`.
 - `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
   "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it with the options (the purpose
-  `program_parallel`, as the web chooses it; without one `no_device`, with `device_outdated` when no device can): the
+  `program_parallel`, as the web chooses it; without one `no_device`, with the reasons of `claude login`): the
   device answers the address (opened in the user's browser) and, where the program shows one, the code to confirm there,
   and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. A device without the
   options would store the login without the record's mailbox. `--mode automatic` signs in with `--email` or the

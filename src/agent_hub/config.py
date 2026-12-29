@@ -411,6 +411,12 @@ class ModelCatalog:
         when the catalog names them, `label` and `retires`)."""
         return cast(Mapping[str, Mapping[str, Any]], self.document["models"])
 
+    def labels(self) -> dict[str, str]:
+        """The name of every model the catalog names one for, of every provider alike, the withheld ones included: a
+        session on a model that is no longer offered keeps its name (`model_label` of the session rows)."""
+        named = {**cast(Mapping[str, Mapping[str, Any]], self.document.get("withheld", {})), **self.models()}
+        return {model: entry["label"] for model, entry in named.items() if entry.get("label")}
+
     def withheld(self) -> Mapping[str, Mapping[str, str]]:
         """The models the provider does not offer at all: `withheld` of the catalog (empty without it), then with the
         reason `retired` the models whose end day came (`Allowed`)."""

@@ -875,6 +875,8 @@ interface ProviderLogin {
   readonly automatic: object;
   /** What another program's device alone announces. */
   readonly foreign: readonly string[];
+  /** What a device announces that lacks this login program alone. */
+  readonly lacking: readonly string[];
   /** The person names the address first: the login by link and code names none. */
   readonly typed: string | null;
   /** The person confirms; answers the index of the request the device then ends. */
@@ -892,6 +894,7 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     intro: 'Open the login page and confirm the login there. Then paste the code shown there.',
     automatic: { mode: 'automatic' },
     foreign: PROGRAM_ONLY,
+    lacking: ['login.cli_missing', 'login.program_options'],
     typed: 'claude@example.com',
     confirm: async (d) => {
       const root = d.sent.at(-1)!;
@@ -913,6 +916,7 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     intro: 'Open the login page and confirm the login there.',
     automatic: { kind: 'openai_subscription', mode: 'automatic', extended: true },
     foreign: LOGINS,
+    lacking: [...LOGINS, 'login.program_options'],
     typed: null,
     confirm: async (d) => {
       expect(await screen.findByTestId('openai-login.code')).toHaveTextContent('ABCD-1234');
@@ -950,6 +954,10 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     devices(['login.cli_missing']);
     credentialsPage(t);
     await open();
+    await refused('login_cli_missing', 'the login program is missing on the device');
+    // its own login program alone is missing
+    devices(p.lacking);
+    again();
     await refused('login_cli_missing', 'the login program is missing on the device');
     // an online device that runs no login at all, only another program's, or would store it without its address
     // (ADR-1892 section 6e): it is not called offline

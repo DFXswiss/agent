@@ -88,7 +88,7 @@ NOT_RELEASED = (
     "Production logs are not released to this workgroup. An admin of the organization switches them on in the"
     " workgroup's settings (Production logs) or with agent-platform wg logs --wg <workgroup id> --on."
 )
-PROVIDER_NAMES = " and ".join(entry.name for entry in SUBSCRIPTIONS if entry.family in LOG_PROVIDERS)
+PROVIDER_NAMES = " and ".join(entry.company for entry in SUBSCRIPTIONS if entry.family in LOG_PROVIDERS)
 """The permitted providers as a person reads them (the registry of the subscription kinds)."""
 NOT_PERMITTED = (
     "Production logs may only be read while every running session of this task runs on an own model access of the"

@@ -55,6 +55,7 @@ FIRST = {
     "agent": "claude",
     "api_key_kind": "anthropic_api_key",
     "name": "Claude",
+    "company": "Anthropic",
 }
 SECOND = {
     "kind": "openai_subscription",
@@ -62,7 +63,8 @@ SECOND = {
     "program": "codex-app-server",
     "agent": "codex",
     "api_key_kind": "openai_api_key",
-    "name": "OpenAI",
+    "name": "ChatGPT",
+    "company": "OpenAI",
 }
 THIRD = {
     "kind": "made_up_subscription",
@@ -71,6 +73,7 @@ THIRD = {
     "agent": "made-up",
     "api_key_kind": "made_up_api_key",
     "name": "Made up",
+    "company": "Maker",
 }
 BOTH = '("claude_subscription", "openai_subscription")'
 
@@ -152,7 +155,7 @@ def test_the_registry_and_its_copies_are_checked(tmp_path: Path) -> None:
     empty = {**THIRD, "kind": "empty_subscription", "name": ""}
     twin = {**SECOND, "kind": "twin_subscription", "name": "Twin"}
     tree(tmp_path, {}, FIRST, SECOND, odd, short, empty, twin)
-    fields = "kind, family, program, agent, api_key_kind, name"
+    fields = "kind, family, program, agent, api_key_kind, name, company"
     problems = TOOL.registry_problems(tmp_path)
     assert problems[:3] == [
         f"{TOOL.REGISTRY}: made-up is no name of the form <provider>_subscription",

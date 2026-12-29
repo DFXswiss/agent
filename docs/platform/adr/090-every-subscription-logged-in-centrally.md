@@ -13,7 +13,7 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every subscription, Claude or OpenAI, logged in centrally: several subscription records per user and provider (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), which replaced the token files
+- Summary: Every subscription, Claude or ChatGPT, logged in centrally: several subscription records per user and provider (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), which replaced the token files
 
 ## Context
 - Rule [E-31](../KONZEPT.md#e-31): every Claude subscription of a user is logged in on the platform, nothing runs on a

@@ -286,7 +286,7 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
             False,
             "no_access",
             None,
-            "your own Claude API key: you have no such access for tasks of this organization",
+            "your own Anthropic API key: you have no such access for tasks of this organization",
         ),
         ("platform", False, "not_offered", None, "DFX access over OpenRouter: does not offer this model"),
         (
@@ -302,7 +302,7 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
             False,
             "not_preferred",
             None,
-            "your own Claude API key: your model access setting does not use it for your tasks",
+            "your own Anthropic API key: your model access setting does not use it for your tasks",
         ),
         (
             "platform",
@@ -391,8 +391,8 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
     assert (codex["state"], codex["selectable"]) == ("no_access", False)
     # the accesses of a model are its provider's, in the same words for every provider
     assert [a["text"] for a in codex["access"]] == [
-        "your own OpenAI subscription: does not offer this model",
-        "the organization's OpenAI subscriptions: does not offer this model",
+        "your own ChatGPT subscription: does not offer this model",
+        "the organization's ChatGPT subscriptions: does not offer this model",
         "your own OpenAI API key: you have no such access for tasks of this organization",
         "DFX access over OpenRouter: does not offer this model",
     ]
@@ -402,10 +402,10 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
         assert [a["text"].split(":")[0] for a in row["access"]][:4] == [
             "your own Claude subscription",
             "the organization's Claude subscriptions",
-            "your own Claude API key",
+            "your own Anthropic API key",
             "DFX access over OpenRouter",
         ]
-    assert modelaccess.access_text("api_key", "openrouter") == "your own Claude API key"
+    assert modelaccess.access_text("api_key", "openrouter") == "your own Anthropic API key"
     assert modelaccess.access_text("api_key", "google") == "your own Google API key"
     assert modelaccess.access_text("operator", "openrouter") == "the organization's Claude subscriptions"
     assert modelaccess.access_text("operator", "google") == "the organization's Google subscriptions"
@@ -451,5 +451,7 @@ def test_a_model_of_another_program_on_a_pinned_task_names_a_new_task_as_the_way
 def test_an_access_is_named_by_its_provider(access: str, subscription_kind: str) -> None:
     entry, first = BY_KIND[subscription_kind], SUBSCRIPTIONS[0]
     text = modelaccess.access_text(access, entry.family)
-    assert entry.name in text
-    assert text.replace(entry.name, first.name) == modelaccess.access_text(access, first.family)
+    # a subscription by its own name, an API key by the company that issues it
+    name, same = (entry.company, first.company) if access == "api_key" else (entry.name, first.name)
+    assert name in text
+    assert text.replace(name, same) == modelaccess.access_text(access, first.family)

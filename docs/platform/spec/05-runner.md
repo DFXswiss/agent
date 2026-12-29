@@ -3945,6 +3945,7 @@ Otherwise the runner provisions the direct form:
   its link `host/bin/codex` or a build folder `host/codex-*` (the strip removes both, runner-installation.md §7 step 4).
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the Claude logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
+  Every runner that knows this login announces `login.program_options`; without `login.program` beside it a login program is missing there, and the clients name that cause as for the Claude login (`login_cli_missing`, §11.2).
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login, a person's as
   an organization's (once a central executor is eligible for the owner only central executors are candidates, ADR-1892
@@ -3968,7 +3969,7 @@ Otherwise the runner provisions the direct form:
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
   A login that creates an organization's Claude record seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
-  A runner that does this for OpenAI records announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
+  A runner that does this for ChatGPT records announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
   Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records on its change notice.
   The elected device renews each further one with `PUT /v1/device/subscriptions/{id}`, its pending renewal in `runner.program_renewal`, one row per record.
   It reports per record ID what each needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
@@ -4111,7 +4112,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   records are never renewed.
   A person's own Claude login (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
   The device the hub names renews it, as every other login of either program: only central executors once one is eligible for the owner, an ordinary runner until then (ADR-1882 as amended on 2026-12-28).
-  A stored renewal is also written after the hub named another device for the owner, as an OpenAI one; the provider is not asked again for it.
+  A stored renewal is also written after the hub named another device for the owner, as a ChatGPT one; the provider is not asked again for it.
   Towards an older hub it is not renewed.
   When its owner chooses its use while a renewal waits or is under way, the record is no primary one any more: the row moves to the table of the records by ID and is written there, for both programs, only over the login it was made of (`quota.renewal`, step 8).
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
@@ -4122,7 +4123,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The OpenAI subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the owner's polling device - the one that polls the Claude subscriptions - reads the quota of the owner's logins, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+- The ChatGPT subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the owner's polling device - the one that polls the Claude subscriptions - reads the quota of the owner's logins, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
   every record of the owner is measured alike and by its ID (amendment of 2026-12-27 of ADR-1882); towards a hub with `subscriptions.api` 8 or 9, which takes no record ID with `family`, only the record of `/v1/device/credentials` is read, as before;
   an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the device the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
   A device that is no central executor reads it only towards a hub that says `subscriptions.family_elected` (`program_quota.here`): an older hub refuses the reading from any device but a central executor, so towards it such a device opens no login for it, fetches no record for it and never asks the endpoint.
@@ -4157,7 +4158,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
-  The address is the one the record names, for OpenAI the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
+  The address is the one the record names, for ChatGPT the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
   a Claude record without either is asked for at the provider's profile endpoint, once per version: another login is asked about anew.
   An address the record names is stored whatever became of its login.
   When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
@@ -4290,7 +4291,7 @@ from the usage endpoint's answer (`quota/need.py`):
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary
   Claude record, `address_unknown` and `login_incomplete`: its owner logs it in).
-  An OpenAI record is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
+  A ChatGPT record is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes
@@ -4308,14 +4309,14 @@ last try the record waits for its round.
 A failed reading reports only its cause (`failure`, §10.6) and never a need, so it never reports the withdrawn need
 again.
 The needs `address_unknown` and `login_incomplete` go only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a Claude record until an address is stored, for a record without a token as `unavailable`.
-For an OpenAI record the renewing device reports them by the record's ID, when it changes, for each new version and `login_incomplete` every 900 s (`quota/program_renewal.py`), as its readings with `family` carry no need.
+For a ChatGPT record the renewing device reports them by the record's ID, when it changes, for each new version and `login_incomplete` every 900 s (`quota/program_renewal.py`), as its readings with `family` carry no need.
 The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`).
 The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
-The OpenAI records are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
+The ChatGPT records are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
 The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
 Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
@@ -4348,7 +4349,7 @@ A `403` alone starts no login of the platform itself (§11.7), also where a mail
 The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
 A record that does not open in a read (its key is missing) withdraws nothing.
 Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
-Towards a hub with `subscriptions.api` 8 or 9 that is the primary OpenAI record alone.
+Towards a hub with `subscriptions.api` 8 or 9 that is the primary ChatGPT record alone.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
@@ -4783,6 +4784,7 @@ it (`sync.ws.login_ready`, the program and lookup of the doctor check `login_cli
 also takes no `mailbox.check {subscription_id}`, which clients send by `subscription_parallel`), and the
 agent tool answers `no_device` with `login_cli_missing` when no other device can take the login (2026-12-07: a device
 without Claude Code took every login and failed each with `login_cli_failed`).
+The login of Codex has the same cause: a device that announces `login.program_options` without `login.program` lacks its login program (§10.2b), and one that announces neither needs a newer release.
 
 **Screen, not raw text (ADR-051, KOR-21).**
 `claude setup-token` draws a terminal UI: it places words with cursor
@@ -5331,7 +5333,7 @@ Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mai
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
 The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
 The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
-An OpenAI record, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
+A ChatGPT record, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
@@ -5346,7 +5348,7 @@ The writers of a login (`credentials/subscriptions.py` `store_login`, `credentia
   A new record exists only once its login completed: the request brings what it is to hold (`name`, `note`, `mailbox`), and the device stores it with the login in one write.
   A login that fails leaves nothing behind; a record a client from before wrote first and no login filled is reported `login_incomplete` (§10.6a).
 - **Which address.**
-  For OpenAI the one its access token names, else the login's own `email`; for Claude the login's own `email`, else the provider's profile asked with the new token.
+  For ChatGPT the one its access token names, else the login's own `email`; for Claude the login's own `email`, else the provider's profile asked with the new token.
   It is stored as the record's `email`, never as null.
 - **With the record.**
   The same request carries `address`, sealed for the owner under the `CK` epoch of the record, and `addresses`, sealed per organization under the newest `OK` this device holds.

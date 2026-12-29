@@ -57,12 +57,9 @@ import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
 export { OPERATOR_ROLE } from '../platform/admin';
 
-/** A provider (driver) by ID: its display name. A further provider is one more entry; unknown IDs show themselves. */
-export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
-  claude: { name: 'Claude' },
-  openai: { name: 'ChatGPT' },
-};
-export const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
+/** A provider (driver) by ID: the name of its subscriptions, from the registry; unknown IDs show themselves. */
+export const providerName = (provider: string): string =>
+  SUBSCRIPTIONS.find((entry) => entry.family === provider)?.name ?? provider;
 
 export interface QuotaWindow {
   /** `five_hour`, `seven_day` or `weekly:<model>`. */

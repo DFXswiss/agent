@@ -20,7 +20,7 @@ Status: Accepted (2026-12-27).
 ## Decision
 
 1. **One registry.**
-   `contracts/subscriptions/kinds.json` holds for each kind its record kind, provider family, agent program, agent name, API key kind and the name a person reads.
+   `contracts/subscriptions/kinds.json` holds for each kind its record kind, provider family, agent program, agent name, API key kind and the two names a person reads: `name` for the subscription and `company` for the provider, by whose name its API keys go.
    The hub and the runner each ship a byte copy and the same reader (`agent_hub/subscription_kinds.py`, `agent_runner/subscription_kinds.py`), because neither may import the other; the agent tool uses the runner's.
    The web has a typed twin (`web/src/core/subscriptions/kinds.ts`) that a test compares with the contract.
    No reader exports a name for a single kind, so code can only treat all of them.

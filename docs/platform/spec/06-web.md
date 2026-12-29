@@ -3091,9 +3091,9 @@ The task list links here
   task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
   of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
-  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
+  it is bound to with its provider family ("Claude Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
   words `session show` uses; "default model" for a
-  binding without a model), else the model it runs on (`core/sessions/binding.ts`).
+  binding without a model), else the model it runs on (`core/sessions/binding.ts`), each by the hub's name for it (`model_label`).
   Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8").
   Only the task's owner
@@ -5363,7 +5363,7 @@ German addresses the person as "du" and says "Session".
   Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
   A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
   The next login ends that message.
-  A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; a device that announced nothing of it needs a newer release.
+  A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
   Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
@@ -5490,7 +5490,7 @@ with provider, status, address and note, which the full list filters by provider
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`, for a stored subscription `purpose=subscription_parallel`:
 online, able to run the login by its announced features, rule E-58) – no device choice; without such a device the flow says so and names a missing login
-program of either provider when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+program of either provider (`noDeviceCause`, as "Add several" and the check of a
 subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"

@@ -109,7 +109,7 @@ OWNERS = {
     "part-d": "the records of an organization's subscriptions, #3322, #3327 and #3329",
 }
 """Who repairs the places of a directory of the allow-list."""
-FIELDS = ("kind", "family", "program", "agent", "api_key_kind", "name")
+FIELDS = ("kind", "family", "program", "agent", "api_key_kind", "name", "company")
 KIND = re.compile(r"[a-z]+(?:_[a-z]+)*_subscription")
 """The form of a kind: the scan finds a kind put together from its parts by its ending."""
 SUFFIX = r"_subscription(?!\w)"

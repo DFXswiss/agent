@@ -38,7 +38,7 @@ The task's model (ADR-641; twin of the web's model picker):
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
   API key and the organization's subscriptions of a model are named by its provider, in the same words for every one
-  (`access_text`, `PROVIDER_NAMES`). Rows
+  (`access_text`): a subscription by its name (`PROVIDER_NAMES`), an API key by its company (`COMPANY_NAMES`). Rows
   that do not have the contract's form are left out; an answer without the default or the two lists is
   `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
@@ -237,8 +237,10 @@ RETIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 FAMILY = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 """The form of a provider family (`provider_family`, ADR-1027); which families exist only the hub says."""
 PROVIDER_NAMES = {entry.family: entry.name for entry in SUBSCRIPTIONS} | {"google": "Google"}
-"""Provider family -> the provider as a person reads it: of a subscription from the registry of the kinds
+"""Provider family -> its subscription as a person reads it, from the registry of the kinds
 (`contracts/subscriptions/kinds.json`)."""
+COMPANY_NAMES = {entry.family: entry.company for entry in SUBSCRIPTIONS} | {"google": "Google"}
+"""Provider family -> the provider itself, by whose name its API keys go, from the same registry."""
 ACCESS_TEXT = {
     "subscription": "your own {provider} subscription",
     "operator": "the organization's {provider} subscriptions",
@@ -253,7 +255,8 @@ def access_text(kind: str, family: str | None) -> str:
     hub that names no family are in the catalog of the registry's first provider, whose accesses it names; a family this
     tool does not know is named as the hub names it."""
     known = SUBSCRIPTIONS[0].family if family is None or family == "openrouter" else family
-    return ACCESS_TEXT[kind].format(provider=PROVIDER_NAMES.get(known, known))
+    names = COMPANY_NAMES if kind == "api_key" else PROVIDER_NAMES
+    return ACCESS_TEXT[kind].format(provider=names.get(known, known))
 
 
 MODEL_STATES = ("available", "quota_used_up", "dfx_setting", "not_preferred", "no_access", "not_offered")

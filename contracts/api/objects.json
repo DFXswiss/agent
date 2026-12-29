@@ -778,6 +778,17 @@
             }
           ],
           "description": "the model the session was started on; null: the family's default model"
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         }
       },
       "description": "ADR-791 as amended by ADR-1027: the provider family and model a session is bound to for its whole lifetime, as a session row names them; `openrouter` for a session bound to DFX access, else the family of the session's own combination, else of its task's. The device state keeps the two families of common.json#/$defs/model_family"
@@ -1616,6 +1627,17 @@
               "type": "null"
             }
           ]
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         },
         "agent_kind": {
           "type": "string",
@@ -6925,6 +6947,17 @@
               "type": "null"
             }
           ]
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"

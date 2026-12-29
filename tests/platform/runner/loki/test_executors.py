@@ -315,6 +315,6 @@ def test_the_device_knows_no_login_and_no_log_store() -> None:
 
 @each_kind()
 def test_the_refusals_name_every_permitted_provider(subscription_kind: str) -> None:
-    name = BY_KIND[subscription_kind].name
+    name = BY_KIND[subscription_kind].company
     assert name in access.NOT_PERMITTED
     assert name in access.TASK_NOT_PERMITTED

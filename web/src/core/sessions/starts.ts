@@ -321,6 +321,7 @@ export function fromEntry(entry: SessionEntry): StartSession {
     task_id: entry.row.task_id,
     parent_session_id: typeof row.parent_session_id === 'string' ? row.parent_session_id : null,
     model_id: entry.row.model_id ?? null,
+    model_label: entry.row.model_label,
     created_at: entry.row.created_at,
   };
 }

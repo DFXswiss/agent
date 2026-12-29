@@ -58,9 +58,9 @@ measure only). The token is created on the device and never printed here.
   (`subscription_parallel` for a login side by side, `subscription_screen` with `--vnc`; `GET /v1/me/devices`, the
   default workgroup first, online only; rule E-58: the hub chooses, the tool shows). Without one `no_device` with
   `reason`: `device_offline` when a device can serve the purpose but none is online (the web's "no device"),
-  `login_cli_missing` when a device cannot only because its login program is missing (it announced
-  `login.cli_missing`), `device_outdated` when no device can serve it, `device_not_assigned` without any device or
-  when the verified logs do not confirm the chosen one; the answer is the
+  `login_cli_missing` when a device cannot only because its login program is missing (of either program,
+  `devicereq.serving_reason`), `device_outdated` when no device can serve it, `device_not_assigned` without any device
+  or when the verified logs do not confirm the chosen one; the answer is the
   authorization link to open in the user's browser; the result names it as `next` with the command that sends the
   code (`subscriptions login --request <id> --code`). With `--automatic` the device signs in through the user's mailbox
   credential and needs no browser. A failure after the command wrote something says what it did, so the caller goes
