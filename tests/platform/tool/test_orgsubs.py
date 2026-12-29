@@ -676,14 +676,15 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     # no job is left behind, at the older hub either
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
-    assert _opened(account, rid, account.ck[1]).get("use") == use
+    # the record has a name, so back at the person it holds the permission for the own sessions where it held no use
+    assert _opened(account, rid, account.ck[1]).get("use") == (use or {"pool": False, "orgs": [account.user_id]})
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("pool", [True, False])
 def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Account, kind: str, pool: bool) -> None:
     """A sealed use that names the organization alone is the organization's, for either program: back at the person the
-    record serves nobody else. Any other use is the person's choice and stays."""
+    named record holds the permission for the own sessions alone. Any other use is the person's choice and stays."""
     if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
@@ -694,7 +695,8 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert account.hub.uses == {rid: use}
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
-    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
+    own = {"pool": False, "orgs": [account.user_id]}
+    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else own)
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
