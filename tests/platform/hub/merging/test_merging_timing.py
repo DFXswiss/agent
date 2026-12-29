@@ -459,6 +459,13 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
         ),
+        # when the wait after a refusal that may hide a merge began, and the return to that wait, which keeps it
+        # (`executor._waited_out`, `executor._wait_unconfirmed`; Review 2 of #4332 at ac68ad7f), rolled back each call
+        "executor._WAIT_BEGAN": (executor._WAIT_BEGAN, (RUNNING_REQUEST,)),
+        "executor._wait_unconfirmed": (
+            executor._UPDATE.format(sets=executor.WAIT_SETS),
+            (executor.MERGE_UNCONFIRMED, now, now, now, RUNNING_REQUEST, RUNNING_REQUEST),
+        ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
             executor._UPDATE.format(sets=executor.END_SETS),
