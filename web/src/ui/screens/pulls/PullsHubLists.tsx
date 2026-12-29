@@ -239,13 +239,15 @@ export function HubObligations({ scope }: { readonly scope: PullsScope }) {
 interface PersonEntry extends StalePerson {
   readonly name: string;
   readonly to: string;
+  /** The ones older than 24 hours, 0 for a person without any. */
+  readonly stale: number;
   /** False with the age filter: the numbers follow the chosen age, and "older than 24 h" is no number of its own. */
   readonly old: boolean;
 }
 
 function PersonRow({ item }: RowProps<PersonEntry>) {
   const { t, locale } = useI18n();
-  const stale = item.stale ?? 0;
+  const { stale } = item;
   return (
     <div
       className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1"

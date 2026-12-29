@@ -152,7 +152,7 @@ function useCount(): (value: number | null) => string {
 /** The columns of the table of repositories as the design's card table (the prototype's `repoTable`): the repository
  *  (a link to its pull requests over the whole row), the CI of develop, staging and main as rings, the hub's figures
  *  "Open", "Ready" and "Red CI", then "Conflicts", "Drafts" and "Issues" (which the prototype does not have; the latter
- *  two from `lg`) and the newest read. */
+ *  two from `lg`) and the newest read. The hub orders the rows, so no column names a value to order them by here. */
 export function useColumns(org: string): Column<RepoRow>[] {
   const { t } = useI18n();
   const count = useCount();
@@ -163,7 +163,6 @@ export function useColumns(org: string): Column<RepoRow>[] {
     ...(kind === 'extra' && { align: 'end' as const, numeric: true }),
     ...(priority !== undefined && { priority }),
     sortable: true,
-    sortValue: (row) => row.counts[name],
     cell: (row) =>
       kind === 'extra' ? (
         <span className="font-mono text-xs text-gray-500">{count(row.counts[name])}</span>
@@ -183,7 +182,6 @@ export function useColumns(org: string): Column<RepoRow>[] {
       header: t('repos.column.repo'),
       kind: 'title',
       sortable: true,
-      sortValue: (row) => repoLabel(row),
       cell: (row) =>
         row.repo === null ? (
           <span className="text-gray-700" data-testid="repos.row.alias">

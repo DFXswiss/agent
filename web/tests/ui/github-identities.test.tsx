@@ -575,6 +575,7 @@ describe('own accounts in the settings', () => {
 });
 
 const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.org}/github`);
+const everyAccount = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.org}/github/all`);
 
 describe('company accounts', () => {
   it('is in the navigation and shows members the accounts without controls', async () => {
@@ -801,6 +802,55 @@ describe('company accounts', () => {
     mount(other.t, companyRoutes as never, '/o/0190f000-0000-7000-8000-00000000eeee/github');
     expect(await screen.findByTestId('company-github.unverified')).toBeVisible();
     expect(screen.getAllByTestId('company-github.screen')).toHaveLength(1);
+  });
+
+  it('says on the page of all of them why it lists nothing, and reads them again after a failed load', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    const answered = t.client.routes.get('GET /v1/me/github-identities')!;
+    t.client.on('GET /v1/me/github-identities', () => {
+      throw new HubError('unavailable', 503);
+    });
+    const view = everyAccount(t);
+    expect(await screen.findByTestId('company-github.load-failed')).toBeVisible();
+    // the failed read is no read in progress
+    expect(screen.queryByTestId('company-github.loading')).toBeNull();
+    expect(screen.queryByTestId('company-github.failed')).toBeNull();
+    t.client.on('GET /v1/me/github-identities', answered);
+    fireEvent.click(screen.getByTestId('company-github.reload'));
+    expect(await screen.findByTestId('company-github.item')).toBeVisible();
+    expect(screen.queryByTestId('company-github.load-failed')).toBeNull();
+    await act(async () => view.router.navigate('/o/0190f000-0000-7000-8000-00000000eeee/github/all'));
+    expect(await screen.findByTestId('company-github.unverified')).toBeVisible();
+    expect(screen.queryByTestId('company-github.all')).toBeNull();
+    const closed = await setup({ private: true });
+    everyAccount(closed.t);
+    expect(await screen.findByTestId('company-github.private')).toHaveTextContent('private organization');
+  });
+
+  it('says a refused change above the page of all of them and keeps the accounts', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    t.client.on(`PUT /v1/github-defaults/org/${t.org}`, () => {
+      throw new HubError('identity_forbidden', 403);
+    });
+    everyAccount(t);
+    const item = await screen.findByTestId('company-github.item');
+    expect(screen.queryByTestId('company-github.failed')).toBeNull();
+    fireEvent.click(within(menu(item)).getByTestId('company-github.make-default'));
+    expect(await screen.findByTestId('company-github.failed')).toHaveAttribute('data-code', 'identity_forbidden');
+    expect(screen.queryByTestId('company-github.load-failed')).toBeNull();
+    expect(screen.getByTestId('company-github.item')).toBeVisible();
+  });
+
+  it('lists no record under the organization that the hub names as a record of a person', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    // the browser trusts no kind the hub claims: opened as a person's record, this one does not verify
+    company(hub, SECOND, { owner_kind: 'user' });
+    companyPage(t);
+    await screen.findByTestId('company-github.item');
+    expect(screen.getAllByTestId('company-github.item').map((row) => row.dataset.identity)).toEqual([COMPANY]);
   });
 });
 

@@ -368,6 +368,15 @@ describe('the confirmations section', () => {
       expect(long!.queryByTestId('confirmations.act.conditions.unseen')).toBeNull();
     });
 
+    it('leaves out how an act merges and its ID at GitHub where the agent named none', async () => {
+      const close = row({ act: 'close', method: null, node_id: null, passed_over: [] });
+      mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [close], cut: false } });
+      const shown = await screen.findByTestId('confirmations.act');
+      const fields = [...shown.querySelectorAll<HTMLElement>('[data-field]')].map((field) => field.dataset.field);
+      expect(fields).toEqual(['act', 'repo', 'pull', 'base', 'head']);
+      expect(shown).toHaveTextContent('Close');
+    });
+
     it('names a run and a workflow', async () => {
       const again = row({ ...NO_PULL, act: 'rerun', run_id: 77, failed_only: true });
       const start = row({ ...NO_PULL, act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
