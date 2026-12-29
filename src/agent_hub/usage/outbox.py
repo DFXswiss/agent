@@ -433,7 +433,6 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
-    owner, kind = UUID(body.owner_id), kind_of(body.family)
     if (
         _of_former(item, body, subscription, fetched)
         or not _counts(item, body, subscription, fetched)
@@ -442,7 +441,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         return  # the stored reading, limit and need stay as they are
     if body.family is not None:
         if body.account_ref is not None:
-            _name_account(item, body, subscription, fetched, kind=kind)
+            _name_account(item, body, subscription, fetched, kind=kind_of(body.family))
         _program_reading(item, body, body.family, subscription)
         return
     if body.account_ref is not None:
