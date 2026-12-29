@@ -64,6 +64,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - An answer wrapped in an object of its name (`{request}`, `{grant}`, `{manager}`) is read as well.
 - One request is taken from the list, since ADR-1660 has no route of one request.
 - Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&target={request}&from={created_at}&limit=200`, filtered by the hub to the request, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
+- A row after a refusal of GitHub also names `github_status` and `github_cause` (`contracts/audit/pr.merge_request.json`, ADR-1660 section 4); a client that does not know them reads the row as before.
 - When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
 - A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).

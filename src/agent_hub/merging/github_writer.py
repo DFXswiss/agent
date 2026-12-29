@@ -62,6 +62,10 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   merged". A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`). The executor
   reads it only before a further write of a request and in its looks at the merge queue, never after a refusal
   (`executor._record`, KONZEPT E-93).
+- **Why GitHub refused** (ADR-1660 section 4, addendum of 2026-12-29): every answer that is GitHub's refusal of the
+  merge call or of the enqueue - also a moved base, which stays `unclear` - carries GitHub's HTTP status and one class of
+  `CAUSES` by GitHub's own words (`refusal_cause`, `enqueue_cause`) in `Written.status` and `Written.cause`, which the
+  executor keeps in the request's audit row. GitHub's text is never kept, and no decision reads either.
 
 - **The organization's scope** (ADR-1778): the writer acts only for the organization whose installation the provider
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
