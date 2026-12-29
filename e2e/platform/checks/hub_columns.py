@@ -651,7 +651,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
-  repair_ignores:flag verified_rows:flag
+  repair_ignores:flag verified_rows:flag database_notice:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
   state:code base:clear head:clear head_sha:code merged_by:clear created_at:time updated_at:time merged_at:time
   closed_at:time review_decision:code mergeable:code mergeable_head_sha:code mergeable_base_sha:code
@@ -1018,7 +1018,9 @@ person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid accou
 person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
   account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
   word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
+  ruled:codes
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
+  proof_account:number proof_record:uuid proof_sig:bytes
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
@@ -1065,6 +1067,8 @@ session_figure: metrics | session_id:uuid wg_id:uuid task_id:uuid started_at:tim
 session_figure_delta: metrics | id:number session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number charged_micro_usd:number ended_ms:number
   operations:number failed_operations:number
+task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
+  memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

@@ -46,7 +46,10 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    hub's writer re-runs red checks itself (`Facts.hub_reruns`, ADR-1661 step 5) it alone does: the machine orders no
    job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`). Rows of the list of test runs
    the hub refuses (`Facts.refused`, ADR-3374) are such a failure too: the job `fix_checks` names them, and a row
-   refused only after the job of the head, or for another reason, gives a new job (one round more).
+   refused only after the job of the head, or for another reason, gives a new job (one round more). So is a database
+   change notice the hub judged and that did not pass (`Facts.notice`, from the kept facts, ADR-3826): the job names
+   the step of the missing line (`Order.notice`, `texts.NOTICE_STEP`) by that fact alone, never by the name of a
+   repository, and a notice that fails only after the job of the head gives a new job as well.
 
 With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
 `review_1` of a head names the dispatch of its light checks, after a Review 1 without a defect; a red check of the
@@ -126,8 +129,9 @@ request runs waits longer; a job of another pull request does not hold it (ADR-3
 **A finished pull request** (ADR-3371, while the hub leads): the step `done` waits for the hub's own Ready and merge,
 and reads what keeps the hub from them (`Facts.hold`, `agent_hub.coordinator.finish`). What a session can remove
 (`SESSION_HOLDS`) is ordered at once as a job `ask` with that reason (`_finished`). What only a person ends
-(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, and
-the quiet time of a link (`QUIET_TIME`) stays `merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own
+(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, a
+head that adds nothing to its base the wait `no_change_yet`, and the quiet time of a link (`QUIET_TIME`) stays
+`merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own
 step from the finish and from the end of the head's newest check run, at most `CHECKS_WAIT` while one never ends; then
 the session gets the job `ask` with the reason `not_merged`. The same holds while the hub cannot read what holds it
 (ADR-3398). Only the reviewer takes back a request for changes, so that job comes once per request (`Facts.requests`,
@@ -410,7 +414,8 @@ checks the hub never starts (module docstring, "A branch in a fork"); `auto_fix`
 the conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
 the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
 decides nothing (point 3) and the reason of the wait before it may no longer hold; `no_change_yet` - the head adds
-nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change;
+nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change,
+and `done` names it as what keeps the hub from the merge;
 `merge_unknown` - GitHub's merge state of the head is not current (`Facts.mergeable` `unknown`) and the hub holds no
 answer to order the review on, for at most `MERGE_WAIT` (module docstring, point 4a);
 `review_running` - a subagent of the task started after the step began still runs, so the first job of a review run
@@ -807,14 +812,18 @@ class Facts:
     """The hub read what holds the head from its Ready or its merge (`finish.hold_of`); only while the hub leads and the
     checks of the head are green."""
     hold: str | None = None
-    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN` or `QUIET_TIME`; None when
-    nothing does but the hub's own next step."""
+    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN` or `NO_CHANGE_YET` or `QUIET_TIME`;
+    None when nothing does but the hub's own next step."""
     requests: tuple[int, ...] | None = None
     """The requests for changes that stand, by GitHub's ID of the review (`finish.requests_of`); `UNNAMED` for one of a
     build that names none, None while the hub does not know."""
     refused: tuple[tuple[str, str], ...] = ()
     """The rows of the list of test runs the pull request may not ignore, each with its reason
     (`agent_hub.automerge.ignores.refused`, ADR-3374): no check on GitHub is red for them."""
+    notice: bool = False
+    """The hub judged the database change notice of the head and it did not pass (`check_details.held` with
+    `database_notice.MISSING`, ADR-3826): no check on GitHub is red for it, the text of the pull request lacks the
+    line."""
 
     @property
     def labelled(self) -> bool:
@@ -918,10 +927,14 @@ class Order:
     also when none does any more, since a job without the field is one of before the IDs (`State.of`)."""
     refused: tuple[tuple[str, str], ...] = ()
     """The refused rows a `fix_checks` job names (`Facts.refused`); kept only when there are any."""
+    notice: bool = False
+    """A `fix_checks` job names the database change notice the hub judged and that did not pass (`Facts.notice`); kept
+    only when it does."""
 
     def json(self) -> dict[str, Any]:
         return {
             **({"refused": [list(item) for item in self.refused]} if self.refused else {}),
+            **({"notice": True} if self.notice else {}),
             **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
@@ -1017,6 +1030,7 @@ class Order:
             mid=value.get("mid") is True,
             requests=tuple(int(item) for item in value.get("requests") or ()),
             refused=tuple((str(item[0]), str(item[1])) for item in value.get("refused") or ()),
+            notice=value.get("notice") is True,  # none in a job written before ADR-3826's amendment of 2026-12-28
             **_overlap_of(value),
         )
 
@@ -1767,8 +1781,8 @@ def _done_reason(facts: Facts) -> str:
     """Why a finished head waits (module docstring, "A finished pull request")."""
     if facts.held:
         return PERSON_WAIT
-    if facts.hold == EARLIER_OPEN:
-        return EARLIER_OPEN
+    if facts.hold in (EARLIER_OPEN, NO_CHANGE_YET):
+        return facts.hold
     if facts.hold in PERSON_HOLDS or facts.hold == CHANGES_REQUESTED:  # asked for already (`_finished`)
         return PERSON_MERGE
     return READY_PENDING if facts.draft else MERGE_PENDING
@@ -2580,11 +2594,13 @@ def _red(
     whose session acts on that review's result; the fix job with run 1 ends Review 1. A fix job for the rows of the
     heavy runs alone says so (`Order.reason` `ROWS_OPEN`), since GitHub shows nothing of open ones. While the hub leads,
     a fix job nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows
-    of the head (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once."""
+    of the head (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once,
+    and so does a database change notice that fails only after it (`Facts.notice`)."""
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
-        if set(facts.refused) <= set(cast(Order, state.order).refused):
+        before = cast(Order, state.order)
+        if set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice):
             return _unpushed(facts, state, now, make_id)
-        review = review or cast(Order, state.order).run == 1  # the job before may not have ended Review 1 yet
+        review = review or before.run == 1  # the job before may not have ended Review 1 yet
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
         # the hub starts a light run that only its time limit ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
@@ -2612,7 +2628,7 @@ def _red(
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
     why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
-    named = {"records": records, "findings": findings, "refused": facts.refused, "reason": why}
+    named = {"records": records, "findings": findings, "refused": facts.refused, "reason": why, "notice": facts.notice}
     fixed = _round(state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)
 

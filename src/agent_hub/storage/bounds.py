@@ -462,6 +462,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per session: the usage counters, charge, runtime and operation counts"
             " (V54, 20261226123000_session_figures)",
         ),
+        "task_figure": (
+            "latest",
+            "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
@@ -961,7 +965,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_start": (
             "entity",
             "one per start of checks a member asked for or the hub ordered, at most one open per pull request head and"
-            " one open rerun per check of it",
+            " one open rerun per check of it and workgroup",
         ),
         "workflow_run_request": (
             "entity",

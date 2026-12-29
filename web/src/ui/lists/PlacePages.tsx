@@ -1,6 +1,6 @@
-// A closed list that belongs to the place it stands in and has no page of its own (what a person passes over in a
-// dialog, the reasons of one decision): ten entries at a time, page by page in the same place (06-web.md section 12.3c
-// C3). `usePlacePages` cuts the list, `PageButtons` stands below it with "Back", the range and "Next". `all` says
+// A closed list that belongs to the place it stands in and has no page of its own (the conditions of an act, what a
+// person passes over with it, the subscriptions a comparison leaves out): ten entries at a time, page by page in the
+// same place (06-web.md section 12.3c C3). `usePlacePages` cuts the list, `PageButtons` stands below it with "Back", the range and "Next". `all` says
 // whether the person opened every page, for a button that waits for that.
 import '../../core/i18n/lazy/lists';
 import { useState } from 'react';

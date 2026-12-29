@@ -505,7 +505,7 @@ The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
 The CI controller takes it on its next poll, and the checks appear under the same run, or under a new run of the head when the controller started anew since: `task ci --task <task_id>` names it.
-A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_run`, `ci_before`), newest first and not grouped into runs, and starts ended checks of the current head again with its operation `ci.rerun`.
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
@@ -612,7 +612,7 @@ subagent of a task handled by an orchestrator session prefers when its request n
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
 runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+orchestrator session runs on Claude and on OpenAI alike; only Google runs none: `task create
 --handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
 pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
@@ -1417,7 +1417,8 @@ For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` a
 The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
 There every pull request into `main`, `master` and `staging` is refused (`release_base`); your user does it on github.com.
 The answer is `merged` or `ready` with `own_account`, `passed_over` and `verified`, `blocked` (nothing was ordered), `failed` (GitHub or the executor refused it), `unclear` (look at the pull request before you try again) or `pending`.
-Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`).
+Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`), and one a rule of the branch excludes is a condition your user passes over (`method_ruled`).
+Without an own GitHub account your user connected, every such act is refused before they are asked (`account_unknown`); a connected one whose record this tool cannot open is no such case, and only a re-run needs the record opened (`account_unopened`).
 `workflow-run rerun --own-account` runs a run again the same way, in every repository (the failed jobs; `--all`: every job); the hub knows no run outside the ones it keeps, so GitHub decides.
 An agent acting as a session is refused (`mode_needs_instruction`).
 
@@ -1515,7 +1516,7 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
 ```
 
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.
@@ -2619,7 +2620,7 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+Only a session that runs on an own model access of Anthropic or OpenAI reads logs (not DFX access
 or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
 on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
@@ -2645,7 +2646,7 @@ agent-platform notifications read --all                          # or --id <id> 
 agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
-agent-platform quotas                                            # unreadable_since: the login may not read them
+agent-platform quotas                                            # providers: your own subscription of each provider; unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
@@ -3516,7 +3517,7 @@ A pause begins and ends right after the hub's answer to the call that made it du
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
-`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the second agent program), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the ChatGPT subscriptions), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.
@@ -3597,7 +3598,7 @@ agent-platform diagnose --task <task_id>
 ```
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
-the Claude login expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
+the login of a subscription expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended.

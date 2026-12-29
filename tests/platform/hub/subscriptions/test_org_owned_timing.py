@@ -46,23 +46,23 @@ COUNT = 200
 JOBS = 20
 
 
-def _seed(studio: Studio) -> tuple[str, list[str]]:
-    """`COUNT` subscriptions of the organization (sealed under epoch 1, inserted as the hub stores them), a job of
-    `COUNT` pending items and `JOBS - 1` finished ones."""
+def _seed(studio: Studio, kind: str = KIND) -> tuple[str, list[str]]:
+    """`COUNT` subscriptions of `kind` of the organization (sealed under epoch 1, inserted as the hub stores them), a
+    job of `COUNT` pending items and `JOBS - 1` finished ones."""
     admin, now = studio.scene.admin, studio.hub.clock()
     ids = []
     with storing(studio.hub.pool) as connection:
         for _ in range(COUNT):
             rid = uuid7()
             record = studio.desk.record(
-                studio.org_actor, KIND, record_id=rid, epoch=1, author=admin, key=studio.org_key(1), body=_body()
+                studio.org_actor, kind, record_id=rid, epoch=1, author=admin, key=studio.org_key(1), body=_body()
             )
             sealed = (_header_text(record), _raw(record["ct"]), _raw(record["sig"]))
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
                 " owner_kind, created_at, is_primary, address, address_epoch)"
                 " VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false, %s, 1)",
-                (rid, studio.org, KIND, *sealed, now, now, SEALED),
+                (rid, studio.org, kind, *sealed, now, now, SEALED),
             )
             ids.append(rid)
         for rid in ids:

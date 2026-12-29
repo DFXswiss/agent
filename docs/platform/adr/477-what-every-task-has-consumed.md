@@ -119,6 +119,8 @@ Two figures, never added and named as what they are:
   the cursor the figure.
   The ordering figures are the sums of the hub; the runtime of work VMs and Macs (sealed) is
   not among them.
+  Since 2026-12-29 (#4196) the hub keeps them in `hub.task_figure`, one row per task, and no request adds them up ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+  The job `consumption.task_figures` computes them every 30 s for the tasks at work, so a list can be that much older than the tab "Consumption" of the task.
 - **Web:** the tab "Details" shows the six figures at one glance as a link to the new tab "Consumption" (summary, per
   model, breakdown per session, work VM, test run and job (section 6) as a windowed list, newest first; the work VM
   and Mac runtime from their sealed events as

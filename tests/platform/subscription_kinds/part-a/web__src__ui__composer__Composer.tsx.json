@@ -2,7 +2,7 @@
   "source": "web/src/ui/composer/Composer.tsx",
   "why": "The composer offers something for one program only.",
   "found": {
-    "provider": 3,
+    "provider": 1,
     "value": 1
   }
 }

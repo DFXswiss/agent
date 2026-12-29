@@ -43,7 +43,7 @@ describe('settings', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Account');
     expect(screen.getByTestId('settings.passkeys')).toBeVisible();
     expect(screen.queryByTestId('settings.language')).toBeNull();
-    const sub = screen.getByTestId('shell.subnav');
+    const sub = await screen.findByTestId('shell.subnav');
     expect(sub).toHaveAttribute('data-category', 'account');
     expect([...sub.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/settings',

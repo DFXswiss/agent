@@ -2,7 +2,6 @@
   "source": "src/agent_hub/agents/pinning.py",
   "why": "A pinned model is kept or refused by the name of one program.",
   "found": {
-    "provider": 2,
-    "value": 1
+    "provider": 2
   }
 }

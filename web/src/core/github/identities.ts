@@ -46,7 +46,7 @@ import { type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import { type GithubBody, isGithubBody, type Source } from '../requests/bodies';
 import { RequestError, type RequestsContext } from '../requests/client';
-import { setGithubIdentities } from '../store/slices/githubIdentities';
+import { forgetGithubIdentities, setGithubIdentities } from '../store/slices/githubIdentities';
 import { putTasks } from '../store/slices/tasks';
 import { authorKey, isRevocable, KIND, verifiedStates } from './connection';
 import { moveGithubRelease } from './release';
@@ -415,6 +415,15 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
     setGithubIdentities(context.store, identities, list.defaults, list.enablement, list.choices);
   }
   return identities;
+}
+
+/** Drops what `loadIdentities` stored after a change of an account: a list of accounts reads only its own page again,
+ *  and the choices are loaded by the next view that shows them (`useIdentities`), never beside the list. The answer of a
+ *  load that began before the change is dropped as well. */
+export function forgetIdentities(context: Pick<RequestsContext, 'store'>): void {
+  const order = loads.get(context.store);
+  if (order !== undefined) order.stored = order.started;
+  forgetGithubIdentities(context.store);
 }
 
 // --- changes ---

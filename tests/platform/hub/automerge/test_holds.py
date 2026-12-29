@@ -221,7 +221,7 @@ def earlier(checkpoints: Checkpoints, state: str = "open") -> None:
 
 
 def held_now(checkpoints: Checkpoints) -> tuple[bool, bool]:
-    """The two holds as a deciding statement reads them (`holds.FACTS`)."""
+    """The wait and the earlier pull request as a deciding statement reads them (`holds.FACTS`)."""
     repo, number = pull_of(checkpoints)
     [(found,)] = checkpoints.outbox.desk.rows(
         "SELECT " + holds.FACTS + " FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id"
@@ -229,7 +229,7 @@ def held_now(checkpoints: Checkpoints) -> tuple[bool, bool]:
         str(repo),
         number,
     )
-    return holds.held(found)
+    return holds.held(found)[:2]
 
 
 def again(checkpoints: Checkpoints) -> int:
@@ -238,7 +238,7 @@ def again(checkpoints: Checkpoints) -> int:
     return hub_pass(checkpoints)
 
 
-@pytest.mark.parametrize("hold", [holds.WAITS_FOR, holds.EARLIER_OPEN])
+@pytest.mark.parametrize("hold", holds.NAMES)
 def test_a_held_draft_stays_a_draft_until_the_hold_ends(
     checkpoints: Checkpoints, recorded: list[str], hold: str
 ) -> None:
@@ -251,7 +251,7 @@ def test_a_held_draft_stays_a_draft_until_the_hold_ends(
     assert len(recorded) == 1
 
 
-@pytest.mark.parametrize("hold", [holds.WAITS_FOR, holds.EARLIER_OPEN])
+@pytest.mark.parametrize("hold", holds.NAMES)
 def test_a_held_pull_request_is_merged_only_once_the_hold_ends(checkpoints: Checkpoints, hold: str) -> None:
     switched(checkpoints, facts(**UNCLASSED))
     set_hold(checkpoints, hold)
@@ -266,6 +266,9 @@ def set_hold(checkpoints: Checkpoints, hold: str) -> None:
     if hold == holds.WAITS_FOR:
         person_waits.wait(checkpoints.outbox.desk, number=NUMBER)
         return
+    if hold == holds.NO_CHANGE_YET:
+        count_files(checkpoints, 0)
+        return
     after(checkpoints, EARLIER)
     earlier(checkpoints)
 
@@ -274,7 +277,36 @@ def end_hold(checkpoints: Checkpoints, hold: str) -> None:
     if hold == holds.WAITS_FOR:
         person_waits.end(checkpoints.outbox.desk, number=NUMBER)
         return
+    if hold == holds.NO_CHANGE_YET:
+        count_files(checkpoints, 1)
+        return
     earlier(checkpoints, "merged")
+
+
+def count_files(checkpoints: Checkpoints, count: int, head: str | None = None) -> None:
+    """The reader's count of the changed files, of the current head or of `head`."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET changed_files = %s, changed_files_head = COALESCE(%s, head_sha) WHERE number = %s",
+        count,
+        head,
+        NUMBER,
+    )
+
+
+def test_only_a_count_of_the_head_or_its_build_says_that_nothing_changed(checkpoints: Checkpoints) -> None:
+    """ADR-695, addendum of 2026-12-29: a count of an earlier head says nothing, the build's own word holds alone."""
+    switched(checkpoints, facts())
+    count_files(checkpoints, 0, "c" * 40)
+    assert assessed(checkpoints).waits is None
+    count_files(checkpoints, 0)
+    found = assessed(checkpoints)
+    assert (found.waits, found.unchanged, found.merge_allowed) == (holds.NO_CHANGE_YET, True, False)
+    count_files(checkpoints, 0, "c" * 40)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || '{\"no_change_yet\": true}' WHERE number = %s", NUMBER
+    )
+    found = assessed(checkpoints)
+    assert (found.waits, found.unchanged, found.merge_allowed) == (holds.NO_CHANGE_YET, True, False)
 
 
 def test_a_closed_earlier_pull_request_holds_nothing_and_a_reopened_one_holds_again(checkpoints: Checkpoints) -> None:
@@ -313,7 +345,7 @@ def key_of(held: dict[str, Any]) -> str:
     return hubfacts.facts_of(kept, conditions.Conditions()).facts_key
 
 
-@pytest.mark.parametrize("hold", [holds.WAITS_FOR, holds.EARLIER_OPEN])
+@pytest.mark.parametrize("hold", holds.NAMES)
 def test_a_persons_merge_order_lifts_no_hold_and_the_card_names_it(checkpoints: Checkpoints, hold: str) -> None:
     """The device's report decides the same; the link shows the reason, also of a held draft."""
     switched(checkpoints, facts(**UNCLASSED), on=False, repo=OTHER)
@@ -329,7 +361,7 @@ def test_a_persons_merge_order_lifts_no_hold_and_the_card_names_it(checkpoints: 
         assert shown(checkpoints)["reason"] == hold
 
 
-@pytest.mark.parametrize("hold", [holds.WAITS_FOR, holds.EARLIER_OPEN])
+@pytest.mark.parametrize("hold", holds.NAMES)
 def test_the_assessment_of_a_ready_names_the_hold(checkpoints: Checkpoints, hold: str) -> None:
     """Check H3e and the hub's own Ready read the same facts (`prflow.facts.FactsAssessor`)."""
     no_draft_hold = {hubfacts.READY_HOLD: {"state": "none", "holder": None, "else": "none"}}

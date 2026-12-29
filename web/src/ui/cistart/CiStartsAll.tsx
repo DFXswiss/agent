@@ -23,6 +23,9 @@ import { useAppEnv } from '../shell/context';
 import { StartItem } from './CiStartSection';
 import '../../core/i18n/lazy/ci';
 
+/** The starts of one page of the hub. */
+const PAGE = 20;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NONE: readonly CiStart[] = [];
 
@@ -105,7 +108,7 @@ function Starts({
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
-    void listStarts(app.tasks, wg, repo, number).then(
+    void listStarts(app.tasks, wg, repo, number, PAGE).then(
       (page) => {
         if (live) setRead({ kind: 'ready', starts: page.starts, cut: page.cut, more: false, failed: false });
       },
@@ -125,7 +128,7 @@ function Starts({
     if (last === undefined) return;
     const held = { kind: 'ready', starts, cut: true } as const;
     setRead({ ...held, more: true, failed: false });
-    void listStarts(app.tasks, wg, repo, number, last.id).then(
+    void listStarts(app.tasks, wg, repo, number, PAGE, last.id).then(
       (page) => {
         // a start read again (the hub's page moved by a new start) is shown once
         const seen = new Set(starts.map(startKey));

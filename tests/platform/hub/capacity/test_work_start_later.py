@@ -64,7 +64,8 @@ NEVER = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: GIB}
 """A device whose disk never holds a work VM."""
 LEFT = {"state": "waiting", later.POLL_AFTER: later.FIRST_POLL_MS}
 USUAL = {later.POLL_AFTER: later.POLL_MS}
-"""A ticket that was judged, or is as old as the runner's usual interval, is asked for at that interval."""
+"""A ticket whose grant was given back, or that waits for its judgement as long as the runner's usual interval, is asked
+for at that interval."""
 KINDS = ["work", "run", "placed"]
 """A start on the caller's device, a placed `test.run` and a work VM placed anywhere (ML-18)."""
 TOLD = re.compile(r"work_start\.judgement_left kind=work waited_s=\d+")
@@ -745,7 +746,9 @@ def test_a_wait_judged_for_the_disk_and_ended_unjudged_names_the_figures_reporte
     assert found.row("reason") == ("disk",)
     scene.desk.online(scene.short, {**figures, disk.BASE: 40 * GIB})
     with held(scene):
-        scene.desk.hub.clock.advance(int((starts.BACKSTOP + later.GRACE).total_seconds()))
+        scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+        assert later.POLL_AFTER in found.post().json()
+        scene.desk.hub.clock.advance(int(later.GRACE.total_seconds()))
         answer = found.post().json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     assert " s for 40 GiB of disk" in answer["message"]
@@ -771,11 +774,12 @@ def test_a_wait_during_a_rollout_is_not_ended_although_every_poll_meets_the_held
             answer = found.post().json()
             assert (later.POLL_AFTER in answer, answer.get("rollout")) == (True, True)
         rollout(scene, scene.short, scene.room, closed=False)
-        scene.desk.hub.clock.advance(end - 1)
-        answer = found.post().json()
-        assert later.POLL_AFTER in answer
-        assert "rollout" not in answer
-        scene.desk.hub.clock.advance(1)
+        for seconds in (end - 1, 1):
+            scene.desk.hub.clock.advance(seconds)
+            answer = found.post().json()
+            assert later.POLL_AFTER in answer
+            assert "rollout" not in answer
+        scene.desk.hub.clock.advance(int(later.GRACE.total_seconds()) - 1)
         answer = found.post().json()
         assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     later.wait()
@@ -1182,7 +1186,7 @@ def never_fits(scene: Moves, kind: str) -> Start:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_final_answer_reaches_the_runner(scene: Moves, kind: str) -> None:
-    """The worker takes `impossible` back to its reason: with a free lock the next poll judges the ticket itself."""
+    """The worker's `impossible` leaves the ticket open with its reason, and the next poll ends it."""
     found = never_fits(scene, kind)
     answer = found.post().json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
@@ -1204,16 +1208,21 @@ def test_a_final_answer_is_delivered_although_the_next_poll_meets_the_held_lock_
     later.wait()
 
 
-def test_a_final_judgement_whose_ticket_is_held_after_its_rollback_is_tried_again(
+def test_a_statement_beside_the_judgement_that_meets_a_held_row_is_tried_again(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The rollback gives the ticket's row back, and another transaction may take it before the reason is written
-    (`later.ENDS_SQL`): a held row like every other, not a failed judgement."""
+    """A lock wait that ends outside the judgement's own savepoint is a held row like every other, not a failed
+    judgement."""
     found = never_fits(scene, "work")
     context, device = scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id)
     entry = later.Entry(context, device, found.request(), time.monotonic() + 60)
+
+    def beside(db: Any, *_: Any, **__: Any) -> dict[str, Any]:
+        db.execute("UPDATE hub.work_start SET retry_at = retry_at WHERE session_id = %s", (found.session,))
+        return starts.impossible(None, GIB, 1)
+
     with monkeypatch.context() as patched, row_held(scene, found):
-        patched.setattr(starts, "dispatch", lambda *_, **__: starts.impossible(None, GIB, 1))
+        patched.setattr(starts, "dispatch", beside)
         assert later._judged(entry) == "row"
     assert later._judged(entry) is None
     assert found.post().json()["state"] == starts.IMPOSSIBLE
@@ -1224,9 +1233,9 @@ def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_b
     scene: Moves, before: str, state: str
 ) -> None:
     """Review 2 of #3904: the ticket waited longer than the backstop for its turn, then the worker found that its disk
-    fits no device, took that answer back and the hub restarted. The disk is only short by then: the start waits the
-    whole backstop from the worker's judgement. One that waited for the disk before keeps the beginning of that wait.
-    Red before for `turn`: the poll after the restart answered `impossible`."""
+    fits no device, left the ticket open for that answer and the hub restarted. The disk is only short by then: the
+    start waits the whole backstop from the worker's judgement. One that waited for the disk before keeps the beginning
+    of that wait. Red before for `turn`: the poll after the restart answered `impossible`."""
     backstop = int(starts.BACKSTOP.total_seconds())
     found = start(scene, "work")
     assert found.post().json() == {"state": "grant"}
@@ -1238,7 +1247,7 @@ def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_b
     scene.desk.online(scene.short, NEVER)
     scene.desk.online(scene.room, NEVER)
     with held(scene):
-        assert found.post().json() == LEFT | USUAL
+        assert found.post().json() == LEFT
     later.wait()
     judged = scene.now()
     assert found.row("closed_at, reason, retry_at, rollout_at") == (
@@ -1280,7 +1289,7 @@ def test_a_final_answer_of_a_ticket_that_changed_since_is_never_delivered(scene:
     scene.desk.hub.clock.advance(1)
     scene.desk.execute("UPDATE hub.work_start SET retry_at = %s", scene.now())
     with held(scene):
-        assert found.post().json() == LEFT | USUAL
+        assert found.post().json() == LEFT
         assert found.row("closed_at") == (None,)
     later.wait()
     assert found.post().json()["state"] == starts.IMPOSSIBLE  # judged anew, the disk is as before
@@ -1316,7 +1325,7 @@ def test_a_placement_whose_lease_ran_out_is_settled_without_the_lock(scene: Move
     assert found.post().json()["state"] == "placed"
     scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
     with held(scene):
-        assert found.post().json() == LEFT | USUAL
+        assert found.post().json() == LEFT
         assert scene.desk.rows("SELECT state FROM hub.work_placement") == [("lost",)]
         assert found.row("target") == (None,)
     later.wait()
@@ -1335,7 +1344,7 @@ def test_a_wait_the_worker_judged_names_its_reason_at_the_next_poll_that_meets_t
     with held(scene):
         answer = found.post().json()
         assert answer.pop("held_back")["reason"] == starts.BUSY
-        assert answer == LEFT | USUAL
+        assert answer == LEFT
     later.wait()
 
 
@@ -1468,10 +1477,12 @@ def test_a_due_poll_and_a_refusal_are_judged_in_their_request_under_a_held_audit
             assert (*waits(refused), later.POLL_AFTER in refused) == ("waiting", starts.REFUSED, False)
 
 
-def test_a_ticket_that_waits_for_its_first_judgement_is_asked_for_less_and_less_often(scene: Moves) -> None:
+def test_a_ticket_that_waits_for_its_judgement_is_asked_for_less_and_less_often(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A ticket the worker was not able to judge: its device asks after 250 ms, then as long again as the ticket is old,
-    up to the runner's usual interval - three polls more than without the field. A judged one is asked for at that
-    interval at once."""
+    up to the runner's usual interval - three polls more than without the field. One that was judged before is asked for
+    in the same way from the poll on that left its next judgement."""
     found = start(scene, "work")
     asked: list[int] = []
     with held(scene):
@@ -1480,8 +1491,12 @@ def test_a_ticket_that_waits_for_its_first_judgement_is_asked_for_less_and_less_
             scene.desk.hub.clock.advance(asked[-1] / 1000)
     assert asked == [250, 250, 500, 1000, 2000, 2000]
     later.wait()
-    now = scene.now()
-    assert later._poll_ms(now, now, now + starts.RETRY) == later.POLL_MS
+    now, key = scene.now(), later._key(uuid.UUID(scene.short.id), found.request())
+    asked = []
+    for waited in (None, 0.1, 0.6, 1.5, 60):
+        monkeypatch.setattr(later, "_waiting", {} if waited is None else {key: later.Wait(time.monotonic() - waited)})
+        asked.append(round(later._poll_ms(key, now, now, now + starts.RETRY) / 100))
+    assert asked == [2, 2, 6, 15, 20]
     assert timedelta(milliseconds=later.POLL_MS) * 5 == timedelta(seconds=later.GIVE_UP_S) < starts.LEASE
 
 
@@ -1833,7 +1848,7 @@ def test_a_held_ticket_with_the_ram_of_another_class_waits(scene: Moves) -> None
     assert found.post().json() == {"state": "grant"}
     scene.desk.execute("UPDATE hub.work_start SET memory_mib = memory_mib + 1")
     with row_held(scene, found):
-        assert found.post().json() == LEFT | USUAL
+        assert found.post().json() == LEFT
         assert found.post(cpus=2).status_code == 400
     later.wait()
 
@@ -2260,13 +2275,13 @@ def test_a_refusal_whose_ticket_is_held_gives_its_grant_back_and_no_poll_renews_
     before = found.row("target, granted_at, expires_at")
     scene.desk.hub.clock.advance(1)
     with row_held(scene, found):
-        assert found.post("refuse").json() == LEFT | USUAL
-        assert found.post().json() == LEFT | USUAL
+        assert found.post("refuse").json() == LEFT
+        assert found.post().json() == LEFT
         assert found.row("target, granted_at, expires_at") == before
     later.wait()
     given_back = (None, None, starts.REFUSED, scene.now() + starts.RETRY)
     assert found.row("target, granted_at, reason, retry_at") == given_back
-    assert found.post().json() == {"state": "waiting"}
+    assert waits(found.post().json()) == ("waiting", starts.REFUSED)
     assert not [key for key in later._refused if str(key[1]) == found.session]
     scene.desk.hub.clock.advance(4)
     assert found.post().json() == {"state": "grant"}
@@ -2282,7 +2297,7 @@ def test_a_poll_that_comes_before_the_worker_gives_the_refused_grant_back_itself
     assert found.post().json() == {"state": "grant"}
     monkeypatch.setattr(later, "queue", lambda *_: None)
     with row_held(scene, found):
-        assert found.post("refuse").json() == LEFT | USUAL
+        assert found.post("refuse").json() == LEFT
     with held(scene) if lock_held else nullcontext():
         assert found.post().json()["state"] == "waiting"
     assert found.row("target, granted_at, reason") == (None, None, starts.REFUSED)
@@ -2298,7 +2313,7 @@ def test_a_kept_refusal_never_gives_a_newer_grant_back(
     [(refused,)] = scene.desk.rows("SELECT granted_at FROM hub.work_start")
     with row_held(scene, found), monkeypatch.context() as patched:
         patched.setattr(later, "queue", lambda *_: None)
-        assert found.post("refuse").json() == LEFT | USUAL
+        assert found.post("refuse").json() == LEFT
     scene.desk.hub.clock.advance(1)
     newer = "UPDATE hub.work_start SET granted_at = %s, expires_at = %s"
     scene.desk.execute(newer, scene.now(), scene.now() + starts.LEASE)
@@ -2330,7 +2345,7 @@ def test_a_hub_that_restarted_gets_the_refusal_again(scene: Moves, monkeypatch: 
     assert found.post().json() == {"state": "grant"}
     with row_held(scene, found), monkeypatch.context() as patched:
         patched.setattr(later, "queue", lambda *_: None)
-        assert found.post("refuse").json() == LEFT | USUAL
+        assert found.post("refuse").json() == LEFT
     monkeypatch.setattr(later, "_refused", {})
     assert found.post().json() == {"state": "grant"}
     assert found.post("refuse").json()["state"] == "waiting"
@@ -2389,7 +2404,8 @@ def test_a_ticket_is_queued_once_and_a_refusal_is_never_replaced_by_a_poll(monke
 
 
 def test_a_start_judged_in_its_request_names_no_time(scene: Moves) -> None:
-    """With a free lock nothing changes: the request judges and answers with the reason of a wait."""
+    """A judgement made in the request, as the fixture `work_starts_judged_in_their_request` puts it back for these
+    tests, answers with the reason of a wait and names no time; on the hub's own path no request judges."""
     found = start(scene, "work")
     assert found.post().json() == {"state": "grant"}
     _, other = scene.task(state="working")

@@ -206,6 +206,8 @@ class TaskHub:
     """Path -> answer sent without the contract check (a hub that breaks the contract)."""
     unreachable: bool = False
     queries: list[str] = field(default_factory=list)
+    ref_ignored: bool = False
+    """A hub that does not know the parameter `ref` of `GET /v1/device/tasks/{task}/ci`."""
 
     def install(self) -> None:
         hub = self.env.hub
@@ -278,7 +280,10 @@ class TaskHub:
         found = [
             (seq, sealed)
             for seq, sealed in reversed(hub.world.events.get(wg, []))
-            if seq < below and sealed["header"]["kind"] == "ci.check" and sealed["header"].get("task") == task
+            if seq < below
+            and sealed["header"]["kind"] == "ci.check"
+            and sealed["header"].get("task") == task
+            and (self.ref_ignored or "ref" not in query or sealed["header"].get("ref") == query["ref"])
         ]
         limit = int(query.get("limit", "50"))
         chosen = found[:limit]

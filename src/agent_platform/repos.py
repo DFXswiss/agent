@@ -31,8 +31,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
   `--repair-ignores on` lets the hub merge a pull request that ignores a test run only when its entry names the repair
   or the overrun (ADR-3374), never for `main`. `--verified-rows on` holds every head of the repository, whatever its
-  base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`. Without
-  its option each value stays.
+  base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`.
+  `--database-notice on` has the hub judge the database change notice of a pull request into that base itself
+  (ADR-3826, amendment of 2026-12-28), never for `main`. Without its option each value stays.
 - `repo release-branches show|set --org ORG` (ADR-3800, amendment of 2026-12-29): the organization's release branches,
   whose workflow runs a session never re-runs outside the pull requests of its own task (`GET` and `PUT
   /v1/orgs/{org}/release-branches`). `show` names them in lower case; `branches` null says that the organization has no
@@ -509,6 +510,8 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
         rule["repair_ignores"] = args.repair_ignores == "on"
     if args.verified_rows is not None:
         rule["verified_rows"] = args.verified_rows == "on"
+    if args.database_notice is not None:
+        rule["database_notice"] = args.database_notice == "on"
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
@@ -698,6 +701,11 @@ def register(tree: Tree) -> None:
         "--verified-rows",
         choices=("on", "off"),
         help="whether every head of the repository needs its light checks' own verdict on its test rows (as stored)",
+    )
+    sub.add_argument(
+        "--database-notice",
+        choices=("on", "off"),
+        help="whether the hub judges the database change notice into this base (without: as stored)",
     )
     _register_release_branches(tree, group)
     owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)

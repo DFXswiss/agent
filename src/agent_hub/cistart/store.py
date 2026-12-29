@@ -23,8 +23,8 @@ Each of these refusals after the rights check is audited `pr.ci_start` with resu
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together; when more of the hub's own wait
-than fit, they take turns, `TURN_S`), and ends each once (`end`,
+the members' before the hub's own, each oldest first, the members' in turn of the workgroups, at most `DEVICE_SHOWN`
+together; when more of the hub's own wait than fit, they take turns, `TURN_S`), and ends each once (`end`,
 scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
 `agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
 follows the head with does not hold). The end is one conditional update of an open row of a
@@ -53,6 +53,14 @@ the workgroup's own as well (`RELEASE`): only the controller knows which workgro
 reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open rerun of the
 head by the same workgroup that names one of its checks. The device reads the reruns in a list of their own (`reruns`),
 never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
+
+A session's rerun (`BySession`) starts no check for the first time, because a session never starts a heavy suite itself
+(ADR-889): it is refused `not_ended` when the hub keeps no end of a named check on the head (`ENDED`). The hub
+answers so at once from the results it keeps. Such a result only shows that something reported under the check's name;
+whether a heavy check itself ran on the head only the controller knows, and it refuses every rerun, a member's too, of
+one that did not (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
+check, so the device reads the sessions' reruns in a list of their own (`session_reruns`) and never in `reruns`: such a
+controller, or the runner before it, takes none, and they expire.
 """
 
 from __future__ import annotations
@@ -65,7 +73,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -105,7 +113,7 @@ of the controller. So ten starts no controller takes hide an eleventh for one tu
 number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
 orders it again."""
 HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
-"""The reasons the hub judges from its own records (`409 conflict`)."""
+"""The reasons the hub judges from its own records (`409 conflict`); a session's rerun has `not_ended` as well."""
 CONTROLLER_REASONS = ("unknown_check",)
 """The reason only the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
 DERIVED = ("not_open", "not_the_head", "expired")
@@ -165,6 +173,14 @@ OPEN_RERUN = (
 )
 """An open rerun of the head by the workgroup that names one of the checks, which makes another one of it a duplicate.
 One of another workgroup does not: the controller may refuse that one, and it would hold the check up until then."""
+ENDED = (
+    "SELECT c.name FROM hub.core_check c WHERE c.repo_id = (SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s"
+    " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated) AND c.head_sha = %(head)s"
+    " AND c.kind IN ('status', 'check_run') AND c.name = ANY(%(contexts)s::text[]) AND c.conclusion IS NOT NULL"
+)
+"""Those of the contexts `agent/<name>` of the named checks that ended on the head: a final commit status or a finished
+check run the hub keeps (`hub.core_check`, by its unique index). A heavy check has its context in every setting of the
+repository's `statuses`; a light one has none where they are `aggregate`."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
     " rerun)"
@@ -189,12 +205,16 @@ TOTAL = (
 entries of the index of its pages (`ci_start_newest`), in the index's order; near that bound, on a table not yet
 vacuumed, the planner may scan and sort instead."""
 OPEN_OF_WGS = (
-    f"SELECT {S_COLUMNS}, s.rerun FROM hub.ci_start s{CURRENT}"
+    f"SELECT {S_COLUMNS}, s.rerun, EXISTS (SELECT 1 FROM hub.operation o WHERE o.id = s.id)"
+    f" FROM hub.ci_start s{CURRENT}"
     " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
-    " ORDER BY s.actor_id IS NULL, s.created_at, s.id LIMIT %s"
+    " ORDER BY s.actor_id IS NULL, CASE WHEN s.actor_id IS NOT NULL THEN row_number() OVER"
+    " (PARTITION BY s.wg_id, s.actor_id IS NULL ORDER BY s.created_at, s.id) END, s.created_at, s.id LIMIT %s"
 )
 """The open starts of current heads the device reads, the members' first: the hub's own ones fill the places they leave,
-so however many of them wait, none keeps a member's start from the list."""
+so however many of them wait, none keeps a member's start from the list. The members' go around among the workgroups,
+the oldest of each first, so a workgroup with many open starts keeps none of another one from the list. A session's
+rerun carries the ID of its operation (`create`), which tells it from a member's (the last column)."""
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -237,6 +257,15 @@ class Pull:
     """Whether it is a release of the repository's own branches, whose head needs no Review 1 (`RELEASE`)."""
     led: bool = False
     """Whether a task of any workgroup is linked to it: a release a task leads belongs to that task's workgroups."""
+
+
+@dataclass(frozen=True)
+class BySession:
+    """The session whose operation orders a rerun for its task's owner (`agent_hub.cistart.operations`)."""
+
+    operation: UUID
+    session: UUID
+    task: UUID
 
 
 class Refused(HubError):
@@ -309,6 +338,7 @@ def _row(
     reason: str | None,
     checks: int,
     result: str = "ok",
+    by: BySession | None = None,
 ) -> AuditRow:
     """One `pr.ci_start` row. No repository or branch name (02-data-model.md section 2.9): the start names them."""
     return AuditRow(
@@ -320,15 +350,17 @@ def _row(
         org_id=org,
         wg_id=wg,
         device_id=actor if kind == "device" else None,
+        task_id=None if by is None else by.task,
+        session_id=None if by is None else by.session,
         target_kind="ci_start" if result == "ok" else "workgroup",
         target_id=target,
         detail={"event": event, "state": state, "reason": reason, "checks": checks},
     )
 
 
-def audit_refusal(connection: Connection, refused: Refused, now: datetime) -> None:
+def audit_refusal(connection: Connection, refused: Refused, now: datetime, by: BySession | None = None) -> None:
     """The row of a refused start (`Refused`), in the caller's own transaction: the route's transaction is rolled
-    back with the refusal."""
+    back with the refusal. `by`: the session that asked."""
     append_audit(
         connection,
         _row(
@@ -343,13 +375,16 @@ def audit_refusal(connection: Connection, refused: Refused, now: datetime) -> No
             reason=refused.reason,
             checks=refused.checks,
             result="denied",
+            by=by,
         ),
     )
 
 
 def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
     """Serialize the starts of one pull request of an organization, so the duplicate check and the insert see each
-    other."""
+    other. The audit lock comes first: every caller writes an audit row next, and the registration of a `ci.rerun`
+    (`agent_hub.cistart.operations`) holds it already, so the two locks are always taken in this order."""
+    wait_audit_lock(connection)
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 2317))", (f"{org}:{repo}#{number}",)
     )
@@ -368,10 +403,12 @@ def create(
     rerun: bool = False,
     session: bool = False,
     records: bool = False,
+    by: BySession | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/ci-starts` (`wg:write`, module docstring): the stored start, `open`. `records`: whether
     the switch `records_decide` is on (the head's Review 1 counts only from its review record then, from its comment
-    otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module docstring)."""
+    otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module docstring).
+    `by`: the operation of a session that orders the rerun for `user`; its ID is the start's."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -400,7 +437,12 @@ def create(
     double = connection.execute(OPEN_RERUN, (*asked, names, wg)) if rerun else connection.execute(OPEN_HEAD, asked)
     if double.fetchone() is not None:
         raise refuse("duplicate")
-    ident = UUID(uuid7(int(now.timestamp() * 1000)))
+    if by is not None:
+        contexts = {f"agent/{check}" for check in names}
+        asked_of = {"org": org, "repo": name, "head": head_sha, "contexts": sorted(contexts)}
+        if contexts - {row[0] for row in connection.execute(ENDED, asked_of).fetchall()}:
+            raise refuse("not_ended")
+    ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation
     row = cast(
         tuple[Any, ...],
         connection.execute(INSERT, (ident, org, wg, name, number, head_sha, names, user, now, rerun)).fetchone(),
@@ -418,6 +460,7 @@ def create(
             state="open",
             reason=None,
             checks=len(names),
+            by=by,
         ),
     )
     return view((*row, found.state, found.head_sha, rerun), now)
@@ -511,15 +554,16 @@ def _wgs(found: DeviceView) -> list[str]:
 def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
     """`GET /v1/device/ci-starts` (module docstring): the open starts of the device's workgroups whose head is the head
     of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}], automatic: [{id, repo,
-    number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], cut}`: the
-    members' oldest starts, those with `rerun` in `reruns` and no other list, then the hub's own oldest ones in the
-    places that are left (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so
-    all three together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never
-    cuts one from `automatic` alone. When more of the hub's own wait than fit, the places go around among them every
-    `TURN_S`, and those on the page stay oldest first."""
+    number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], session_reruns,
+    cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or, when a session asked, in
+    `session_reruns` of the same form and no other list, then the hub's own oldest ones in the places that are left
+    (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so all four together hold
+    at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from `automatic`
+    alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`, and those on the
+    page stay oldest first."""
     wgs = _wgs(found)
     if not wgs:
-        return {"starts": [], "automatic": [], "reruns": [], "cut": False}
+        return {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False}
     since = now - timedelta(seconds=OPEN_FOR_S)
     rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_READ)).fetchall()
     members = [row for row in rows if row[7] is not None]
@@ -532,20 +576,22 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
     reruns: list[dict[str, Any]] = []
+    by_session: list[dict[str, Any]] = []
     for row in [*members, *waiting]:
         own = row[7] is None
-        if len(starts) + len(automatic) + len(reruns) + (2 if own else 1) > DEVICE_SHOWN:
+        listed = len(starts) + len(automatic) + len(reruns) + len(by_session)
+        if listed + (2 if own else 1) > DEVICE_SHOWN:
             break
         start = {"id": str(row[0]), "repo": row[3], "number": row[4], "head_sha": row[5]}
         start["created_at"] = format_time(row[10])
         if row[13]:
-            reruns.append({**start, "wg_id": str(row[2]), "checks": list(row[6])})
+            (by_session if row[14] else reruns).append({**start, "wg_id": str(row[2]), "checks": list(row[6])})
             continue
         starts.append({**start, "checks": list(row[6])})
         if own:
             automatic.append(start)
-    shown = len(starts) + len(reruns)
-    return {"starts": starts, "automatic": automatic, "reruns": reruns, "cut": len(rows) > shown}
+    cut = len(rows) > len(starts) + len(reruns) + len(by_session)
+    return {"starts": starts, "automatic": automatic, "reruns": reruns, "session_reruns": by_session, "cut": cut}
 
 
 def end(

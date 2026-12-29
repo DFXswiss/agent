@@ -267,6 +267,20 @@ EXPECTED = {
 }
 
 
+def test_a_head_without_a_changed_file_is_a_fact_only_once_github_counted(rules: Rules) -> None:
+    """ADR-695, addendum of 2026-12-29: GitHub names 0 files as well while it has not computed the merge state."""
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = []
+    read.pulls = [pull(changed_files=0)]
+    kept = build(read).facts
+    assert kept["no_change_yet"] is True
+    found = hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, kept, True, ()), Conditions())
+    assert found.no_change_yet is True
+    for mergeable, state in ((None, "unknown"), (True, "unknown"), (None, "draft")):
+        read.pulls = [pull(changed_files=0, draft=True, mergeable=mergeable, mergeable_state=state)]
+        assert "no_change_yet" not in build(read).facts
+
+
 def test_a_missing_summary_block_is_a_fact_of_its_own(rules: Rules) -> None:
     """ADR-702, amendment of 2026-12-26: a missing German block changes no fact of the merge."""
     rules.summary_both = False

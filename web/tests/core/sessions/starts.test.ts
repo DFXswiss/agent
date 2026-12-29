@@ -17,7 +17,6 @@ import {
   groupTasks,
   isStartSession,
   loadStarts,
-  modelFamily,
   modelLabel,
   readAgain,
   type Sent,
@@ -305,15 +304,11 @@ describe('the tree', () => {
 
   it('shows the short ID and the model of a node', () => {
     expect(shortId('0193000a-1b2c-7000-8000-000000000001')).toBe('0193000a-1b2c');
-    expect(modelFamily(FABLE)).toBe('fable');
-    expect(modelFamily(OPUS)).toBe('opus');
-    expect(modelFamily('claude-sonnet-5-5')).toBe('sonnet');
-    expect(modelFamily('claude-haiku-5-5')).toBe('haiku');
-    expect(modelFamily('claude-other-1-0')).toBe('other');
-    expect(modelFamily('gpt-5')).toBe('other');
-    expect(modelFamily(null)).toBe('other');
     expect(modelLabel(FABLE)).toBe('Fable 5.2');
-    expect(modelLabel(null)).toBeNull();
+    // of every provider by the name the hub gives it; without one a model it cannot name keeps its ID
+    expect(modelLabel('model-x-1', 'Model X 1')).toBe('Model X 1');
+    expect(modelLabel('model-x-1')).toBe('model-x-1');
+    expect(modelLabel(null, 'Model X 1')).toBeNull();
   });
 });
 

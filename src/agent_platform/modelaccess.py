@@ -2,8 +2,9 @@
 `web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the section "Model access and quotas"
 of the page "Model access" (ADR-642) and the card `quota_choice` of the situation view).
 
-- `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
-  newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit),
+- `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscriptions (`own.providers`, one
+  entry per provider: its windows, the newest read per window as `quotas` shows them, since when it is not readable, the
+  latest limit; empty from a hub of an older release, which names one provider alone, in the fields beside it),
   whether the organization may use the operator's subscriptions (`operator.granted`) and whether DFX
   access over OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions"
   (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
@@ -36,8 +37,8 @@ The task's model (ADR-641; twin of the web's model picker):
   source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
-  API key and the organization's subscriptions of a model of another family than the first program's are named as that
-  family's (`access_text`), never as the Claude subscription, the Anthropic API key or the DFX subscriptions. Rows
+  API key and the organization's subscriptions of a model are named by its provider, in the same words for every one
+  (`access_text`): a subscription by its name (`PROVIDER_NAMES`), an API key by its company (`COMPANY_NAMES`). Rows
   that do not have the contract's form are left out; an answer without the default or the two lists is
   `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
@@ -66,6 +67,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
+from agent_runner.subscription_kinds import SUBSCRIPTIONS
 
 WINDOW_RE = re.compile(r"five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64}")
 FALLBACK_DEFAULTS = {"own_to_dfx": False, "operator_to_platform": True}
@@ -167,6 +169,28 @@ def _limited(value: object) -> dict[str, Any] | None:
     return {"at": at[1], "until": until[1], "readable": found["readable"]}
 
 
+def provider_quotas(value: object) -> list[dict[str, Any]]:
+    """The quotas of the caller's own subscription of each provider (`providers` of `GET /v1/me/quotas` and of `own` in
+    `GET /v1/orgs/{org}/quotas`), malformed entries left out; none from a hub of an older release."""
+    found = []
+    for item in value if isinstance(value, list) else []:
+        row = _record(item)
+        provider = None if row is None else row.get("provider")
+        if row is None or not isinstance(provider, str) or not FAMILY.fullmatch(provider):
+            continue
+        windows, unreadable = row.get("windows"), _record(row.get("unreadable"))
+        since = None if unreadable is None else unreadable.get("since")
+        found.append(
+            {
+                "provider": provider,
+                "quotas": newest_bars(windows if isinstance(windows, list) else []),
+                "unreadable_since": since if parsed_time(since) is not None else None,
+                "limited": _limited(row.get("limited")),
+            }
+        )
+    return found
+
+
 def org_quotas(account: Account, org: str) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/orgs/{segment(uuid_argument(org))}/quotas")
     own, operator = _record(answer.get("own")), _record(answer.get("operator"))
@@ -185,6 +209,7 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
             "quotas": newest_bars(windows if isinstance(windows, list) else []),
             "unreadable_since": since if parsed_time(since) is not None else None,
             "limited": _limited(own.get("limited")),
+            "providers": provider_quotas(own.get("providers")),
         },
         "operator": {"granted": granted},
         "platform": {"available": available},
@@ -211,28 +236,27 @@ DEFAULT = "default"
 RETIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 FAMILY = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 """The form of a provider family (`provider_family`, ADR-1027); which families exist only the hub says."""
+PROVIDER_NAMES = {entry.family: entry.name for entry in SUBSCRIPTIONS} | {"google": "Google"}
+"""Provider family -> its subscription as a person reads it, from the registry of the kinds
+(`contracts/subscriptions/kinds.json`)."""
+COMPANY_NAMES = {entry.family: entry.company for entry in SUBSCRIPTIONS} | {"google": "Google"}
+"""Provider family -> the provider itself, by whose name its API keys go, from the same registry."""
 ACCESS_TEXT = {
-    "subscription": "your own Claude subscription",
-    "operator": "the organization's DFX subscriptions",
-    "api_key": "your own Anthropic API key",
+    "subscription": "your own {provider} subscription",
+    "operator": "the organization's {provider} subscriptions",
+    "api_key": "your own {provider} API key",
     "platform": "DFX access over OpenRouter",
 }
-"""The accesses of a model of the first program (provider family `claude` or `openrouter`, or none named)."""
-FIRST_FAMILIES = ("claude", "openrouter")
-"""The provider families of the first program, whose own accesses are the Claude subscription and the Anthropic API
-key and whose pool also has the DFX subscriptions (`ACCESS_TEXT`); a model of any other family the hub names (ADR-1027)
-has accesses of that family, and the organization's are the records the organization holds itself."""
+"""How `models` names an access of a model, the same sentence for every provider."""
 
 
 def access_text(kind: str, family: str | None) -> str:
-    """How `models` names the access `kind` of a model of `family`: the first program's words for its families (and
-    for a hub that names none), the family's own subscription and API key and the organization's own subscriptions of
-    the family for another family. DFX access is the same for every family."""
-    if family is None or family in FIRST_FAMILIES or kind == "platform":
-        return ACCESS_TEXT[kind]
-    if kind == "operator":
-        return f"the organization's own subscriptions of the family {family}"
-    return f"your own {'subscription' if kind == 'subscription' else 'API key'} of the family {family}"
+    """How `models` names the access `kind` of a model of `family`. A model of DFX access (`openrouter`) and one of a
+    hub that names no family are in the catalog of the registry's first provider, whose accesses it names; a family this
+    tool does not know is named as the hub names it."""
+    known = SUBSCRIPTIONS[0].family if family is None or family == "openrouter" else family
+    names = COMPANY_NAMES if kind == "api_key" else PROVIDER_NAMES
+    return ACCESS_TEXT[kind].format(provider=names.get(known, known))
 
 
 MODEL_STATES = ("available", "quota_used_up", "dfx_setting", "not_preferred", "no_access", "not_offered")

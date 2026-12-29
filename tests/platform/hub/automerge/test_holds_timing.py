@@ -71,7 +71,7 @@ def test_the_holds_of_the_largest_report_are_read_below_100_ms(
             found = hubfacts.kept_many(connection, keys, now, records=records)
             first = time.perf_counter() - started
             assert len(found) == LINKS
-            assert all(holds.held(kept.facts) == (True, True) for kept in found.values())
+            assert all(holds.held(kept.facts) == (True, True, False) for kept in found.values())
             print("ms the first call of", name, round(first * 1000, 1))
             measured[name] = [
                 first,

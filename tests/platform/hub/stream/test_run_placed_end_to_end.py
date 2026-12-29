@@ -64,6 +64,9 @@ from tests.platform.hub.vault.test_vault import KEY
 
 __all__ = ["fleet"]
 
+pytestmark = pytest.mark.usefixtures("work_starts_left")
+"""The hub judges each start after its answer, as in production, and the runner's next poll reads the result."""
+
 GIB = 1024
 QUOTA_TAKEN = {**ROOMY, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: 100 * GIB}
 """`A` of #4234: a work VM disk quota of 100 GiB, taken by two work VMs of 50 GiB - no room for a new work VM now."""

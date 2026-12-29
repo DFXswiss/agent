@@ -6,6 +6,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
+import { releaseGithub } from '../../src/core/github/release';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import { loadIdentities } from '../../src/core/github/identities';
@@ -181,6 +182,42 @@ describe('own accounts in the settings', () => {
     expect(await screen.findByTestId('github.accounts.remove.failed')).toHaveTextContent('Service unavailable');
     fireEvent.click(screen.getByTestId('github.accounts.remove.confirm'));
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
+  });
+
+  it('reads only the page shown after a change, never every account', async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
+    settings(t);
+    await screen.findAllByTestId('github.accounts.item');
+    const lists = () => t.client.of('GET /v1/me/github-identities').map(({ target }) => target);
+    const whole = () => lists().filter((target) => !target.includes('?')).length;
+    const [before, read] = [whole(), lists().length];
+    fireEvent.click(screen.getByTestId('github.accounts.make-primary'));
+    await waitFor(() => expect(lists().length).toBeGreaterThan(read));
+    expect(t.store.getState().githubIdentities).toMatchObject({ status: 'unknown', changes: 1 });
+    expect(whole()).toBe(before);
+  });
+
+  it('keeps a sign-in opened while "make primary" of another account runs, with its draft', async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let done!: (value: unknown) => void;
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => new Promise((resolve) => (done = resolve)));
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    await waitFor(() => expect(done).toBeDefined());
+    fireEvent.click(within(screen.getAllByTestId('github.accounts.item')[0]!).getByTestId('github.accounts.reconnect'));
+    fireEvent.click(screen.getByTestId('github.accounts.reconnect-panel.token'));
+    const input = await screen.findByTestId('github.token.input');
+    fireEvent.change(input, { target: { value: 'draft' } });
+    await act(async () => done({}));
+    await waitFor(() => expect(t.store.getState().githubIdentities.changes).toBe(1));
+    expect(screen.getByTestId('github.token.input')).toBe(input);
+    expect(input).toHaveValue('draft');
   });
 
   it('names the release that could not follow the primary mark (ADR-636)', async () => {
@@ -431,7 +468,7 @@ describe('own accounts in the settings', () => {
     expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull();
   });
 
-  it('names the workgroups whose release did not follow ten at a time', async () => {
+  it('names ten workgroups whose release did not follow and leads to all of them until it is given again', async () => {
     const { t, hub } = await setup();
     const wgs = many(12, 'c');
     const primary = await sealed(t, { body: { ...BODY, use: { wgs } } });
@@ -447,16 +484,25 @@ describe('own accounts in the settings', () => {
       return { version: 2 };
     });
     t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
-    settings(t);
+    const { router } = settings(t);
     const items = await screen.findAllByTestId('github.accounts.item');
     fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
     await screen.findByTestId('github.accounts.release-not-moved');
     const named = () => wgs.filter((wg) => screen.queryByTestId(`github.accounts.release-not-moved.${wg}`) !== null);
     expect(named()).toHaveLength(10);
-    const first = named();
-    fireEvent.click(screen.getByTestId('github.accounts.release-not-moved.next'));
-    expect(named()).toHaveLength(2);
-    expect([...first, ...named()].sort()).toEqual([...wgs].sort());
+    const all = screen.getByTestId('github.accounts.release-not-moved.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    fireEvent.click(all);
+    const rows = await screen.findAllByTestId('github.release-again.item');
+    expect(rows.map((row) => row.dataset.wg).sort()).toEqual([...wgs].sort());
+    // back on the settings the notice still stands, until the release is saved
+    await act(() => router.navigate('/settings'));
+    expect(await screen.findByTestId('github.accounts.release-not-moved')).toBeVisible();
+    t.client.on('PUT /v1/me/credentials/github', () => ({ version: 3 }));
+    await act(() => releaseGithub(t.context, []));
+    expect(screen.queryByTestId('github.accounts.release-not-moved')).toBeNull();
+    await act(() => router.navigate('/settings/connections/github?list=release-again'));
+    expect(await screen.findByTestId('github.release-again.empty')).toBeVisible();
   });
 
   it('sets no state of a view that closed before its load ended', async () => {

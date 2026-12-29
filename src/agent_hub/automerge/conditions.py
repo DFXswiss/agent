@@ -24,6 +24,8 @@ the condition's reason.
   (`agent_hub.personwaits`), or its line `Merge order` names an earlier pull request that is still open. They come
   before `draft`, so a held draft shows what it waits for, and hold Ready as well as the merge, whoever asked for it
   (`ready_wanted`, `agent_hub.operations.readying.refusal_of`).
+- `no_change_yet` (`agent_hub.automerge.holds`, ADR-695, addendum of 2026-12-29): the head adds nothing to its base. No
+  review, check, owner or merge order lifts it: such a pull request gets no Ready, no light checks and no merge.
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
@@ -116,6 +118,7 @@ REASONS = (
     "closed",
     "waits_for",
     "earlier_open",
+    "no_change_yet",
     "draft",
     "fork",
     "release_base",
@@ -240,6 +243,8 @@ class Facts:
     (`agent_hub.automerge.holds.FACTS`)."""
     earlier_open: bool = False
     """An earlier pull request the line `Merge order` names is open, read by the same statement."""
+    no_change_yet: bool = False
+    """The head adds nothing to its base, by the reader's count in the same statement or the build's own."""
     from_admin: bool = False
     """An admin's task created the pull request (`agent_hub.automerge.admins`), read by the same statement; false
     wherever nobody read it."""
@@ -382,6 +387,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("waits_for", lambda facts, _conditions, _now: facts.waits_for is not False),
     ("earlier_open", lambda facts, _conditions, _now: facts.earlier_open is not False),
+    ("no_change_yet", lambda facts, _conditions, _now: facts.no_change_yet is not False),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
     ("release_base", lambda facts, _conditions, _now: _release(facts)),
@@ -407,10 +413,13 @@ predicate is true while its condition is missing."""
 
 
 def waits(facts: Facts) -> str | None:
-    """What the pull request waits for: `waits_for` or `earlier_open` (module docstring), None without either."""
+    """What the pull request waits for: `waits_for`, `earlier_open` or a first change, `no_change_yet` (module
+    docstring); None without any."""
     if facts.waits_for is not False:
         return "waits_for"
-    return "earlier_open" if facts.earlier_open is not False else None
+    if facts.earlier_open is not False:
+        return "earlier_open"
+    return "no_change_yet" if facts.no_change_yet is not False else None
 
 
 def first_missing(
@@ -438,9 +447,9 @@ def beside_author(facts: Facts, conditions: Conditions, now: datetime, missing: 
 
 DISPATCH_AFTER = ("guard", "review2", "checks")
 """The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
-before them holds, but `not_admin` - the pull request is open, waits for nobody and for no earlier one (`waits`), is no
-draft, no fork, into an allowed base and not held as a draft. The gate's verdict (`guard`) stays red while a check the
-ruleset requires is missing, so it does not stop the start."""
+before them holds, but `not_admin` - the pull request is open, waits for nobody, for no earlier one and for no first
+change (`waits`), is no draft, no fork, into an allowed base and not held as a draft. The gate's verdict (`guard`)
+stays red while a check the ruleset requires is missing, so it does not stop the start."""
 
 
 READY_WAITS = frozenset(

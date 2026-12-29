@@ -527,6 +527,42 @@
               "additionalProperties": false
             }
           ]
+        },
+        "ci_start": {
+          "description": "ci.rerun (ADR-889, addendum of 2026-12-29): the stored start of the named checks, on a repetition as it stands then, or the error it was refused with; the executor returns it as the result, or fails with its error",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_ci_rerun"
+            },
+            {
+              "type": "object",
+              "description": "no start was stored: no open pull request of the workgroup and no release of the repository's own branches (not_found), an owner of the task without write rights (rights_denied), or params_invalid with its reason: the pull request is not open, the commit is not its head, an open rerun of the head names one of the checks, a named check has no final result on the head (not_ended: a session starts no check for the first time), or on a repetition that the first registration was refused",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "rights_denied",
+                    "params_invalid"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "not_open",
+                    "not_the_head",
+                    "duplicate",
+                    "not_ended",
+                    "first_refused"
+                  ]
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [
@@ -677,7 +713,7 @@
         },
         "ready_target": {
           "type": "object",
-          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), waits_for (the hub keeps that it waits for a person, ADR-1517 section 8), earlier_open (an earlier pull request the line Merge order of the text names is still open; both ADR-695, addendum of 2026-12-25), summary_missing (the text lacks the English or the German summary block its repository requires; no merge asks it, ADR-702, amendment of 2026-12-26), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, checks_not_green (the check of the rows of the heavy test runs is on the head and not green; ADR-3478), review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands); behind the switch pull_records_outside_hub, for a pull request outside the listed core repositories that the hub keeps as a row of hub.pull_record_pull and reads itself (docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\"), also guard_sets_ready (the trusted .github/pr-guard.json lets the A38 guard set Ready), merge_blockers (the row counts open merge blockers of the head), no_checks (the head has no check run and no status at all, which is never green: a person marks Ready and merges), checks_not_green (the checks of the head are not green), conflict and mergeability_unknown (GitHub cannot merge it, or has not computed it yet)",
+          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), waits_for (the hub keeps that it waits for a person, ADR-1517 section 8), earlier_open (an earlier pull request the line Merge order of the text names is still open; both ADR-695, addendum of 2026-12-25), no_change_yet (the head changes no file against its base; ADR-695, addendum of 2026-12-29), summary_missing (the text lacks the English or the German summary block its repository requires; no merge asks it, ADR-702, amendment of 2026-12-26), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, checks_not_green (the check of the rows of the heavy test runs is on the head and not green; ADR-3478), review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands); behind the switch pull_records_outside_hub, for a pull request outside the listed core repositories that the hub keeps as a row of hub.pull_record_pull and reads itself (docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\"), also guard_sets_ready (the trusted .github/pr-guard.json lets the A38 guard set Ready), merge_blockers (the row counts open merge blockers of the head), no_checks (the head has no check run and no status at all, which is never green: a person marks Ready and merges), checks_not_green (the checks of the head are not green), conflict and mergeability_unknown (GitHub cannot merge it, or has not computed it yet)",
           "properties": {
             "refused": {
               "type": "string",
@@ -690,6 +726,7 @@
                 "draft_hold",
                 "waits_for",
                 "earlier_open",
+                "no_change_yet",
                 "summary_missing",
                 "review_unreadable",
                 "review1_missing",
@@ -713,7 +750,7 @@
         },
         "review_record": {
           "type": "object",
-          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits, or a to-do a finding names to open again has no responsible task, belongs to another task or is not done), stale_head (not the head the hub keeps; outside the core repositories the session gives the verdict once more after a few minutes, at most twice in all, and then the review stays a comment), not_reviewer (the session's task has no link of the pull request; never outside the core repositories, where such a verdict is accepted with not_core), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); for a visual_record also visual_facts (the reviewed head is the head or no full SHA, an approval names defects or a rejection none, or a count is out of its limits); for a github.comment that named visual_comment visual_recorded (the switches records_decide and pull_records_visual_review are on for a listed coordinated core repository: the visual review record decides, no visual review comment is posted); for a github.comment that named plain_comment note_instead (the pull request is one of a listed and coordinated core repository: the note goes to pull.note, ADR-2925); nothing was stored",
+          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits, or a to-do a finding names to open again has no responsible task, belongs to another task or is not done), stale_head (not the head the hub keeps; outside the core repositories the session gives the verdict once more after a few minutes, at most twice in all, and then the review stays a comment), not_reviewer (the session's task has no link of the pull request; never outside the core repositories, where such a verdict is accepted with not_core), no_change_yet (the head changes no file against its base, so there is nothing to review), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); for a visual_record also visual_facts (the reviewed head is the head or no full SHA, an approval names defects or a rejection none, or a count is out of its limits); for a github.comment that named visual_comment visual_recorded (the switches records_decide and pull_records_visual_review are on for a listed coordinated core repository: the visual review record decides, no visual review comment is posted); for a github.comment that named plain_comment note_instead (the pull request is one of a listed and coordinated core repository: the note goes to pull.note, ADR-2925); nothing was stored",
           "properties": {
             "refused": {
               "type": "string",
@@ -725,6 +762,7 @@
                 "visual_facts",
                 "stale_head",
                 "not_reviewer",
+                "no_change_yet",
                 "review_recorded",
                 "open_todos_limit",
                 "visual_recorded",

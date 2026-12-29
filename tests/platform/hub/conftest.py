@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from threading import local as thread_state
 from typing import Any
 
 import httpx
@@ -59,6 +60,7 @@ from agent_hub.auth.keys import (
 from agent_hub.automerge import hubdecide, review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.capacity import later as work_starts
+from agent_hub.capacity import starts
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
@@ -220,27 +222,65 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 WORK_START_TRY = scheduler_occupancy.try_alone
-"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.dispatch`), which never waits."""
+"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.judge_start`), which never
+waits."""
+WORK_START_DISPATCH = starts.dispatch
+WORK_START_LEFT = work_starts.left
+"""The hub's own answer to a work start that is to be judged: it leaves the judgement to the worker."""
 
 
 @pytest.fixture(autouse=True)
-def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub suites read the judgement of a work start in the answer to its request: it waits for the placement lock
-    here (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that
-    holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
+def work_starts_judged_in_their_request() -> Iterator[None]:
+    """The hub suites read the judgement of a work start in the answer to its request. The hub itself never judges there
+    (V23 of the hub call inventory): its worker makes the judgement after the answer, by the same `starts.judge_start`,
+    and the next poll tells it. Here that call stands in the request, in place of `later.left`, and waits for the
+    placement lock (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test
+    hub that holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use
+    `work_start_tries`, those of the hub's own answers and of their time `work_starts_left`."""
+    asked = thread_state()
 
     def waits(db: Any) -> bool:
         if not WORK_START_TRY(db):
             db.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (scheduler_occupancy.LOCK,))
         return True
 
-    monkeypatch.setattr(scheduler_occupancy, "try_alone", waits)
+    def dispatch(db: Any, device: Any, req: Any, now: datetime, online: int, **options: Any) -> dict[str, Any]:
+        asked.online, asked.effects = online, options["effects"]
+        try:
+            return WORK_START_DISPATCH(db, device, req, now, online, **options)
+        finally:
+            del asked.online, asked.effects
+
+    def left(db: Any, device: Any, req: Any, now: datetime, **options: Any) -> dict[str, Any]:
+        if hasattr(asked, "online"):  # else a test calls it itself
+            key = (req.session_id, req.ticket, device, req.kind)
+            with contextlib.suppress(starts.Held):
+                return starts.judge_start(db, device, req, now, asked.online, effects=asked.effects, key=key, **options)
+        return WORK_START_LEFT(db, device, req, now, **options)
+
+    with pytest.MonkeyPatch.context() as patched:  # its own: a test may undo the ones it made
+        patched.setattr(scheduler_occupancy, "try_alone", waits)
+        patched.setattr(starts, "dispatch", dispatch)
+        patched.setattr(work_starts, "left", left)
+        yield
 
 
 @pytest.fixture
-def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
-    monkeypatch.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
+def work_start_tries(work_starts_judged_in_their_request: None) -> Iterator[None]:
+    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock: the judgement that met it is
+    left to the worker, as every one is in the running hub."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
+        yield
+
+
+@pytest.fixture
+def work_starts_left(work_start_tries: None) -> Iterator[None]:
+    """The running hub's own path: no request judges its start, the worker does after the answer."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(starts, "dispatch", WORK_START_DISPATCH)
+        patched.setattr(work_starts, "left", WORK_START_LEFT)
+        yield
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()

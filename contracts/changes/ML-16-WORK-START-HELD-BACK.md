@@ -7,7 +7,8 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
   - `disk`, `memory`, `cores`: the start's need and what the caller's device has by the figures the judgement read - the disk a new work VM may still be promised there less what the hub granted since its measurement (`need_mib`, `free_mib`), the free RAM (`need_mib`, `free_mib`), and the cores asked and those of the device (`need`, `device`); a figure the device does not report is null;
   - `short`: those of `disk`, `memory` and `cores` whose figure is below the need, `disk` also whenever the reason is `disk`;
   - `message`: one sentence for the session, at most 400 characters.
-- A poll answered before the ticket's retry time, the answer `moving` and the answers of a `test.run` carry no `held_back`, as before.
+- The answer `moving` and the answers of a `test.run` carry no `held_back`, as before.
+  A poll answered before the ticket's retry time carried none either; since #4170 it carries that of the ticket's last judgement (`ML-19-WORK-START-POLL-AFTER.md`).
 - A placed start (ML-18, `agent_hub.workplace.store.dispatch`) carries it as well since the follow-up of the reviews of #2233.
   Its `reason` (`turn`, `busy`, `disk`, `refused` or `ineligible`) was judged over every eligible device of the workgroup, and the sentence says so.
   `disk`, `memory`, `cores` and `short` stay the caller's device's, each figure null where the judgement read none of the caller (its `turn`, or a caller that is no candidate of its workgroup).

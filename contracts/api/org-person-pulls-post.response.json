@@ -3,5 +3,5 @@
   "$id": "https://agent.dfx.swiss/contracts/api/org-person-pulls-post.response.json",
   "title": "POST /v1/orgs/{org}/person-pulls response",
   "description": "Body of a successful response to POST /v1/orgs/{org}/person-pulls: the page of GET /v1/orgs/{org}/person-acts, whose outside says that the read is awaited.",
-  "$ref": "org-person-acts.response.json"
+  "$ref": "objects.json#/$defs/person_acts_page"
 }
