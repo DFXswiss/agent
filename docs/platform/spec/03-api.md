@@ -5443,6 +5443,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
+    Once a record of the ID was deleted, a confirmation of a copy without a generation ends only that copy, because another one may be of the next login; every executor then confirms its own.
     The confirmation names that generation in the store, which skips one that does not (02-data-model.md §2.7): a hub release from before the generations answers `{}` and ends nothing then, the row stays listed, and the executor confirms it again.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**

@@ -3300,6 +3300,7 @@ The backup exports none of them: a restored hub projects its audit again.
     Before it looks for the end it takes an advisory lock of the transaction on `device_id`, `subscription_id` and `base_version`, and it locks no row.
     The trigger `renewal_handover_settled` (AFTER UPDATE, per row, for a confirmation that ends the renewal) takes the same lock and gives the same end to every open copy of the renewal that the confirmation did not see, with the same exception.
     So no copy is left open beside the end of its renewal, also when the first copies are stored at the same time or the hub code of before confirms with one statement.
+    Since pull request #4434 the confirmation of the hub code follows the same exception: without a `generation` it ends only the copy it addresses once a record of the ID was removed.
     One order of the locks holds: the rows of a renewal, then this lock; a hand-over waits for no row once it stored a copy.
     That migration gave the open copies left before the end of their sibling (`hub.row_history` keeps what they held).
     During a restore (`agent_hub.restoring`) the trigger `renewal_handover_reopened` stores every row as exported.
