@@ -20,6 +20,7 @@ An older client ignores `providers`; a newer one reads its absence as an answer 
 The subscription-only field `limited` is new for `GET /v1/me/quotas` and has the form it has in `GET /v1/orgs/{org}/quotas`.
 `unreadable.since` in `providers` is the first refused reading in a row for every kind; until now it was the newest one for a kind whose reading is kept with its record.
 In `providers` `limited` names only a limit that still holds, for every kind alike.
+Without a current primary record of a kind `providers` names no window, no refusal and no limit for it, also when a reading of a deleted one is still kept with its owner; the fields beside it are unchanged there.
 
 A device that announces the feature `login.program_options` without `login.program` lacks the login program of the second agent program.
 The clients name the cause `login_cli_missing` for it, as for a device that announces `login.cli_missing`; no feature is new, and an older runner, which announces neither, reads as outdated as before.

@@ -426,7 +426,8 @@ The hub is operated as exactly one process
   - Request → Response: → `{quotas,unreadable:{since}|null,providers:[{provider,windows,unreadable:{since}|null,limited:{at,until,readable}|null}]}`:
     `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading - the first refusal in a row, for every kind - and the limit that holds now, null once it passed.
     No windows = "not available" (no subscription, never polled, or the polling device reported `unavailable`).
-    `quotas` (the `quota_snapshot` rows of the user) and `unreadable` are the entry of the one kind whose reading is kept with its owner, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
+    Once the user deleted the primary record of a kind, its entry has no window and two nulls, wherever its last reading was kept.
+    `quotas` (the `quota_snapshot` rows of the user) and `unreadable` name what is kept with the owner of the one kind whose reading is kept there, also after a deletion, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows in `quotas`; `providers` is whole on every page; without them the answer is the whole list as before.
 - Endpoint: `GET /v1/users/{user}/identity` **(ADR-060)**
   - Right: user
@@ -6216,6 +6217,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
+    `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -7385,6 +7387,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: append (E1–E9)
 - `item_kind`: `session_transition`
   - Body: `{session_id,state,reason,at,agent_version?,model_access?,model_id?,claude_session_id_present?,vm_id?,restored_object?}`
+  - `agent_version` and `model_id`: a value replaces the stored one, null (only to a hub whose device state sends `transition_resets`) clears it - the session has none any more - and a field left out keeps it; `bound_model_id` keeps the model of the first report.
   - Effect: session row + transition + task derivation + SSE; `vm_id` (from `vm_ready` on, ADR-075) sets `session.vm_id`; `restored_object` (only with state `failed` and reason `sandbox_failed` or `agent_start_failed`, only to a hub whose device state sends `restore_reports`):
     the checkpoint the failed start had restored before the restored agent ran - the hub records it in `context_start_failure` (`agent_hub.contexts.start_failures`).
     A failure at the step `model` (`details.step` of its `session.status` event) names none, also after a start set up again: it is decided before the request reaches the guest (decisions/CLI-355.md decision 9, amendment of 2026-12-23).

@@ -372,7 +372,8 @@ _NEWER_READING = _REPLACING + _FIRST_REFUSAL + _WHERE_NEWER
 """A newer reading replaces the stored one. `unreadable_since` is the first refusal in a row: a further refusal keeps
 it - of a row from before the column (migration `20261229030002_subscription_quota_unreadable_since`) the time of the
 reading it holds -, and a reading that worked ends it, as `hub.quota_unreadable` does for a reading kept with its
-owner."""
+owner. The hub before the column writes neither: after a rollback the column stays as this hub left it, so where a good
+reading and a new refusal came under that hub, the refusal counts from the older start until the next good reading."""
 _FURTHER_READING = (
     _INSERT_READING
     + " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND NOT c.is_primary"

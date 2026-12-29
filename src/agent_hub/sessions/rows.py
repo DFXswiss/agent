@@ -12,7 +12,7 @@ for the session (ADR-078 section 3, null without a choice); a task row's `model_
 `binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
 its first transition that reported a model access; `openrouter` for a session bound to DFX access, else the family of
 the session's own combination, else of its task's, ADR-1027: `bound_family` tells only DFX access from the others),
-each model with its name in the model catalog beside it (`model_label`, below);
+each model with its name beside it (`model_label`, read with the row from `hub.model_name`, `agent_hub.models.names`);
 `combination_detail`, only while its reason is
 `combination_unavailable`, names the missing part of its task's combination (ADR-1027 section 6, `SESSION_COLUMNS`);
 `triggered_by` who triggered it (the author of the prompt
@@ -89,7 +89,7 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -100,6 +100,7 @@ from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.features import WORK_MANAGEMENT, Switches
+from agent_hub.models.names import label_sql
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
@@ -333,12 +334,14 @@ SESSION_COLUMNS = (
     " FROM hub.task_combination c WHERE c.task_id = hub.session.task_id), bound_family) END,"
     " 'model_id', bound_model_id) END,"
     " CASE WHEN state_reason = 'combination_unavailable' THEN COALESCE((SELECT a.cause ->> 'detail'"
-    " FROM hub.session_access a WHERE a.session_id = hub.session.id), 'device_runtime') END"
+    " FROM hub.session_access a WHERE a.session_id = hub.session.id), 'device_runtime') END,"
+    f" {label_sql('hub.session.model_id')}, {label_sql('hub.session.bound_model_id')}"
 )
 """The session columns: `SESSION_FIELDS`, then `combination_detail` (ADR-1027 section 6; only while the session's
 reason is `combination_unavailable`): the detail of the hub's access order that names the missing part (`relay`,
 `credential`, `feature_off`), else `device_runtime` - the session waits unplaced because no device announces the
-runtime of the task's program (`agent_hub.scheduler.load.no_runtime`), and has no order yet."""
+runtime of the task's program (`agent_hub.scheduler.load.no_runtime`), and has no order yet; last the names of the
+model the session runs and of the one it is bound to (`agent_hub.models.names`)."""
 USAGE_FIELDS = (
     "requests",
     "input_tokens",
@@ -418,22 +421,6 @@ def bind(switches: Switches) -> None:
     `status_id`, `resolution_id` and `status_at`. The app binds its switches when it is built
     (`agent_hub.app.create_app`); code that runs without an app answers the row of a hub with the feature off."""
     _state["work_management"] = switches.enabled(WORK_MANAGEMENT)
-
-
-_labels: dict[str, str] = {}
-
-
-def name_models(labels: Mapping[str, str]) -> None:
-    """Keep the names of the models (`ModelCatalog.labels`), which the app gives when it is built as it binds its
-    switches (`bind`); code that runs without an app names no model."""
-    _labels.clear()
-    _labels.update(labels)
-
-
-def model_label(model_id: str | None) -> str | None:
-    """The name of a session's model in the model catalog, of every provider alike; null for a session without a model
-    and for a model the catalog does not name."""
-    return None if model_id is None else _labels.get(model_id)
 
 
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -530,11 +517,11 @@ def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list
     effective = profiles.effective_many(connection, ids) if ids else {}
     result = []
     for session_id, full in zip(ids, found_rows, strict=True):
-        row, detail = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS)]
+        row, (detail, label, bound_label) = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS) :]
         found = _zip(SESSION_FIELDS, row)
-        found["model_label"] = model_label(found["model_id"])
+        found["model_label"] = label
         if found["binding"] is not None:
-            found["binding"] = {**found["binding"], "model_label": model_label(found["binding"]["model_id"])}
+            found["binding"] = {**found["binding"], "model_label": bound_label}
         if detail is not None:
             found["combination_detail"] = detail
         state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)

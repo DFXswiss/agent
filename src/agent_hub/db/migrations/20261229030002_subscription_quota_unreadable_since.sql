@@ -9,7 +9,9 @@
 --
 -- The column is nullable without a default: no stored row is rewritten. A row refused before this migration has null
 -- there, and its `fetched_at` counts as the start until the next reading writes one. The previous hub code starts on
--- this schema and never reads the column; a refusal it stores leaves null, so no check binds the column to
--- `unreadable`.
+-- this schema and neither reads nor writes the column, so no check binds the column to `unreadable`: a row it creates
+-- has null there, and a row that is already there keeps the value it has. The limit of that: when that hub, after a
+-- rollback, stores a reading that worked and then a refusal, the old start stays, and the refusal counts from it until
+-- the next reading that worked.
 
 ALTER TABLE hub.subscription_quota ADD COLUMN unreadable_since timestamptz;

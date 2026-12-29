@@ -9,6 +9,8 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.models import limits, quotas
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
@@ -388,6 +390,7 @@ def test_a_limit_of_an_own_subscription_is_named_at_its_provider(keys: Keys, sub
     """`own.providers`: the central limit of the caller's own subscription is at the provider it is of, until its
     release, and at no other one."""
     now, entry = keys.hub.clock(), BY_KIND[subscription_kind]
+    keys.bill.meter.login(keys.bill.scene.writer, subscription_kind)
     key = limits.own_key(UUID(keys.bill.scene.writer.id), None if by_owner(subscription_kind, True) else entry.family)
     until = now + timedelta(hours=1)
     keys.execute(
@@ -461,6 +464,72 @@ def test_a_refused_reading_names_the_first_refusal_in_a_row(keys: Keys, subscrip
     assert refused() == {"since": again}
     reading(10)
     assert refused() == {"since": again}
+
+
+@each_kind()
+def test_a_refused_reading_of_a_named_record_names_the_first_refusal_in_a_row(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """The same row of readings for a record its ID names: a further one of the first program (`UPSERT_READING`), one of
+    the further program (`UPSERT_RECORD_READING`)."""
+    meter, entry, now = keys.bill.meter, BY_KIND[subscription_kind], keys.hub.clock()
+    owner = keys.bill.scene.writer.id
+    meter.login(keys.bill.scene.writer, subscription_kind)
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE owner_id = %s", owner)  # a further record
+    [(record,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s", owner)
+
+    def reading(seconds: int, *windows: Json) -> tuple[Any, ...]:
+        """The refusal and its start the hub keeps after a reading `seconds` before now, refused without a window."""
+        at = format_time(now - timedelta(seconds=seconds))
+        body: Json = {"owner_id": owner, "subscription_id": record, "fetched_at": at}
+        body |= {} if by_owner(subscription_kind, True) else {"family": entry.family}
+        body |= {"windows": list(windows)} if windows else {"unavailable": True}
+        meter.desk.online(meter.low)
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        [found] = keys.rows(
+            "SELECT unreadable, unreadable_since, fetched_at FROM hub.subscription_quota WHERE credential_id = %s",
+            record,
+        )
+        assert found[2] == now - timedelta(seconds=seconds)
+        return found[:2]
+
+    assert reading(50) == (True, now - timedelta(seconds=50))
+    assert reading(40) == (True, now - timedelta(seconds=50))
+    assert reading(30, window("five_hour", 10, format_time(now + timedelta(hours=2)))) == (False, None)
+    assert reading(20) == (True, now - timedelta(seconds=20))
+
+
+@each_kind()
+@pytest.mark.parametrize("refused_reading", [False, True], ids=["read", "refused"])
+def test_a_deleted_subscription_leaves_nothing_at_its_provider(
+    keys: Keys, subscription_kind: str, refused_reading: bool
+) -> None:
+    """The owner deletes the subscription: `providers` names no window, no refusal and no limit of it any more, wherever
+    they were kept; the fields beside it, for older clients, stay as they were."""
+    meter, entry, now = keys.bill.meter, BY_KIND[subscription_kind], keys.hub.clock()
+    writer = meter.desk.scene.writer
+    meter.login(writer, subscription_kind)
+    body: Json = {"owner_id": writer.id, "fetched_at": format_time(now - timedelta(seconds=5))}
+    body |= {} if by_owner(subscription_kind, True) else {"family": entry.family}
+    shown = window("five_hour", 10, format_time(now + timedelta(hours=2)))
+    body |= {"unavailable": True} if refused_reading else {"windows": [shown]}
+    meter.desk.online(meter.low)
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+
+    def named() -> tuple[list[Json], list[Any]]:
+        """The provider's entry in both answers, and the fields for older clients of both."""
+        answer = writer.browser.get("/v1/me/quotas")
+        assert answer.status_code == 200, answer.text
+        mine, own = answer.json(), _quotas(keys)["own"]
+        entries = [next(row for row in each["providers"] if row["provider"] == entry.family) for each in (mine, own)]
+        return entries, [mine["quotas"], mine["unreadable"], own["windows"], own["unreadable"]]
+
+    entries, older = named()
+    assert all(bool(row["windows"]) is not refused_reading for row in entries)
+    assert all((row["unreadable"] is not None) is refused_reading for row in entries)
+    deleted = writer.browser.delete(f"/v1/me/credentials/{subscription_kind}")
+    assert deleted.status_code == 200, deleted.text
+    assert named() == ([{**NOTHING, "provider": entry.family}] * 2, older)
 
 
 def test_a_refusal_from_before_the_column_stays_usable(keys: Keys) -> None:
