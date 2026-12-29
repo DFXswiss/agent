@@ -387,12 +387,13 @@ def _access(
     subscription serves, by the selection figure, the access decision says when the reviewer starts.
     `credential` when neither the organization nor the owner holds a record of the family that works, `quota` when one
     is there and none can be used now. `no_device` when one is free and no device of the organization can run the
-    reviewer on it. A record the session's device cannot open is the access decision's to judge: a
-    reviewer that gets no access before it works fails (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point
-    7), and the parent's next request falls back with `start_failed`. For an admin's private organization the records of
-    the organizations it is served for count as well (ADR-1907: `shared.admin_orgs` without a device, the reading of the
-    views, one `shared.admin_records`, which judges the volume bound again with the records and fails closed); they are
-    read only while a device opens nothing the organization itself holds, and only while `admin_on` - the switch
+    reviewer on it, also because the only kind of device it verifies on does not run the program. A record the
+    session's device cannot open is the access decision's to judge: a reviewer that gets no access before it works
+    fails (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls
+    back with `start_failed`. For an admin's private organization the records of the organizations it is served for
+    count as well (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
+    `shared.admin_records`, which judges the volume bound again with the records and fails closed); they are read only
+    while a device opens nothing the organization itself holds, and only while `admin_on` - the switch
     `admin_private_accesses` of the request's configuration - is on.
 
     A further record counts while a device of the organization can run a session on it (`shared.takes_further`,
@@ -464,7 +465,7 @@ def _access(
 class _Placed:
     """The devices a reviewer in `org` can go to on its usable accesses, put together over all of them (`_access`): the
     records of one holder may open on other devices than those of the next, and the placement leaves some out - the
-    parent's always -, so no holder's devices stand for all."""
+    parent's while its runner takes no child beside it -, so no holder's devices stand for all."""
 
     def __init__(
         self, connection: Connection, org: UUID | None, family: str | None, *, owner: UUID, admin_on: bool
@@ -484,8 +485,19 @@ class _Placed:
         return [] if self.org is None else opening.of_org(self.connection, self.org, self.family)
 
     def kinds(self) -> set[bool]:
-        """The kinds of `machines` a record is judged for (`_verified`): a platform device or another one."""
-        return {machine.platform for machine in self.machines} or {False}
+        """The kinds of the organization's devices a record is judged for (`_verified`): a platform device or another
+        one. A device that lacks the reviewer's program counts as well: a login that verifies there alone works and has
+        no device (`nowhere`), which is another reason than no login (`_access`)."""
+        return self._kinds
+
+    @cached_property
+    def _kinds(self) -> set[bool]:
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        found = {machine.platform for machine in self.machines}
+        if self.org is not None and self.family is not None and len(found) < 2:  # every device runs the first program
+            found |= {machine.platform for machine in opening.of_org(self.connection, self.org, None)}
+        return found or {False}
 
     def _judging(self, org: UUID, accesses: Collection[Opening]) -> list[Machine]:
         """`machines` with the organizations whose subscriptions serve the reviewer on each: those an admin's private

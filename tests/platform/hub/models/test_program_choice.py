@@ -1502,7 +1502,7 @@ def test_a_task_that_worked_keeps_its_program(keys: Keys) -> None:
     _desk(keys).transition(session, "failed", combinations.UNAVAILABLE)
     with keys.hub.pool.connection() as connection:
         facts = model_kinds.facts_of(connection, UUID(session), combinations.UNAVAILABLE)
-    assert (facts["open"], model_kinds.serving(facts)) == (False, {FIRST})
+    assert (facts["open"], model_kinds.serving(facts)) == (False, frozenset({FIRST}))
     _connected(keys, SECOND)
     assert _mains(keys, task) == [session]
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)

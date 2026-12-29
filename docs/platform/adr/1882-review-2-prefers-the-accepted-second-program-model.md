@@ -1490,6 +1490,7 @@ The primary records are alike since the sections above; this one closes what was
    A reviewer on its task's program stores none and is placed only on a device that opens its access, at its request and at every retry; it may still run beside its parent when that device opens it.
    A reviewer of the first program beside a task of another one names the devices of its subscription as well (`review_child.opened`).
    Since then the records of both programs are judged before their reviewer exists, each per kind of device (`review_child._verified`).
+   The kinds are those of every session device of the organization, also of one that lacks the program: a login that works only there gives the reason `no_device`, and only one that works on none gives `credential`.
    While none is usable it names no device, because the base's model is the last one a review has: it starts, and its access decision says what it waits for.
    One on an API key keeps that key at every retry.
    In a test workgroup a retry never falls back to the first program, as a request does not: without an access or a device the reviewer ends, and the parent's next request is judged anew.
