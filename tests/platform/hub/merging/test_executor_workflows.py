@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
@@ -20,6 +21,7 @@ from agent_hub.merging.github_writer import SCOPE_REFUSED, WriterError
 from agent_hub.merging.policy import Pinned, Written
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, merged_in_facts, pull, repo_id
+from tests.platform.hub.tasks.support import audit_rows
 
 
 @dataclass
@@ -597,3 +599,89 @@ def test_facts_gone_between_the_claim_and_its_read_keep_the_wait(checkpoints: Ch
     run(checkpoints, Engine(), writer)
     assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
     assert (writer.reads, writer.calls) == ([], [])
+
+
+def details(checkpoints: Checkpoints, ident: str) -> list[dict[str, Any]]:
+    """The audit details of request `ident`, each checked against the contract (`audit_rows`)."""
+    return [row[3] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT) if str(row[2]) == ident]
+
+
+def test_facts_gone_after_a_proven_merge_begin_the_wait_with_its_reason(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4428 at 02b3ad7a, finding 2: the hub's facts prove the merge when GitHub's refusal comes
+    (`PROVEN`), and the repository's coordination ends before `_confirmed` reads them again. The request waits `queued`
+    with its waiting reason - `merge_unconfirmed`, or `merge_unconfirmed_workflows` for the refusal for `workflows` -,
+    audited `requeued` with what GitHub said, and ends `merged` by the facts later, with no further read and no second
+    write at GitHub. Red at 02b3ad7a: `PROVEN` wrote nothing, so the request went back with its old reason (none),
+    unaudited."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    original = executor._confirmed
+
+    def gone(pool: Any, clock: Any, row: tuple[Any, ...], **kwargs: Any) -> str:  # coordination ends right before
+        desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints))
+        return original(pool, clock, row, **kwargs)
+
+    monkeypatch.setattr(executor, "_confirmed", gone)
+    ident = queued(checkpoints, 126, engine)
+    writer = Counted(
+        written=Written("refused", code="queue_refused", status=422, cause="queue"),
+        during=lambda: merged_in_facts(checkpoints, 126, commit="e" * 40),
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    last = details(checkpoints, ident)[-1]
+    told = ("requeued", executor.MERGE_UNCONFIRMED, 422, "queue")
+    assert (last["event"], last["reason"], last["github_status"], last["github_cause"]) == told
+    # the refusal for `workflows` after an earlier write keeps its own waiting reason
+    desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo_id(checkpoints))
+    lacking = Counted(
+        written=Written("refused", code=policy.WORKFLOWS_REFUSED, status=403, cause="workflows"),
+        during=lambda: merged_in_facts(checkpoints, 127, commit="f" * 40),
+    )
+    other = queued(checkpoints, 127, engine)
+    desk.execute("UPDATE hub.merge_request SET attempts = 1 WHERE id = %s", other)
+    run(checkpoints, engine, lacking)
+    assert state(checkpoints, other) == ("queued", executor.UNCONFIRMED[policy.WORKFLOWS_REFUSED], 1)
+    assert details(checkpoints, other)[-1]["github_cause"] == "workflows"
+    monkeypatch.setattr(executor, "_confirmed", original)
+    desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo_id(checkpoints))
+    for _ in range(2):  # one request of the base per pass
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (state(checkpoints, other), merge_sha(checkpoints, other)) == (("merged", None, 1), "f" * 40)
+    # only the read before the further write of 127 (`executor._retried`), one write each
+    assert (writer.reads, len(writer.calls), lacking.reads, len(lacking.calls)) == ([], 1, [other], 1)
+
+
+def test_a_lease_that_runs_out_after_a_proven_merge_keeps_the_wait(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4428 at 02b3ad7a, finding 2: the hub stops between `PROVEN` and `_confirmed`, still holding the
+    claim. The expiry of the lease keeps the waiting reason written with `PROVEN` and adds no attempt (`_EXPIRED`,
+    audited `lease_expired` with `merge_unconfirmed`), so the next claim ends the request `merged` by the facts, with
+    no read and no second write at GitHub. What GitHub said lives in memory only and is lost with the stop. Red at
+    02b3ad7a: the expiry set `lease_expired` with an attempt, and the next pass read GitHub (`_retried`)."""
+    engine = Engine()
+    original = executor._confirmed
+
+    def stopped(pool: Any, clock: Any, row: tuple[Any, ...], **kwargs: Any) -> str:  # the hub stops right before
+        return "lost"
+
+    monkeypatch.setattr(executor, "_confirmed", stopped)
+    ident = queued(checkpoints, 128, engine)
+    writer = Counted(
+        written=Written("refused", code="queue_refused"), during=lambda: merged_in_facts(checkpoints, 128, "e" * 40)
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("running", executor.MERGE_UNCONFIRMED, 0)
+    monkeypatch.setattr(executor, "_confirmed", original)
+    later(checkpoints, executor.LEASE_SECONDS + 1)
+    for _ in range(2):  # the expiry, then the claim on the facts
+        run(checkpoints, Engine(), writer)
+        later(checkpoints, DUE_AGAIN)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (writer.reads, len(writer.calls)) == ([], 1)
+    expired = [row for row in details(checkpoints, ident) if row["event"] == "lease_expired"]
+    assert [row["reason"] for row in expired] == [executor.MERGE_UNCONFIRMED]

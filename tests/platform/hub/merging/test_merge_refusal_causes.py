@@ -1,7 +1,7 @@
-"""The hub keeps why GitHub refused a merge (ADR-1660 section 4): every refusal of the merge call and of the enqueue keeps
-GitHub's HTTP status and one class of a closed list by GitHub's own words (`github_writer.CAUSES`) in the request's
-audit row `pr.merge_request` (`github_status`, `github_cause`), never GitHub's text. Visible only: the outcome of the
-writer and of the request is the same as without them."""
+"""The hub keeps why GitHub refused a merge (ADR-1660 section 4): every refusal of the merge call and of the enqueue
+keeps GitHub's HTTP status and one class of a closed list by GitHub's own words (`github_writer.CAUSES`) in the
+request's audit row `pr.merge_request` (`github_status`, `github_cause`), never GitHub's text. Visible only: the outcome
+of the writer and of the request is the same as without them."""
 
 from __future__ import annotations
 

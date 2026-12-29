@@ -373,12 +373,12 @@ ANALYZE hub.pull_record_pull
 request the assessor's read is measured on, two running requests whose lease ran out a minute ago - an ordinary one and
 one that waits after a refusal that may hide a merge -, which `executor._EXPIRED` changes on each measured call (Review
 2 of #4418 at fb803c50, finding 2: before, its only running request had a lease of exactly the hub's now, which the
-strict `<` leaves alone, so the measured update changed no row), the hub's facts of the 1,000 pull requests of `dfxswiss/agent`, 20,000
-check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those pull requests at its head
-and at an older head, which the statements of the switch `finding_classes` count at the head (#2383); the mirror's rows
-of GitHub's deliveries of those 1,000 pull requests, merged, and 1,000 pull requests outside the core repositories the
-hub reads (`hub.pull_record_pull`), half of them merged, which a refusal that may hide a merge reads
-(`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`)."""
+strict `<` leaves alone, so the measured update changed no row), the hub's facts of the 1,000 pull requests of
+`dfxswiss/agent`, 20,000 check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those
+pull requests at its head and at an older head, which the statements of the switch `finding_classes` count at the head
+(#2383); the mirror's rows of GitHub's deliveries of those 1,000 pull requests, merged, and 1,000 pull requests outside
+the core repositories the hub reads (`hub.pull_record_pull`), half of them merged, which a refusal that may hide a merge
+reads (`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`)."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
@@ -509,6 +509,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "executor._wait_unconfirmed": (
             executor._UPDATE.format(sets=executor.WAIT_SETS),
             (executor.MERGE_UNCONFIRMED, now, now, now, RUNNING_REQUEST, RUNNING_REQUEST),
+        ),
+        # the begin of the wait of a running request whose merge the hub's facts prove (`executor._unsettled_end`,
+        # `PROVEN`; Review 1 of #4428), rolled back each call
+        "executor._unsettled_end (proven)": (
+            executor._UPDATE.format(sets=executor.PROVEN_SETS),
+            (executor.MERGE_UNCONFIRMED, now, RUNNING_REQUEST, RUNNING_REQUEST),
         ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (

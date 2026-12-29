@@ -175,6 +175,7 @@ What existed before this decision:
   | It waits; a cancel was asked | `cancelled` |
   | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `failed` with `merge_unconfirmed` |
   | Claimed on facts that showed the merge, gone at the second read | waits on, until one of the rows above |
+  | Facts that showed the merge at a refusal, gone before the end, or the lease ran out | waits with its waiting reason, no attempt, no read or write at GitHub (Review 1 of #4428) |
   | The hub stops while it holds the claim; its lease runs out | `queued` with its waiting reason and no attempt |
   | The hub starts again | the same, read from the database alone |
 
