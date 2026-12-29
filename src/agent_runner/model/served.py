@@ -19,10 +19,12 @@ over a restart of the daemon (`note`): the one of every delivered credential, in
 this device saw. `of_request` reads a `usage` record with it:
 
 - a named record counts when the session held it. When this device does not know the whole set - the relay form, which
-  the relay resolves and whose order it may follow before this device sees it, or a session from before the set was
-  kept - it counts as named; the hub keeps a row only for a record that may serve the session
-  (`agent_hub.subscriptions.outbox`). Any other record is not taken from the guest;
-- null: the access has no record;
+  the relay resolves and whose order it may follow before this device sees it (`RELAY`, noted before the relay form
+  goes out), or a session from before the set was kept - it counts as named; the hub keeps a row only for a record that
+  may serve the session (`agent_hub.subscriptions.outbox`). Any other record is not taken from the guest;
+- null: the access that served the request has no record. A session that runs on a subscription by now had another
+  access before (an API key of its owner), so the record is not known: the hub would else count the request for the
+  subscription. One that never held anything but a token file ran on nothing else;
 - no field: an older guest or relay, or a request nothing was sent for. The session's record counts while it held
   exactly one and never an access without one; otherwise none is named and nothing is guessed.
 
@@ -56,6 +58,8 @@ UNKNOWN_FIELD = "subscription_unknown"
 NONE, UNKNOWN, RELAY = "none", "unknown", "relay"
 """The marks of `runner.session.held_records` besides record IDs: an access without a subscription record, a record this
 device cannot name, and the relay form."""
+DIRECT = ("owner:", "entry:")
+"""What the holder of a direct credential begins with (`access.holder_of`)."""
 MAX_RECORDS = 32
 """The entries kept per session; a session that held more has an unknown set."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -98,9 +102,10 @@ async def marked(
 ) -> Mapping[str, Any]:
     """The credential `body` of `stamp` as it is put to the guest of `vm_id`, with the record it was opened from (null:
     it has none), which is noted for the session first (`note`). As it is in the relay form, whose record the order
-    names (`note_order`), when the record is not known, and for a guest that does not know the field (its contract is
-    closed)."""
+    names (`note_order`) - `RELAY` is noted here, so the set is not taken as whole when the answer of the delivery is
+    lost -, when the record is not known, and for a guest that does not know the field (its contract is closed)."""
     if "relay" in body:
+        await note(env, session_id, RELAY)
         return body
     record = record_of(stamp)
     await note(env, session_id, record)
@@ -140,9 +145,11 @@ async def _ordered(
 
 async def _held(conn: AsyncConnection[Any], desired: Mapping[str, Any] | None, session_id: str) -> list[str] | None:
     """What the session held (`runner.session.held_records`). A session from before the column (NULL) that still runs
-    on its first access order held what that order names; None when its earlier records are not known."""
+    on its first access order held what that order names, and `RELAY` unless its guest is known to hold a direct
+    credential (`access.holder_of`); None when its earlier records are not known."""
     cursor = await conn.execute(
-        "SELECT held_records, credential_owner::text, agent_program, created_at FROM runner.session WHERE id = %s",
+        "SELECT held_records, credential_owner::text, agent_program, created_at, held_holder"
+        " FROM runner.session WHERE id = %s",
         (session_id,),
     )
     row = await cursor.fetchone()
@@ -154,7 +161,9 @@ async def _held(conn: AsyncConnection[Any], desired: Mapping[str, Any] | None, s
     if order is None or order.seq != 1:
         return None
     first = await _ordered(conn, order, row[1], row[2] or provision.FIRST_PROGRAM, before=row[3])
-    return None if first == UNKNOWN else [first]
+    if first == UNKNOWN:
+        return None
+    return [first] if row[4] is not None and row[4].startswith(DIRECT) else [first, RELAY]
 
 
 async def _note(conn: AsyncConnection[Any], desired: Mapping[str, Any] | None, session_id: str, *held: str) -> None:
@@ -189,15 +198,15 @@ def attributed(body: Mapping[str, Any], held: list[str] | None, access: str | No
     """`(record, known)` of the `usage` record `body` of a session that `held` these records (None: not known) and runs
     on the access kind `access` now (module docstring). `known` false: a subscription this device cannot name may have
     served the request, whatever the session runs on now."""
+    names = set(held or ()) - {RELAY}
     if FIELD in body:
         if body[FIELD] is None:
-            return None, True
+            return None, access != "subscription" or names == {NONE}
         record = _record_id(body[FIELD])
         if record is None:
             return None, False
         whole = held is not None and UNKNOWN not in held and RELAY not in held
         return (None, False) if whole and held is not None and record not in held else (record, True)
-    names = set(held or ()) - {RELAY}
     if len(names) == 1:
         [only] = names
         if only != UNKNOWN:
