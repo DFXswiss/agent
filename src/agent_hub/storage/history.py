@@ -1645,6 +1645,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "core_head_write": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
+            " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
+        ),
         "audit_read_wait": (
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"

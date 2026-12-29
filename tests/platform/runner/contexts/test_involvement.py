@@ -4,6 +4,7 @@ the failures and their retries."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -690,5 +691,163 @@ def test_a_replayed_registration_is_done(rig: Rig) -> None:
         ck.hub.answers["/v1/device/pr-involvement"] = [{"replayed": True}]
         assert await involvement.round(ck.contexts) == 1
         assert await states(ck) == {first: "done"}
+
+    run(rig, body)
+
+
+# --- the head of a write (ADR-695, addendum of 2026-12-29) ---
+
+HEAD = "c" * 40
+BEFORE = "d" * 40
+CORE: involvement.Core = (ORG, frozenset({REPO.lower(), "owner/reached"}), False, frozenset({"owner/reached"}))
+TIED = {"repo": REPO, "branch": BRANCH}
+ANSWER = {"org_id": ORG, "repositories": [REPO.lower(), "owner/reached"], "reached": ["owner/reached"]}
+
+
+@pytest.mark.parametrize(
+    ("kind", "org", "params", "result", "expected"),
+    [
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": BEFORE}, {**TIED, "before_sha": BEFORE}),
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": None}, {**TIED, "before_sha": None}),  # created it
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": HEAD}, {**TIED, "before_sha": HEAD}),  # moved nothing
+        ("github.push", ORG, TIED, {"sha": HEAD}, TIED),  # names no head before: the hub's way back breaks there
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": "not-a-sha"}, TIED),
+        ("github.push", ORG, {**TIED, "commit_sha": HEAD}, {}, TIED),
+        (
+            "github.push",
+            ORG,
+            {**TIED, "branch": f"refs/heads/{BRANCH}"},
+            {"sha": HEAD, "before": None},
+            {**TIED, "before_sha": None},
+        ),
+        (
+            "github.rebase",
+            ORG,
+            {"branch": BRANCH},
+            {"upstream": REPO, "new_sha": HEAD, "old_sha": BEFORE},
+            {**TIED, "before_sha": BEFORE},
+        ),
+        ("github.rebase", ORG, {"branch": BRANCH}, {"up_to_date": True}, {}),
+        (
+            "github.create_branch",
+            ORG,
+            {**TIED, "from": "main"},
+            {"branch": BRANCH, "sha": HEAD},
+            {**TIED, "before_sha": None},
+        ),
+        ("github.push", ORG, {"repo": "owner/elsewhere", "branch": BRANCH}, {"sha": HEAD}, {}),
+        ("github.push", ORG, {"repo": "owner/reached", "branch": BRANCH}, {"sha": HEAD}, {}),
+        ("github.push", OTHER_ORG, TIED, {"sha": HEAD}, {}),
+        ("github.push", ORG, {"repo": REPO}, {"sha": HEAD}, None),  # nothing to tie: the head gets no proof
+        ("github.push", ORG, TIED, {"sha": "not-a-sha"}, None),
+        ("github.merge_base", ORG, {"repo": REPO, "number": 544}, {}, None),
+    ],
+)
+def test_a_write_names_its_head_for_a_listed_core_repository(
+    kind: str, org: str, params: dict[str, Any], result: dict[str, Any], expected: dict[str, Any] | None
+) -> None:
+    """`written` of the `succeeded` transition (`involvement.written`): the head and the head before for a listed core
+    repository of the core organization, `{}` for any other repository or a rebase that moved nothing, nothing it could
+    not tie."""
+    found = involvement.written(kind, org, params, result, CORE)
+    assert found == (expected if not expected else {**expected, "head_sha": HEAD})
+
+
+class ListHub:
+    """The hub's answers of `GET /v1/device/core-repos` (`involvement.core_known`), in order; a refusal is raised."""
+
+    def __init__(self, *answers: dict[str, Any] | HubRefusal) -> None:
+        self.answers, self.asked = list(answers), 0
+
+    async def request(self, method: str, target: str) -> dict[str, Any]:
+        assert (method, target) == ("GET", involvement.CORE_TARGET)
+        self.asked += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, HubRefusal):
+            raise answer
+        return answer
+
+
+def test_a_write_after_a_restart_reads_the_hubs_list_before_any_round() -> None:
+    """Review 1 of #4172 at 983641ed: a process that has read no list yet - right after a restart, while the involvement
+    loop has no work - reads it for the write itself, so the owner's final push names its head; the list then serves
+    every write for `CORE_FRESH_S`, and an older one is read again."""
+    lines: list[str] = []
+    hub, now = ListHub(ANSWER, ANSWER), [100.0]
+    assert involvement.LAST_CORE == []
+    core = asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+    assert involvement.written("github.push", ORG, TIED, {"sha": HEAD, "before": BEFORE}, core) == {
+        **TIED,
+        "head_sha": HEAD,
+        "before_sha": BEFORE,
+    }
+    now[0] += involvement.CORE_FRESH_S - 1
+    assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) == core
+    assert hub.asked == 1
+    now[0] += 1
+    asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+    assert (hub.asked, lines) == (2, [])
+
+
+def test_without_any_list_and_without_the_hubs_answer_a_write_names_no_head() -> None:
+    """The hub does not answer the read and the process has no list: `written` is left out (one log line) and the hub
+    keeps no proof of the head; with a list of before the write is named by it."""
+    lines: list[str] = []
+    refused = HubRefusal(503, "unavailable")
+    assert asyncio.run(involvement.core_known(ListHub(refused), lines.append)) is None
+    assert involvement.written("github.push", ORG, TIED, {"sha": HEAD}, None) is None
+    assert lines == ["pr_involvement_written_list HubRefusal"]
+    involvement.LAST_CORE[:] = [(CORE, -involvement.CORE_FRESH_S)]
+    assert asyncio.run(involvement.core_known(ListHub(refused), lines.append)) == CORE
+
+
+def test_a_hung_hub_delays_one_write_by_seconds_and_no_write_for_a_minute_after() -> None:
+    """Review 1 of #4172 at 526a4942, hint 2: a hub that hangs delays the write's answer by `CORE_WAIT_S` at most, and
+    no write asks again for `CORE_PAUSE_S` after that failure."""
+
+    class Hung(ListHub):
+        async def request(self, method: str, target: str) -> dict[str, Any]:
+            self.asked += 1
+            await asyncio.sleep(3600)
+            raise AssertionError("never answered")
+
+    lines: list[str] = []
+    hub, now = Hung(), [100.0]
+    saved = involvement.CORE_WAIT_S
+    involvement.CORE_WAIT_S = 0.01
+    try:
+        assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) is None
+        now[0] += involvement.CORE_PAUSE_S - 1
+        assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) is None
+        assert hub.asked == 1
+        now[0] += 1
+        asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+        assert hub.asked == 2
+    finally:
+        involvement.CORE_WAIT_S = saved
+    assert lines == ["pr_involvement_written_list TimeoutError"] * 2
+
+
+@pytest.mark.parametrize(
+    ("named", "sent"),
+    [([], []), (["b" * 40, "a" * 40], ["a" * 40, "b" * 40]), (None, None), (["x"], None), (["a" * 40] * 5, None)],
+)
+def test_a_push_names_its_boundaries_and_nothing_else_does(named: Any, sent: Any) -> None:
+    """Review 1 of #4172 at 526a4942: the push's boundary commits reach the hub with `written`; a result without them,
+    or with anything but at most four full SHAs, names none, so the head has no proof."""
+    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE}
+    if named is not None:
+        result["boundaries"] = named
+    found = involvement.written("github.push", ORG, TIED, result, CORE)
+    assert found is not None
+    assert found.get("boundaries") == sent
+
+
+def test_a_round_keeps_the_hubs_list_for_the_heads(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.comment", pull(body="x"))
+        assert await involvement.round(ck.contexts) == 1
+        assert len(involvement.LAST_CORE) == 1
 
     run(rig, body)

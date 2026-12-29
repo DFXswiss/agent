@@ -1391,6 +1391,14 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, %s)",
                 (org, writer.id, writer.id, now, now),
             ),
+            (
+                # a push that moved a branch of the core repository, with its boundary commits (ADR-695, addendum of
+                # 2026-12-29): every column filled that a move allows, `created` belongs to a new branch alone
+                "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha,"
+                " created, boundaries, at) VALUES (%s, %s, %s, %s, 'work', repeat('b', 40), repeat('a', 40), false,"
+                " ARRAY[repeat('c', 40)], %s)",
+                (new_id(), org, self.task, core_repo, now),
+            ),
             # the organization's unique name and a former one (ADR-2813)
             (
                 "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
