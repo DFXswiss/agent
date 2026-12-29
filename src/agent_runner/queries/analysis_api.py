@@ -84,6 +84,16 @@ ENTITY_ID_RES = {
     "vm": re.compile(r"vm-[0-9a-f]{8}"),
     "workvm": re.compile(r"wvm-[0-9a-f]{8}"),
 }
+REFUSED_STARTS, DEVICES = "refused_starts", "devices"
+VIEWS = frozenset({REFUSED_STARTS, DEVICES})
+"""What `list_workgroup_operations` reads instead of the operations."""
+START_KINDS = frozenset({"work", "run"})
+START_STATES = frozenset({"waiting", "closed", "lapsed"})
+REASON_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+VM_CLASS_RE = re.compile(r"[A-Z][A-Z0-9]{0,15}")
+MAX_CORES = 64
+MAX_DEVICES = 200
+MAX_DEVICE_NAME = 100
 BY = frozenset({"task", "session"})
 ACTOR_KINDS = frozenset({"user", "device", "session", "hub", "operator", "anonymous"})
 AUDIT_RESULTS = frozenset({"ok", "denied", "rejected", "duplicate", "failed"})
@@ -145,6 +155,7 @@ POINTERS = {
     "/type": "type",
     "/state": "state",
     "/group_by": "group_by",
+    "/view": "view",
     "/entity_kind": "entity_kind",
     "/entity_id": "entity_id",
     "/metric": "metric",
@@ -270,6 +281,15 @@ def _anything(_value: object) -> bool:
     return True
 
 
+def _flag(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def _device_name(value: object) -> bool:
+    """One line of at most `MAX_DEVICE_NAME` characters (`common.json#/$defs/device_name_hint`)."""
+    return isinstance(value, str) and 1 <= len(value) <= MAX_DEVICE_NAME and value.isprintable()
+
+
 def _known_or_null(check: Check) -> Fix:
     return lambda value: value if check(value) else None
 
@@ -333,6 +353,57 @@ OPERATION_GROUP_CHECKS: dict[str, Check] = {
     "count": _count,
 }
 OPERATION_FIXES: dict[str, Fix] = {"error_code": _known_or_null(one_of(ERROR_CODES))}
+
+
+def _object(checks: Mapping[str, Check]) -> Check:
+    return lambda value: checked(value, checks) is not None
+
+
+def _only(checks: Mapping[str, Check]) -> Fix:
+    """The fields `checks` of an object (others dropped), null for null."""
+    return lambda value: None if value is None else checked(value, checks)
+
+
+def _cores(value: object) -> bool:
+    return type(value) is int and 1 <= value <= MAX_CORES
+
+
+ROOM_CHECKS: dict[str, Check] = {"need_mib": _count, "free_mib": _or_null(_count)}
+CORES_CHECKS: dict[str, Check] = {"need": _positive, "device": _or_null(_count)}
+REFUSED_START_CHECKS: dict[str, Check] = {
+    "operation_id": _or_null(_uuid),
+    "task_id": _uuid,
+    "session_id": _uuid,
+    "kind": one_of(START_KINDS),
+    "state": one_of(START_STATES),
+    "cpus": _cores,
+    "device_id": _uuid,
+    "device_name": _anything,
+    "created_at": _time,
+    "ended_at": _or_null(_time),
+    "reason": _or_null(pattern(REASON_RE)),
+    "room_elsewhere": _or_null(_flag),
+    "judged_at": _or_null(_time),
+    "disk": _or_null(_object(ROOM_CHECKS)),
+    "memory": _or_null(_object(ROOM_CHECKS)),
+    "cores": _or_null(_object(CORES_CHECKS)),
+}
+REFUSED_START_FIXES: dict[str, Fix] = {
+    "device_name": _known_or_null(_device_name),
+    "disk": _only(ROOM_CHECKS),
+    "memory": _only(ROOM_CHECKS),
+    "cores": _only(CORES_CHECKS),
+}
+DEVICE_CHECKS: dict[str, Check] = {
+    "device_id": _uuid,
+    "device_name": _anything,
+    "vm_class": _or_null(pattern(VM_CLASS_RE)),
+    "test_vm_cpus": lambda value: isinstance(value, list) and len(value) <= MAX_CORES and all(map(_cores, value)),
+    "online": _flag,
+    "session_device": _flag,
+    "takes_test_vms": _flag,
+}
+DEVICE_FIXES: dict[str, Fix] = {"device_name": _known_or_null(_device_name)}
 
 
 def audit_row(value: object, org_id: str, wg_id: str) -> Json | None:
@@ -455,6 +526,27 @@ async def operations(context: Any, wg_id: str, *, query: Mapping[str, str | None
         return _groups(answer or {"truncated": False}, OPERATION_GROUP_CHECKS, OPERATION_FIXES)
     row = lambda value: checked(value, OPERATION_CHECKS, OPERATION_FIXES)  # noqa: E731
     return _page(answer or {}, "operations", row, limit, wg_id)
+
+
+def _refused_start(value: object) -> Json | None:
+    return checked(value, REFUSED_START_CHECKS, REFUSED_START_FIXES)
+
+
+async def starts_view(context: Any, wg_id: str, view: str, *, query: Mapping[str, str | None], limit: int) -> Json:
+    """The `list_workgroup_operations` result with `view`: the starts that got no VM, or the devices of the test VMs.
+    A hub from before the views reads past the parameter and answers operations: that is `NO_ROUTE`, never an empty
+    list."""
+    answer = await _fetch(context, wg_id, "operations", {**query, "view": view, "limit": str(limit)})
+    if answer is not None and view not in answer:
+        raise NO_ROUTE.at(wg_id)
+    if view == REFUSED_STARTS:
+        return _page(answer or {}, REFUSED_STARTS, _refused_start, limit, wg_id)
+    if answer is None or not _flag(answer.get("own_device_only")):
+        raise HUB_INVALID.at(wg_id)  # which devices take a test VM is never guessed
+    listed = _listed(answer, DEVICES)
+    devices = [found for found in (checked(item, DEVICE_CHECKS, DEVICE_FIXES) for item in listed) if found is not None]
+    cut = len(listed) > MAX_DEVICES or len(devices) < len(listed) or answer.get("truncated") is not False
+    return {"own_device_only": answer["own_device_only"], DEVICES: devices[:MAX_DEVICES], "truncated": cut}
 
 
 def point(value: object) -> bool:

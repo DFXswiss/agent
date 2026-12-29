@@ -183,20 +183,20 @@ STILL_REFUSED_SQL = (
 )
 """The ticket is as `left` wrote the refusal: no later poll was judged since."""
 ENDED_SQL = (
-    "SELECT reason, room_elsewhere FROM hub.work_start"
+    "SELECT reason, room_elsewhere, held::text FROM hub.work_start"
     " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s"
 )
 ENDS_SQL = (
     "UPDATE hub.work_start SET retry_at = %s, reason = COALESCE(%s, reason),"
-    " room_elsewhere = COALESCE(%s, room_elsewhere),"
+    f" room_elsewhere = COALESCE(%s, room_elsewhere), {starts.HELD_SQL},"
     " rollout_at = CASE WHEN reason = ANY(%s) THEN rollout_at ELSE %s END"
     " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s AND closed_at IS NULL"
 )
 """What the worker keeps of a final judgement it took back (`ENDED_SQL`): due at once, its reason, its record of room
-elsewhere, and the time the backstop counts from. That stays only when the judgement before named a bounded reason too
-(`starts.BOUNDED`; `reason` in the `CASE` is still that one, as the rollback restored it), else the wait began with
-this judgement, as `starts._rollout` counts it: a hub that lost the kept answer never ends the start for a wait that
-was none."""
+elsewhere, its figures, and the time the backstop counts from. That stays only when the judgement before named a
+bounded reason too (`starts.BOUNDED`; `reason` in the `CASE` is still that one, as the rollback restored it), else the
+wait began with this judgement, as `starts._rollout` counts it: a hub that lost the kept answer never ends the start for
+a wait that was none."""
 VOID_SQL = "UPDATE hub.work_start SET target = NULL, granted_at = NULL WHERE seq = %s"
 """A lapsed grant is void once its ticket was judged, as on the judged path."""
 
@@ -482,7 +482,7 @@ def judge(
             leave=False,
         )
         if answer["state"] == starts.IMPOSSIBLE:
-            ended.append(db.execute(ENDED_SQL, key).fetchone() or (None, None))
+            ended.append(db.execute(ENDED_SQL, key).fetchone() or (None, None, None))
             raise psycopg.Rollback(judgement)
     if ended:
         db.execute(ENDS_SQL, (now, *ended[0], sorted(starts.BOUNDED), now, *key))

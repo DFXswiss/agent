@@ -16,6 +16,7 @@ import jsonschema
 import pytest
 
 from agent_hub.capacity import disk, held
+from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler.core import Capacity
 from agent_hub.vm_size import memory_mib
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -66,6 +67,26 @@ def test_a_disk_wait_names_the_disk_with_its_figures(scene: Moves) -> None:
     assert found["cores"] == {"need": 1, "device": 8}
     assert "the disk of this device does not hold the VM now" in found["message"]
     assert "8.0 GiB of disk free for 15.0 GiB needed" in found["message"]
+
+
+def test_the_ticket_keeps_the_figures_of_its_last_judgement(scene: Moves) -> None:
+    """`hub.work_start.held`: the figures of the answer with the reason they belong to and the time, those of the next
+    judgement after it, and still those once the start got a grant."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    kept = "SELECT held FROM hub.work_start"
+    for free in (8, 4):
+        scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: free * GIB, "cpus": 8})
+        found = _held(client.post(PATH, json=sized(session, 1, 1)).json())
+        judged = {name: found[name] for name in ("reason", *held.RESOURCES)}
+        assert judged["disk"]["free_mib"] == free * GIB
+        [(row,)] = scene.desk.rows(kept)
+        assert row == {"at": format_time(scene.now()), **judged}
+        scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, ROOMY)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+    assert scene.desk.rows(kept) == [(row,)]
 
 
 def test_a_wait_says_when_another_device_had_room(scene: Moves) -> None:

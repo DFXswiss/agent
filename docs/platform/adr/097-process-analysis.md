@@ -131,7 +131,7 @@ view, and a figure that is not of a workgroup cannot be bound to the read scope.
 - Tool: `list_audit`
   - Arguments: `{workgroup_id?, since?, until?, action?, task_id?, session_id?, group_by?: "action", before?, limit? ≤ 200}`
   - Result: `{rows:[{seq, at, actor_kind, actor_id, action, result, task_id, session_id, target_kind, target_id, detail}], next_before}` – the audit rows of the workgroup newest first; `action` is the action or a dotted group (`operation`); with `group_by` instead `{groups:[{action, result, count}], truncated}` – the counts of the filtered rows, largest first, at most 200 groups
-- Tool: `list_workgroup_operations`
+- Tool: `list_workgroup_operations` (since 2026-12-29 also with `view`: why VM starts got no VM, and the devices of the test VMs, [03-api.md](../spec/03-api.md) section 8.1)
   - Arguments: `{workgroup_id?, since?, until?, type?, state?, group_by?: "type", before?, limit? ≤ 200}`
   - Result: `{operations:[{operation_id, task_id, session_id, type, state, error_code, created_at, finished_at}], next_before}` – operations of every task of the workgroup, newest first; with `group_by` instead `{groups:[{type, state, error_code, count}], truncated}`
 - Tool: `get_metrics`

@@ -31,6 +31,7 @@ import pytest
 
 from agent_hub.capacity import disk, held, rebalance, starts
 from agent_hub.capacity import later as later_store
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
@@ -1249,6 +1250,9 @@ def test_a_placed_start_that_waits_names_why_with_the_callers_figures(scene: Mov
     assert found["disk"]["free_mib"] == 0  # `A` reports no room for a work VM (`FULL`)
     assert f": {held.ANYWHERE['disk']}. This device has 0.0 GiB of disk free for " in found["message"]
     assert held.AGAIN not in found["message"]
+    [(kept,)] = scene.desk.rows("SELECT held FROM hub.work_start")  # what a session of the workgroup reads later
+    judged = {name: found[name] for name in ("reason", *held.RESOURCES)}
+    assert kept == {"at": format_time(scene.now()), **judged}
 
 
 def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -> None:

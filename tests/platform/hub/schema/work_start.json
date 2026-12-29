@@ -19,9 +19,17 @@
     ["granted_at", "timestamp with time zone"],
     ["room_elsewhere", "boolean"],
     ["rollout_at", "timestamp with time zone"],
-    ["vault_items", "ARRAY"]
+    ["vault_items", "ARRAY"],
+    ["held", "jsonb"],
+    ["wg_id", "uuid"]
+  ],
+  "indexes": [
+    "(wg_id, created_at DESC, seq DESC) WHERE ((granted_at IS NULL) AND (kind = ANY (ARRAY['work'::text, 'run'::text])))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["work_start_wg", "O", ["row", "before", "insert"], "work_start_wg"]
+  ],
   "notes": {
     "columns": [
       "the central queue of pending work VM starts, unassigned until admission (WORK-START, migration",
@@ -35,7 +43,17 @@
       "when it was last judged while a rollout held its device closed (PR 3021, migration",
       "20261226200500_work_start_rollout)",
       "the vault items a test run named with its first poll, IDs only (ADR-1776 section 5, migration",
-      "20261228133052_work_start_vault_items)"
+      "20261228133052_work_start_vault_items)",
+      "the reason, time and figures of its last judgement and the workgroup of its session (ADR-097, migration",
+      "20261229040702_work_start_refusals)"
+    ],
+    "indexes": [
+      "the starts without a grant per workgroup, for the read of why a start got no VM (migration",
+      "20261229040702_work_start_refusals)"
+    ],
+    "triggers": [
+      "the workgroup of a start set from its session before every insert, also of the previous hub code (migration",
+      "20261229040702_work_start_refusals)"
     ],
     "writer": [
       "a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)"

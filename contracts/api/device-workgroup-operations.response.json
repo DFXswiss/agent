@@ -126,6 +126,53 @@
         "truncated"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "refused_starts": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/refused_vm_start"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before"
+        }
+      },
+      "required": [
+        "refused_starts",
+        "next_before"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "own_device_only": {
+          "type": "boolean",
+          "description": "a test VM starts only on its session's own device"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/test_vm_device"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "own_device_only",
+        "devices",
+        "truncated"
+      ],
+      "additionalProperties": false
     }
   ]
 }

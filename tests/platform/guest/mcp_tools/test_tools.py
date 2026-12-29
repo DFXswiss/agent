@@ -211,6 +211,7 @@ def test_invalid_arguments_are_params_invalid_and_not_forwarded(
         # ADR-097 section 3
         ("list_audit", "group-by-type", {"group_by": "type"}),
         ("list_workgroup_operations", "group-by-action", {"group_by": "action"}),
+        ("list_workgroup_operations", "view-unknown", {"view": "starts"}),
         (
             "get_metrics",
             "step-10",

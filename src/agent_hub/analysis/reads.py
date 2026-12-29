@@ -27,7 +27,8 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   of `agent_hub.audit.counts` (V54); only the counts of one task or session read its rows.
 - **Operations**: the operation rows of every task of the workgroup newest first (`created_at DESC, id DESC`),
   filtered by period, type and state (`operations_statement`); `group_by=type`: the counts per type, state and error
-  code instead, from the kept counts per hour and day (`agent_hub.analysis.counts`, V54).
+  code instead, from the kept counts per hour and day (`agent_hub.analysis.counts`, V54). `view` reads why VM starts of
+  the workgroup got no VM, or the devices of its test VMs, instead (`agent_hub.analysis.starts`).
 - **Metrics**: the series of `agent_hub.monitoring.read.series` for a session, workgroup VM or work VM of the workgroup
   (any other entity `404 not_found`), at most `MAX_POINTS` points.
 """
@@ -101,7 +102,7 @@ def period(
     return Period(since, end)
 
 
-def _workgroup(connection: Connection, view: DeviceView, wg: UUID) -> UUID:
+def workgroup(connection: Connection, view: DeviceView, wg: UUID) -> UUID:
     """The organization of an assigned workgroup (`404 not_found` otherwise)."""
     row = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg,)).fetchone()
     if row is None or not view.reads_wg(wg):
@@ -110,7 +111,7 @@ def _workgroup(connection: Connection, view: DeviceView, wg: UUID) -> UUID:
 
 
 def _workgroup_and_code(connection: Connection, view: DeviceView, wg: UUID) -> bool:
-    """`_workgroup`'s check in the same statement, extended by whether the reading device knows `runner_outdated`
+    """`workgroup`'s check in the same statement, extended by whether the reading device knows `runner_outdated`
     (`agent_hub.compat.KNOWS_COLUMN`, a probe of `hub.device`'s primary key): no statement is added (ADR-1191)."""
     row = connection.execute(
         f"SELECT org_id, {compat.KNOWS_COLUMN} FROM hub.wg WHERE id = %s", (*compat.knows_params(view.device_id), wg)
@@ -149,7 +150,7 @@ def usage(
     now: datetime,
 ) -> dict[str, Any]:
     """The usage of the workgroup in the period (module docstring)."""
-    _workgroup(connection, view, wg)
+    workgroup(connection, view, wg)
     params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "limit": limit + 1}
     total = None
     cursor = ""
@@ -231,7 +232,7 @@ def audit(
 ) -> dict[str, Any]:
     """The audit rows of the workgroup (module docstring); `filters` from `audit_query.parse_filters` without `wg` and
     `actor`; `grouped`: the counts per action and result instead."""
-    org = _workgroup(connection, view, wg)
+    org = workgroup(connection, view, wg)
     action, task, session = (filters.get(name) for name in ("action", "task", "session"))
     if grouped:
         since, until, most = when.since, when.until, LIST_MAX + 1
@@ -368,7 +369,7 @@ def metrics(
     connection: Connection, view: DeviceView, wg: UUID, params: Mapping[str, str | None], now: datetime
 ) -> dict[str, Any]:
     """The series of an entity of the workgroup (module docstring)."""
-    _workgroup(connection, view, wg)
+    workgroup(connection, view, wg)
     when = period(params, now, since_required=True)
     if params.get("entity_kind") not in ENTITY_KINDS:
         raise _invalid("entity_kind")

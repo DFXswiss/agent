@@ -38,6 +38,7 @@ from agent_hub.audit.chain import (
     without_audit_lock,
 )
 from agent_hub.capacity import disk, later, starts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
@@ -1247,6 +1248,8 @@ def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_b
         judged,
         began if before == starts.DISK else judged,
     )
+    [kept] = found.row("held")  # the figures of the answer the worker took back stay with its reason
+    assert (kept["at"], kept["reason"]) == (format_time(judged), starts.DISK)
     later._found.clear()  # the hub restarted
     scene.desk.online(scene.short, MINI_FULL)
     answer = found.post().json()

@@ -32,6 +32,7 @@ S1 = "01930005-0000-7000-8000-000000000101"
 S2 = "01930005-0000-7000-8000-000000000102"
 OP1 = "01930007-0000-7000-8000-000000000101"
 OP2 = "01930007-0000-7000-8000-000000000102"
+DEVICE = "01930001-0000-7000-8000-000000000101"
 CURSOR = "MjAyNi0xMS0yMQ_abc"
 _ROUTE = re.compile(r"/v1/device/workgroups/([^/]+)/(usage|audit|operations|metrics)")
 
@@ -115,7 +116,47 @@ def operation_row(op: str = OP1, **changes: Any) -> Json:
     return {**row, **changes}
 
 
+def refused_start(**changes: Any) -> Json:
+    """A test run of `OP1` that waited for the disk of its device until the hub ended it."""
+    row = {
+        "operation_id": OP1,
+        "task_id": TASK,
+        "session_id": S1,
+        "kind": "run",
+        "state": "closed",
+        "cpus": 12,
+        "device_id": DEVICE,
+        "device_name": "Mac mini M6",
+        "created_at": "2026-11-20T12:00:00.000Z",
+        "ended_at": "2026-11-20T12:05:00.000Z",
+        "reason": "disk",
+        "room_elsewhere": None,
+        "judged_at": "2026-11-20T12:05:00.000Z",
+        "disk": {"need_mib": 184320, "free_mib": 92160},
+        "memory": {"need_mib": 24576, "free_mib": None},
+        "cores": {"need": 12, "device": 12},
+    }
+    return {**row, **changes}
+
+
+def vm_device(**changes: Any) -> Json:
+    row = {
+        "device_id": DEVICE,
+        "device_name": "Mac mini M6",
+        "vm_class": "M6",
+        "test_vm_cpus": [1, 2, 4],
+        "online": True,
+        "session_device": True,
+        "takes_test_vms": True,
+    }
+    return {**row, **changes}
+
+
 def operations(_wg: str, query: dict[str, str]) -> Json:
+    if query.get("view") == "refused_starts":
+        return {"refused_starts": [refused_start()], "next_before": CURSOR}
+    if query.get("view") == "devices":
+        return {"own_device_only": True, "devices": [vm_device()], "truncated": False}
     if "group_by" in query:
         groups = [
             {"type": "github.push", "state": "failed", "error_code": "non_fast_forward", "count": 3},

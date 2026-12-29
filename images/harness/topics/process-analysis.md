@@ -5,6 +5,8 @@
 - Your sources are `get_usage`, `list_workgroup_operations`, `list_audit`, `get_metrics`, `list_workgroups`,
   `list_tasks` and `get_task`.
   Count the whole period with `group_by` first, and read rows page by page only where a pattern needs them.
+- Why a test VM or work VM never came says `list_workgroup_operations` with `view` `refused_starts`: the hub's last
+  reason with the disk, memory and cores needed and free; `view` `devices` names the devices that take test VMs now.
 - Report in exactly these six sections, in this order: Efficiency, Token usage, Repetitions, Subagents, Workflows,
   Resources.
 - Each proposal names its evidence - the ID of a task, an operation or a session, or a figure from a tool - and the

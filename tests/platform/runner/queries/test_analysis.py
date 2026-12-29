@@ -36,8 +36,10 @@ from .analysis_kit import (
     AnalysisHub,
     audit_row,
     operation_row,
+    refused_start,
     total,
     usage_row,
+    vm_device,
 )
 from .kit import ALICE, BOB, CAROL, ORG, TASK, TASK_ONE, WG, WG_ONE, WG_TWO, RKit, run, task_row
 
@@ -477,6 +479,97 @@ def test_the_profile_reach_bounds_the_reads(rig: Rig) -> None:
     analysis(rig, body)
 
 
+# -- why a VM start got no VM ----------------------------------------------------------------------------------------
+
+
+def test_a_session_reads_why_a_test_vm_never_came_and_which_devices_take_one(rig: Rig) -> None:
+    """The views of `list_workgroup_operations`: the hub's rows as they are, one page with its cursor, audited as a read
+    of the workgroup."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        since = recent()
+        asked = {"view": "refused_starts", "since": since, "limit": 3, "before": CURSOR}
+        assert await k.ok(sid, "list_workgroup_operations", asked) == {
+            "refused_starts": [refused_start()],
+            "next_before": CURSOR,
+        }
+        assert hub.last() == (WG, "operations", {**asked, "limit": "3"})
+        assert await k.ok(sid, "list_workgroup_operations", {"view": "devices"}) == {
+            "own_device_only": True,
+            "devices": [vm_device()],
+            "truncated": False,
+        }
+        detail = {"result_count": 1, "read_wg_id": WG, "triggered_by": ALICE}
+        assert await audits_of(k) == [("read.session.list_workgroup_operations", "ok", detail)] * 2
+
+    analysis(rig, body)
+
+
+def test_a_hub_that_does_not_know_the_views_is_unavailable_never_empty(rig: Rig) -> None:
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        hub.raw["operations"] = (200, {"operations": [operation_row()], "next_before": None})  # it reads past `view`
+        for view in ("refused_starts", "devices"):
+            assert await k.error(sid, "list_workgroup_operations", {"view": view}) == "unavailable"
+        hub.raw["operations"] = (404, {"error": "not_found"})
+        found = await k.ok(sid, "list_workgroup_operations", {"view": "refused_starts"})
+        assert found == {"refused_starts": [], "next_before": None}
+        # which devices take a test VM is never guessed
+        assert await k.error(sid, "list_workgroup_operations", {"view": "devices"}) == "unavailable"
+        hub.raw["operations"] = (200, {"devices": [vm_device()], "truncated": False})
+        assert await k.error(sid, "list_workgroup_operations", {"view": "devices"}) == "unavailable"
+
+    analysis(rig, body)
+
+
+def test_the_views_of_a_hostile_hub(rig: Rig) -> None:
+    """Rows are checked again: a broken one is dropped, an unknown field or name never reaches the session."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        good = refused_start()
+        bare = refused_start(
+            operation_id=None, device_name=None, ended_at=None, reason=None, judged_at=None, disk=None, memory=None
+        )
+        rows: list[Any] = [
+            {**good, "device_name": "two\nlines"},
+            {**good, "disk": {**good["disk"], "path": "/x"}, "secret": 1},
+            {**bare, "cores": None},
+            {**good, "kind": "ci"},
+            {**good, "state": "granted"},
+            {**good, "cpus": 65},
+            {**good, "reason": "Disk"},
+            {**good, "room_elsewhere": 1},
+            {**good, "disk": {"need_mib": 1}},
+            {**good, "cores": {"need": 0, "device": 1}},
+            {key: value for key, value in good.items() if key != "reason"},
+            None,
+        ]
+        hub.raw["operations"] = (200, {"refused_starts": rows, "next_before": None})
+        assert await k.ok(sid, "list_workgroup_operations", {"view": "refused_starts"}) == {
+            "refused_starts": [{**good, "device_name": None}, good, {**bare, "cores": None}],
+            "next_before": None,
+        }
+        device = vm_device()
+        listed: list[Any] = [
+            {**device, "device_name": "x" * 101},
+            {**device, "vm_class": None, "test_vm_cpus": []},
+            {**device, "vm_class": "m6"},
+            {**device, "test_vm_cpus": [0]},
+            {**device, "online": "yes"},
+        ]
+        hub.raw["operations"] = (200, {"own_device_only": False, "devices": listed, "truncated": False})
+        assert await k.ok(sid, "list_workgroup_operations", {"view": "devices"}) == {
+            "own_device_only": False,
+            "devices": [{**device, "device_name": None}, {**device, "vm_class": None, "test_vm_cpus": []}],
+            "truncated": True,
+        }
+
+    analysis(rig, body)
+
+
 # -- hub refusals ----------------------------------------------------------------------------------------------------
 
 
@@ -847,6 +940,10 @@ INVALID: tuple[tuple[str, Json], ...] = (
     ("list_workgroup_operations", {"state": "done"}),
     ("list_workgroup_operations", {"group_by": "action"}),
     ("list_workgroup_operations", {"until": "2026-11-21"}),
+    ("list_workgroup_operations", {"view": "starts"}),
+    ("list_workgroup_operations", {"view": "refused_starts", "type": "test.run"}),
+    ("list_workgroup_operations", {"view": "refused_starts", "state": "failed"}),
+    ("list_workgroup_operations", {"view": "devices", "group_by": "type"}),
     ("get_metrics", {key: value for key, value in METRICS_ARGS.items() if key != "step"}),
     ("get_metrics", {**METRICS_ARGS, "entity_kind": "host"}),
     ("get_metrics", {**METRICS_ARGS, "entity_kind": "vm"}),

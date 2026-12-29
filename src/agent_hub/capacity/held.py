@@ -14,14 +14,22 @@ workgroup (`ANYWHERE`), its figures are still the caller's.
 Nothing here reads the database (ADR-1191: the work start stays within its statements): the capacity is the one the
 judgement read (`room.device`), and the disk reservations are the ones the judgement read already (`disk.Reads`, read
 once per device and call).
+
+The figures of a ticket's last judgement stay on the ticket (`hub.work_start.held`, `kept`), written by the statement
+that writes its reason, so a session of the workgroup can read afterwards why a start got no VM
+(`agent_hub.analysis.starts`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.capacity import disk
+from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler.core import Capacity
 
 MESSAGE_MAX = 400
@@ -171,3 +179,10 @@ def held_back(
         CORES: {"need": cpus, "device": cores},
         "message": message[:MESSAGE_MAX],
     }
+
+
+def kept(found: Mapping[str, Any], now: datetime) -> Jsonb:
+    """What the ticket keeps of `held_back`'s answer `found` of the judgement at `now` (`hub.work_start.held`): the
+    reason it belongs to, the time and the figures, never the sentence. A reader shows them only while the ticket still
+    has that reason: a later reason without a judgement of its own (a refusal of the device) has no figures."""
+    return Jsonb({"at": format_time(now), "reason": found["reason"], **{name: found[name] for name in RESOURCES}})

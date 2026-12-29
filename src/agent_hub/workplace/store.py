@@ -134,6 +134,7 @@ from uuid import UUID
 
 from agent_hub.capacity import disk, room
 from agent_hub.capacity.held import held_back
+from agent_hub.capacity.held import kept as kept_figures
 from agent_hub.capacity.room import booked_many as booked
 from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
@@ -1165,30 +1166,31 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         return placed
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
     assert reason is not None  # `admit` names a reason with every verdict but a placement
+    found = _held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)
+    held = kept_figures(found, now)
     if result in (CLOSED, starts.IMPOSSIBLE):
         ended = {"state": CLOSED} if result == CLOSED else starts.impossible(None, disk_need, req.cpus)
-        return starts._end(db, seq, reason, ended, now, elsewhere=False)
+        return starts._end(db, seq, reason, ended, now, elsewhere=False, held=held)
     rollout, counted_from = starts._rollout(db, seq, created, now)
     if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP:
         answered = starts.waited(None, disk_need, req.cpus, now - counted_from, reason)
-        return starts._end(db, seq, reason, answered, now, elsewhere=False)
+        return starts._end(db, seq, reason, answered, now, elsewhere=False, held=held)
     db.execute(
-        f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.COUNTED_SQL}, {starts.ELSEWHERE_SQL}"
-        " WHERE seq = %s",
-        (now + starts.RETRY, reason, starts.counted(reason, counted_from, now), False, False, seq),
+        f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.COUNTED_SQL}, {starts.ELSEWHERE_SQL},"
+        f" {starts.HELD_SQL} WHERE seq = %s",
+        (now + starts.RETRY, reason, starts.counted(reason, counted_from, now), False, False, held, seq),
     )
-    return {"state": "waiting", **rollout, **_held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)}
+    return {"state": "waiting", **rollout, "held_back": found}
 
 
 def _held(reason: str, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:
     """The added field `held_back` of a judged `waiting` (ML-16, `agent_hub.capacity.held`): why it waits, judged over
     every eligible device (`anywhere`), with the caller's figures that `admit` read, so nothing is read again
-    (ADR-1191)."""
+    (ADR-1191). The ticket keeps the figures of every judgement without a placement (`held.kept`)."""
     capacity, reserved = figures or (None, disk.NONE)
-    found = held_back(
+    return held_back(
         reason, capacity, cpus=cpus, memory_mib=memory_mib, disk_mib=disk_mib, reserved=reserved, anywhere=True
     )
-    return {"held_back": found}
 
 
 ORDERS_SQL = (

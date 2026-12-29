@@ -55,6 +55,25 @@ def test_a_work_start_of_kind_run_is_invalid_and_writes_nothing_while_the_switch
     assert client.post(PATH, json=run(session, op, action="close")).json() == {"state": "closed"}
 
 
+def test_a_session_reads_that_a_test_vm_starts_only_on_its_own_device_while_the_switch_is_off(scene: Moves) -> None:
+    """`agent_hub.analysis.starts.devices`: every online device of a known class takes test VMs, but only of its own
+    sessions; one that is away takes none."""
+    path = f"/v1/device/workgroups/{scene.desk.wg}/operations"
+    client = scene.fleet.client(scene.short)
+    body = client.get(path, params={"view": "devices"}).json()
+    assert body["own_device_only"] is True
+    assert {row["device_id"]: row["takes_test_vms"] for row in body["devices"]} == {
+        scene.short.id: True,
+        scene.room.id: True,
+    }
+    scene.desk.offline(scene.room)
+    body = client.get(path, params={"view": "devices"}).json()
+    assert {row["device_id"]: row["takes_test_vms"] for row in body["devices"]} == {
+        scene.short.id: True,
+        scene.room.id: False,
+    }
+
+
 def test_the_routes_of_placed_runs_do_not_exist_while_the_switch_is_off(scene: Moves) -> None:
     """The app is built without the two routes (`agent_hub.http.routing`, the route's `feature`): no route serves
     their paths, so every call is `404`, as before ADR-1776; the work start's own route stays."""

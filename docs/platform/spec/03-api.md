@@ -6360,7 +6360,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `?since&until&action&task&session&group_by=action&before&limit` → `{rows,next_before}` (the workgroup's audit rows newest first, as `GET /v1/orgs/{org}/audit` but with at most 16 `detail` entries the hub chooses, §8.1; without `since` the last 92 days, also for `operations`) or `{groups:[{action,result,count}],truncated}`
 - Endpoint: `GET /v1/device/workgroups/{wg}/operations` **(KOR-53)**
   - Right: device:wg
-  - Request → Response: `?since&until&type&state&group_by=type&before&limit` → `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` or `{groups:[{type,state,error_code,count}],truncated}`
+  - Request → Response: `?since&until&type&state&group_by=type&view=refused_starts|devices&before&limit` → `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` or `{groups:[{type,state,error_code,count}],truncated}`;
+    with `view` (never with `type`, `state` or `group_by`) instead of operations `{refused_starts:[refused_vm_start],next_before}`, the starts of work VMs and test VMs without a VM newest first, or `{own_device_only,devices:[test_vm_device],truncated}`, the devices of the workgroup as targets of its test VMs (`contracts/common.json`, §8.1);
+    a page of `refused_starts` reads at most 500 starts, so it may hold fewer rows than `limit` while `next_before` goes on
 - Endpoint: `GET /v1/device/workgroups/{wg}/metrics` **(KOR-53)**
   - Right: device:wg
   - Request → Response: `?entity_kind=session|vm|workvm&entity_id&metric&since&until&step` → `{entity_kind,entity_id,metric,points}`: the series of an entity of the workgroup (rules of `GET /v1/monitoring/series`, at most 1000 points; another workgroup's entity `404`)
@@ -8029,8 +8031,14 @@ Integers reject booleans.
   - Arguments: `{workgroup_id?,since?,until?,action?,task_id?,session_id?,group_by?:"action",before?,limit?≤200}`
   - Result: `{rows:[{seq,at,actor_kind,actor_id,action,result,task_id,session_id,target_kind,target_id,detail}],next_before}` – the audit rows of a readable workgroup newest first (`detail` reduced to flat tokens) or `{groups:[{action,result,count}],truncated}`
 - Tool: `list_workgroup_operations` **(KOR-53)**
-  - Arguments: `{workgroup_id?,since?,until?,type?,state?,group_by?:"type",before?,limit?≤200}`
+  - Arguments: `{workgroup_id?,since?,until?,type?,state?,group_by?:"type",view?:"refused_starts"|"devices",before?,limit?≤200}`
   - Result: `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` – the operations of every task of a readable workgroup, or `{groups:[{type,state,error_code,count}],truncated}`
+  - With `view: "refused_starts"`: `{refused_starts:[{operation_id,task_id,session_id,kind,state,cpus,device_id,device_name,created_at,ended_at,reason,room_elsewhere,judged_at,disk,memory,cores}],next_before}` – why the hub gave a start no VM: the reason of its last judgement and the figures that judgement read of the device that asked; what the hub did not keep is null.
+    A start on its session's own device names no operation, and cannot be told from the start of a work VM; its task, session and time find its `test.run` in the list of operations.
+    CI checks and starts that got a VM or a grant are not listed.
+  - With `view: "devices"`: `{own_device_only,devices:[{device_id,device_name,vm_class,test_vm_cpus,online,session_device,takes_test_vms}],truncated}` – which devices of the workgroup may take a test VM now, whatever room they have, and the sizes of their class.
+    With `own_device_only` a test VM starts only on its session's own device.
+    The devices carry no load, which would tell of the work of others there.
 - Tool: `get_metrics` **(KOR-53)**
   - Arguments: `{workgroup_id?,entity_kind:"session"|"vm"|"workvm",entity_id,metric,since,until?,step}`
   - Result: `{entity_kind,entity_id,metric,points:[[ts,value]]}` – a monitoring series of an entity of a readable workgroup (≤ 1000 points)
