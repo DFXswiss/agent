@@ -186,6 +186,39 @@ def test_a_run_that_ends_impossible_keeps_the_end_of_the_expired_attempt_of_anot
     assert scene.desk.rows(closed, f"{2:016x}") == [(True,)]
 
 
+@pytest.mark.parametrize("ends", ["attempts", "backstop"])
+def test_a_run_its_request_ends_settles_the_expired_attempt_of_another_ticket(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """The request ends a run that used up its attempts, or that waited past the backstop and the worker's grace,
+    without a judgement. Red before: it left the expired attempt of the other ticket alive, so its late target could
+    still get `go`."""
+    ended, carrier = rivals(scene)
+    ended.post()
+    later.wait()
+    scene.desk.execute("UPDATE hub.run_placement SET state = 'lost', reason = 'device_lost', ended_at = created_at")
+    waits_again = "UPDATE hub.work_start SET target = NULL, reason = %s, retry_at = %s"
+    scene.desk.execute(waits_again, starts.REFUSED if ends == "attempts" else starts.DISK, scene.now())
+    carrier.post()
+    later.wait()
+    answer = carrier.post().json()
+    assert (answer["state"], answer["duplicate"]) == ("placed", False)
+    attempt = answer["placement_id"]
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    assert target.post(REPORT, json={"placement_id": attempt, "event": "accepted"}).json()["state"] == "accepted"
+    if ends == "attempts":
+        monkeypatch.setattr(runplace, "RUN_ATTEMPTS", 1)
+        after = runplace.ATTEMPT_LEASE
+    else:
+        after = starts.BACKSTOP + later.GRACE
+    scene.desk.hub.clock.advance(int(after.total_seconds()) + 1)
+    assert ended.post().json()["state"] == starts.IMPOSSIBLE
+    state = "SELECT state, reason FROM hub.run_placement WHERE id = %s"
+    assert scene.desk.rows(state, attempt) == [("lost", "device_lost")]
+    started = target.post(REPORT, json={"placement_id": attempt, "event": "started", "token": "a" * 32})
+    assert started.json() == {"state": "lost", "go": False}
+
+
 def test_a_final_answer_nobody_was_told_yet_is_no_close_in_the_history(scene: Moves) -> None:
     """The ticket stays open until a request tells the runner: `hub.row_history` keeps no close that never was."""
     found = start(scene, "work")

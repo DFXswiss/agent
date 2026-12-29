@@ -69,8 +69,8 @@ that poll. Whatever else the judgement did stands with its commit: the end of an
 (`work.withdraw`), of an expired attempt under which another ticket carried the operation (`starts._carried`), or a
 release it asked for. Were one of them undone, a target could still start the VM of a start that ended. A hub that
 restarted has no kept answer and judges again. A run that used up its attempts needs no judgement: they never come
-back, so `left` ends its ticket itself, after it settled an attempt whose lease ran out, as the poll without the lock
-does.
+back, so `left` ends its ticket itself, after it settled an attempt whose lease ran out, its own or that of another
+ticket of its operation (`_carried`), as the poll without the lock does.
 
 Every result of a judgement reaches the runner although none of its polls judges. A result the hub wrote
 is read from its rows by the next poll that needs no judgement (`starts._answered`): a grant (`grant_yield` too), a
@@ -152,8 +152,7 @@ SESSION_SQL = (
     "SELECT s.state, t.state, pg_catalog.set_config('lock_timeout', %s, true)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
 )
-"""The first read of `_left`. It also bounds every lock wait of the rest of the request again (`occupancy.TRY_WAIT_MS`):
-the rollback of the judgement's savepoint took that bound back."""
+"""The first read of `_left`. It also bounds every lock wait of the rest of the request (`occupancy.TRY_WAIT_MS`)."""
 TICKET_SQL = (
     f"SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL}, w.vault_items,"
     " w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason, w.granted_at,"
@@ -366,7 +365,8 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     since = created
     if req.kind == "run":
         attempt = runplace.live(db, seq)
-        if attempt is not None and runplace.settle(db, attempt, now) is not None:
+        placed_now = attempt is not None and runplace.settle(db, attempt, now) is not None
+        if placed_now or _carried(db, req, seq, now):
             return waits(req, None)  # placed meanwhile: its next poll is answered without a judgement
         over = runplace.ended_outcome(db, seq, now)
         if over is not None:
@@ -391,6 +391,18 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)
     return {**waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry)), **rollout}
+
+
+def _carried(db: room.Connection, req: starts.Request, seq: int, now: datetime) -> bool:
+    """Whether another ticket carries the operation of the run ticket `seq`, or its row is held. An attempt of it that
+    is over before its start is settled here (`starts._carried`): the poll without the lock settled it too, but gave
+    that back with its savepoint, and `left` may end this ticket without the worker. Were the attempt left alive, its
+    target could still start the VM of a run that ended."""
+    assert req.operation_id is not None
+    try:
+        return starts._carried(db, req.operation_id, seq, now) is not None
+    except starts.Held:
+        return True
 
 
 def told(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime) -> dict[str, Any]:
