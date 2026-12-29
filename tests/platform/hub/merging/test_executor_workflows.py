@@ -560,7 +560,8 @@ def test_facts_gone_between_the_claim_and_its_read_keep_the_wait(checkpoints: Ch
     hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
     org = UUID(str(desk.org))
     claimed = executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop")
-    assert claimed is not None and str(claimed[executor.ID]) == ident
+    assert claimed is not None
+    assert str(claimed[executor.ID]) == ident
     desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints))
     writer = Counted()
     assert executor._run(hub.pool, hub.clock, claimed, engine, writer) == executor.MERGE_UNCONFIRMED
