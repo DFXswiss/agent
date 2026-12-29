@@ -1042,8 +1042,11 @@ TESTING_SENTENCES = (
     "The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push "
     "run of its head on every commit.",
     "A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 "
-    "record of its head and no label, so its author marks it ready only after both (the flow: defect-free Review 1 "
-    "record, light checks, Ready).",
+    "record of its head and no label, so its author marks it ready only after both.",
+    # Review 2 of #3793: the push of the rows of the heavy runs stands between the light checks and Ready (ADR-3478)
+    "The flow of a pull request into `develop` of this repository: defect-free Review 1 record, green light checks, "
+    "the heavy runs the change owes, one push that changes nothing but the CSV files with their rows, light checks and "
+    "a green `heavy test rows` at that head, Ready",
     # ADR-871 phase 3: no guard or lifecycle runs here; auto-merge requires platform-pr-check
     "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
     "approval gate's `agent/approval` judges A38.",

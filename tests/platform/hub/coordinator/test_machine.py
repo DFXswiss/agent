@@ -8,7 +8,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -2812,7 +2812,9 @@ def test_the_step_for_missing_rows_reads_the_whole_report_and_separates_runs_fro
         "once every other check of this head is green",
         "whatever that status says",
         "wait once with github.get_checks and wait_seconds 1800, never for the status",
-        "once anew at this head with github.workflow_dispatch, never by a re-run of an earlier run",
+        "only a new run of the light workflow that judges the rows ends that. You cannot start one at this head",
+        "bring it in with github.merge_base, commit with merge: true and push",
+        "a person with write access has to start it on GitHub",
         "For each run that is still open, start that run once with test.run, unless it already runs",
         "For each run that failed and is not ignored, repair the cause first",
         "start no run: correct the entry",
@@ -2820,6 +2822,59 @@ def test_the_step_for_missing_rows_reads_the_whole_report_and_separates_runs_fro
     ):
         assert words in texts.ROWS_STEP
     assert "is the only red check" not in texts.ROWS_STEP
+    assert "github.workflow_dispatch" not in texts.ROWS_STEP  # the hub refuses a session's start of a light check
+
+
+def test_the_line_of_a_led_job_names_the_push_of_the_rows() -> None:
+    """Review 2 of #3793: the line forbade every new head but for a merge blocker, a red check or a conflict, and open
+    rows are none of these."""
+    reviewed = facts(leads=True, records=True, review1=clean(1), ci="success")
+    order = cast(machine.Order, step(reviewed, State()).order)
+    assert (order.kind, order.leads) == ("review_2", True)
+    prompt = texts.text(order, REPO, 7)
+    assert "missing rows of the heavy test runs bring a new head" in prompt
+    assert "changes nothing but their CSV files and keeps Review 1" in prompt
+
+
+def test_the_documents_name_the_push_of_the_rows_between_the_light_checks_and_ready() -> None:
+    """Review 2 of #3793: both went from green light checks to Ready or Review 2 and named no new head for the rows."""
+    platform = ROOT / "docs" / "platform"
+    testing = (platform / "spec" / "07-testing.md").read_text(encoding="utf-8")
+    assert "(the flow: defect-free Review 1 record, light checks, Ready)" not in testing
+    [flow] = [line for line in testing.splitlines() if line.startswith("The flow of a pull request into `develop`")]
+    steps = ("Review 1 record", "light checks", "heavy runs", "CSV files", "green `heavy test rows`", "Ready")
+    assert [flow.index(step) for step in steps] == sorted(flow.index(step) for step in steps)
+    [record] = (platform / "adr").glob("1417-*.md")
+    text = record.read_text(encoding="utf-8")
+    assert "a merge blocker, a red check, a conflict, and the missing rows of the heavy runs" in text
+    assert "once its light checks and its verdict `heavy test rows` are green" in text
+
+
+@pytest.mark.parametrize("leads", [False, True])
+def test_the_rows_get_their_job_once_after_one_for_a_failed_light_check(leads: bool) -> None:
+    """Review 2 of #3793: the light check of the head passed after a re-run, so no new head came, and the job for it
+    swallowed the one for the rows."""
+    minute = timedelta(minutes=1)
+    red = facts(ci="failure", review1=clean(1), records=True, leads=leads)
+    light = delivered(step(red, State()))
+    order = cast(machine.Order, light.order)
+    assert (order.kind, order.reason) == ("fix_checks", None)
+    open_ = replace(red, ci=machine.ROWS_OPEN, rows_open=True)
+    going: tuple[dict[str, Any], ...] = ({"operating": True}, {"helping": True})
+    for busy in going:  # the light fix goes on: its job stays
+        assert step(replace(open_, **busy), light, minute).order == order
+        late = step(replace(open_, **busy), light, machine.CHECKS_WAIT + minute)
+        assert cast(machine.Order, late.order).reason == machine.ROWS_OPEN
+    waits = step(replace(red, ci="pending", wait=(machine.CHECKS_PENDING, None, ())), light, minute)
+    assert waits.order == order
+    for before in (light, waits):
+        given = delivered(step(open_, before, 2 * minute))
+        rows = cast(machine.Order, given.order)
+        assert (rows.id != order.id, rows.kind, rows.reason, given.rounds) == (True, "fix_checks", machine.ROWS_OPEN, 2)
+        assert texts.ROWS_READ in texts.text(rows, REPO, 7)
+        # once: neither the same verdict nor a light check that fails again gives another one
+        assert step(open_, given, 3 * minute).order == rows
+        assert step(red, given, 3 * minute).order == rows
 
 
 def test_review_2_waits_for_the_light_checks() -> None:

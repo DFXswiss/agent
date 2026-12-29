@@ -64,15 +64,23 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): the me
      The hub takes them only from the job `platform tests` that started last among the runs of `platform-pr-check.yml` at the head it judges, once all of them ended.
      A run of GitHub's merge commit is none of these.
      GitHub answers the jobs and the runs one after the other, so one list can lack what the other names.
-     With more than one run, or a run whose job the first list lacks, the hub asks for all attempts once more.
-     It believes that list only when it holds every job it saw before and a job of every run that worked; else nobody has judged the head.
+     With more than one run, a run in a later attempt than its first, or a run whose job the first list lacks, the hub asks for all attempts once more.
+     It believes that list only when it holds every job it saw before and, for every run that worked, the job of exactly that run's latest attempt; else nobody has judged the head.
+     A check run names no attempt, so the hub reads the jobs of that attempt from GitHub (`GET /repos/{repo}/actions/runs/{run_id}/attempts/{n}/jobs`), and the newest job of the run in the list has to be the one named there.
+     A green job of an earlier attempt therefore never speaks for a later one that no list shows yet.
+     A latest attempt that ended without the job, such as one cancelled before, proves nothing: what the run judged before counts against a green verdict of another run and never for one.
+     A job of that name whose check suite belongs to no run the hub read is looked up by its suite: one of the light workflow holds the head, and one of another workflow, another app or another pull request says nothing about the rows.
      A re-run of only the failed jobs lists a job that passed as a copy that can lack its annotations.
-     The hub then reads them from the original: the same job, with the same start, in an earlier attempt of the same workflow run.
+     Once the copy is proven to be the job of the latest attempt, the hub reads them from the original: the same job, with the same start, in an earlier attempt of the same workflow run.
+     An annotation of a level other than notice, warning and error is no verdict, so nobody has judged the head and no job for runs follows.
      Such a copy has the highest ID but did not run last, so it never overrules what another run said later.
      GitHub does not document that a copy keeps the start: a green job with an earlier attempt that started at another time does not count while another run since that attempt was red or does not read.
      The same holds for two jobs that started in the same second: their order is not known, so a green one counts only when the other is green too.
      Where the order stays uncertain, a new run of `platform-pr-check.yml` at the head ends it.
      Another re-run of the same run does not, because its job may again be a copy.
+     A session cannot start that workflow: the hub refuses it such a dispatch (`agent_hub.operations.dispatch`, `light_not_coordinated`) while the switch `coordinator_light_on_push` is off, as it is in every environment.
+     It brings the base in with a clean merge when the base has moved, which keeps Review 1, and the hub starts the workflow at the new head.
+     Otherwise a person with write access starts it on GitHub (Actions, `platform-pr-check`, "Run workflow" at the branch).
      The other way, to compute the result again in the hub, needs the history of the branch, which the hub does not keep, and would be a second copy of the rule.
    - No result is no proof that nothing is missing, and neither is a missing commit status.
      While the job has not ended or its result cannot be read, the head is not judged: the hub sets no Ready, refuses one a session asks for, orders no Review 2, gives no job for the rows and merges nothing.
@@ -86,7 +94,7 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): the me
      No rule file names it: GitHub shows a final result on the head and holds nobody's Ready or merge by hand on it, so whoever does either by hand reads it.
      Without that status the head is not judged: whoever acts by hand then reads the annotation of `platform tests`.
    - It stands in no list of the light checks: neither in `.github/pr-guard.json` nor in the lists of the release gate and of the gate that starts the light checks, and the hub judges the light state of a head without it.
-     Once Review 1 has no defect, the light checks are green and only this check is open or red, the hub gives the job `fix_checks` once, which says to start the runs and to correct an `ignored_until` that may not stand there without a run, and orders neither Review 2 nor Ready for that head.
+     Once Review 1 has no defect, the light checks are green and only this check is open or red, the hub gives the job `fix_checks` for it once, also at a head that had one for a failed light check before, which says to start the runs and to correct an `ignored_until` that may not stand there without a run, and orders neither Review 2 nor Ready for that head.
      That job names the hub's own verdict as its reason and sends the session to the whole report of the script, whatever GitHub shows: nobody waits for a commit status, since there is none while a run is open.
      A verdict the hub could not read gives no job, since nobody knows yet that anything is due.
      A head without that Review 1 gets Review 1, or the fix of its findings, first.
@@ -97,6 +105,7 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): the me
     Three heads do not wait, because nothing would end the wait: that of a fork whose light checks nobody started, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
 11. The light checks of a push to `develop`, `staging` and `main` read the rows as before.
     No Review 1 and no heavy run of a pull request waits for them.
+    The amendment on open runs below changes nothing here: on such a push the lists are judged whole, so a run without a renewed row, also one still open, is red there.
 
 ### Amendment of 2026-12-28: the obligation is a setting
 
@@ -108,6 +117,12 @@ A rule of the organization about a repository is a setting ([ADR-1153, amendment
   A rule of `main` never takes it: a release pull request owes no such verdict.
 - The migration that adds the field writes it for `develop` of `DFXswiss/agent` in every organization that keeps the repository, so that repository goes on owing the verdict without a manual step.
   Every other rule starts with `off`, as without a rule.
+  It writes that once: an organization that adds the repository later starts without the duty until its admin sets the field.
+- The owner's order for it, in the owner's words: «ich will die pflicht regeln im agent, nicht im github».
+  What that covers: the agent holds the obligation as its setting, and the hub alone enforces it, at Ready, Review 2 and the merge.
+  No ruleset, branch protection or required check of GitHub names it.
+  What it does not cover: which rows are due and whether they passed is still computed by the script of the branch in its light workflow, and the hub reads that from the annotation of the job.
+  A repository without the setting still counts a commit status `heavy test rows` as it stands.
 - How a verdict is read stays in the code: the workflow file, the name of its job and the title of the annotation are the same in every repository.
   An admin sets the field only for a repository whose light workflow names its verdict in that form; elsewhere no head would ever be judged, and none would become Ready.
 
@@ -119,6 +134,9 @@ The owner's order of that day, in the owner's words: «ein noch laufender test d
 To a status that stays pending without an end: «das ist für mich keine option»
 And the design: «der entsprechende check sollte halt nur anlaufen wenn es überhaupt eine chance gibt dass er grün wird»
 
+- The order was given for the head of a pull request, and this amendment applies it to such heads.
+  A push to `develop` keeps its judgement of the whole lists (point 11).
+- The light workflow still evaluates the rows at every head, because only that tells which runs are due; what waits for a final answer is the commit status.
 - So the commit status `heavy test rows` is posted at a head only when it can be judged finally: every heavy run due at this head has its row there, passed, failed or validly ignored.
   It is `success` when all passed or are ignored, and `failure` when one failed and is not ignored or an entry is not valid.
 - While one due run has no row, no status of that name is posted, whether the run waits, runs or was never started, and also when another one already failed.
