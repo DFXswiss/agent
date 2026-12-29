@@ -74,12 +74,12 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.models.own_quotas import quota_rows
 from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.reported import by_owner
 from agent_hub.subscriptions.shared import released_in, walk_kinds
-from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
 IS_SUBSCRIPTION = "c.kind IN (" + ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS)) + ")"

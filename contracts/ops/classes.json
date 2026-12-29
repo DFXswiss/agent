@@ -89,7 +89,8 @@
     "task.todo_drop": "write",
     "task.capture": "ask",
     "pull.note": "ask",
-    "pull.note_list": "read"
+    "pull.note_list": "read",
+    "ci.rerun": "write"
   },
   "rights": {
     "browser.input": "run"

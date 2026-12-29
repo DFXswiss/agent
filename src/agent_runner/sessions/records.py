@@ -25,7 +25,8 @@ waits for the lock while holding a row another writer needs. A transaction of th
 its end (`sync.outbox.deferred`, HOT-40) and takes the lock last, after all its row locks (`sync.outbox.order_lock`).
 
 The transition carries the device time (`at`), the reason, and - once known - `model_access`, `model_id`, the agent
-version (the Claude Code version of the VM's golden image, ADR-021; the transition names no `agent_kind`, so the hub
+version (`program_version`: of the agent program the session runs, from the VM's golden image, ADR-021, once that
+program is recorded; the transition names no `agent_kind`, so the hub
 keeps its default `claude-code` - the program a session runs is the one its task is pinned to, `Desired.agent_program`,
 ADR-1027, also the second or the third), `claude_session_id_present` and `vm_id` (ADR-075: the VM the session runs
 on, from `vm_ready` on - the VM manager names it on the row when it chose the VM, so `vm_assigning` never carries one).
@@ -234,7 +235,8 @@ async def update(conn: AsyncConnection[Any], session_id: str, **fields: object) 
 
 
 async def agent_version(conn: AsyncConnection[Any], vm_id: str | None) -> str | None:
-    """The Claude Code version of the golden image the session's VM was cloned from."""
+    """The Claude Code version of the golden image the session's VM was cloned from: what a checkpoint of that program
+    is compared with (`contexts.restore.compatible`), never the version a session reports (`program_version`)."""
     if vm_id is None:
         return None
     cur = await conn.execute(
@@ -244,6 +246,21 @@ async def agent_version(conn: AsyncConnection[Any], vm_id: str | None) -> str | 
     row = await cur.fetchone()
     version = None if row is None else str(row[0])
     return version if version is not None and _VERSION_RE.fullmatch(version) else None
+
+
+async def program_version(conn: AsyncConnection[Any], session_id: str) -> str | None:
+    """The version of the agent program the session runs (`runner.session.agent_program`), as the golden image of its VM
+    has it. None while the program is not recorded yet (the model step records it), and for a program of a golden
+    built before its versions were kept (`runner.golden.program_versions`): no other program's version stands for it."""
+    cur = await conn.execute(
+        "SELECT CASE WHEN s.agent_program = 'claude-code' THEN g.claude_version"
+        " ELSE g.program_versions ->> s.agent_program END FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " JOIN runner.golden g ON g.version = v.golden_version WHERE s.id = %s",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    version = None if row is None else row[0]
+    return version if isinstance(version, str) and _VERSION_RE.fullmatch(version) else None
 
 
 def transition_body(
@@ -312,7 +329,7 @@ async def advance(
         return None
     updated = await get(conn, session_id)
     assert updated is not None
-    version = await agent_version(conn, updated.vm_id)
+    version = await program_version(conn, updated.id)
     body = transition_body(updated, state, reason, at, version)
     body.update(extra or {})
     await outbox.enqueue(conn, "session_transition", body)

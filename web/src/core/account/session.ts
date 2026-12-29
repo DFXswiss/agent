@@ -684,9 +684,9 @@ export class AppSession {
       client: this.client,
       now: this.#now,
       refreshLog: (org) => this.#jobs().trigger('log', org),
-      ingest: (org, scopeId, items) => {
+      ingest: (org, scopeId, items, each) => {
         this.#jobs();
-        return this.#reader!.ingest(org, scopeId, items);
+        return this.#reader!.ingest(org, scopeId, items, each === undefined ? {} : { each });
       },
     };
   }

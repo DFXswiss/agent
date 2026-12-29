@@ -2261,7 +2261,7 @@ def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str
 def _without_change(pull: Mapping[str, Any]) -> dict[str, Any]:
     """The fact `holds.NO_CHANGE_YET` of a pull request that changes no file; nothing for every other one, nor while
     GitHub has not computed the merge state yet, when it counts 0 as well."""
-    empty = pull.get("changed_files") == 0 and isinstance(pull.get("mergeable"), bool)
+    empty = pull.get("changed_files") == 0 and isinstance(pull.get("mergeable"), bool) and not uncomputed(pull)
     return {holds.NO_CHANGE_YET: True} if empty else {}
 
 

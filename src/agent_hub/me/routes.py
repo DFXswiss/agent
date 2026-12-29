@@ -362,23 +362,28 @@ MODEL_FIELDS = ("model_id", "subagent_model_id")
 """The two models of a person's settings: the main agent's and the subagents' (ADR-1032), checked by one rule."""
 
 
-def check_model(config: HubConfig, settings: Settings) -> None:
+def check_model(config: HubConfig, settings: Settings, stored: tuple[Any, ...] | None) -> None:
     """`model_id` and `subagent_model_id` must each be allowed for the access kind; for `auto` any listed model, the
     rule of a task's model (`agent_hub.models.allowed.check`, ADR-641 section 1). The refusal names the field:
-    `400 params_invalid` at `/model_id` or `/subagent_model_id`."""
+    `400 params_invalid` at `/model_id` or `/subagent_model_id`. `stored` is the access kind and the two models of
+    the person's row (None without one): a request that repeats a stored model chooses none, so it is taken after the
+    model's end day as well (`ModelCatalog.retired`, every session passes over it) and every other setting can still be
+    saved. With another access kind only a retired one is: whether the new kind allows any other model is checked."""
     catalog = config.model_catalog
-    for name in MODEL_FIELDS:
+    kept_access, *kept = stored or (None, None, None)
+    for name, before in zip(MODEL_FIELDS, kept, strict=True):
         model = getattr(settings, name)
         if model is None:
             continue
         access = settings.model_access
+        if model == before and (access == kept_access or catalog.retired(model)):
+            continue
         if not (catalog.offered(model) if access == "auto" else model in catalog.allowed[access]):
             raise HubError("params_invalid", detail={"pointers": [f"/{name}"]})
 
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
     switches = context.config.features
-    check_model(context.config, settings)
     if settings.work_notifications is not None:
         preferences.check(settings.work_notifications, switches)
     now = context.clock()
@@ -390,10 +395,11 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     effects = Effects()
     with transaction(context.pool) as connection:
         before = connection.execute(
-            "SELECT fallback_own_to_dfx, fallback_operator_to_platform, model_access, model_id"
+            "SELECT fallback_own_to_dfx, fallback_operator_to_platform, model_access, model_id, subagent_model_id"
             " FROM hub.user_settings WHERE user_id = %s FOR UPDATE",
             (user_id,),
         ).fetchone()
+        check_model(context.config, settings, None if before is None else tuple(before[2:]))
         row = connection.execute(
             "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx,"
             " fallback_operator_to_platform, theme, subagent_model_id)"
@@ -432,7 +438,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         notified = preferences.put(connection, user_id, settings.work_notifications, switches)
         body |= notified.answer
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
-        former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
+        former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before[:4])
         if former != (*after, body["model_access"], body["model_id"]):
             # the hub decides the model access of the owner's live sessions again (ADR-818 section 6), right after the
             # answer: the request keeps the open decision with its time (`agent_hub.models.pending`, ADR-1191)

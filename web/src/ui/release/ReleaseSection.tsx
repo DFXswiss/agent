@@ -45,8 +45,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { pullListPath } from '../merges/place';
-import { usePlacePages } from '../lists/PlacePages';
-import { Unproven } from '../personacts/words';
+import { FirstConditions, Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
@@ -283,7 +282,6 @@ function Ready({
   // the open checks are all that holds the release, and this person may release in spite of them
   const despite = gate.exceptable && lock !== null;
   const words = useDespite();
-  const shown = usePlacePages(own?.conditions ?? []);
   const given = givenOf(view, org);
   return (
     <>
@@ -330,7 +328,16 @@ function Ready({
         made={flow.canary.made}
         onCreate={() => flow.canary.create(request.requestId)}
       />
-      {own !== null && <OwnAct own={own} shown={shown} />}
+      {own !== null && (
+        <OwnAct own={own}>
+          <FirstConditions
+            codes={own.conditions}
+            allTo={signTo}
+            filters={{ [STEP_KEY]: 'conditions' }}
+            testId="release.own.conditions"
+          />
+        </OwnAct>
+      )}
       {own === null && lock === 'github_requires_checks' && overview !== null && (
         <RequiredChecks
           names={overview.exception?.checks ?? []}

@@ -115,6 +115,27 @@ def codes(found: dict[str, Any]) -> list[str]:
     return [item["code"] for item in found["blockers"] or []]
 
 
+def connected(hub: HubFake, account: User, *, number: int = 42, source: str | None = None, opens: bool = True) -> None:
+    """The person's sealed record names the account `number`; with `source` "operator" one an operator installed. One
+    that does not open here (`opens`) is sealed under a key this tool does not hold."""
+    body = {"token": "gho_invented", "login": "octo-user", "user_id": number, "scopes": [], "created_at": SHOWN}
+    key = None if opens else b"\x02" * 32
+    seal(hub, account, "github", body if source is None else {**body, "source": source}, key=key)
+
+
+def test_a_method_only_a_rule_excludes_is_a_condition_more(tool: Tool, page: Page) -> None:
+    """Rule E-102: GitHub decides who passes the rule. Red on the old state: no such method could be named."""
+    page.answer["outside"].update(methods=["merge", "squash"], ruled=["merge"])
+    assert tool.run("pr", "merge", PULL)[1]["passed_over"] == ["github_blocked"]
+    page.answer.update(state="open", newest=[])
+    found = tool.run("pr", "merge", PULL, "--method", "merge")[1]
+    assert (found["outcome"], found["passed_over"]) == ("merged", ["github_blocked", "method_ruled"])
+    assert (page.asked()[1]["method"], page.asked()[1]["passed_over"]) == ("merge", ["github_blocked", "method_ruled"])
+    page.answer.update(state="open", newest=[])
+    # what the settings switch off GitHub takes from nobody
+    assert codes(tool.run("pr", "merge", PULL, "--method", "rebase")[1]) == ["method_not_allowed"]
+
+
 def test_a_merge_in_a_repository_the_hub_does_not_keep_is_the_persons_own(tool: Tool, page: Page) -> None:
     found = tool.run("pr", "merge", PULL)[1]
     assert (found["outcome"], found["own_account"], found["verified"]) == ("merged", True, True)
@@ -148,7 +169,7 @@ def test_a_draft_there_is_taken_out_of_draft_and_the_method_is_chosen(tool: Tool
 
 
 def test_the_target_is_shown_and_asked_for_exactly(tool: Tool, page: Page) -> None:
-    target = tool.run("merge", "target", PULL, "--wg", page.wg)[1]
+    target = tool.run("merge", "target", PULL, "--wg", page.wg)[1]["target"]
     assert (target["base"], target["head_sha"], target["kept"], target["release"]) == ("develop", HEAD, False, False)
     request = ("merge", "request", PULL, "--wg", page.wg, "--base", "develop", "--head")
     assert tool.run(*request, "b" * 40)[1]["reason"] == "stale_head"
@@ -248,6 +269,8 @@ def test_github_names_the_account_before_the_hub_reads(
     assert tool.run("pr", "merge", PULL)[1]["outcome"] == "merged"
     assert sent == [{"account_id": 42}]
     assert executor == [("d1", "credential.check", {"kind": "github"})]
+    # each run names the pull request; the second one again after the proof, so its read waits at once
+    assert len(page.asked("/person-pulls")) == 3
     assert not any(b"gho_invented" in request.raw for request in hub.requests)
 
 
@@ -266,6 +289,62 @@ def test_the_operators_account_is_not_the_persons_own(
         assert "Connect your GitHub account" in found["blockers"][0]["text"]
     assert not [request for request in hub.requests if request.path == "/v1/me/github-account"]
     assert (executor, page.asked()) == ([], [])
+
+
+def _puts(hub: HubFake) -> list[Any]:
+    return [request for request in hub.requests if request.path == "/v1/me/github-account"]
+
+
+def test_a_record_the_tool_cannot_open_is_named_by_github(
+    tool: Tool, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red on the old state: `account_unknown`, although the person has an account connected."""
+    connected(page.hub, account, opens=False)
+    whole = unproven(page, "account_unknown")
+    wait = devicereq.wait
+    monkeypatch.setattr(devicereq, "wait", lambda *_args: {"step": "failed", "code": "upstream_error"})
+    assert codes(tool.run("pr", "merge", PULL)[1]) == ["account_unconfirmed"]
+
+    def checked(*args: Any) -> Any:
+        page.answer = whole
+        return wait(*args)
+
+    monkeypatch.setattr(devicereq, "wait", checked)
+    assert tool.run("pr", "merge", PULL)[1]["outcome"] == "merged"
+    assert page.asked()[0]["account_id"] == 42  # the one GitHub named to the hub
+    assert (len(executor), _puts(page.hub)) == (2, [])
+
+
+@pytest.mark.parametrize("held", [42, None])
+def test_such_a_record_acts_in_a_kept_repository_with_the_account_the_hub_holds(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    executor: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    held: int | None,
+) -> None:
+    connected(hub, account, opens=False)
+    Scene(hub, account).keep(row())
+    page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
+    whole, wait = page.answer, devicereq.wait
+    command = ("pr", "merge", f"{REPO}#42", "--own-account")
+    if held is None:
+        right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
+        page.answer = {**whole, "right": right}
+        monkeypatch.setattr(devicereq, "wait", lambda *_args: {"step": "failed", "code": "upstream_error"})
+        assert codes(tool.run(*command)[1]) == ["account_unconfirmed"]
+        assert page.asked() == []
+
+        def checked(*args: Any) -> Any:
+            page.answer = whole
+            return wait(*args)
+
+        monkeypatch.setattr(devicereq, "wait", checked)
+    assert tool.run(*command)[1]["outcome"] == "merged"
+    assert page.asked()[0]["account_id"] == 42
+    assert (len(executor), _puts(hub)) == (0 if held else 2, [])
 
 
 def test_an_account_github_does_not_confirm_orders_nothing(
@@ -339,6 +418,7 @@ def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """`--own-account` asks no merge request of the hub; a release base stays closed to it."""
+    connected(hub, account)
     scene = Scene(hub, account)
     scene.keep(row())
     page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
@@ -353,8 +433,43 @@ def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     assert len(page.asked()) == 1
 
 
+@pytest.mark.parametrize("source", ["operator", None])
+def test_a_kept_pull_request_is_refused_before_the_order_without_an_own_account(
+    tool: Tool, hub: HubFake, account: User, source: str | None
+) -> None:
+    """Red on the old state: the hub still held a number (here 42), so the person confirmed an act the executor then
+    refused as not connected."""
+    if source is not None:
+        connected(hub, account, source=source)
+    Scene(hub, account).keep(row())
+    page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
+    page.answer["acts"].append(offer("ready"))
+    for command in ("merge", "ready"):
+        found = tool.run("pr", command, f"{REPO}#42", "--own-account")[1]
+        assert (found["outcome"], codes(found)) == ("blocked", ["account_unknown"])
+    assert page.asked() == []
+    assert not [request for request in hub.requests if request.path == "/v1/me/github-account"]
+
+
+def test_the_account_of_the_record_takes_the_place_of_the_one_the_hub_holds(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    connected(hub, account, number=43)
+    Scene(hub, account).keep(row())
+    page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
+
+    def named(body: Any, req: Any) -> tuple[int, Any]:
+        page.answer["right"] = {**page.answer["right"], "account_id": json.loads(req.raw)["account_id"]}
+        return 200, {}
+
+    hub.hooks[("PUT", "/v1/me/github-account")] = named
+    assert tool.run("pr", "merge", f"{REPO}#42", "--own-account")[1]["outcome"] == "merged"
+    assert page.asked()[0]["account_id"] == 43
+
+
 def test_a_hub_that_names_no_outside_shows_what_it_keeps(tool: Tool, hub: HubFake, account: User) -> None:
     """A tool newer than its hub: the page of ADR-3726 has no `outside`."""
+    connected(hub, account)
     Scene(hub, account).keep(row())
     page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
     del page.answer["outside"]
@@ -398,7 +513,7 @@ class Runs:
         seal(hub, account, "github", body)
 
     def keep(self, repo: str, *, kept: bool) -> None:
-        repos = [{"repo": repo}] if kept else []
+        repos = [{"repo": repo, "reader": {"state": "ok"}}] if kept else []
         summary = {"repos": repos, "totals": {}, "blocked": 0, "ignored": 0}
         self.hub.hooks[("GET", f"/v1/orgs/{self.org}/pulls/summary")] = lambda _body, _req: (200, summary)
 
@@ -456,6 +571,15 @@ def test_what_github_said_to_the_rerun_is_said_as_it_is(
     found = tool.run(*RUN)[1]
     assert (found["outcome"], codes(found)) == (outcome, code)
     assert len(runs.asked()) == 1
+
+
+def test_a_rerun_says_that_the_record_does_not_open(tool: Tool, runs: Runs, account: User) -> None:
+    """The person confirms the re-run for one account, and no page of the hub names it. Red on the old state:
+    `account_unknown`."""
+    connected(runs.hub, account, opens=False)
+    found = tool.run(*RUN)[1]
+    assert (found["outcome"], codes(found)) == ("blocked", ["account_unopened"])
+    assert (runs.asked(), _puts(runs.hub)) == ([], [])
 
 
 def test_a_refused_rerun_and_a_key_order_nothing(tool: Tool, runs: Runs) -> None:

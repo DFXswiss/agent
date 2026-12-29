@@ -23,6 +23,8 @@ export interface GithubIdentitiesState {
   readonly defaults: readonly GithubDefault[];
   readonly enablement: readonly GithubEnablement[] | null;
   readonly choices: readonly GithubChoice[];
+  /** Counts the changes of an account made here (`forgetGithubIdentities`): a view that shows a choice reads again. */
+  readonly changes: number;
   /** Kept until the next change of an account or a saved release: the settings and their list page name it. */
   readonly notMoved: GithubNotMoved | null;
 }
@@ -35,7 +37,15 @@ declare module '../store' {
 
 export const slice: Slice<'githubIdentities'> = {
   name: 'githubIdentities',
-  initial: () => ({ status: 'unknown', identities: [], defaults: [], enablement: null, choices: [], notMoved: null }),
+  initial: () => ({
+    status: 'unknown',
+    identities: [],
+    defaults: [],
+    enablement: null,
+    choices: [],
+    changes: 0,
+    notMoved: null,
+  }),
 };
 
 export function setGithubIdentities(
@@ -52,6 +62,15 @@ export function setGithubIdentities(
     defaults,
     enablement,
     choices,
+  }));
+}
+
+/** An account changed: what was loaded for the choices no longer holds, and the next view that needs it loads it. */
+export function forgetGithubIdentities(store: Store): void {
+  store.update('githubIdentities', (state) => ({
+    ...slice.initial(),
+    changes: state.changes + 1,
+    notMoved: state.notMoved,
   }));
 }
 

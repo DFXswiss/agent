@@ -10,10 +10,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/credentials/subscriptions';
+import { type SubscriptionKind, subscriptionOf, SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { LIMITS_MAX_ROWS, SubscriptionLimitsScreen } from '../../src/ui/screens/subscriptions/SubscriptionLimitsScreen';
-import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { STORED } from '../core/credentials/stored';
+import { credWorld, type CredWorld, storedRecord } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
@@ -88,14 +89,16 @@ const EVERY = [
   limit(7, { session_id: null, end: { cause: 'version', at: iso(NOW - 6 * 60_000) } }),
 ];
 
-/** The page's world with one own record "Team"; `fields` are laid over its body. */
-async function world(fields: Record<string, unknown> = {}): Promise<CredWorld> {
+/** The page's world with one own record "Team" of `kind`, which names its address or none. */
+async function worldOf(kind: SubscriptionKind, body: object = STORED[kind].body): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: [
       {
         id: SUB,
+        kind,
+        provider: subscriptionOf(kind).family,
         owner_id: t.me.id,
         primary: false,
         version: 3,
@@ -106,7 +109,7 @@ async function world(fields: Record<string, unknown> = {}): Promise<CredWorld> {
       },
     ],
   }));
-  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team', ...fields }, { id: SUB });
+  const record = await storedRecord(t, kind, { ...body, name: 'Team' }, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
   return t;
 }
@@ -126,9 +129,11 @@ afterEach(() => {
   cleanup();
 });
 
-describe('refusals and limits of a subscription', () => {
+describe.each(SUBSCRIPTIONS)('refusals and limits of a $kind', ({ kind }) => {
+  const world = () => worldOf(kind);
+
   it('names a subscription whose address is not known by its record ID, with its name', async () => {
-    const t = await world({ email: null });
+    const t = await worldOf(kind, STORED[kind].unnamed);
     t.client.on(LIMITS, () => page(EVERY));
     open(t);
     // the title of a subscription is its address; a record from before without one is named by its ID, never by a
@@ -158,8 +163,8 @@ describe('refusals and limits of a subscription', () => {
     ]);
     // the address of its account as the title, the subscription's own name after it, once its record is opened
     await waitFor(() =>
-      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
-        /^Refusals and limits: claude@example\.com \(Team\)$/,
+      expect(screen.getByTestId('sublimits.page.title').textContent).toBe(
+        `Refusals and limits: ${STORED[kind].email} (Team)`,
       ),
     );
     expect(screen.queryByText(/own error text is not stored/)).toBeNull();

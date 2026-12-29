@@ -8,9 +8,9 @@ import { useCallback, useState } from 'react';
 import { loadGithub } from '../../../../core/github/connection';
 import {
   type CompanyIdentity,
+  forgetIdentities,
   type GithubIdentity,
   type ListedIdentity,
-  loadIdentities,
   makePrimary,
   readIdentityPage,
   removeIdentity,
@@ -97,24 +97,26 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
   const connecting = open?.kind === 'reconnect' ? open.identity : null;
   const gone = connecting !== null && !listed.some((identity) => identity.id === connecting.id);
   const own = gone ? [...listed, connecting] : listed;
-  const refresh = () => {
-    setOpen(null);
+  // a change ends the flow it came from (`flow`, null: none), never one that was opened while it ran
+  const changed = (flow: Open) => {
+    setOpen((now) => (now === flow ? null : now));
     list.reload();
-    // the choices and the names of the tasks come from the whole list
-    loadIdentities(app.tasks).catch(() => undefined);
+    // the choices and the names of the tasks need every account: their own views load them
+    forgetIdentities(app.tasks);
     loadGithub(app.tasks).catch(() => undefined);
   };
-  const act = async (action: () => Promise<void>) => {
+  const refresh = () => changed(open);
+  const act = async (flow: Open, action: () => Promise<void>) => {
     setBusy(true);
     setFailed(null);
     setNotMoved(null);
     try {
       await action();
-      refresh();
+      changed(flow);
     } catch (caught) {
       if (caught instanceof ReleaseNotMoved) {
         setNotMoved({ wgs: caught.wgs, promoted: caught.promoted });
-        refresh();
+        changed(flow);
       } else setFailed(requestErrorCode(caught));
     } finally {
       setBusy(false);
@@ -131,7 +133,7 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
       busy,
       connecting: identity.id === connecting?.id,
       setOpen,
-      promote: () => void act(() => makePrimary(app.tasks, identity.id)),
+      promote: () => void act(null, () => makePrimary(app.tasks, identity.id)),
       refresh,
     })),
     open,
@@ -139,7 +141,7 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
     busy,
     failed,
     notMoved,
-    remove: (identity) => void act(() => removeIdentity(app.tasks, identity.id)),
+    remove: (identity) => void act(open, () => removeIdentity(app.tasks, identity.id)),
   };
 }
 

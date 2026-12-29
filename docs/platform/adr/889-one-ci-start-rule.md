@@ -429,6 +429,14 @@ Until now a check that failed or passed never ran again on its head: only an `er
 4. A release pull request a task leads takes a rerun only from a workgroup of its tasks, like every other pull request.
    One no task leads has no workgroup at the hub, so the hub takes its rerun from any workgroup of the organization, and the controller decides.
    The controller takes a rerun only for the workgroup that bears the head's run, which is the repository's for a release rule and else that of the task the head is attributed to, and refuses every other one (`unknown_check`).
+   It also refuses a rerun that names a heavy check without a run on the head under its current definition, whoever asks: it knows the runs from its own ledger, never from a status of the head, so a rerun never starts a heavy suite for the first time.
+   A member starts such a check with a plain start.
    So a rerun of a pull request with tasks of two workgroups counts only from the one whose task bears the run.
-   An open rerun blocks a second one of the same check only within its workgroup, so no workgroup holds up another one's.
-5. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.
+   An open rerun blocks a second one of the same check only within its workgroup, and the members' starts of the workgroups of a device take turns on its page, so no workgroup holds up another one's.
+5. A session asks for the same with the operation `ci.rerun`.
+   It acts for the owner of its task, whose write rights the hub checks as for the member's own rerun, because a session has the rights of the person it works for.
+   It names the checks itself after it read with `get_task` how each ended, so the device decides nothing (E-76).
+   A session never starts a heavy suite itself, so the hub refuses its rerun at once (`not_ended`) unless it keeps a final result of every named check, `agent/<name>`, on the head, and the controller judges the run itself (point 4).
+   The device reads a session's rerun in a list of its own (`session_reruns`), so a controller from before that rule takes none.
+   A light check has no result of its own where the repository's `statuses` are `aggregate`, so only a member runs it again there.
+6. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.

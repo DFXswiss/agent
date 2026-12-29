@@ -525,7 +525,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
   - Screen: the page a release is approved on: every line of the release text with the approval's one button, and above it the open checks an admin releases in spite of (§5.6b, ADR-1821); only while the hub has `merge_requests` on.
-    As steps (`?step=`), without search and sort (the exception of C4, §12.3c): every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`)
+    As steps (`?step=`), without search and sort (the exception of C4, §12.3c): every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`), every approval given (`approvals`) and every open condition the person's own act passes over (`conditions`)
   - Right: user (the overview and the approvals: wg:read; the approval: a live release grant, or wg:write with the person's own act of ADR-3726)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
@@ -2906,6 +2906,7 @@ the look of Claude Code started locally.
   `Timeline look="claude"`):
   - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
     the working directory (`countdown`);
+    a session of another agent program has the same rows with that program's name and its own logo (`parts/Logo.tsx`, one for every program of the registry of the subscriptions);
   - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
     as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's
     `undelivered` mark of section 5.2 as a line below in the warning colour), and in the conversation once it was
@@ -3091,9 +3092,9 @@ The task list links here
   task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
   of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
-  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
+  it is bound to with its provider family ("Claude Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
   words `session show` uses; "default model" for a
-  binding without a model), else the model it runs on (`core/sessions/binding.ts`).
+  binding without a model), else the model it runs on (`core/sessions/binding.ts`), each by the hub's name for it (`model_label`).
   Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8").
   Only the task's owner
@@ -3103,6 +3104,7 @@ The task list links here
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`).
   A change applies to the task's next session, a session keeps the model it was started on until it ends (ADR-791);
   the card says no sentence about it.
+  The line of the agent program, its provider and its access stands on the task for every program alike, also while `multi_agent` is off; only an older hub that names none shows no line (`TaskCombination`).
   A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog.
   Everyone but the owner sees
@@ -3684,6 +3686,8 @@ its task is listed (the hub names `creator.session` apart from the capped `sessi
 shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
 a known name keep their ID behind the copy control of `NameWithId`.
 The header names the time of the data and the number of sessions, in total and per model.
+A model of every provider has the name the hub sends with it (`model_label`) and the same look; without that name the page shows the one it can form from the model's ID, else the ID.
+The list of a task's sessions, a session's page and the head of its conversation name it alike.
 Structure only: no prompt, answer, brief or tool call.
 
 The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
@@ -4171,6 +4175,10 @@ Until the setting names a task no run can start, and the page says so.
   The verified, decrypted events are what the page shows (`core/ci/checks.ts`); the live channel adds later states, and a run that begins meanwhile has the list read again.
   A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
+  A run shows its state only once every one of its events was read and verified, since a check that is missing may have failed.
+  Until then the page says "Being read…" / "Wird gelesen …" in its place (`data-state="reading"`).
+  After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
+  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away.
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4183,6 +4191,7 @@ Until the setting names a task no run can start, and the page says so.
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
 - **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
+  The link stands also when none of the ten newest runs can be opened here: older ones may (`ci.unreadable`).
   That page reads ten runs at a time by the hub's cursor while scrolling, in the hub's one order, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
@@ -4191,7 +4200,8 @@ Until the setting names a task no run can start, and the page says so.
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
-  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`).
+  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
+  `ci.checks.reading` (`data-state`: `reading`, `unread`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 
@@ -4215,7 +4225,7 @@ Until the setting names a task no run can start, and the page says so.
   Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
-  Its steps `?step=required` and `?step=approvals` show every check GitHub requires and every approval given for the request, whose first ten the card shows.
+  Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
@@ -4310,10 +4320,13 @@ Until the setting names a task no run can start, and the page says so.
   Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
-  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819).
+  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819), also when it shows several organizations.
+  Afterwards it names the pull request to the hub again.
   When that comes to nothing, it says so and links the connection (`acts.connect`).
-  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones.
+  The dialog names the base branch the order pins, and keeps it when the page reads anew behind it.
+  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones, and a method a rule of the branch excludes adds its condition (`method_ruled`).
   While it stays open the page asks for a new read once a minute; the runs of the branch are there for a kept repository only.
+  For any other repository the page takes the number of a run instead and offers all its jobs (`acts.outside.again`) or the failed ones (`acts.outside.failed`), and shows what came of it (`acts.outside.made`); it starts no workflow there.
   A finished run with a failed job also has "Run failed jobs again" (`acts.run.failed`).
   In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
@@ -5355,11 +5368,16 @@ German addresses the person as "du" and says "Session".
   2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
   `GET /v1/me/devices?purpose=program_parallel`, a device that announced `login.program`, `login.program_options` and
   `subscriptions.addresses`; when the user's devices can't,
-  the section says that a newer release of the device is needed) and sends the device request
+  the section names the cause as for the Claude login) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
   It is the dialog of the Claude login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
+  Both logins use the same words, and the (i) beside the link to the login page says that the device stores the login encrypted and that it never reaches the page.
+  Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
+  A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
+  The next login ends that message.
+  A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
   Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
@@ -5486,7 +5504,7 @@ with provider, status, address and note, which the full list filters by provider
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`, for a stored subscription `purpose=subscription_parallel`:
 online, able to run the login by its announced features, rule E-58) – no device choice; without such a device the flow says so and names a missing login
-program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+program of either provider (`noDeviceCause`, as "Add several" and the check of a
 subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
@@ -7908,7 +7926,10 @@ This is the one way for the whole client: there are no numbered pages and no con
 The guard of this rule (`web/tests/scripts/ten-entries.test.ts` over the sources, the volume suite over the shown pages) has no exceptions.
 It also finds a read without a limit on a page that shows anything else as well, and a list paged where it stands.
 Two short tables name what is neither, each with its reason: the reads whose entries no list shows (names, choices of a field), and the lists that belong to the place itself.
-The latter are what a person passes over before an act: it stays in the dialog, ten at a time, and the button waits until every page was opened.
+The latter are two kinds, each shown ten at a time in its place.
+What a person passes over before an act stays beside the button of that act (`ActDialog.tsx`, `ReleaseSign.tsx`, the confirmations), and the button waits until every page was opened.
+The subscriptions a login or a move could not be compared with (`ui/subscriptions/NotComparedNote.tsx`) are known only to the open flow of this browser: to leave the page for a list of them would end the flow that names them.
+Where no button waits for the person to have seen them - below an act that was done, and on the card of the release - conditions are a list like every other: the first ten and one link to their list page (`/github/:owner/:repo/pull/:number/all?list=passed&org=&act=`, and the step `?step=conditions` of the approval's page).
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least

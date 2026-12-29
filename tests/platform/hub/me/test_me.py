@@ -16,6 +16,7 @@ import psycopg.errors
 import pytest
 
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import retirement
 from agent_hub.crypto.bundle import RECOVERY_SLOT, open_bundle, passkey_slot, seal_bundle
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.kdf import kek_from_recovery_code
@@ -707,6 +708,40 @@ def test_a_stored_subagent_model_stays_when_only_the_access_changes(browser: Fak
     assert rows(browser.hub, "SELECT model_access, subagent_model_id FROM hub.user_settings") == [
         ("platform", SUBAGENTS)
     ]
+
+
+@pytest.mark.parametrize("name", ["model_id", "subagent_model_id"])
+def test_a_save_that_repeats_the_stored_model_is_taken_after_its_end_day(
+    browser: FakeBrowser, client: SignedClient, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """ADR-1027 amendment of 2026-12-29: a client sends the stored model with every save, so from the model's end day
+    on the language, the theme and the access can still be saved; the model itself can no longer be chosen."""
+    catalog = browser.hub.config.model_catalog
+    models = catalog.models()
+    ended = next(model for model in catalog.allowed["subscription"] if "retires" in models[model])
+    day = str(models[ended]["retires"])
+    monkeypatch.setattr(retirement, "today", lambda: "2026-01-01")
+    body = {**PLAIN, "model_access": "subscription", name: ended}
+    assert client.put("/v1/me/settings", json=body).status_code == 200
+    monkeypatch.setattr(retirement, "today", lambda: day)
+    for change in ({"locale": "de"}, {"theme": "dark"}, {"model_access": "auto"}):
+        body |= change
+        response = client.put("/v1/me/settings", json=body)
+        assert (response.status_code, response.json()[name]) == (200, ended), change
+    # another model takes its place, and then it is no choice any more
+    assert client.put("/v1/me/settings", json={**body, name: "claude-opus-5-5"}).status_code == 200
+    response = client.put("/v1/me/settings", json=body)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "params_invalid", "detail": {"pointers": [f"/{name}"]}},
+    )
+
+
+def test_a_repeated_model_the_new_access_does_not_allow_is_refused(client: SignedClient) -> None:
+    body = {"model_access": "subscription", "model_id": "claude-opus-5-5", "locale": "en"}
+    assert client.put("/v1/me/settings", json=body).status_code == 200
+    response = client.put("/v1/me/settings", json={**body, "model_access": "platform"})
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/model_id"]})
 
 
 def test_the_column_of_the_subagent_model_takes_a_model_id_only(browser: FakeBrowser, client: SignedClient) -> None:

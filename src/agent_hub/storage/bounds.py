@@ -961,7 +961,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_start": (
             "entity",
             "one per start of checks a member asked for or the hub ordered, at most one open per pull request head and"
-            " one open rerun per check of it",
+            " one open rerun per check of it and workgroup",
         ),
         "workflow_run_request": (
             "entity",

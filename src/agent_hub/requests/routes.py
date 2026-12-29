@@ -283,7 +283,7 @@ async def ask_release_review(context: Context, principal: ActiveDevice, id: str,
     root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
-        row = store.asked_write(connection, device, request_id, now, kind=review.KIND, root_key=root)
+        row = store.asked_write(connection, device, request_id, now, kinds=(review.KIND,), root_key=root)
         return review.ask(connection, row.id, now)
 
     return await _in_transaction(context, work)

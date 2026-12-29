@@ -777,7 +777,7 @@ def backfill_usage(connection: Connection, now: datetime) -> int:
 HOUR_SECONDS = 3600
 """The hour of `runner_usage_hour` (UTC, a multiple of 3600 s since the epoch): the bar of the hourly charts."""
 HOUR_KINDS = ("session", "workvm", "ci", "test_run")
-"""The kinds of `runner_usage_hour`: a session (a "Claude session"), an ordinary work VM (an "Ubuntu VM"), a CI VM - a
+"""The kinds of `runner_usage_hour`: a session (an "agent session"), an ordinary work VM (an "Ubuntu VM"), a CI VM - a
 work VM that `hub.ci_vm` names, or `hub.test_vm` with the purpose `ci`, with the session it counts for (migration
 `20261215132200_runner_usage_hour`) - and the test VM of one `test.run` - a work VM `hub.test_vm` names with the
 purpose `test_run` (ADR-1836, migration `20261219183000_test_vm`). Each VM counts in exactly one kind."""

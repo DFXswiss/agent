@@ -49,6 +49,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      These three count for a pull request that is out of draft; the hub still makes a draft Ready.
 5. **An earlier pull request of the line `Merge order` that is still open** is the wait `earlier_open`.
    The hub reads its state in every pass and goes on when it is merged or closed.
+   Since 2026-12-29 a head that adds nothing to its base is the wait `no_change_yet`, which ends with a new head.
 6. **The hub has one hour (`HUB_WAIT`) when nothing holds it.**
    The hour counts from the finish or from the end of the newest check run, whichever is later, and not while a check runs.
    It also starts only after the quiet time of a link: a new head would start that time again, so no job comes for it.

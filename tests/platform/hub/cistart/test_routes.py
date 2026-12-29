@@ -9,12 +9,14 @@ Red on the old state: no route and no record; the comment `/agent-ci run` was th
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import psycopg
 import pytest
 
 from agent_hub.cistart import store
+from agent_hub.device.access import DeviceView
 from agent_hub.support import store as support
 from tests.platform.hub.cistart.support import (
     DEVICE,
@@ -193,7 +195,10 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
     assert events == ["requested", "taken"]
     assert listed(checkpoints, writer, 48)[1]["starts"][0]["state"] == "taken"
@@ -229,7 +234,10 @@ def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> N
     assert status == 200, made
     older = timedelta(seconds=store.OPEN_FOR_S + 1)  # the start made that long ago, as the hub's clock reads it
     desk.execute("UPDATE hub.ci_start SET created_at = created_at - %s WHERE id = %s", older, made["id"])
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "taken") == _refusal("expired")
     assert listed(checkpoints, writer, 50)[1]["starts"][0]["state"] == "expired"
     assert ask(checkpoints, writer, 50)[0] == 200
@@ -249,7 +257,10 @@ def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Chec
     status, made = ask(checkpoints, writer, 52)
     assert status == 200, made
     set_pull(checkpoints, 52, head_sha="e" * 40)
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     assert listed(checkpoints, writer, 52)[1]["starts"][0]["state"] == "not_the_head"
     assert desk.rows("SELECT state, reason, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [
@@ -266,7 +277,10 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
     status, made = ask(checkpoints, writer, 53)
     assert status == 200, made
     set_pull(checkpoints, 53, state="closed")
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
     assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
@@ -282,7 +296,10 @@ def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(check
     assert status == 200, made
     coordinated, kept = "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", repo_id(checkpoints)
     desk.execute(coordinated, False, kept)
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_open")
     assert listed(checkpoints, writer, 59)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
@@ -308,7 +325,10 @@ def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoint
     assert status == 200, made
     other_workgroup(checkpoints, made["id"])
     for device in (None, checkpoints.scene.other_device):
-        assert device_open(checkpoints, device) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
+        assert device_open(checkpoints, device) == (
+            200,
+            {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+        )
         assert device_end(checkpoints, made["id"], "taken", device=device) == (404, {"error": "not_found"})
     assert desk.rows("SELECT state, device_id FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
     assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
@@ -658,3 +678,24 @@ def test_reruns_and_starts_share_the_device_s_page(checkpoints: Checkpoints) -> 
         assert ask(checkpoints, writer, number, checks=["flow"], rerun=True)[0] == 200
     found = device_open(checkpoints)[1]
     assert (len(found["reruns"]), found["starts"], found["cut"]) == (store.DEVICE_SHOWN, [], True)
+
+
+def test_the_starts_of_one_workgroup_keep_none_of_another_one_from_the_page(checkpoints: Checkpoints) -> None:
+    """A device may serve several workgroups: with more open reruns of one than the page holds, the only start of
+    another one, asked last, is on it."""
+    writer, scene = checkpoints.scene.writer, checkpoints.scene
+    for number in range(100, 100 + store.DEVICE_SHOWN + 1):
+        pull(checkpoints, number)
+        status, made = ask(checkpoints, writer, number, checks=["flow"], rerun=True)
+        assert status == 200, made
+        other_workgroup(checkpoints, made["id"])
+    pull(checkpoints, 99)
+    status, own = ask(checkpoints, writer, 99, checks=["flow"], rerun=True)
+    assert status == 200, own
+    wgs = [(str(scene.org), str(scene.wg)), (str(scene.org), str(scene.draft.default_wg))]
+    shared = cast(DeviceView, SimpleNamespace(assigned=lambda: wgs))
+    hub = checkpoints.outbox.hub
+    with hub.pool.connection() as connection:
+        page = store.open_starts(connection, shared, hub.clock())
+    assert (len(page["reruns"]), page["cut"]) == (store.DEVICE_SHOWN, True)
+    assert own["id"] in [item["id"] for item in page["reruns"]]

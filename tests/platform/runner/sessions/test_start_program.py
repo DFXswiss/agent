@@ -10,6 +10,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import access
@@ -19,11 +20,13 @@ from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions import failure
 from agent_runner.sessions.desired import Program, program_fields
 from agent_runner.sessions.start import Starter, refusal_reason
+from agent_runner.subscription_kinds import BY_KIND
+from tests.platform.kind_cases import each_kind
 
 from ..prompts.kit import run as run_prompts
 from ..prompts.kit import setup
 from ..reconcile.rig import Rig, standard_world
-from .kit import desired, kit, session_id, wire
+from .kit import CLAUDE, desired, kit, session_id, wire
 
 CODEX = "codex-app-server"
 CHANGE = "SECOND-PROGRAM-TERMINAL"
@@ -250,3 +253,26 @@ def test_a_window_resumes_only_in_a_vm_whose_guest_holds_its_change(rig: Rig, ow
         assert pk.guest.names().count("create_session") == 1
 
     run_prompts(rig, body)
+
+
+@each_kind()
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_session_reports_the_version_of_the_program_it_runs(
+    rig: Rig, own_access: None, subscription_kind: str, *, recorded: bool
+) -> None:
+    """The head of a session shows the program it runs with that program's version of the golden image, never another
+    program's; a golden built before the versions of the further programs were kept names none for them."""
+    program = BY_KIND[subscription_kind].program
+    versions = {CODEX: "0.200.1"} if recorded else {}
+    wanted = CLAUDE if program == "claude-code" else versions.get(program)
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET program_versions = %s", (Jsonb(versions),))
+        entry = program_desired() if program == CODEX else desired()
+        assert (await Starter(found.session_env).start(entry)).started
+        bodies = await found.of_kind("session_transition")
+        assert {item.get("agent_version") for item in bodies[2:]} == {wanted}
+
+    run(rig, body)

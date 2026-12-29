@@ -23,7 +23,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.agents import combinations, defaults, orchestrator, pinning, relay
+from agent_hub.agents import combinations, defaults, orchestrator, pinning, relay, retirement
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.capacity import room as capacity_room
 from agent_hub.central import relay as central_relay
@@ -70,6 +70,13 @@ GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "
 CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
 CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
+
+
+@pytest.fixture(autouse=True)
+def day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A day on which one access of the second program refused `gpt-5.2-codex` and the other still ran it: the rule per
+    access kind; what holds once a model ended for both is `test_retired.py`."""
+    monkeypatch.setattr(retirement, "today", lambda: "2026-06-01")
 
 
 def _desk(keys: Keys) -> Desk:
@@ -753,7 +760,7 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     monkeypatch.setattr(relay, "has_record", answers("record"))
     monkeypatch.setattr(relay, "deployed", answers("relay"))
     switches = Switches("dev", frozenset({MULTI_AGENT}))
-    monkeypatch.setattr(settings, "access", lambda: SimpleNamespace(features=switches))
+    monkeypatch.setattr(settings, "access", lambda: SimpleNamespace(features=switches, catalog=None))
     session, org, owner, device, task = (new_id() for _ in range(5))
     pin = tuple(GOOGLE_KEY.values())
     # the columns of `access.SESSION` in their order
