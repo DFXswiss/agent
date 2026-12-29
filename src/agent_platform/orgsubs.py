@@ -1497,8 +1497,8 @@ def register(tree: Tree, group: Any) -> None:
     sub.add_argument(
         "--program",
         action="store_true",
-        help="move your own ChatGPT subscription login (openai_subscription) instead: of several the primary one, else"
-        " the first of `subscriptions list`; --id names another",
+        help="move your own ChatGPT subscription login (openai_subscription) instead: of several the one named"
+        " `own sessions` in `subscriptions list`, else its first; --id names another",
     )
     sub.add_argument("--dry-run", action="store_true", help="only show which subscriptions would move")
     sub.add_argument("--job", help="go on with the pending items of this job (with --back: undo it)")

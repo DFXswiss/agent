@@ -1200,8 +1200,8 @@ def confirmed(context: Any, copy: str, kind: str, asked: Asked) -> None:
 
 
 def wrote(context: Any, copy: str, kind: str) -> None:
-    """This device writes the `copy` now: the one under an owner, or `by_id`; or the hub answered now that its record
-    stands (`subscriptions._gone_at_owner`). Only that says that a copy is newer than a list of the owner; what this
+    """This device writes the `copy` now: the one under an owner, or `by_id`. Only that, or an answer of the hub that
+    its record stands (`confirmed`), says that a copy is newer than a list of the owner; what this
     device learnt of the record by its other copy (`settled`) does not. In the transaction of the write, so whoever
     judges the copy meanwhile takes it for the newer one and asks the hub."""
     _writes(context)[copy, kind] = asking(context).order

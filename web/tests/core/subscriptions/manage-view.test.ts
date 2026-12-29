@@ -72,7 +72,7 @@ describe('the short list', () => {
 describe('the use of a subscription', () => {
   const ME = 'user';
 
-  it('is the own sessions, shared with sessions, only measured, or unknown for a record that does not open', () => {
+  it('is the own sessions, shared or both, only measured, or unknown for a record that does not open', () => {
     expect(kindOfUse(sub('a', 'logged_in', { primary: true, use: null }), ME)).toBe('own');
     expect(kindOfUse(sub('a', 'logged_in', { use: { pool: true, orgs: [] } }), ME)).toBe('shared');
     expect(kindOfUse(sub('a', 'logged_in', { use: { pool: false, orgs: ['org'] } }), ME)).toBe('shared');
@@ -82,8 +82,8 @@ describe('the use of a subscription', () => {
     const named = (user: string | null, pool: boolean, ...orgs: string[]) =>
       kindOfUse(sub('a', 'logged_in', { use: { pool, orgs } }), user);
     expect(named(ME, false, ME)).toBe('own');
-    expect(named(ME, false, ME, 'org')).toBe('shared');
-    expect(named(ME, true, ME)).toBe('shared');
-    expect(USE_KINDS).toEqual(['own', 'shared', 'measure']);
+    expect(named(ME, false, ME, 'org')).toBe('own-shared');
+    expect(named(ME, true, ME)).toBe('own-shared');
+    expect(USE_KINDS).toEqual(['own', 'own-shared', 'shared', 'measure']);
   });
 });

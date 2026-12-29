@@ -4271,7 +4271,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   It leaves each place on its own, so a failure at one never keeps it in the other.
   The first version of an own write leaves too and is read again at once, because the deletion may be the one of the record before it, stored again under its ID, and only the hub can tell.
   An empty list of the second program counts only once the hub says that it serves that kind: until then it refuses such an answer and purges nothing.
-  Only a read that is cut short before it has that proof takes the login it just stored back, because nobody else would ask for it; one that is still there comes back with the next reconcile.
+  Only a read that is cut short before it has that proof takes the login it just stored back, because nobody else would ask for it; one that is still there comes back with the next reconcile, or, while the hub does not serve that kind, with the next read by its ID.
   A copy this device wrote after it asked for the list, by the ID or under the owner, is maybe newer than the list: it is read again once every copy the list proves gone has left and the other records of the list are up to date, and only an answer to that read removes it.
   Each of the two copies has its own time of writing (`cache.wrote`): a later login under the owner keeps no old copy by the ID, and the other way round.
   While that read brings no answer the copy stays, and the owner is read with the next reconcile.
