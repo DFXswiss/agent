@@ -923,7 +923,8 @@ def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path
     rerun starts nothing, whether a release rule or the task that opened the pull request bears the run."""
     control, link, _github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
     head = control.heads[(REPO.lower(), 7)]
-    assert head.attribution is not None and not head.attribution.release
+    assert head.attribution is not None
+    assert not head.attribution.release
     if release:
         head.attribution = replace(head.attribution, basis=RELEASE_BASIS)
     link.hub.starts[OTHER] = rerun(wg=THIRD)
