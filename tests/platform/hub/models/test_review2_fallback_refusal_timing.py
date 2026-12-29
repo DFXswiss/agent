@@ -3,8 +3,8 @@ capacity while no device of its program takes the attempt (`child_retry.start` w
 attempt on the base's model and its record) answers within 100 ms each, sent as the device sends it: one
 `session_transition` item of `POST /v1/device/outbox` through the hub app, measured by the caller and at the hub
 (ADR-1191 section 2), at the volume of `test_review2_fallback_timing` (the volume of `test_review_child_timing` with its
-fallbacks of other tasks). Split from that file so each file stays within one part of the job `timing`
-(`scripts/affected_tests.py`, `TIMING_SECONDS`). Marked `timing`: CI runs it without coverage tracing."""
+fallbacks of other tasks). Split from that file so each file fits a run of its own.
+Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

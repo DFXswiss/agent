@@ -1,6 +1,6 @@
 """U-HUB-costs-value (timing, rule E-87, ADR-1191; ADR-1164 section 3a): the AI value overview and its settings within
 100 ms with the subscriptions of both programs, at the volume of `lists_volume.py` and the largest settings write.
-One test per file, as the files `test_lists_*timing.py`. Marked `timing`: CI runs it without coverage tracing."""
+One test per file, as the files `test_lists_*timing.py`. Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

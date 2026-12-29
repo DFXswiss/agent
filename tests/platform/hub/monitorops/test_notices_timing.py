@@ -9,8 +9,8 @@ the measured owner, listed with its notices), and `POST /v1/me/telegram/test` is
 of `GET /v1/device/state` of that device, which read the notices before P4, is measured at the same volume. The branch
 of `POST /v1/me/telegram/test` that places the owner's ended orchestrator session again and a run that lists open
 restart prompts of ADR-1495 section 1 (channel `session`) and reports one of them are measured on this volume by
-`test_notices_restarts_timing.py`, a file of its own so each stays within one part of the job `timing`
-(`scripts/affected_tests.py`, `TIMING_SECONDS`).
+`test_notices_restarts_timing.py`, a file of its own so each fits a run of its own.
+
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the auto-fix
 timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last byte. Every

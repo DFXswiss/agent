@@ -1,7 +1,6 @@
 """The volume of the timing tests of `limit` and `part` (U-HUB-costs-lists): the seeded organization `many`, the same
 without an assignee, the choices of a request and the measurement of each of them. The files `test_lists_*timing.py` and
-`test_openers_timing.py` share it and hold one test each, so each file stays within one part of the job `timing`
-(`scripts/affected_tests.py`, `TIMING_SECONDS`)."""
+`test_openers_timing.py` share it and hold one test each, so each file fits a run of its own."""
 
 from __future__ import annotations
 

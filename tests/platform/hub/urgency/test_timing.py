@@ -32,7 +32,7 @@ figure is computed over as many rows as an organization has. Each request is mea
 call to its answer through the hub app (signature and rights, the worker thread, every statement, the JSON answer and
 the client's contract check, so the figure is an upper bound of section 2), and every single one must hold the bound -
 no percentile and no second round (ADR-1191 section 2). Each call is sent once as a warm-up first, which is not
-measured; every request after it is measured exactly once. Marked `timing`: CI runs it without coverage tracing
+measured; every request after it is measured exactly once. Marked `timing`: it runs only in a measuring run
 (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
