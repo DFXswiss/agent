@@ -158,10 +158,11 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DECISIONS_RAISE = "ADR-820.json"
 """The raise file of `runner_version.DECISIONS_VERSION` (ADR-820 WP-00)."""
-KEPT_DISK_RAISE = "PR-4329.json"
-"""The raise file of `runner_version.KEPT_DISK_VERSION` (ML-18): since #4329 a target takes a placed VM in the hub's
-size, also the test VM of a `test.run` above one core; before it `PR-3683.json`, the disk a target keeps."""
-KEPT_DISK_NUMBER = 179
+KEPT_DISK_RAISE = "PR-4367.json"
+"""The raise file of `runner_version.KEPT_DISK_VERSION` (ML-18): since #4367 a runner names the scope of its work start,
+holds a waiting start to the cap before it takes a placement, and as a target holds an ordinary placed VM to the cap;
+before it `PR-4329.json`, a target takes a placed VM in the hub's size, and `PR-3683.json`, the disk a target keeps."""
+KEPT_DISK_NUMBER = 180
 """The number of `KEPT_DISK_RAISE` in develop's merge order, the one literal of it in the tests: it holds also where the
 checkout lacks develop's history, and every other test of it uses `runner_version.KEPT_DISK_VERSION`."""
 
@@ -208,7 +209,7 @@ def test_the_decisions_version_is_the_number_of_its_raise() -> None:
 
 
 def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
-    """`KEPT_DISK_VERSION` is the number `PR-4329.json` has in merge order: the frozen version plus its place among the
+    """`KEPT_DISK_VERSION` is the number `PR-4367.json` has in merge order: the frozen version plus its place among the
     raise files develop added, or - while it is not on develop - after them, among this tree's new files by name
     (`scripts/runner_raises.py`), as for `DECISIONS_VERSION`. Its kind is `rule`, so `MINIMUM` stays below it and only
     the placed work VMs ask for it (`agent_hub.workplace.store`)."""
@@ -239,8 +240,9 @@ def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
     ],
 )
 def test_a_runner_takes_part_in_placed_work_vms_from_its_version_on(version: int | None, takes_part: bool) -> None:
-    """From `KEPT_DISK_VERSION` (#4329) on: a runner from 141 up to it keeps the disks, but its target refuses a placed
-    VM above one core while the one-core rule is on, also the test VM of a `test.run`."""
+    """From `KEPT_DISK_VERSION` (#4367) on: a runner from 141 up to 178 keeps the disks, but its target refuses a placed
+    VM above one core while the one-core rule is on, also the test VM of a `test.run`; one of 179 names no scope of its
+    work start and holds a waiting start to the cap no more once it is placed."""
     assert runner_version.keeps_disks(version) is takes_part
 
 

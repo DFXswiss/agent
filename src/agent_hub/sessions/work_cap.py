@@ -14,8 +14,9 @@ The owner's decision of 2026-12-22 (KONZEPT E-97, ADR-2054), in the owner's word
 `work` above the cap (`start_cap`, `start_refused`), whatever the device asks. The words are about work VMs only: #2054
 counted the test VM of `test.run` among them, a wrong reading of the owner's words, corrected on 2026-12-24 ("test vm
 sollen beliegib viele kerne haben dürfen"). So no scope `run` is capped, no ticket of the kind `run` (ADR-1776), and
-no ticket of the kind `work` while its session runs a `test.run` (`agent_hub.capacity.starts`). The rule does not touch
-the VM of one CI check (kind and scope `ci`) or a login VM either.
+no ticket of the kind `work` whose source names it the test VM (scope `run`) while its session runs a `test.run`
+(`agent_hub.capacity.starts._exempt`); every other start of that session stays capped. The rule does not touch the VM
+of one CI check (kind and scope `ci`) or a login VM either.
 
 The hub names the cap in the device state (`work_max_cpus`); the device applies it and has none of its own (rule E-76,
 ADR-820). Switching it off is the one line of the switch in `agent_hub/features.json`: the device state then names null
@@ -24,6 +25,11 @@ and the sizes of the class table apply again.
 `report_vm_purpose` tells the runner that this hub takes the purpose of a work VM in its metric samples (ADR-1836
 section 4): the runner names it only while the device state carries the field, so a newer runner never sends a field an
 older hub refuses.
+
+`work_start_scope` tells the runner that this hub takes the scope of a work start (`POST /v1/device/work-start`,
+`scope`) and names it in the orders of a placement (`work_placements`, `scope`): the runner names it only while the
+device state carries the field, and as the target of a placement takes an order without it for an ordinary work VM only
+then (contracts/changes/ML-18-PLACED-VM-SCOPE.md).
 """
 
 from __future__ import annotations
@@ -43,6 +49,9 @@ sample (contracts/changes/FLEET-ASSIGNMENT.md); the runner names it only while t
 REPORT_JOB_DISK = True
 """The value of `report_job_disk` in every device state of this hub: it takes the `disk` of an item `job_memory`
 (contracts/changes/JOB-DISK.md); the runner asks its work VMs for it only while the field is there."""
+WORK_START_SCOPE = True
+"""The value of `work_start_scope` in every device state of this hub: it takes the `scope` of a work start and names it
+in `work_placements` (contracts/changes/ML-18-PLACED-VM-SCOPE.md); the runner names it only while the field is there."""
 
 
 WORK_CAP_SCOPES = ("task", "session", "browser")
@@ -80,8 +89,8 @@ def start_cap(switches: Switches | None, kind: str) -> int | None:
     """The most cores the hub admits for a work start of `kind` (ADR-2054): `WORK_MAX_CPUS` for the kind `work` while
     `work_vm_one_core_all` is on, else None (the class table of the device decides). A ticket of the kind `work` comes
     from every VM of a session the runner starts through the hub, so no scope a device names moves a start out of it;
-    the local start of a `test.run`, which has this kind too, is told apart by the hub's own record of the operation
-    (`agent_hub.capacity.starts`)."""
+    the start of a `test.run`'s test VM, which has this kind too, is told apart by its source's word together with the
+    hub's own record of the operation (`agent_hub.capacity.starts._exempt`)."""
     if kind != WORK or not all_work(switches):
         return None
     return WORK_MAX_CPUS

@@ -99,10 +99,12 @@ call then, and an unstarted one whose source fell silent: `cancelled` with the r
 the same way at once.
 
 **The runner version.** The runner of the caller and of the target must be at least
-`agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which refuses a placed VM above one core while the
-one-core rule is on (also the test VM of a `test.run`, placed with its cores) or may delete a disk the hub still keeps,
-and one of an unknown version count as without `work.placed` for every new start and for a resume on their device, so
-the switch waits for no device's update. A target that falls below it, or whose version is no longer known, keeps what
+`agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which names no scope of its start and does not hold
+a waiting start to the cap again before it takes a placement, as a target holds no ordinary placed VM to the cap and
+samples a placed test VM as a work VM, may refuse a placed VM above one core while the one-core rule is on (also the
+test VM of a `test.run`, placed with its cores) or may delete a disk the hub still keeps; such a runner and one of an
+unknown version count as without `work.placed` for every new start and for a resume on their device, so the switch
+waits for no device's update. A target that falls below it, or whose version is no longer known, keeps what
 runs or is stopped there: its orders still list it, since a disk they do not list is deleted, and its reports count as
 before. What has not started yet does not start on it (`Placement.withheld`), also after it was delivered or accepted:
 
@@ -114,6 +116,15 @@ before. What has not started yet does not start on it (`Placement.withheld`), al
   keeps the disk. No call reached it, since the source opens the calls only once the hub says `running`.
 
 A target that is of the version again before either came goes on with the start.
+
+**What the VM is for.** The source names with its work start the scope its own executors set (`starts.Request.scope`,
+while the device state carries `work_start_scope`): `run` for the test VM of one `test.run`, `task`, `session` or
+`browser` for an ordinary work VM. The placement keeps the word of the request that made it (`hub.work_placement.scope`,
+migration `20261229121500_work_placement_scope`; NULL where none was named), and the target's orders name it (`orders`).
+The target holds an ordinary placed VM to the one-core cap and to the bound of its work VMs, a placed test VM to the
+bound of its test VMs, and samples it with the purpose the scope gives (`agent_runner.workvm.placed_target`). A resumed
+placement keeps its word; a stopped one is always an ordinary work VM, since a test VM is never stopped. The hub lifts
+the cap only for a start named `run` while its session's `test.run` runs (`starts._exempt`).
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
@@ -342,6 +353,7 @@ def admit(
     online: int,
     turn: bool,
     unready: bool = False,
+    scope: str | None = None,
 ) -> tuple[Verdict, dict[str, Any] | None, Figures | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
@@ -363,7 +375,9 @@ def admit(
     start the verdict is `CLOSED`: a wait could end only at the caller, whose runner knows the reason and names it.
 
     The third value: the caller's figures (`Figures`) for the answer's `held_back` (ML-16, `dispatch`), None where the
-    judgement read none of them (`turn`, or a caller that is no candidate of the task's workgroup)."""
+    judgement read none of them (`turn`, or a caller that is no candidate of the task's workgroup).
+
+    `scope`: what the VM is for as the request names it (`starts.Request.scope`), kept with the placement (`place`)."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     caller = str(device)
@@ -424,6 +438,7 @@ def admit(
             memory_mib=need,
             disk_mib=target_disk,
             now=now,
+            scope=scope,
         )
         return ("placed", None), answer(found), figures
     judged = {**sized, **{key: cls for key, cls in held.items() if cpus in CLASSES[cls].cpus}}
@@ -452,9 +467,14 @@ def place(
     memory_mib: int,
     disk_mib: int,
     now: datetime,
+    scope: str | None = None,
 ) -> Placement:
     """Record a placement of the ticket on `target` and grant the ticket there (module docstring). The caller holds the
     placement lock and the ticket's row. Two statements.
+
+    `scope` is what the VM is for as the request that placed it names it (`starts.Request.scope`, None: not named), kept
+    with the placement for the target's orders (`orders`, module docstring "What the VM is for"); every placement of
+    the ticket keeps the word of the request that made it."""
 
     The grant names the target, which books its RAM there (`room.booked_many`, `occupancy.COUNTS`), but sets no
     `granted_at`, as `agent_hub.runplace.store.place` does: `diskroom.RESERVED_SQL` counts a ticket's `granted_at` on
@@ -464,8 +484,12 @@ def place(
     expires = now + ATTEMPT_LEASE
     db.execute(
         "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
-        " disk_mib, state, created_at, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'placed', %s, %s)",
-        (placement_id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, now, expires),
+        " disk_mib, state, created_at, expires_at, scope)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'placed', %s, %s, %s)",
+        (
+            *(placement_id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib),
+            *(now, expires, scope),
+        ),
     )
     db.execute(
         "UPDATE hub.work_start SET target = %s, granted_at = NULL, memory_mib = %s, disk_mib = %s, reason = NULL,"
@@ -1156,6 +1180,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         online=online,
         turn=ahead is not None,
         unready=req.unready is not None,
+        scope=req.scope,
     )
     if placed is not None:
         db.execute(
@@ -1196,7 +1221,7 @@ def _held(reason: str, figures: Figures | None, *, cpus: int, memory_mib: int, d
 
 ORDERS_SQL = (
     "SELECT p.id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state, p.expires_at, p.kept_until,"
-    " p.resumed_at"
+    " p.resumed_at, p.scope"
     " FROM hub.work_placement p JOIN hub.task t ON t.id = p.task_id"
     " WHERE p.target = %s AND p.state IN ('placed', 'accepted', 'running', 'stopped') ORDER BY p.created_at, p.id"
 )
@@ -1211,7 +1236,8 @@ def orders_read(device: UUID) -> Read:
 def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`work_placements` of the device's desired state, None for a device that did not announce `work.placed`: its live
     and stopped placements with what it needs to hold the VM - the source to serve and to read the call key from, the
-    session and task the VM is billed to, the cores; never a command, a workspace or a credential. `kept_until` is there
+    session and task the VM is billed to, the cores, what the VM is for where its source named it (`scope`, module
+    docstring "What the VM is for"); never a command, a workspace or a credential. `kept_until` is there
     only while the disk is kept: the VM is stopped, or its start resumes that disk and never makes a new one.
     `resumed_at` is there from the first resume on; the target's reports name it (module docstring). A device whose
     runner is below the version or unknown gets no start (module docstring, "The runner version"): a first one is left
@@ -1234,6 +1260,7 @@ def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
             "expires_at": format_time(row[8]),
             **({} if row[9] is None else {"kept_until": format_time(row[9])}),
             **({} if row[10] is None else {"resumed_at": format_time(row[10])}),
+            **({} if row[11] is None else {"scope": str(row[11])}),
         }
         for row in kept.rows(db, orders_read(device))
         if keeps or row[7] not in STARTING or row[9] is not None

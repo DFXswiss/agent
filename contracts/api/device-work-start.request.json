@@ -165,6 +165,9 @@
             "volume",
             "boundary"
           ]
+        },
+        "scope": {
+          "$ref": "#/$defs/work_scope"
         }
       },
       "required": [
@@ -199,6 +202,9 @@
             "refuse",
             "close"
           ]
+        },
+        "scope": {
+          "$ref": "#/$defs/work_scope"
         }
       },
       "required": [
@@ -210,5 +216,17 @@
       ],
       "additionalProperties": false
     }
-  ]
+  ],
+  "$defs": {
+    "work_scope": {
+      "description": "ML-18-PLACED-VM-SCOPE: what the work VM is for, the scope the runner's own executors set; run is the test VM of one test.run, which the hub exempts from the one-core rule only while that test.run runs, every other scope an ordinary work VM; the hub keeps it with a placement and names it in the target's order. Sent only while the device state carries work_start_scope. Absent: an ordinary work VM, or a runner below the version of the placed work VMs, judged as before",
+      "type": "string",
+      "enum": [
+        "task",
+        "session",
+        "browser",
+        "run"
+      ]
+    }
+  }
 }

@@ -288,6 +288,11 @@
           "const": true,
           "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "work_start_scope": {
+          "type": "boolean",
+          "const": true,
+          "description": "ML-18-PLACED-VM-SCOPE: this hub takes the scope of a work start (POST /v1/device/work-start, scope) and names it in work_placements; the runner names scope only while the device state carries this field, so a newer runner never sends a field an older hub refuses, and as a target takes an order without scope for an ordinary work VM only then"
+        },
         "review2_models": {
           "type": "object",
           "maxProperties": 64,
@@ -2159,6 +2164,16 @@
               "resumed_at": {
                 "$ref": "../common.json#/$defs/time",
                 "description": "Only once the VM was resumed (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): the newest resume, which the device names in its reports of the VM it started for it"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "task",
+                  "session",
+                  "browser",
+                  "run"
+                ],
+                "description": "Only where the source named it with the work start (contracts/changes/ML-18-PLACED-VM-SCOPE.md): run is the test VM of one test.run, which the device holds to the bound of its test VMs and samples with the purpose test_run; every other scope, and no scope from a hub that sends work_start_scope, is an ordinary work VM, which the device holds to the cap of work_max_cpus and the bound of its work VMs"
               }
             },
             "required": [

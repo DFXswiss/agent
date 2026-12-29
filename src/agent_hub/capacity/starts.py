@@ -115,10 +115,14 @@ with room for many work VMs started one at a time (production 2026-12-22).
 The one-core rule of the work VMs (ADR-2054, the switch `work_vm_one_core_all`): while it is on, a
 ticket of the kind `work` above `agent_hub.sessions.work_cap.start_cap` ends at once with `impossible` and the reason
 `cap`, whatever the device asks; the kinds `ci` and `run` are judged as before. The test VM of a `test.run` is not
-under the rule (the wrong reading of the owner's words corrected on 2026-12-24): its start on the session's own device
-has the kind `work` as well, so a larger ticket is judged as before while the session has an accepted or executing
-`test.run` the asking device registered (`_test_running`). The runner itself holds the session's other VMs to the cap
-(`work_cap_scopes` of the device state).
+under the rule (the wrong reading of the owner's words corrected on 2026-12-24): its start has the kind `work` as well,
+so a larger ticket is judged as before only while its source names it the test VM (`Request.scope` `run`, which a
+runner names while the device state carries `work_start_scope`) and the session has an accepted or executing `test.run`
+the asking device registered (`_test_running`); every other start of the session stays under the rule meanwhile
+(`_exempt`). A runner below `agent_hub.device.runner_version.KEPT_DISK_VERSION` names no scope and gets no placed work
+VM, so its larger ticket is judged by `_test_running` alone, as before, and its own device holds its ordinary starts to
+the cap at each try. The runner itself holds the session's other VMs to the cap as well (`work_cap_scopes` of the device
+state), also while a ticket waits and before it takes a placement (`agent_runner.workvm.manager.WorkVms._central_start`).
 
 Room elsewhere (ADR-2020 D-2020-14, ML-18 of docs/platform/runner-host-inventory.md): every judgement that gives no
 grant records on the ticket whether another eligible device of the task passed the tests a grant there would need
@@ -168,7 +172,8 @@ from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.capacity.held import ELSEWHERE, held_back, kept
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
-from agent_hub.device.features import CAPACITY_MOVE, announced
+from agent_hub.device import runner_version
+from agent_hub.device.features import CAPACITY_MOVE, announced, features_and_version
 from agent_hub.errors import HubError
 from agent_hub.features import PLACED_TEST_RUNS, Switches
 from agent_hub.runplace import relay as runrelay
@@ -301,6 +306,12 @@ class Request(BaseModel):
     """Why the caller's own device can start no new work VM now (a `poll` of the kind `work` only; ML-18): its work
     image is missing, the volume of its slot homes is away or its network boundary does not hold. The judgement leaves
     that device out (`agent_hub.workplace.store.admit`)."""
+    scope: Literal["task", "session", "browser", "run"] | None = None
+    """What the work VM is for, as the scope the source's own executors set (kind `work` only): `run` is the test VM of
+    one `test.run`, every other scope an ordinary work VM. Absent: an ordinary work VM, or a runner that names no scope
+    (below `runner_version.KEPT_DISK_VERSION`, or one that has not read `work_start_scope` yet). Only `run` lifts the
+    one-core rule, and only while the session's `test.run` runs (`_exempt`); a placement keeps it for its target
+    (`agent_hub.workplace.store.place`)."""
     _grant: datetime | None = PrivateAttr(None)
     """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
     `hub.work_start.granted_at`, which only a new grant changes, never a renewal. Never part of a request."""
@@ -313,6 +324,13 @@ class Request(BaseModel):
             return self
         if self.unready is None or self.kind != "work" or self.action != "poll":
             raise ValueError("unready is given with the poll of a work start and names a reason, never null")
+        return self
+
+    @model_validator(mode="after")
+    def _scope_of_work(self) -> Request:
+        """As the contract: only a work start names its scope, and then one, never null."""
+        if "scope" in self.model_fields_set and (self.scope is None or self.kind != "work"):
+            raise ValueError("scope is given with a work start and names a scope, never null")
         return self
 
     @field_validator("vault", mode="before")
@@ -1467,6 +1485,24 @@ def _test_running(db: room.Connection, device: UUID, req: Request, task_id: UUID
     return db.execute(TEST_RUNNING, (task_id, req.session_id, device)).fetchone() is not None
 
 
+TEST_VM_SCOPE = "run"
+"""The scope a source names for the test VM of one `test.run` (`Request.scope`)."""
+
+
+def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
+    """Whether a start of the kind `work` above the cap is the test VM of a `test.run` (module docstring, "The one-core
+    rule"): its source says so (`Request.scope` `run`) and the session's `test.run` runs (`_test_running`), so neither
+    the word of a runner nor a running `test.run` alone lifts the cap. A runner below `KEPT_DISK_VERSION` names no scope:
+    its start is judged by `_test_running` alone, as before, since it gets no placed work VM and its own device holds
+    every ordinary start to the cap at each try (`agent_runner.workvm.manager.WorkVms._obtain`). An absent scope of
+    every newer runner is an ordinary work VM. At most two statements, read only for a start above the cap."""
+    if req.scope != TEST_VM_SCOPE:
+        _features, version = features_and_version(db, device)
+        if runner_version.keeps_disks(version):
+            return False
+    return _test_running(db, device, req, task_id)
+
+
 def _live(db: room.Connection, device: UUID, req: Request, task_id: UUID, state: str) -> bool:
     """Whether a start of the kind `work` of a session in `state` is judged: in the states of `LIVE`, and in every other
     state but an ended one (`runplace.SESSION_ENDED`) while a `test.run` of the asking device runs (`_test_running`):
@@ -1832,7 +1868,7 @@ def dispatch(
         # from before the switch went off
         raise HubError("request_invalid")
     cap = work_cap.start_cap(switches, req.kind)
-    if cap is not None and req.cpus > cap and not _test_running(db, device, req, task_id):
+    if cap is not None and req.cpus > cap and not _exempt(db, device, req, task_id):
         # ADR-2054 (module docstring, "The one-core rule"): judged before any row of the task or session is taken; the
         # caller's own open ticket of the size, one from before the switch, ends as a close
         closed = close_or_leave(db, req, key, now, leave=leave)
