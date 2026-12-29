@@ -54,7 +54,7 @@ export function detailRows(org: string, row: DeviceRow, context: CardContext, in
   const card = cardOf(row, { ...context, detail: true }, input);
   if (input === null || !(card.open || context.whole === true)) return [card];
   const node = input.tree.devices.find((found) => found.device.device_id === row.id);
-  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm) => deviceVmsPath(org, row.id, vm) };
+  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm, session) => deviceVmsPath(org, row.id, vm, session) };
   const build = treeBuilder(input, cut);
   deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
   return [card, ...build.rows];

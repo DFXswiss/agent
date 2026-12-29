@@ -6,6 +6,8 @@
 //   from the hub in pages while scrolling, with a search over the kind and the head.
 // - `FindingsAll` (`?list=findings&org=&record=`): every finding of one review (at most 50), merge blockers first or in
 //   the order of the review, both made by the hub (`order`), with a search over the class, the harm and the position.
+// - `BlockersAll` (`?list=blockers&org=`): everything the stored decision of the head names as missing, in the hub's
+//   order, with a search over the words.
 //
 // An address without a valid organization or record says that there is none and reads nothing.
 import '../../core/i18n/lazy/pulls';
@@ -14,8 +16,8 @@ import { useCallback, useMemo } from 'react';
 import { SORT_KEY } from '../../core/calm/query';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
-import { type FindingOrder, readFindings, readRecords, type RecordRow } from '../../core/records/api';
-import { type Finding, isUuid } from '../../core/records/model';
+import { type FindingOrder, readFindings, readPull, readRecords, type RecordRow } from '../../core/records/api';
+import { blockerWords, type Finding, isUuid } from '../../core/records/model';
 import { ColumnRow } from '../calm/ColumnRow';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { asGiven } from '../calm/orders';
@@ -149,6 +151,67 @@ export function FindingsAll({ pull }: { readonly pull: PullRef }) {
           read={known ? read : { status: 'ready', code: null }}
           words={{ loading: 'records.loading', failed: 'records.failed', none: 'records.findings.none' }}
           testId="records.findings.all"
+        />
+      }
+    />
+  );
+}
+
+/** One blocker of the stored decision; a code may stand more than once, so its place tells it apart. */
+interface BlockerItem {
+  readonly code: string;
+  readonly place: number;
+}
+
+const blockerKey = ({ code, place }: BlockerItem): string => `${place} ${code}`;
+const blockerAttributes = ({ code }: BlockerItem) => ({
+  'data-testid': 'records.decision.blocker',
+  'data-reason': code,
+});
+
+function BlockerLine({ item: { code } }: RowProps<BlockerItem>) {
+  const { t } = useI18n();
+  return (
+    <p className="m-0 min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere] first-letter:uppercase">
+      {t(blockerWords(code), { code })}
+    </p>
+  );
+}
+
+export function BlockersAll({ pull }: { readonly pull: PullRef }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [org] = useQueryParam('org');
+  const known = isUuid(org);
+  const read = useHubPages<{ readonly codes: readonly string[]; readonly next: null }>(
+    `blockers ${org}`,
+    known ? async () => ({ codes: (await readPull(app.tasks, org, pull)).decision?.blockers ?? [], next: null }) : null,
+  );
+  const items = useMemo(
+    () => read.pages.flatMap(({ codes }) => codes.map((code, place): BlockerItem => ({ code, place }))),
+    [read.pages],
+  );
+  const name = pullLabel(pull);
+  return (
+    <FullListPage<BlockerItem>
+      title={t('records.decision.blockers.all.title', { name })}
+      back={{ to: deepLinkPath(pull), label: t('pulls.deeplink.all.back', { name }) }}
+      listId="pulls.deeplink"
+      items={items}
+      getKey={blockerKey}
+      Row={BlockerLine}
+      rowAttributes={blockerAttributes}
+      text={({ code }) => t(blockerWords(code), { code })}
+      searchLabel={t('records.decision.blockers.all.search')}
+      searchPlaceholder={t('records.decision.blockers.all.search')}
+      ready={read.status === 'ready'}
+      testId="records.decision.blockers.all"
+      empty={
+        <ListState
+          on
+          read={known ? read : { status: 'ready', code: null }}
+          words={{ loading: 'records.loading', failed: 'records.failed', none: 'records.decision.blockers.none' }}
+          testId="records.decision.blockers.all"
         />
       }
     />
