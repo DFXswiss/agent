@@ -65,7 +65,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -238,6 +238,15 @@ class Pull:
     """Whether a task of any workgroup is linked to it: a release a task leads belongs to that task's workgroups."""
 
 
+@dataclass(frozen=True)
+class BySession:
+    """The session whose operation orders a rerun for its task's owner (`agent_hub.cistart.operations`)."""
+
+    operation: UUID
+    session: UUID
+    task: UUID
+
+
 class Refused(HubError):
     """A refusal of a person's start after the rights check, with what its audit row names (`audit_refusal`)."""
 
@@ -308,6 +317,7 @@ def _row(
     reason: str | None,
     checks: int,
     result: str = "ok",
+    by: BySession | None = None,
 ) -> AuditRow:
     """One `pr.ci_start` row. No repository or branch name (02-data-model.md section 2.9): the start names them."""
     return AuditRow(
@@ -319,15 +329,17 @@ def _row(
         org_id=org,
         wg_id=wg,
         device_id=actor if kind == "device" else None,
+        task_id=None if by is None else by.task,
+        session_id=None if by is None else by.session,
         target_kind="ci_start" if result == "ok" else "workgroup",
         target_id=target,
         detail={"event": event, "state": state, "reason": reason, "checks": checks},
     )
 
 
-def audit_refusal(connection: Connection, refused: Refused, now: datetime) -> None:
+def audit_refusal(connection: Connection, refused: Refused, now: datetime, by: BySession | None = None) -> None:
     """The row of a refused start (`Refused`), in the caller's own transaction: the route's transaction is rolled
-    back with the refusal."""
+    back with the refusal. `by`: the session that asked."""
     append_audit(
         connection,
         _row(
@@ -342,13 +354,16 @@ def audit_refusal(connection: Connection, refused: Refused, now: datetime) -> No
             reason=refused.reason,
             checks=refused.checks,
             result="denied",
+            by=by,
         ),
     )
 
 
 def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
     """Serialize the starts of one pull request of an organization, so the duplicate check and the insert see each
-    other."""
+    other. The audit lock comes first: every caller writes an audit row next, and the registration of a `ci.rerun`
+    (`agent_hub.cistart.operations`) holds it already, so the two locks are always taken in this order."""
+    wait_audit_lock(connection)
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 2317))", (f"{org}:{repo}#{number}",)
     )
@@ -367,10 +382,12 @@ def create(
     rerun: bool = False,
     session: bool = False,
     records: bool = False,
+    by: BySession | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/ci-starts` (`wg:write`, module docstring): the stored start, `open`. `records`: whether
     the switch `records_decide` is on (the head's Review 1 counts only from its review record then, from its comment
-    otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module docstring)."""
+    otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module docstring).
+    `by`: the operation of a session that orders the rerun for `user`; its ID is the start's."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -399,7 +416,7 @@ def create(
     double = connection.execute(OPEN_RERUN, (*asked, names)) if rerun else connection.execute(OPEN_HEAD, asked)
     if double.fetchone() is not None:
         raise refuse("duplicate")
-    ident = UUID(uuid7(int(now.timestamp() * 1000)))
+    ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation
     row = cast(
         tuple[Any, ...],
         connection.execute(INSERT, (ident, org, wg, name, number, head_sha, names, user, now, rerun)).fetchone(),
@@ -417,6 +434,7 @@ def create(
             state="open",
             reason=None,
             checks=len(names),
+            by=by,
         ),
     )
     return view((*row, found.state, found.head_sha, rerun), now)

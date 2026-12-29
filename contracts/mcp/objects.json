@@ -70,6 +70,10 @@
           "description": "the check_id (ck-<12 hex>) of one check, for example the log reference of a ci.job audit row: ci holds that check's events alone",
           "pattern": "^ck-[0-9a-f]{12}$"
         },
+        "ci_run": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the run of one entry of ci (one head as the platform's CI followed it): ci holds that run's events alone, however many newer ones the task has"
+        },
         "ci_before": {
           "$ref": "../common.json#/$defs/positive",
           "description": "next_before of ci: the older ci.check events of the task"

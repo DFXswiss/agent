@@ -505,7 +505,7 @@ The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
 The CI controller takes it on its next poll, and the checks appear under the same run, or under a new run of the head when the controller started anew since: `task ci --task <task_id>` names it.
-A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_run`, `ci_before`), newest first and not grouped into runs, and starts ended checks of the current head again with its operation `ci.rerun`.
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).

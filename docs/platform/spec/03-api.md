@@ -6300,7 +6300,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata; the runner also reads the state of each task it still holds rows of without a listed session (ADR-776: `closed`, or `404` for a task of a workgroup the device no longer serves, starts the task's wipe)
 - Endpoint: `GET /v1/device/tasks/{task}/ci` **(CI-LOGS)**
   - Right: device:wg
-  - Request → Response: `?before&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`;
+  - Request → Response: `?before&ref&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`;
+    `ref` names one run and answers its events alone (ADR-889);
     a page holds at most 1 MiB of stored event bytes beyond its first event and ends once it has read for 30 ms, `more` true while older events are left (ADR-1191)
 - Endpoint: `GET /v1/device/workgroups/{wg}/usage` **(KOR-53)**
   - Right: device:wg
@@ -7908,9 +7909,10 @@ Integers reject booleans.
   - Arguments: `{state?,limit?≤100,before?,workgroup_id?}`
   - Result: tasks of the own workgroup (`workgroup_id` may name only it; another one is `forbidden`, ADR-636) `[{id,title,state,owner_id,created_at,last_activity_at}]`
 - Tool: `get_task`
-  - Arguments: `{task_id,ci?,ci_check?,ci_before?}`
+  - Arguments: `{task_id,ci?,ci_check?,ci_run?,ci_before?}`
   - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`
   - With one of the `ci` arguments the result also holds `ci`, `{events,next_before,unverified}`: the task's `ci.check` events newest first with the masked failure tail of a red check (`agent_runner.queries.ci`).
+    `ci_run` (the `run` of an entry) reads the events of that run alone, however many newer ones the task has.
 - Tool: `get_task_messages`
   - Arguments: `{task_id,after?,limit?≤200}`
   - Result: chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup
@@ -8860,6 +8862,13 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{head_sha,notes:[{id,wg_id,class,head_sha,session_id,task_id,at,text}],next}` – the head the hub keeps and at most 10 notes, newest first; the device reads and opens each `text` from the author's `operation.params` event, null for a note of a workgroup or a task the session does not read or one that does not open
+- Type: `ci.rerun` ([ADR-889](../adr/889-one-ci-start-rule.md), addendum of 2026-12-29)
+  - Params: `{repo,number,head_sha,checks}`; `checks` 1–20 distinct check names of the platform's CI
+  - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a commit ID; class `write`; the registration carries `ci_rerun` with all four in the clear, without which the hub refuses `params_invalid`; the type is unknown while `ci_start_action` is off
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{id,repo,number,head_sha,checks,state,created_at}` – the hub's answer when it accepted (`ci_start`): the start with `rerun` of `POST /v1/workgroups/{wg}/ci-starts`, stored for the task's owner under the operation's ID and judged by the same rules;
+    else the error `not_found`, `rights_denied` (the owner has no write rights in the workgroup) or `params_invalid` with the reason `not_open`, `not_the_head` or `duplicate`; a repetition answers the start as it stands and orders nothing, `first_refused` when there is none
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

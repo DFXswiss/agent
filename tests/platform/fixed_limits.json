@@ -5650,7 +5650,9 @@
    "/$defs/task_todo/properties/finding_position/anyOf/0/maximum": "integer",
    "/$defs/task_todo/properties/position/maximum": "integer",
    "/$defs/visual_review/properties/defects/maximum": "answer",
-   "/$defs/visual_review/properties/files/maxItems": "answer"
+   "/$defs/visual_review/properties/files/maxItems": "answer",
+   "/$defs/params_ci_rerun/properties/checks/maxItems": "answer",
+   "/$defs/result_ci_rerun/properties/checks/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",

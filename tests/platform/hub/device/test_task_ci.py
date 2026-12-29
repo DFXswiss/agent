@@ -50,6 +50,24 @@ def test_the_task_s_checks_come_newest_first_page_by_page(world: World, fleet: F
     assert ci.KIND == CI_CHECK
 
 
+def test_a_named_run_is_answered_alone_however_many_newer_events_follow(world: World, fleet: Fleet) -> None:
+    scene = org_device_scene(world)
+    task, session = scene.start_session()
+    other_task, other_session = scene.start_session()
+    run = new_id()
+    written = _checks(scene, task, session, run, 2)
+    _checks(scene, task, session, new_id(), 3)
+    _checks(scene, other_task, other_session, run, 1)  # the same run at another task: never in this task's answer
+    client = fleet.client(scene.device)
+    answer = client.get(f"/v1/device/tasks/{task}/ci", params={"ref": run, "limit": "2"}).json()
+    assert _ids(answer) == written[::-1]
+    assert (answer["more"], answer["next_before"]) == (False, None)
+    first = client.get(f"/v1/device/tasks/{task}/ci", params={"ref": run, "limit": "1"}).json()
+    rest = client.get(f"/v1/device/tasks/{task}/ci", params={"ref": run, "before": str(first["next_before"])}).json()
+    assert (_ids(first), _ids(rest)) == (written[1:], written[:1])
+    assert _ids(client.get(f"/v1/device/tasks/{task}/ci", params={"ref": new_id()}).json()) == []
+
+
 def test_a_task_the_device_does_not_read_and_wrong_parameters_are_refused(world: World, fleet: Fleet) -> None:
     scene = org_device_scene(world)
     task, _session = scene.start_session()
@@ -57,7 +75,12 @@ def test_a_task_the_device_does_not_read_and_wrong_parameters_are_refused(world:
     for unknown in (new_id(), "not-an-id"):
         response = client.get(f"/v1/device/tasks/{unknown}/ci", extensions=NOT_CONTRACT)
         assert (response.status_code, response.json()["error"]) == (404, "not_found")
-    for params, pointer in (({"limit": "201"}, "/limit"), ({"before": "-1"}, "/before"), ({"before": "x"}, "/before")):
+    for params, pointer in (
+        ({"limit": "201"}, "/limit"),
+        ({"before": "-1"}, "/before"),
+        ({"before": "x"}, "/before"),
+        ({"ref": "x"}, "/ref"),
+    ):
         response = client.get(f"/v1/device/tasks/{task}/ci", params=params, extensions=NOT_CONTRACT)
         assert response.json() == {"error": "request_invalid", "detail": {"pointers": [pointer]}}, params
     assert client.get(f"/v1/device/tasks/{task}/ci").json() == {"events": [], "more": False, "next_before": None}

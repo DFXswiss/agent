@@ -2474,6 +2474,9 @@
           "$ref": "#/$defs/result_pull_note_list"
         },
         {
+          "$ref": "#/$defs/result_ci_rerun"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -9218,6 +9221,91 @@
           "$ref": "#/$defs/result"
         }
       ]
+    },
+    "params_ci_rerun": {
+      "type": "object",
+      "description": "ci.rerun (ADR-889, addendum of 2026-12-29): ended CI checks of the platform run again on the current head of an open pull request, whatever their end was, as Re-run jobs does on GitHub; the session reads which ended how with get_task (ci)",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "description": "the names of the checks that run again, light or heavy"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "head_sha",
+        "checks"
+      ],
+      "additionalProperties": false
+    },
+    "result_ci_rerun": {
+      "type": "object",
+      "description": "the stored start of the named checks, sorted; the CI controller takes it with its next poll, and state says what became of it when a registration is repeated",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "taken",
+            "refused",
+            "not_open",
+            "not_the_head",
+            "expired"
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "number",
+        "head_sha",
+        "checks",
+        "state",
+        "created_at"
+      ],
+      "additionalProperties": false
     }
   }
 }

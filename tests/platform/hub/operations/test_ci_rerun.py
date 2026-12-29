@@ -1,0 +1,138 @@
+"""U-HUB-operations: a session runs ended CI checks of a pull request head again (`ci.rerun`; ADR-889, addendum of
+2026-12-29) on a real PostgreSQL. The hub stores the start when it accepts the registration, for the task's owner, by
+the rules of a member's rerun, and answers it or the reason it was refused."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.cistart import operations as ci_operations
+from agent_runner.operations import ci_rerun
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
+from tests.platform.hub.orgs.support import new_id
+
+OTHER_HEAD = "b" * 40
+ASKED = {"repo": REPO, "number": NUMBER, "head_sha": HEAD, "checks": ["flow", "coverage"]}
+STARTS = "SELECT id::text, actor_id::text, wg_id::text, checks, rerun, state FROM hub.ci_start ORDER BY created_at, id"
+AUDITS = (
+    "SELECT actor_kind, actor_id::text, session_id::text, result, detail->>'event', detail->>'reason' FROM hub.audit"
+    " WHERE action = 'pr.ci_start' AND task_id = %s ORDER BY seq"
+)
+
+
+@pytest.fixture
+def asking(ops: Ops) -> tuple[str, str]:
+    """A session whose task is linked to the open pull request `NUMBER` at `HEAD`: the task and the session."""
+    task, session = ops.session()
+    _ours(ops, _repo(ops), task)
+    return task, session
+
+
+def _rerun(ops: Ops, session: str, **changed: Any) -> tuple[Json, Json]:
+    body = ops.request(session, ci_operations.TYPE) | {ci_operations.FIELD: ASKED | changed}
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    return body, dict(response.json())
+
+
+def _refused(ops: Ops, session: str, **changed: Any) -> Json:
+    _body, answer = _rerun(ops, session, **changed)
+    assert answer["state"] == "accepted", answer
+    return dict(answer[ci_operations.ANSWER])
+
+
+def test_a_session_runs_ended_checks_again_for_the_owner_of_its_task(ops: Ops, asking: tuple[str, str]) -> None:
+    """No Review 1 is asked for; the start is the operation's, and a repetition answers it and stores no second one."""
+    task, session = asking
+    body, answer = _rerun(ops, session)
+    start = answer[ci_operations.ANSWER]
+    assert start == {
+        "id": body["operation_id"],
+        "repo": REPO,
+        "number": NUMBER,
+        "head_sha": HEAD,
+        "checks": ["coverage", "flow"],
+        "state": "open",
+        "created_at": start["created_at"],
+    }
+    owner, wg = ops.desk.rows("SELECT owner_id::text, wg_id::text FROM hub.task WHERE id = %s", task)[0]
+    stored = [(body["operation_id"], owner, wg, ["coverage", "flow"], True, "open")]
+    assert [tuple(row) for row in ops.desk.rows(STARTS)] == stored
+    assert [tuple(row) for row in ops.desk.rows(AUDITS, task)] == [("user", owner, session, "ok", "requested", None)]
+    again = ops.register(body).json()
+    assert again[ci_operations.ANSWER] == start
+    assert [tuple(row) for row in ops.desk.rows(STARTS)] == stored
+
+
+def test_a_refused_rerun_names_its_reason_and_stores_nothing(ops: Ops, asking: tuple[str, str]) -> None:
+    task, session = asking
+    assert _refused(ops, session, number=999) == {"error": "not_found"}
+    assert _refused(ops, session, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "not_the_head"}
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)
+    body, answer = _rerun(ops, session)
+    assert answer[ci_operations.ANSWER] == {"error": "params_invalid", "reason": "not_open"}
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'open' WHERE number = %s", NUMBER)
+    # a repetition orders nothing, also once the reason is gone
+    first = {"error": "params_invalid", "reason": "first_refused"}
+    assert ops.register(body).json()[ci_operations.ANSWER] == first
+    assert ops.desk.rows(STARTS) == []
+    refusals = [(row[3], row[4], row[5]) for row in ops.desk.rows(AUDITS, task)]
+    assert refusals == [("denied", "refused", "not_the_head"), ("denied", "refused", "not_open")]
+
+
+def test_an_open_rerun_of_a_named_check_makes_another_one_a_duplicate(ops: Ops, asking: tuple[str, str]) -> None:
+    _task, session = asking
+    assert _refused(ops, session, checks=["flow"])["state"] == "open"
+    assert _refused(ops, session) == {"error": "params_invalid", "reason": "duplicate"}
+    assert _refused(ops, session, checks=["coverage"])["state"] == "open"
+
+
+def test_a_pull_request_no_task_of_the_workgroup_leads_is_not_found(ops: Ops) -> None:
+    _task, session = ops.session()
+    _repo(ops)
+    assert _refused(ops, session) == {"error": "not_found"}
+
+
+def test_an_owner_without_write_rights_runs_nothing(ops: Ops, asking: tuple[str, str]) -> None:
+    """The permission "Re-run jobs" needs: the session has no more rights than the person it works for."""
+    task, session = asking
+    row = ops.desk.rows("SELECT owner_id, wg_id FROM hub.task WHERE id = %s", task)[0]
+    ops.desk.execute("UPDATE hub.wg_access SET access = 'read' WHERE user_id = %s AND wg_id = %s", *row)
+    _body, answer = _rerun(ops, session)
+    assert answer in (
+        {"state": "accepted", ci_operations.ANSWER: {"error": "rights_denied"}},
+        {"state": "denied", "error_code": "rights_denied"},
+    )
+    assert ops.desk.rows(STARTS) == []
+
+
+def test_the_field_belongs_to_its_type(ops: Ops, asking: tuple[str, str]) -> None:
+    _task, session = asking
+    assert ops.decide(session, ci_operations.TYPE)[1] == {"state": "rejected", "error_code": "params_invalid"}
+    foreign = ops.register(ops.request(session, "task.set_title") | {ci_operations.FIELD: ASKED})
+    assert foreign.status_code == 400
+    empty = ops.register(ops.request(session, ci_operations.TYPE) | {ci_operations.FIELD: ASKED | {"checks": []}})
+    assert empty.status_code == 400
+
+
+@switched_off
+def test_the_type_is_unknown_where_no_controller_reads_a_start(ops: Ops) -> None:
+    _task, session = ops.session()
+    assert _rerun(ops, session)[1] == {"state": "rejected", "error_code": "unknown_type"}
+
+
+def test_hub_and_runner_name_the_same_type_fields_and_reasons() -> None:
+    assert (ci_operations.TYPE, ci_operations.FIELD, ci_operations.ANSWER) == (
+        ci_rerun.TYPE,
+        ci_rerun.FIELD,
+        ci_rerun.ANSWER,
+    )
+    assert set(ci_operations.CiRerun.model_fields) == set(ci_rerun.NAMES)
+    assert set(ci_rerun.MESSAGES) == {"not_open", "not_the_head", "duplicate", "first_refused"}
+    assert UUID(new_id()).version == 7  # the start takes the operation's ID, a UUIDv7 like its own would be

@@ -99,6 +99,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "monitor.set_check": WRITE,
         "person.request": ASK,
         # ADR-2925: every session of a task may note what it found about a pull request, a review too
+        # ADR-889: a session that writes runs ended checks of a head again
+        "ci.rerun": WRITE,
         "pull.note": ASK,
         "pull.note_list": READ,
         "review.verdict": REVIEW,
