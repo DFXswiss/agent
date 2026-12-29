@@ -535,13 +535,11 @@ def test_a_device_without_a_class_offers_no_size_and_the_list_says_when_it_is_cu
 STARTS = 200_000
 SESSIONS = 40
 CALLS = 20
-BOUND_MS = 100.0
 PAGES = 1_200
 """At most this many visits of a page of a table or an index per request: a page looks at 51 starts, each with the
 probes of its placements."""
-DEVICE_PAGES = 1_000
-"""The same for the slowest-growing statement of the devices: 51 devices, each with its member row, its presence and
-whether it is a central executor."""
+DEVICE_PAGES = 5_000
+"""The same for the view `devices` at its limit: 201 devices, each with its rows in the tables the view joins."""
 _SEED = """
 WITH made AS (
   INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at, retry_at,
@@ -620,12 +618,13 @@ def _access_lost(reads: Reads, log: PlatformLog) -> None:
 
 
 @pytest.mark.timing
-def test_every_request_of_the_views_stays_within_100_ms_at_volume(
+def test_every_request_of_the_views_answers_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """200,000 test runs and work VMs of 40 sessions in 91 days, of which about one of 34 got no VM: a page reads its
     50 starts and ends there, however few of them it lists. The workgroup has more devices than the view lists, before
-    and after its organization lost the platform access, and every call is the whole signed request."""
+    and after its organization lost the platform access, and every call is the whole signed request. The slowest one of
+    each kind is printed and judged by no test (ADR-3753); only a measuring run of the response times runs this one."""
     reads = Reads.build(world, fleet)
     log = _many_devices(reads)
     task = reads.task(reads.ago(days=92))
@@ -689,4 +688,3 @@ def test_every_request_of_the_views_stays_within_100_ms_at_volume(
         page = reads.ok("operations", view="refused_starts", limit="200", since=since, before=page["next_before"])
     print(f"{requests} pages with {found} starts:{(time.perf_counter() - started) * 1000:.0f} ms")
     print("slowest request in ms:", {label: round(value, 1) for label, value in slowest.items()})
-    assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}

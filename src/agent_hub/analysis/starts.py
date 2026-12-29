@@ -57,13 +57,9 @@ Connection = psycopg.Connection[Any]
 SCAN = 50
 """The starts one request reads at most (ADR-1191). A page ends there also when it holds fewer rows than asked, and
 `next_before` goes on behind them."""
-DEVICES_MAX = 50
-"""The devices the view `devices` reads, judges and lists at most: each is up to one read of the disk per table with
-empty caches, and the answer stays within 100 ms then too (ADR-1191)."""
-SERVES = (
-    f"{load.ASSIGNED} WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
-    " AND NOT (a.device_id = ANY(%(excluded)s::uuid[]))"
-)
+DEVICES_MAX = 200
+"""The devices the view `devices` reads, judges and lists at most (ADR-1191)."""
+SERVES = "a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND NOT (a.device_id = ANY(%(excluded)s::uuid[]))"
 """The devices that serve the workgroup `wg` now (module docstring); `excluded`: `OrgView.excluded`."""
 
 UNKNOWN_SQL = (
@@ -94,7 +90,7 @@ VM. The placements of the ticket itself are probed with `LIMIT 1`, no `EXISTS`: 
 the select list whose only tie to the row is an equality from a scan of the whole table (ADR-1191).
 `runplace.CARRIED_SQL` is an `EXISTS` with a second tie (`<>`), which leaves the planner its two index probes alone."""
 CURSOR_SQL = " AND (created_at, page_key) < (%(at)s, %(key)s)"
-NAMES_SQL = f"SELECT d.id, d.name_hint{SERVES} AND a.device_id = ANY(%(devices)s)"
+NAMES_SQL = f"SELECT d.id, d.name_hint{load.ASSIGNED} WHERE {SERVES} AND a.device_id = ANY(%(devices)s)"
 """The names of the devices of a page that serve the workgroup now, by primary key (module docstring)."""
 
 
@@ -170,13 +166,13 @@ def refused(
 def devices_sql() -> str:
     """The first `DEVICES_MAX` devices of a workgroup with what a placed run asks of them: no session, no key and no
     capacity, which `load.candidates` reads for a new session (ADR-1774 section 1). The conditions that do not depend on
-    the moment are those of the candidates (`load.device_sql`; `SERVES` leaves out the excluded ones)."""
+    the moment are those of the candidates (`load.structural_sql`)."""
     return (
         f"SELECT d.id::text, d.name_hint, {class_sql('d')},"
-        " (SELECT p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s FROM hub.device_presence p"
-        " WHERE p.device_id = d.id), d.placement_paused_at IS NULL, d.kind,"
-        f" d.load_score, d.load_measured_at, {runner_version.meets_sql('d')}, (TRUE{load.device_sql(run=True)})"
-        f"{SERVES} ORDER BY a.device_id LIMIT %(most)s"
+        " p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s, d.placement_paused_at IS NULL, d.kind,"
+        f" d.load_score, d.load_measured_at, {runner_version.meets_sql('d')}, (TRUE{load.structural_sql(run=True)})"
+        f"{load.ASSIGNED} LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        f" WHERE {SERVES} ORDER BY a.device_id LIMIT %(most)s"
     )
 
 

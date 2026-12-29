@@ -8047,7 +8047,7 @@ Integers reject booleans.
   - With `view: "devices"`: `{own_device_only,devices:[{device_id,device_name,vm_class,test_vm_cpus,online,session_device,takes_test_vms}],truncated}` – which devices of the workgroup may take a test VM now, whatever room they have, and the sizes of their class.
     With `own_device_only` a test VM starts only on its session's own device.
     A device the platform log excludes is left out (as for `device_name` above).
-    A list of more than 50 devices is cut (`truncated`); `takes_test_vms` is null there for a device with repeated start failures that takes a test VM only while no other device can, which the cut leaves unknown.
+    A list of more than 200 devices is cut (`truncated`); `takes_test_vms` is null there for a device with repeated start failures that takes a test VM only while no other device can, which the cut leaves unknown.
     The devices carry no load, which would tell of the work of others there.
     The hub's answers of both views name the workgroup; the runner answers `unavailable` to one that names another or none.
 - Tool: `get_metrics` **(KOR-53)**
