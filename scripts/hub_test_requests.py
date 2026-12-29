@@ -44,6 +44,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.crypto.wrap import unwrap_key
+from agent_hub.subscription_kinds import SUBSCRIPTIONS
 from agent_hub.wraps.rules import wraps_for
 
 Json = dict[str, Any]
@@ -53,9 +54,9 @@ Signed = Callable[[str, str, str, Json | None], httpx.Response]
 Measured = Callable[[str, str, str, str | None], None]
 """`(device_id, owner_id, subscription_id, family)`: the device reports the outcome of the subscription's first
 measurement; `family` as in `FAMILIES`."""
-FAMILIES: dict[str, str | None] = {"claude_subscription": None, "openai_subscription": "openai"}
-"""Every kind of subscription with the `family` its measurement names (`agent_hub.outbox.bodies.QuotaBody`: none for the
-first program)."""
+FAMILIES = {entry.kind: None if entry.family == "claude" else entry.family for entry in SUBSCRIPTIONS}
+"""Every kind of subscription of the registry (`contracts/subscriptions/kinds.json`) with the `family` its measurement
+names (`agent_hub.outbox.bodies.QuotaBody`: none for the first program)."""
 ENC_ALG = "HPKE-X25519-A256GCM"
 KEPT = ("name", "note", "use", "mailbox")
 """What a login keeps of the body of the subscription it names (`agent_runner.credentials.subscriptions.KEPT`)."""
@@ -108,6 +109,8 @@ def _body(store: Json) -> tuple[str, Json]:
             "kind": "oauth_login",
             "email": store["email"],
         }
+    if "kind" in store:
+        raise RuntimeError(f"the double knows no login of the kind {store['kind']}")
     body: Json = {
         "token": "gho_not_a_real_token",
         "login": str(store["login"]),
