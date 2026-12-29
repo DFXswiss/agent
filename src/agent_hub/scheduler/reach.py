@@ -767,7 +767,7 @@ def subscriptions(
     if logins := frozenset(record.id for record in records if record.login):
         # a device that opens only logged-out ones lacks one while a login serves the session on another
         served = {device: ids & logins for device, ids in served.items()}
-    rest =[device for device in wanted if device not in served]
+    rest = [device for device in wanted if device not in served]
     judged = walk.kind in SUBSCRIPTION_KINDS
     if not served:
         return _ordinary(connection, session_of, walk, wanted, now) if judged else Subscriptions((), None)

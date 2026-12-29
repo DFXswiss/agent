@@ -1686,6 +1686,7 @@ Four places on the hub still gave one program less than the other.
    For the access of a session an own subscription its owner logged out of is one that needs a login (`agent_hub.models.access.own_refusal`, the amendment of 2026-12-16 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)): no session runs on it, it bars no free subscription, and paid DFX access stays barred without the owner's setting `fallback_own_to_dfx` or the task's consent.
    A logged-out record of an organization, or one a person released for it, needs a login as well for a session of a pinned task and for a hosted orchestrator an organization serves: neither has paid access behind it, so it fails for want of an access and a login continues it.
    A session that runs on the record already stays until its provider refuses it.
+   Only a hosted orchestrator moves at its next decision when another organization of its owner has a login its device can open: that one serves it then, a subscription again and never paid access.
    To a session without a pin it is offered as before, because its walk would go on to paid DFX access without it.
    When the hub chooses the access kind of a task, such a record of an organization counts as one with a login, and an own one keeps DFX access barred without that setting; only a hosted orchestrator goes on to an own API key beside an own one ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29).
 4. **A view without a device counts an access only where one device does everything.**
