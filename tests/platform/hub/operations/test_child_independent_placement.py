@@ -260,8 +260,9 @@ def test_a_child_goes_only_to_a_device_that_opens_its_access(
 def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(placed: Any) -> None:
     """No device of the workgroup runs the child's own program: `device_for` answers None, as `_beside_parent` does,
     and the registration takes the reviewer's fallback (`register._review_fallback`); so does an older parent's
-    runner (no `capacity.move`) without the program, whatever another device runs. One with the program keeps the child
-    on its own device, its only usable one, while it starts a child on the program the answer names (`child.program`)."""
+    runner (no `capacity.move`) without the program, whatever another device runs. One with the program keeps the
+    child on its own device, its only usable one, while it starts a child on the program the answer names
+    (`child.program`)."""
     parent = device(STUDIO, studio(), 10)
     other = device(ULTRA, studio(), 60)
     assert placed(STUDIO, parent, other, runs=()) is None

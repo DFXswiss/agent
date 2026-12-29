@@ -422,10 +422,11 @@ def test_a_refused_review_child_falls_back_when_no_device_could_ever_start_the_a
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1882 amendment of 2026-12-23: while no other device announces the second program's runtime and the parent's
-    takes no child placed later, the next attempt of a refused review child (`agent_hub.sessions.child_retry.startable`) never waits without a device - it is an
-    ordinary child of the task on the base's model, placed as any attempt, and the task keeps the fallback `no_device`;
-    the task keeps its pin. The attempt and its fallback choose from candidates read once, without the disk
-    reservations `load.refreshed` reads after the placement lock (ADR-1191)."""
+    takes no child placed later, the next attempt of a refused review child
+    (`agent_hub.sessions.child_retry.startable`) never waits without a device - it is an ordinary child of the task on
+    the base's model, placed as any attempt, and the task keeps the fallback `no_device`; the task keeps its pin. The
+    attempt and its fallback choose from candidates read once, without the disk reservations `load.refreshed` reads
+    after the placement lock (ADR-1191)."""
     reads: list[bool] = []
     within: list[list[bool]] = []
     inputs, start = load.inputs, child_retry.start

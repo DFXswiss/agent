@@ -40,9 +40,11 @@ def _serving(
     *,
     detail: str | None = "credential",
     preference: str | None = None,
+    chosen_again: bool = False,
 ) -> set[str]:
     pinned = None if pin is None else [pin.program, pin.family, pin.kind]
-    return set(model_kinds.serving({"reason": reason, "detail": detail, "pinned": pinned, "preference": preference}))
+    facts = {"reason": reason, "detail": detail, "pinned": pinned, "preference": preference, "open": chosen_again}
+    return set(model_kinds.serving(facts))
 
 
 def test_the_kinds_of_both_programs_are_named() -> None:
@@ -58,6 +60,29 @@ def test_a_pinned_task_takes_exactly_its_kind(
     _bound(monkeypatch, on=True)
     expected = KIND_OF.get((pin.family, pin.kind), set())
     assert _serving(reason, pin, preference="api_key") == _serving(reason, pin) == expected
+
+
+@pytest.mark.parametrize("pin", [item for item in combinations.ALLOWED if (item.family, item.kind) in KIND_OF], ids=str)
+@pytest.mark.parametrize(
+    ("preference", "expected"),
+    [
+        (None, set().union(*KIND_OF.values())),
+        ("auto", set().union(*KIND_OF.values())),
+        ("subscription", {"claude_subscription", "openai_subscription"}),
+        ("api_key", {"anthropic_api_key", "openai_api_key"}),
+        ("platform", None),
+    ],
+)
+def test_a_task_whose_program_the_hub_chooses_again_takes_the_kinds_of_both_programs(
+    monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination, preference: str | None, expected: set[str] | None
+) -> None:
+    """Whichever program it has: what its owner's preference walks, of either one. An owner who prefers DFX access is
+    left with the pin (None). A failure for another reason is answered by no login all the same."""
+    _bound(monkeypatch, on=True)
+    alone = KIND_OF[pin.family, pin.kind]
+    assert _serving(PINNED, pin, preference=preference, chosen_again=True) == (alone if expected is None else expected)
+    assert _serving(PINNED, pin, preference=preference) == alone
+    assert _serving(PINNED, pin, preference=preference, detail="device_runtime", chosen_again=True) == set()
 
 
 @pytest.mark.parametrize("pin", combinations.ALLOWED, ids=str)

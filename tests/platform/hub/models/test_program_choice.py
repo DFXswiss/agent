@@ -17,6 +17,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.agents import choice, combinations, defaults, review2_fallback
@@ -39,7 +40,9 @@ from agent_hub.models import access as decision
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED, facts_of
 from agent_hub.scheduler import load, reschedule, settings
-from agent_hub.sessions import child_retry
+from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.sessions import child_retry, model_kinds, model_retry
+from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import requests
 from agent_hub.usage import binding
 from agent_runner.github import a38_models
@@ -1380,6 +1383,173 @@ def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:
     _grant_operator_subscriptions(keys, keys.bill.scene.reader.id)
     _files(keys, keys.device, _file("max-01", 10))
     assert _decided(keys) == (CODEX, "subscription")
+
+
+# --- a task created while nobody had an access ---
+
+
+def _combination(kind: str) -> dict[str, str]:
+    """The combination a request names for the subscription of `kind`."""
+    return {"agent_program": PROGRAM[kind], "provider_family": FAMILY[kind], "access_kind": "subscription"}
+
+
+def _fails(keys: Keys, session: str) -> None:
+    """The main session's start finds no model access."""
+    _desk(keys).walk(session, "vm_assigning")
+    keys.hub.clock.advance(1)
+    _desk(keys).transition(session, "failed", combinations.UNAVAILABLE)
+
+
+def _without_access(keys: Keys, **request: Any) -> tuple[str, str]:
+    """A new task of the writer, who like the organization holds no access, and its failed main session."""
+    task, session = _new(keys, **request)
+    assert _order(keys, session)[3] == {
+        "trigger": "start",
+        "reason": combinations.UNAVAILABLE,
+        "detail": combinations.CREDENTIAL,
+    }
+    _fails(keys, session)
+    return task, session
+
+
+def _connected(keys: Keys, kind: str, access: str = "subscription") -> int:
+    """The writer stores a login or an API key of the program of `kind`, as `PUT /v1/me/credentials/{kind}` does: the
+    attempts the request itself created; the worker's are created and placed when it returns."""
+    writer = keys.bill.scene.writer.id
+    now, stored = keys.hub.clock.advance(1), kind if access == "subscription" else KEYS[kind]
+    _holds(keys, kind, access)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND kind = %s", now, writer, stored)
+    effects = Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        created = model_retry.after_credential(connection, UUID(writer), stored, now, effects)
+    scheduler_signals.bind(_desk(keys).hub.app.state.hub)
+    effects.flush()
+    scheduler_signals.wait()
+    return created
+
+
+def _mains(keys: Keys, task: str) -> list[str]:
+    """The task's main sessions, oldest first."""
+    found = "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at, id"
+    return [str(session) for (session,) in keys.rows(found, task)]
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_a_login_of_either_program_continues_a_task_created_without_any_access(
+    keys: Keys, kind: str, access: str
+) -> None:
+    """Nothing was there to choose from, so the task got the first program. Red before: only a login of that program
+    continued it. Now one of either does, and its next attempt runs the program there is an access for; the choice is
+    the worker's, never the request's."""
+    task, first = _without_access(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert _connected(keys, kind, access) == 0
+    [failed, second] = _mains(keys, task)
+    assert failed == first
+    assert _pin(keys, task) == (PROGRAM[kind], access, True)
+    assert _order(keys, second)[:2] == (access, "own")
+    assert keys.rows("SELECT count(*) FROM hub.model_retry_due WHERE done_at IS NULL") == [(0,)]
+
+
+@both
+def test_the_model_of_the_role_is_chosen_again_with_the_program(keys: Keys, kind: str) -> None:
+    """The organization's role model runs only in the program of its family: the first attempt of the second program's
+    had none, the next one has it."""
+    _role_model(keys, MODEL[kind])
+    stored = "SELECT model_id, model_by_role FROM hub.task WHERE id = %s"
+    task, _session = _without_access(keys)
+    assert keys.rows(stored, task) == [(MODEL[FIRST], True) if kind == FIRST else (None, False)]
+    _connected(keys, kind)
+    assert keys.rows(stored, task) == [(MODEL[kind], True)]
+
+
+@both
+@pytest.mark.parametrize("named", ["combination", "model"])
+def test_a_program_a_person_named_waits_for_its_own_login(keys: Keys, kind: str, named: str) -> None:
+    """Named itself or by its model: it stays exactly as named, and only a login of that program continues the task."""
+    request = _combination(kind) if named == "combination" else {"model_id": MODEL[kind]}
+    task, first = _without_access(keys, **request)
+    _connected(keys, OTHER[kind])
+    assert _mains(keys, task) == [first]
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", False)
+    assert _connected(keys, kind) == 1
+    assert len(_mains(keys, task)) == 2
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", False)
+
+
+def test_a_model_a_person_chose_since_keeps_the_program_the_hub_gave(keys: Keys) -> None:
+    """The model runs only in that program, so the choice is no longer the hub's."""
+    task, first = _without_access(keys)
+    writer = keys.bill.scene.writer.browser
+    response = writer.put(f"/v1/tasks/{task}/model", json={"model_id": MODEL[FIRST]})
+    assert response.status_code == 200, response.text
+    _connected(keys, SECOND)
+    assert _mains(keys, task) == [first]
+    _connected(keys, FIRST)
+    assert len(_mains(keys, task)) == 2
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[FIRST],)]
+
+
+def test_a_task_that_worked_keeps_its_program(keys: Keys) -> None:
+    """It has a conversation of that program: a later failure for want of an access is answered by its login alone."""
+    task, session = _new(keys)
+    _working(keys, session)
+    _desk(keys).transition(session, "failed", combinations.UNAVAILABLE)
+    with keys.hub.pool.connection() as connection:
+        facts = model_kinds.facts_of(connection, UUID(session), combinations.UNAVAILABLE)
+    assert (facts["open"], model_kinds.serving(facts)) == (False, {FIRST})
+    _connected(keys, SECOND)
+    assert _mains(keys, task) == [session]
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+
+
+@both
+def test_the_next_prompt_of_a_task_without_an_access_chooses_its_program_again(keys: Keys, kind: str) -> None:
+    """A person's follow-up creates the next attempt itself."""
+    task, first = _without_access(keys)
+    keys.hub.clock.advance(1)
+    _own(keys, kind, 10)
+    response = _desk(keys).prompt(keys.bill.scene.writer, task)
+    assert response.status_code == 200, response.text
+    second = response.json()["session_id"]
+    assert _mains(keys, task) == [first, second]
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+def test_the_platforms_own_attempt_chooses_the_program_again(keys: Keys, kind: str) -> None:
+    """The session found no access although its owner holds one, of either program (HOT-51,
+    `agent_hub.sessions.recovery`): the login is older than the session, so no write continues the task."""
+    task, first = _new(keys)
+    before = keys.hub.clock() - timedelta(hours=1)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, _own(keys, kind, 10))
+    _fails(keys, first)
+    causes = "SELECT recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
+    assert keys.rows(causes, task) == [(None,), (combinations.UNAVAILABLE,)]
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@pytest.mark.parametrize("state", ["open", "named", "alive", "worked"])
+def test_the_database_changes_only_a_choice_that_is_open(keys: Keys, state: str) -> None:
+    """The trigger `task_combination_fixed`: the hub's own choice, a failure for want of an access and no work. Who
+    chose never changes."""
+    task, session = _new(keys, **(_combination(FIRST) if state == "named" else {}))
+    if state == "worked":
+        _desk(keys).transition(_working(keys, session), "failed", combinations.UNAVAILABLE)
+    elif state != "alive":
+        _fails(keys, session)
+    change = "UPDATE hub.task_combination SET agent_program = %s, provider_family = %s WHERE task_id = %s"
+    if state == "open":
+        keys.execute(change, PROGRAM[SECOND], FAMILY[SECOND], task)
+    else:
+        with pytest.raises(psycopg.errors.RaiseException, match="never changes"):
+            keys.execute(change, PROGRAM[SECOND], FAMILY[SECOND], task)
+    assert _pin(keys, task)[0] == PROGRAM[SECOND if state == "open" else FIRST]
+    with pytest.raises(psycopg.errors.RaiseException, match="never changes"):
+        keys.execute("UPDATE hub.task_combination SET by_hub = NOT by_hub WHERE task_id = %s", task)
 
 
 # --- a task a session captures ---

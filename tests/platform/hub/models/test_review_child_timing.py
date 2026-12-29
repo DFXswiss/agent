@@ -108,9 +108,9 @@ def bound(keys: Keys) -> Iterator[None]:
 
 def _other_device(keys: Keys, *features: str) -> None:
     """The second program runs on both devices and both take remote children; the other device (`keys.issuer`) is
-    online with room: a review child never stays on its parent's device (ADR-1882, amendment "the reviewer never starts
-    on its parent's device" of 2026-12-21; the deviation from rule E-92 is ADR-1774 section 5 gap (d)), so it goes
-    there, as in `test_review_child._main`."""
+    online with room: the parent's runner did not announce that it starts a child of another program beside its parent
+    (`child.program`, ADR-1882 as amended on 2026-12-29), so the review child goes there, as in
+    `test_review_child._main`."""
     desk = _desk(keys)
     keys.execute(
         "UPDATE hub.device SET features = %s WHERE id = %s", [*features, CAPACITY_MOVE, RUNTIME], keys.issuer.id

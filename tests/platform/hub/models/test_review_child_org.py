@@ -93,8 +93,8 @@ def _wrap(keys: Keys, *devices: Any, org: str | None = None) -> None:
 def _holds_key(keys: Keys) -> None:
     """The organization's devices hold its credential key, as for its first-program subscriptions: the scene's device
     (`keys.device`, where the parent and the pinned main sessions run) and the other device (`keys.issuer`), where a
-    review child of the second program runs (ADR-1882, amendment "the reviewer never starts on its parent's device",
-    `test_review_child._main`)."""
+    review child of the second program runs while the parent's runner does not start one beside its parent
+    (`test_review_child._main`)."""
     _wrap(keys, keys.device, keys.issuer)
 
 

@@ -478,9 +478,9 @@ def test_a_reviewer_falls_back_while_no_platform_device_runs_the_program_for_the
 def test_a_reviewer_goes_to_the_device_that_opens_another_holders_login(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, retried: bool
 ) -> None:
-    """Review 2 of #3711: only the parent's device, whose older runner starts no reviewer, opens the organization's free primary
-    login; the other one opens a free login a member released. The request, and the next attempt of a refused reviewer,
-    run there on that one instead of falling back with `no_device`."""
+    """Review 2 of #3711: only the parent's device, whose older runner starts no reviewer, opens the organization's
+    free primary login; the other one opens a free login a member released. The request, and the next attempt of a
+    refused reviewer, run there on that one instead of falling back with `no_device`."""
     session, ops, _primary, further = _reviewers(keys, monkeypatch, announced=False)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", further)
     keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.issuer.id)

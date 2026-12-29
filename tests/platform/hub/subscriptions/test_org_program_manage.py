@@ -1627,7 +1627,7 @@ def test_every_login_of_an_organization_marks_the_members_whose_hosted_orchestra
 ) -> None:
     """Every way an organization's subscription is stored, of either program, continues the hosted orchestrators of its
     members (`model_retry.after_org_credential`), also a login the platform made itself; a device's renewal of a stored
-    one and a write that left the login alone mark nobody."""
+    one, a write that left the login alone and a logout mark nobody."""
     studio = _studio(desk)
     monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
     task, _session = studio.scene.start_session()
@@ -1667,9 +1667,11 @@ def test_every_login_of_an_organization_marks_the_members_whose_hosted_orchestra
     assert after(by_device(2), 2) == written
     # a new name or note is no login either
     assert after(_put(admin, sealed(admin, 3), 2, same_login=True), 3) == written
+    # a logout ends the login: an attempt would find no access
+    assert after(_put(admin, sealed(admin, 4), 3, logout=True), 4) == written
     # the platform's own login names the account's address without a request
     named = {"address": own_address(studio.org_epoch()), "addresses": [org_address(studio.org)]}
-    assert after(by_device(4, **named), 4) == [(studio.scene.writer.id, 1, [model_retry.ORG_KIND + kind])]
+    assert after(by_device(5, **named), 5) == [(studio.scene.writer.id, 1, [model_retry.ORG_KIND + kind])]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
@@ -1677,7 +1679,7 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
     desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """Written by its ID, by the owner or by the platform's own login (`model_retry.after_own_record`); a new name
-    or note, a device's renewal and a repeat of the stored bytes mark nobody."""
+    or note, a device's renewal, a repeat of the stored bytes and a logout, which says so (`logout`), mark nobody."""
     studio = _studio(desk)
     monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
     writer, device, record_id = studio.scene.writer, studio.scene.device, str(uuid7())
@@ -1709,8 +1711,12 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
     _online(studio, device)
     assert after(by_device(4), 4) == [(writer.id, 0, [kind])]
     assert after(by_device(5, address=own_address()), 5) == [(writer.id, 1, [kind])]
-    # the tool names no address for the login of the computer it writes into a record; a logout looks the same
+    # the tool names no address for the login of the computer it writes into a record; an older client's logout looks
+    # the same, so only the word tells them apart
     assert after(_put(writer, sealed(writer, 6), 5), 6) == [(writer.id, 2, [kind])]
+    assert after(_put(writer, sealed(writer, 7), 6, logout=True), 7) == [(writer.id, 2, [kind])]
+    # an owner's client names the address of the account the record stays named for beside it
+    assert after(_put(writer, sealed(writer, 8), 7, logout=True, address=own_address()), 8) == [(writer.id, 2, [kind])]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
@@ -1757,11 +1763,14 @@ def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(
     assert used(4, [studio.org], same_login=True) == [(waiting, 0)]
     assert used(5, [studio.org]) == [(waiting, 1)]  # says nothing of a login that stayed
     assert used(6, [], same_login=True) == [(waiting, 1)]
+    # a record that holds no login any more serves nobody, whoever its use names
+    assert used(7, [studio.org], logout=True) == [(waiting, 1)]
+    assert used(8, [], same_login=True) == [(waiting, 1)]
     if org:
         return
     # the pool and the person's own sessions are releases as well
-    assert used(7, [], pool=True, same_login=True) == [(waiting, 2)]
-    assert used(8, [author.id], addresses=[], same_login=True) == [(waiting, 3)]
+    assert used(9, [], pool=True, same_login=True) == [(waiting, 2)]
+    assert used(10, [author.id], addresses=[], same_login=True) == [(waiting, 3)]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
