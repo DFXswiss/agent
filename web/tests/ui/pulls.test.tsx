@@ -1639,7 +1639,8 @@ describe('Who worked on it (ADR-650)', () => {
         parent_session_id: SUB,
         depth: 1,
         state: 'stopped',
-        model_id: 'claude-fable-5-2',
+        model_id: 'gpt-6.3-astra',
+        model_label: 'GPT-6.3 Astra',
         created_at: rows[0]!.at,
         ended_at: null,
       },
@@ -1679,7 +1680,7 @@ describe('Who worked on it (ADR-650)', () => {
     // one line per task: each session with its kind, model and roles, every entry once
     const line = within(tasks[0]!).getByTestId('pulls.involved.line').textContent!;
     expect(line).toMatch(
-      /^Main session: Opened it \(.+\); Subagent · claude-fable-5-2: Review 1 \(.+\); 1 more sessions of the task took no part$/,
+      /^Main session: Opened it \(.+\); Subagent · GPT-6\.3 Astra: Review 1 \(.+\); 1 more sessions of the task took no part$/,
     );
     // the other task's session is not named by the hub: its push stands in the task's line, after the review
     expect(within(tasks[1]!).getByTestId('pulls.involved.line')).toHaveTextContent(/^Pushed after a review \(.+\)$/);

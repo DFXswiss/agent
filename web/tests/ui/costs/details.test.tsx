@@ -18,12 +18,15 @@ const COSTS = `/o/${ORG}/costs`;
 const refusal = (pointer: string) => new HubError('request_invalid', 400, { pointers: [pointer] });
 const model = (index: number) => ({
   model_id: `model-${index}`,
+  // the hub names every second one; a model without a name keeps its ID
+  model_label: index % 2 === 0 ? `Name ${index}` : null,
   tokens: 1000 * (10 - index),
   computed_micro_usd: 100_000 * (10 - index),
   share: (10 - index) / 55,
   real_micro_usd: 0,
 });
 const MODELS = [...Array.from({ length: 8 }, (_, index) => model(index)), { ...model(9), model_id: null }];
+const NAMES = [...MODELS.slice(0, 8).map((item) => item.model_label ?? item.model_id), 'Model not known'];
 
 afterEach(() => {
   cleanup();
@@ -182,7 +185,7 @@ describe('the tokens by model', () => {
       `${COSTS}/people/${ADA}?period=30d`,
     );
     const names = screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
-    expect(names).toEqual([...MODELS.slice(0, 8).map((item) => item.model_id), 'Model not known']);
+    expect(names).toEqual(NAMES);
     // the head of the tokens orders by them: the most first, then the fewest
     const tokens = () => screen.getAllByTestId('costs.list.sort').find((button) => button.dataset.column === 'tokens')!;
     fireEvent.click(tokens());
@@ -203,13 +206,13 @@ describe('the tokens by model', () => {
     expect(screen.getByTestId('costs.models.page.title')).toHaveTextContent('Tokens by model');
     expect(screen.getByTestId('costs.models.page.back')).toHaveAttribute('href', `${COSTS}?period=30d`);
     const names = screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
-    expect(names).toEqual([...MODELS.slice(0, 8).map((item) => item.model_id), 'Model not known']);
+    expect(names).toEqual(NAMES);
     const first = screen.getAllByTestId('costs.model.row')[0]!;
     expect(within(first).getByTestId('costs.row.computed')).toHaveTextContent('Computed $1.00');
     expect(within(first).getByTestId('costs.row.real')).toHaveTextContent('Real $0.00');
     expect(within(first).getByTestId('costs.model.tokens')).toHaveTextContent('10K tokens');
     expect(within(first).getByTestId('costs.model.share')).toHaveAccessibleName(
-      /^Share of model-0 of the computed token costs: \d+ %$/,
+      /^Share of Name 0 of the computed token costs: \d+ %$/,
     );
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by model' }), { target: { value: 'not known' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.model.row')).toHaveLength(1));

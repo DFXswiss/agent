@@ -67,6 +67,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
+from agent_hub.sessions.rows import model_label
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outcomes import COSTED, LISTED
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
@@ -543,7 +544,7 @@ def _person_row(row: Sequence[Any], whole: Whole) -> dict[str, Any]:
 
 def _model_row(row: Sequence[Any], whole: Whole) -> dict[str, Any]:
     model, tokens, api = row[:3]
-    return {"model_id": model or None, **_part(int(tokens), int(api), whole)}
+    return {"model_id": model or None, "model_label": model_label(model or None), **_part(int(tokens), int(api), whole)}
 
 
 def _readable(connection: Connection, org: UUID, caller: UUID) -> set[str]:

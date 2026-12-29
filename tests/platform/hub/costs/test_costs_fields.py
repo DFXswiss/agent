@@ -93,7 +93,14 @@ def test_every_field_of_the_overview(costs: Costs, scene: dict[str, Any]) -> Non
     assert body["totals"] == _totals() | {"people": 1, "without_task": {"real_micro_usd": 0, "charges": 0}}
     assert body["by_type"] == _by_type()
     assert body["models"] == [
-        {"model_id": "m-1", "tokens": 10, "computed_micro_usd": 700, "share": 1.0, "real_micro_usd": 300}
+        {
+            "model_id": "m-1",
+            "model_label": None,
+            "tokens": 10,
+            "computed_micro_usd": 700,
+            "share": 1.0,
+            "real_micro_usd": 300,
+        }
     ]
     assert body["by_person"] == [
         {

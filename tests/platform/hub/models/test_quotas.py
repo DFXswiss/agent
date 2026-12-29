@@ -425,3 +425,67 @@ def test_a_limit_of_an_own_subscription_is_named_at_its_provider(keys: Keys, sub
     own = _quotas(keys)["own"]
     assert [row["limited"] for row in own["providers"]] == [None] * len(SUBSCRIPTIONS)
     assert (own["limited"] is None) is not by_owner(subscription_kind, True)
+
+
+@each_kind()
+def test_a_refused_reading_names_the_first_refusal_in_a_row(keys: Keys, subscription_kind: str) -> None:
+    """`unreadable.since` is the start of the refusal for every kind: a further refused reading keeps it, a reading that
+    worked ends it, and the next refusal starts anew."""
+    meter, family = keys.bill.meter, BY_KIND[subscription_kind].family
+    writer, now = meter.desk.scene.writer, keys.hub.clock()
+    meter.login(writer, subscription_kind)
+
+    def reading(seconds: int, *windows: Json) -> str:
+        """The reading `seconds` before now, refused without a window; its time."""
+        at = format_time(now - timedelta(seconds=seconds))
+        body: Json = {"owner_id": writer.id, "fetched_at": at}
+        body |= {} if by_owner(subscription_kind, True) else {"family": family}
+        body |= {"windows": list(windows)} if windows else {"unavailable": True}
+        meter.desk.online(meter.low)
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        return at
+
+    def refused() -> Any:
+        answer = writer.browser.get("/v1/me/quotas")
+        assert answer.status_code == 200, answer.text
+        [found] = [entry for entry in answer.json()["providers"] if entry["provider"] == family]
+        return found["unreadable"]
+
+    first = reading(50)
+    assert refused() == {"since": first}
+    reading(40)
+    assert refused() == {"since": first}
+    reading(30, window("five_hour", 10, format_time(now + timedelta(hours=2))))
+    assert refused() is None
+    again = reading(20)
+    assert refused() == {"since": again}
+    reading(10)
+    assert refused() == {"since": again}
+
+
+def test_a_refusal_from_before_the_column_stays_usable(keys: Keys) -> None:
+    """A row the previous hub code refused has no start of its own: the reading it holds is the start, also after the
+    next refusal."""
+    meter = keys.bill.meter
+    writer, now = meter.desk.scene.writer, keys.hub.clock()
+    [entry] = [entry for entry in SUBSCRIPTIONS if not by_owner(entry.kind, True)]
+    meter.login(writer, entry.kind)
+    before, after = format_time(now - timedelta(seconds=50)), format_time(now - timedelta(seconds=10))
+    keys.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " SELECT id, owner_id, NULL, true, %s, %s FROM hub.credential WHERE owner_id = %s AND kind = %s",
+        parse_time(before),
+        meter.low.id,
+        writer.id,
+        entry.kind,
+    )
+
+    def since() -> Any:
+        providers = writer.browser.get("/v1/me/quotas").json()["providers"]
+        return next(item["unreadable"] for item in providers if item["provider"] == entry.family)
+
+    assert since() == {"since": before}
+    body = {"owner_id": writer.id, "family": entry.family, "unavailable": True, "fetched_at": after}
+    meter.desk.online(meter.low)
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+    assert since() == {"since": before}

@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.agents import combinations, programs, retirement
 from agent_hub.agents.pinning import of_task
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.models import access, allowed
 from agent_runner.model import ordered, orders, selection
@@ -64,15 +65,28 @@ def _runs(keys: Keys, session: str) -> str | None:
         assert child["model_id"] == model
         assert "source" not in child  # the setting for subagents is not where the model came from
         assert entry.get("model_required", False) is False
-    # a session of a further program has none: its task's pin is its binding (`access.bind`)
-    assert ("binding" in entry) is ("program" not in entry)
-    assert entry.get("binding", {}).get("model_id") in (None, model)
+    # every field an older runner may read the model from names the same one
+    assert entry.get("binding", {"model_id": model})["model_id"] == model
+    if "program" in entry:
+        assert entry["program"]["model_id"] == model
     found = runner_desired.parse(entry)
     env = SimpleNamespace(
         catalog=selection.load_catalog(None), device_kind="org", strategies=dict(selection.BUILTIN), context=None
     )
     assert ordered._served(env, found, orders.parse(entry["access"])).model_id == model
     return model
+
+
+def _reports(keys: Keys, session: str, model: str) -> None:
+    """The first transition of `session` that reports its access: it runs on a subscription and on `model`."""
+    keys.execute("UPDATE hub.session SET state = 'vm_assigning' WHERE id = %s", session)
+    at = format_time(keys.hub.clock())
+    body = {"session_id": session, "state": "vm_ready", "reason": None, "at": at}
+    body |= {"model_access": "subscription", "model_id": model}
+    assert keys.status("session_transition", body, keys.device) == ("ok", None)
+    assert keys.rows("SELECT bound_family, bound_model_id FROM hub.session WHERE id = %s", session) == [
+        ("claude", model)
+    ]
 
 
 STORED = ("request", "setting", "task", "role", "owner", "binding")
@@ -87,8 +101,9 @@ def _store(keys: Keys, program: Program, session: str, where: str, model: str) -
         keys.execute(
             "UPDATE hub.session SET bound_family = 'claude', bound_model_id = %s WHERE id = %s", model, session
         )
-    elif where == "binding":  # the task's pin binds a session of the second program, its task names the model
+    elif where == "binding":  # a session of the second program is bound by its first report of a model access
         _task(keys, session, model_id=model)
+        _reports(keys, session, model)
     else:
         column = "requested_model" if where == "request" else "subagent_setting_model"
         keys.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", model, session)

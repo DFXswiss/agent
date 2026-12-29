@@ -170,6 +170,7 @@
   "models": [
     {
       "model_id": "claude-fable-5-2",
+      "model_label": "Fable 5.2",
       "tokens": 10000000,
       "api_micro_usd": 140000001,
       "subscription_micro_usd": 93333334,

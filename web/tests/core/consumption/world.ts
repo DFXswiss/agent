@@ -64,7 +64,7 @@ export function consumptionBody(task: string, overrides: Record<string, unknown>
       equivalent: TOTAL_EQUIVALENT,
     },
     models: [
-      { model_id: 'claude-opus-5-5', ...AI, value_micro_usd: 2_000_000 },
+      { model_id: 'claude-opus-5-5', model_label: 'Opus 5.5', ...AI, value_micro_usd: 2_000_000 },
       { model_id: null, ...AI, value_micro_usd: 500_000 },
     ],
     sessions: [
@@ -93,6 +93,7 @@ export function consumptionBody(task: string, overrides: Record<string, unknown>
         role: 'main',
         state: 'working',
         model_id: 'claude-opus-5-5',
+        model_label: 'Opus 5.5',
         created_at: '2026-11-21T10:00:00.000Z',
         ended_at: null,
         runtime_ms: 3_600_000,

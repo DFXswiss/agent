@@ -3423,6 +3423,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
+  Here, in the session table, on the costs pages and in the sessions of a pull request a model stands by the name the hub gives with it (`model_label`), of every provider alike, and by its ID without one (`rowModel`); the searches find it by both.
 - **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
   The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's number (`total.sessions`) leads to `/o/:org/t/:task/consumption/sessions` (§12.3c C3).
   That page reads `GET /v1/tasks/{task}/consumption/sessions` in pages while scrolling and shows every figure of a session in words (the windowed list `task.consumption.sessions`).

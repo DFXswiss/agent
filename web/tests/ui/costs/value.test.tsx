@@ -232,7 +232,7 @@ describe('the overview of the AI value', () => {
       within(models)
         .getAllByTestId('value.model.name')
         .map((item) => item.textContent),
-    ).toEqual(['claude-fable-5-2', 'Model not known']);
+    ).toEqual(['Fable 5.2', 'Model not known']);
     expect(within(models).getAllByTestId('value.models.list.item')[1]).toHaveAttribute('data-model', '');
     expect(within(models).getAllByTestId('value.row.share')).toHaveLength(2);
     // the chart is loaded on its own, after the page

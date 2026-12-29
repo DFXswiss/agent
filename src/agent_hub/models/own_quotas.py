@@ -29,11 +29,13 @@ from agent_hub.subscriptions.reported import by_owner
 Connection = psycopg.Connection[Any]
 WINDOW = ("window", "used_percent", "resets_at", "severity")
 RECORD_READINGS = (
-    "SELECT c.kind, q.windows, q.unreadable, q.fetched_at, q.device_id FROM hub.credential c"
+    "SELECT c.kind, q.windows, q.unreadable, q.fetched_at, q.device_id, COALESCE(q.unreadable_since, q.fetched_at)"
+    " FROM hub.credential c"
     " JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary"
 )
-"""The newest readings of the primary records whose reading is kept with the record."""
+"""The newest readings of the primary records whose reading is kept with the record, each with the start of its
+refusal: of a row last refused before the column `unreadable_since` was there the time of that reading."""
 
 
 def quota_rows(connection: Connection, user_id: UUID) -> list[dict[str, Any]]:
@@ -93,11 +95,11 @@ def own_quotas(connection: Connection, user: UUID, now: datetime) -> list[dict[s
             windows, refused = quota_rows(connection, user), unreadable_since(connection, user)
             limited = reported_limit(connection, user, now)
         elif entry.kind in read:
-            listed, unreadable, fetched, device = read[entry.kind]
+            listed, unreadable, fetched, device, since = read[entry.kind]
             at = {"fetched_at": format_time(fetched), "device_id": str(device)}
             rows = sorted(listed or [], key=lambda item: str(item["window"]))
             windows = [{**{name: item[name] for name in WINDOW}, **at} for item in rows]
-            refused = {"since": format_time(fetched)} if unreadable else None
+            refused = {"since": format_time(since)} if unreadable else None
         else:
             windows, refused = [], None
         limit = held.get(keys[entry.kind])

@@ -53,6 +53,7 @@ from agent_hub.costs.periods import Span
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.sessions.rows import model_label
 
 Connection = psycopg.Connection[Any]
 Row = dict[str, Any]
@@ -513,6 +514,7 @@ def _model_row(row: Sequence[Any], tokens_total: int) -> dict[str, Any]:
     model, tokens, computed, real = row[:4]
     return {
         "model_id": model or None,
+        "model_label": model_label(model or None),
         "tokens": int(tokens),
         "computed_micro_usd": int(computed),
         "share": share(int(computed), tokens_total),

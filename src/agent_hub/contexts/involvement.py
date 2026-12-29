@@ -69,6 +69,7 @@ from agent_hub.errors import HubError
 from agent_hub.pulls import linked, tasks
 from agent_hub.records import contained, outside
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.rows import model_label
 from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
@@ -492,6 +493,7 @@ def session_json(row: tuple[Any, ...]) -> dict[str, Any]:
         "depth": row[3],
         "state": row[4],
         "model_id": row[5],
+        "model_label": model_label(row[5]),
         "created_at": format_time(row[6]),
         "ended_at": None if row[7] is None else format_time(row[7]),
     }

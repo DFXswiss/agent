@@ -424,7 +424,7 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
   - Request → Response: → `{quotas,unreadable:{since}|null,providers:[{provider,windows,unreadable:{since}|null,limited:{at,until,readable}|null}]}`:
-    `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading and the limit that holds now, null once it passed.
+    `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading - the first refusal in a row, for every kind - and the limit that holds now, null once it passed.
     No windows = "not available" (no subscription, never polled, or the polling device reported `unavailable`).
     `quotas` (the `quota_snapshot` rows of the user) and `unreadable` are the entry of the one kind whose reading is kept with its owner, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows in `quotas`; `providers` is whole on every page; without them the answer is the whole list as before.
@@ -1126,7 +1126,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: → `{link,involved,truncated,tasks,tasks_truncated}`: who took part in the pull request of the opaque tag - `link` as `GET .../pr-links/{epoch}/{tag}` answers it or null; `involved` every `pr_involvement_row` `{id,task_id,session_id,user_id,role,sealed,at}` oldest first (at most 1000;
     exactly one of `session_id` - the acting session of a succeeded operation, `id` the operation - and `user_id` - a person who asked, role `asked`; `sealed` the body of `04-crypto.md` §4.11a bound to the row's task and origin);
-    `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,created_at,ended_at}`, main sessions and the subagents under them);
+    `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,model_label?,created_at,ended_at}`, main sessions and the subagents under them);
     neither link nor row: the empty form (`link` null, no rows, no tasks), so a `404` means a hub without this route; the clients show `truncated`, `tasks_truncated` and `sessions_truncated` as an incomplete list; read audit `read.workgroup.pr_involvement`.
     With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once; null: more than 1000, not counted): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page
 - Endpoint: `POST /v1/workgroups/{wg}/pr-involvement` **(ADR-650)**
@@ -4755,10 +4755,11 @@ Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the 
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, cache_tokens,
 context_share|null, value_micro_usd, value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null,
-memory|null}, models: [{model_id|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
-depth, role: main|subagent, state, model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
+memory|null}, models: [{model_id|null, model_label?|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
+depth, role: main|subagent, state, model_id, model_label?|null, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
 cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
 memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`.
+`model_label` is the name of the model in the hub's catalog, of every provider alike, null for one it does not name.
 The summary carries the figures
 of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
 `context_share` (the share of its context window the last request of the current main session - the newest session
@@ -4885,7 +4886,7 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
                   unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
     real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
                                                      # both list only the types with a quantity or an amount
-  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
+  models: [ { model_id|null, model_label?|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
                                                     # at most 1000 (MODELS_MAX)
   models_truncated?,                                # true when the span has more models; absent otherwise
   models_count,                                     # the models with tokens or a charge in the span, before the cut
@@ -6149,6 +6150,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none)
     nor its `subagent.request` (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (ADR-1032) named a model - its parent's binding (ADR-791 §2;
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
+    a session of a further agent program is bound by its first transition alone, and its binding here names `program.model_id`, so no field of the entry names another model than the hub's decision;
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?` (the VM an operator chose, else the running session VM the hub named with the placement, `session.join_vm_id`, ADR-3028:
     a preference, the runner measures the VM before it takes it; none in a test workgroup)`,vm_new_allowed?` (no longer sent, ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
     a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,vm_class` (the class of the device, M6 or M5;

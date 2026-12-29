@@ -110,6 +110,8 @@ describe('the tab Consumption', () => {
       'tokens: 6,500 · requests: 4 · comparison value $0.50',
     ]);
     expect(screen.getByText('Model not reported')).toBeVisible();
+    expect(screen.getAllByText('Opus 5.5').length).toBeGreaterThan(1); // the figures per model and the session table
+    expect(screen.queryByText('claude-opus-5-5')).toBeNull();
     // the session table: Session, Model, State, Tokens, Runtime; every figure in words in the sheet of its row
     const sessions = screen.getAllByTestId('consumption.session.row');
     expect(sessions.map((node) => node.dataset.role)).toEqual(['subagent', 'main']);
@@ -121,7 +123,7 @@ describe('the tab Consumption', () => {
     expect(sub).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Finished');
     expect(sub).toHaveTextContent('CPU not measured · memory not measured');
     const main = sessionText(sessions[1]!.dataset.session!);
-    expect(main).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Running · 1 h');
+    expect(main).toHaveTextContent('Main session 0190f000 · Opus 5.5 · Running · 1 h');
     expect(main).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
     expect(main).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
     expect(main).not.toHaveTextContent('charged');

@@ -48,6 +48,7 @@
                 "depth": 0,
                 "state": "idle",
                 "model_id": "claude-opus-5-5",
+                "model_label": "Opus 5.5",
                 "created_at": "2026-12-04T10:00:00.000Z",
                 "ended_at": null
               },
@@ -57,6 +58,7 @@
                 "depth": 1,
                 "state": "stopped",
                 "model_id": "claude-opus-5-5",
+                "model_label": "Opus 5.5",
                 "created_at": "2026-12-04T10:00:00.000Z",
                 "ended_at": "2026-12-04T10:00:00.000Z"
               }

@@ -77,6 +77,7 @@
   "models": [
     {
       "model_id": "claude-opus-5-5",
+      "model_label": "Opus 5.5",
       "requests": 12,
       "input_tokens": 40000,
       "output_tokens": 8000,
@@ -88,6 +89,7 @@
     },
     {
       "model_id": "claude-sonnet-5-5",
+      "model_label": "Sonnet 5.5",
       "requests": 12,
       "input_tokens": 40000,
       "output_tokens": 8000,
@@ -106,6 +108,7 @@
       "role": "subagent",
       "state": "stopped",
       "model_id": "claude-sonnet-5-5",
+      "model_label": "Sonnet 5.5",
       "created_at": "2026-12-02T10:00:00.000Z",
       "ended_at": "2026-12-02T10:20:00.000Z",
       "runtime_ms": 1200000,
@@ -136,6 +139,7 @@
       "role": "main",
       "state": "working",
       "model_id": "claude-opus-5-5",
+      "model_label": "Opus 5.5",
       "created_at": "2026-12-02T10:00:00.000Z",
       "ended_at": null,
       "runtime_ms": 3600000,

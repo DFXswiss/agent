@@ -88,6 +88,7 @@
   "models": [
     {
       "model_id": "deepseek/deepseek-v4.1-flash-1017",
+      "model_label": null,
       "tokens": 12000,
       "computed_micro_usd": 2000,
       "share": 1,
@@ -95,6 +96,7 @@
     },
     {
       "model_id": null,
+      "model_label": null,
       "tokens": 0,
       "computed_micro_usd": 0,
       "share": 0,

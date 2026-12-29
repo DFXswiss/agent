@@ -9,6 +9,7 @@ import '../../../core/i18n/lazy/calm';
 import { type ReactNode, useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../core/billing/billing';
+import { rowModel } from '../../../core/chat/claude';
 import { exactTime } from '../../../core/calm/time';
 import { PRICED_RESOURCES } from '../../../core/consumption/consumption';
 import {
@@ -591,8 +592,8 @@ export function useModelColumns(): Column<ModelRow>[] {
       header: t('costs.col.model'),
       kind: 'title',
       sortable: true,
-      cell: (row) => (row.modelId === null ? t('costs.models.unknown') : row.modelId),
-      sortValue: (row) => row.modelId ?? '',
+      cell: (row) => rowModel(row, t('costs.models.unknown')),
+      sortValue: (row) => rowModel(row, ''),
     },
     {
       id: 'computed',
@@ -612,7 +613,7 @@ export function useModelColumns(): Column<ModelRow>[] {
         <Meter
           value={Math.round(row.share * 100)}
           max={100}
-          label={t('costs.share.model', { model: row.modelId ?? t('costs.models.unknown') })}
+          label={t('costs.share.model', { model: rowModel(row, t('costs.models.unknown')) })}
           testId="costs.model.share"
         />
       ),

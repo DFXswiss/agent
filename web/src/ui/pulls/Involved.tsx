@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { addressWith } from '../../core/calm/query';
 import { logTime } from '../../core/calm/time';
+import { rowModel } from '../../core/chat/claude';
 import { formatNumber, localTimeZone } from '../../core/i18n/format';
 import { parsePullAddress, type PullRef } from '../../core/pulls/address';
 import { deepLinkPath, EPOCH_KEY, INVOLVED_LIST, LIST_KEY, TAG_KEY } from '../../core/pulls/deeplink';
@@ -88,7 +89,7 @@ function taskLine(t: I18n['t'], time: (at: string) => string, task: InvolvedTask
   const shown = task.sessions.filter((session) => session.kind === 'main' || session.roles.length > 0);
   const parts = shown.map((session) => {
     const kind = t(`pulls.involved.session.${session.kind}`);
-    const model = session.modelId === null ? '' : ` · ${session.modelId}`;
+    const model = session.modelId === null ? '' : ` · ${rowModel(session, '')}`;
     const roles = session.roles.map((entry) => entryText(t, time, entry)).join(', ');
     return roles === '' ? `${kind}${model}` : `${kind}${model}: ${roles}`;
   });

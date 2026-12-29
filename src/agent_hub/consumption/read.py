@@ -73,6 +73,7 @@ from agent_hub.monitoring.rollup import (
     egress_price,
     ran,
 )
+from agent_hub.sessions.rows import model_label
 from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
@@ -388,9 +389,10 @@ def _models(connection: Connection, task: UUID, total: Mapping[str, int], value:
         for name in AI:
             rest[name] -= ai[name]
         rest_value -= int(values[-1])
-        rows.append({"model_id": model, **ai, "value_micro_usd": int(values[-1])})
+        rows.append({"model_id": model, "model_label": model_label(model), **ai, "value_micro_usd": int(values[-1])})
     if any(rest.values()) or rest_value:
-        rows.append({"model_id": None, **_ai(rest[name] for name in AI), "value_micro_usd": rest_value})
+        nameless = {"model_id": None, "model_label": None}
+        rows.append({**nameless, **_ai(rest[name] for name in AI), "value_micro_usd": rest_value})
     return sorted(rows, key=lambda row: (-row["tokens"], row["model_id"] is None, row["model_id"] or ""))
 
 
@@ -472,6 +474,7 @@ def _session_json(row: tuple[Any, ...], now: datetime, figures: Mapping[str, Any
             "role": "main" if depth == 0 else "subagent",
             "state": state,
             "model_id": model,
+            "model_label": model_label(model),
             "created_at": format_time(created),
             "ended_at": None if ended is None else format_time(ended),
             "runtime_ms": _runtime_ms(row, now),

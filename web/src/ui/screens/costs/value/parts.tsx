@@ -25,6 +25,7 @@ import {
   type ValueView,
 } from '../../../../core/costs/value';
 import { type Program, PROGRAMS } from '../../../../core/credentials/subscriptions';
+import { rowModel } from '../../../../core/chat/claude';
 import { formatCompact, formatNumber } from '../../../../core/i18n';
 import type { ChartData, Range } from '../../../../core/monitoring/series';
 import { providerName } from '../../../../core/subscriptions/subscriptions';
@@ -299,7 +300,7 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
 /** A model by its name ("Model not known" for the hub's unknown model). */
 export const useModelName = (): ((row: ValueModel) => string) => {
   const { t } = useI18n();
-  return (row) => row.modelId ?? t('costs.models.unknown');
+  return (row) => rowModel(row, t('costs.models.unknown'));
 };
 
 /** One model: its name, the chosen view's value, the tokens and the hub's share as a bar. */

@@ -12,6 +12,7 @@ import {
   type SessionRow,
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
+import { rowModel } from '../../../core/chat/claude';
 import '../../../core/i18n/lazy/consumption';
 import '../../../core/i18n/lazy/watching';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -140,7 +141,8 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
     [
       roleName(t, session),
       session.sessionId,
-      session.modelId ?? t('consumption.model.none'),
+      rowModel(session, t('consumption.model.none')),
+      session.modelId ?? '',
       t(`task.state.${session.state}`),
     ].join(' ');
   const testId = 'task.consumption.sessions.page';

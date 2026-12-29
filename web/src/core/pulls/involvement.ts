@@ -70,6 +70,8 @@ export interface InvolvedSession {
   readonly kind: 'main' | 'subagent';
   readonly parentSessionId: string | null;
   readonly modelId: string | null;
+  /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
+  readonly modelLabel?: unknown;
   readonly roles: readonly Entry[];
 }
 
@@ -213,6 +215,7 @@ function sessionsOf(row: Record<string, unknown> | undefined, mine: readonly Ent
         kind: parent === null ? ('main' as const) : ('subagent' as const),
         parentSessionId: parent,
         modelId: typeof session.model_id === 'string' ? session.model_id : null,
+        modelLabel: session.model_label,
         roles: mine.filter((entry) => entry.sessionId === session.session_id),
       },
     ];

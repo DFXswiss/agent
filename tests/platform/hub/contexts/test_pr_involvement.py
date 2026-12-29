@@ -10,10 +10,12 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents.pinning import family_of
 from agent_hub.contexts import involvement
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
+from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
@@ -21,6 +23,7 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.kind_cases import each_kind
 
 pytestmark = without_auto_fix
 """The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
@@ -406,3 +409,20 @@ def test_rows_go_with_their_task_and_keep_one_origin(ops: Ops) -> None:
             ops.desk.execute(insert, new_id(), scene.wg, TAG, task, session_id, user_id, role, body)
     ops.desk.execute("DELETE FROM hub.task WHERE id = %s", task)
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(0,)]
+
+
+@each_kind()
+def test_the_sessions_of_a_pull_request_name_their_model(ops: Ops, subscription_kind: str) -> None:
+    """The model of a session stands with the name of the hub's catalog, of every provider alike."""
+    catalog = ops.hub.config.model_catalog
+    family = BY_KIND[subscription_kind].family
+    model = next(model for model in catalog.models() if family_of(catalog, model) == family)
+    task, main = ops.session()
+    named, nameless = subagent(ops, task, main, model), subagent(ops, task, main, "model-without-a-name")
+    assert involve(ops, named, done(ops, named, "review.verdict"), "reviewed") == (200, {"replayed": False})
+    for query in ("", "?limit=10"):
+        status, found = error(ops.scene.reader.browser.get(path(ops) + query))
+        assert status == 200
+        labels = {row["session_id"]: row["model_label"] for row in found["tasks"][0]["sessions"]}
+        assert (labels[named], labels[nameless]) == (catalog.models()[model]["label"], None)
+        assert labels[named] != model

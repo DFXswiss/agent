@@ -68,6 +68,8 @@ export interface TypeRow {
 export interface ModelRow {
   /** Null: the model is not known (the hub lists it last). */
   readonly modelId: string | null;
+  /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
+  readonly modelLabel?: unknown;
   readonly tokens: number;
   readonly computedMicroUsd: number;
   readonly share: number;
@@ -269,7 +271,14 @@ function modelRow(value: unknown): ModelRow | null {
   const figures = [amount(value.tokens), amount(value.computed_micro_usd), amount(value.real_micro_usd)];
   const share = shareOf(value.share);
   if ((value.model_id !== null && modelId === null) || figures.includes(null) || share === null) return null;
-  return { modelId, tokens: figures[0]!, computedMicroUsd: figures[1]!, share, realMicroUsd: figures[2]! };
+  return {
+    modelId,
+    modelLabel: value.model_label,
+    tokens: figures[0]!,
+    computedMicroUsd: figures[1]!,
+    share,
+    realMicroUsd: figures[2]!,
+  };
 }
 
 function personRow(value: unknown): PersonCosts | null {

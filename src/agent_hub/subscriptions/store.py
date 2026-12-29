@@ -352,13 +352,27 @@ def rows_for(
     return found
 
 
-UPSERT_READING = (
-    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
-    " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+_INSERT_READING = (
+    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id,"
+    " unreadable_since) SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s,"
+    " CASE WHEN %(unreadable)s THEN %(fetched)s::timestamptz END FROM hub.credential c"
+)
+_NEWER_READING = (
     " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
+    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, unreadable_since ="
+    " CASE WHEN EXCLUDED.unreadable AND hub.subscription_quota.unreadable"
+    " THEN COALESCE(hub.subscription_quota.unreadable_since, hub.subscription_quota.fetched_at)"
+    " ELSE EXCLUDED.unreadable_since END"
     " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
+)
+"""A newer reading replaces the stored one. `unreadable_since` is the first refusal in a row: a further refusal keeps
+it - of a row from before the column (migration `20261229030002_subscription_quota_unreadable_since`) the time of the
+reading it holds -, and a reading that worked ends it, as `hub.quota_unreadable` does for a reading kept with its
+owner."""
+UPSERT_READING = (
+    _INSERT_READING
+    + " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+    + _NEWER_READING
 )
 
 
@@ -402,16 +416,7 @@ def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: 
         )
 
 
-_UPSERT_PROGRAM_READING = (
-    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
-    " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
-)
-_NEWER_READING = (
-    " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
-    " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
-)
+_UPSERT_PROGRAM_READING = _INSERT_READING + " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
 UPSERT_RECORD_READING = _UPSERT_PROGRAM_READING + "c.id = %(id)s" + _NEWER_READING
 """The reading of exactly the owner's record of a further program an item names (`subscription_id` with `family`)."""
 UPSERT_FAMILY_READING = _UPSERT_PROGRAM_READING + "c.is_primary" + _NEWER_READING

@@ -380,8 +380,11 @@ def _program(
     kind: str | None = None,
 ) -> None:
     """`program` of a session of a further agent program (module docstring; `agents.programs`, rule E-76): the hub's
-    model - `model_id_pref` and `model_required` follow it -, the family's allow-list for the access kind `kind` and the
-    tool lists. `models`: the models named for the session (`access.PROGRAM_MODELS`, `programs.session_model`)."""
+    model - `model_id_pref`, `model_required` and the model of `binding` follow it -, the family's allow-list for the
+    access kind `kind` and the tool lists. `models`: the models named for the session (`access.PROGRAM_MODELS`,
+    `programs.session_model`). The first report of a model access binds such a session as well (`transitions`), and a
+    runner takes the model of a listed binding before every other field (`agent_runner.sessions.desired.parse`): the
+    entry keeps the binding a runner of every version knows and names one model in all its fields."""
     if program is None or family is None or program not in programs.PROGRAM_TOOLS:
         return
     item["program"] = programs.state_entry(program, family, *models, kind=kind)
@@ -389,6 +392,8 @@ def _program(
     item.pop("model_required", None)
     if item["model_id_pref"] is not None:
         item["model_required"] = True
+    if "binding" in item:
+        item["binding"]["model_id"] = item["model_id_pref"]
 
 
 def _retired(item: dict[str, Any], row: tuple[Any, ...]) -> None:

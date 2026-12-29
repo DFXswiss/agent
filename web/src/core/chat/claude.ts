@@ -181,6 +181,12 @@ export function modelName(id: string): string {
 export const labelledModel = (id: string, label: unknown): string =>
   typeof label === 'string' && label !== '' ? label : modelName(id);
 
+/** The model of a row in words (`labelledModel`), `none` for a row without one. */
+export const rowModel = (
+  row: { readonly modelId: string | null; readonly modelLabel?: unknown },
+  none: string,
+): string => (row.modelId === null ? none : labelledModel(row.modelId, row.modelLabel));
+
 /** Claude Code's duration ("0s", "12s", "3m 5s", "1h 2m"). */
 export function duration(ms: number): string {
   const seconds = Math.floor(ms / 1000);
