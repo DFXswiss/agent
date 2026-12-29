@@ -2345,7 +2345,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
    request by that result while the check is heavy.
    Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
-   replaces it, and every other last word is held.
+   replaces it, or a `failure` GitHub had refused, and every other last word is held.
+   Once GitHub took it, no last word and no older status is posted over it until something new is posted there.
    It gives way to a newer `success` of another pull request on that context.
    It also goes once its pull request left the commit to another open one that reports the context there or has a last
    word held behind it.

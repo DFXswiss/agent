@@ -1375,6 +1375,124 @@ def test_a_new_run_drops_only_the_waiting_failure_of_its_own_pull_request(tmp_pa
     assert _waiting(control) == [("failure", 9)]
 
 
+def test_a_new_run_drops_the_held_success_of_its_own_pull_request(tmp_path: Path) -> None:
+    """Review 1 of #4148: the old `success` of 9 is held behind the `failure` of 7. A command runs the check of 9 again:
+    the old `success` never follows the newer `pending`, the `failure` of 7 waits on."""
+    control, link, github, clock, checks = _beside_a_ninth(tmp_path, "develop")
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7), ("success", None)]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands((Order(3, 9, SHA, ("unit",), 2_000_100.0),))
+
+    control.commands = commands
+    for _ in range(2):
+        _tick(control)
+        clock[0] += 10.0
+    assert _waiting(control) == [("failure", 7)]
+
+
+@pytest.mark.parametrize("base", ["develop", "other"])
+def test_a_success_between_two_failures_counts_for_neither(tmp_path: Path, base: str) -> None:
+    """Review 2 of #4148 (security): in one outage `unit` failed for 9, passed for 8 and then failed for 7, and 8 closes.
+    GitHub takes the `failure` of 7 in the poll that ends the turn of 9 (`develop`) or in an earlier one (`other`). The
+    `success` is newer than the `failure` of 9 but not the newest result, so it is not posted."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, base, Pull(8, SHA, "main"))
+    github.fail["status"] = ["server_error"] * 100
+    for number, state in ((9, "failed"), (8, "passed"), (7, "failed")):
+        link.finish(checks[number], state)
+        _tick(control, poll=False)
+    github.open = [pull for pull in github.open if pull.number != 8]
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    github.fail["status"] = []
+    asyncio.run(control.poll())
+    if base == "other":
+        github.files["other"] = ONE_HEAVY + b"\n"
+        asyncio.run(control.poll())
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    assert set(_results(github)) == {"failure"}
+
+
+@pytest.mark.parametrize("way", ["newer_head", "again"])
+def test_nothing_older_follows_a_failure_github_took(tmp_path: Path, way: str) -> None:
+    """Review 1 of #4148: GitHub took the `failure` of 7 and still refuses that of 9. 9 leaves the commit with a
+    `newer_head`, or a command runs its check `again` and GitHub had refused the `success` of 8 before. 8 does not post
+    its older `success` over the `failure` of 7."""
+    control, link, github, clock, checks = _beside_a_ninth(tmp_path, "develop", Pull(8, SHA, "main"))
+    link.finish(checks[8])
+    github.fail["status"] = ["server_error"] * (100 if way == "again" else 0)
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7], checks[9]])
+    asyncio.run(control.poll())
+    seventh, ninth = [item for item in control.leftovers if item.context == "agent/unit"]
+    assert (seventh.stays, ninth.stays) == (7, 9)
+    github.fail["status"] = []
+    asyncio.run(control._flush(seventh))
+    assert _waiting(control) == [("failure", 9)]
+    if way == "newer_head":
+        github.open = [*github.open[:2], Pull(9, NEW, "develop", draft=True)]
+    else:
+
+        async def commands(repository: Repository) -> Commands:
+            return Commands((Order(3, 9, SHA, ("unit",), 2_000_100.0),))
+
+        control.commands = commands
+    for _ in range(3):
+        _tick(control)
+        clock[0] += 10.0
+    assert control.leftovers == []
+    assert _results(github) == (["failure"] if way == "again" else ["success", "failure"])
+
+
+def test_a_check_that_starts_after_the_failure_was_taken_does_not_stay_pending(tmp_path: Path) -> None:
+    """GitHub took the `failure` of 7 before it took the `pending` of the check of 8, which is still open when 8 gets a
+    newer head: its `error` is posted, since the `failure` is not the newest status any more."""
+    control, link, github, clock, checks = _beside_a_ninth(tmp_path, "other")
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands((Order(3, 9, SHA, ("unit",), 2_000_100.0),))
+
+    control.commands = commands
+    github.files["other"] = ONE_HEAVY + b"  "
+    for _ in range(2):
+        _tick(control)
+        clock[0] += 10.0
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert _of(github, SHA, "agent/unit")[-1][0] == "pending"
+    github.open = [github.open[0], Pull(9, NEW, "other", draft=True)]
+    for _ in range(2):
+        _tick(control)
+    assert _results(github) == ["failure", "error"]
+
+
+def test_a_success_is_kept_only_while_an_older_failure_may_give_way_to_it(tmp_path: Path) -> None:
+    """Review 2 of #4148: a `success` nothing can give way to is not kept, so no history of checks builds up."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    assert control.passed == {}
+    link.finish(checks[7], "failed")
+    _tick(control, poll=False)
+    assert control.passed == {}
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    assert [place[2] for place in control.passed] == ["agent/unit"]
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    for _ in range(2):
+        _tick(control)
+    assert control.passed == {}
+    assert control.settled == set()
+
+
 def test_a_success_that_is_not_posted_replaces_no_failure(tmp_path: Path) -> None:
     """Review 2 of #4148: with the aggregate alone a light check has no status of its own. Its newer `success` is not on
     the commit, so the `failure` of the heavy `unit` of 7 waits, also beside the older heavy `success` of 9."""
