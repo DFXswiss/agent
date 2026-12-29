@@ -29,7 +29,15 @@ from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import jobs as verify_jobs
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.binding import Binding
-from agent_hub.dfx_app.provider import VERIFY_SECONDS, DfxAppCredentials, DfxAppError, DfxAppProvider, Further
+from agent_hub.dfx_app.identity import LEVELS
+from agent_hub.dfx_app.provider import (
+    TRANSIENT,
+    VERIFY_SECONDS,
+    DfxAppCredentials,
+    DfxAppError,
+    DfxAppProvider,
+    Further,
+)
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.dfx_app.tokens import HubTokens
 from agent_hub.github_access import INSTALLED_RETRY_SECONDS, Scope
@@ -814,14 +822,18 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
     it is sent, GitHub's answer (`_named`) at `E` with the state of that moment, its withdrawal at `W`, and its listing
     (`_installed`) and result taken under the lock (`_take_further`) at `R` - with a write attempted after every step.
     Every step after which a write carried `workflows: write` while GitHub no longer granted it for the repository, or
-    a token of that scope was kept; a good result that no change could contradict and that is not taken (`_after`)."""
+    a token of that scope was kept, or the kept verification grants `workflows` above the bound of the rule where a
+    check is taken (`_wider`), which a refusal of the GitHub double would hide (Review 2 of #4431); a good result that
+    no change could contradict and that is not taken (`_after`)."""
     installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
     asks: dict[str, int] = {}
     reads: dict[str, Read] = {}
+    shown: list[tuple[int, int, str]] = []
+    taken = (made._further_decided.get(installation_id, 0), -1)
     granted_now = change != "grant"
     good = False
     found: list[str] = []
-    for event in order:
+    for index, event in enumerate(order):
         if event == "C":
             _changed(world, change)
             granted_now = change in ("grant", "none")
@@ -832,18 +844,34 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
             reads[event[0]] = _read(made)
         elif event[1] == "W":
             _withdrawn(made, asks[event[0]], reads[event[0]])
+            read = reads[event[0]]
+            if not isinstance(read, str):
+                shown.append((asks[event[0]], index, read[1].get("workflows", "")))
         else:
             result = _listed(made, reads[event[0]])
             good = good or isinstance(result, Further)
             with made._lock:
                 made._take_further(installation_id, account_id, asks[event[0]], result)
+            if (isinstance(result, Further) or result not in TRANSIENT) and asks[event[0]] >= taken[0]:
+                taken = (asks[event[0]], index)
         handed = _workflows_handed(made)
         kept = [item for item in made.kept_keys() if ("workflows", "write") in item.permissions]
-        if (handed and not granted_now) or kept:
-            found.append(f"{' '.join(order)}: after {event} handed={handed} kept={len(kept)}")
+        if (handed and not granted_now) or kept or _wider(made, shown, taken):
+            level = _kept_level(made, "workflows")
+            found.append(f"{' '.join(order)}: after {event} handed={handed} kept={len(kept)} level={level}")
     if good and change in ("none", "unlist") and installation_id not in made._further:
         found.append(f"{' '.join(order)}: a good result no answer contradicts was not taken")
     return found + _after(made, order, change)
+
+
+def _wider(made: DfxAppProvider, shown: list[tuple[int, int, str]], taken: tuple[int, int]) -> bool:
+    """Whether the kept verification grants `workflows` above what the rule where a check is taken allows (Review 2 of
+    #4420): the result in force, of the check number `taken[0]` taken at step `taken[1]`, is at most what every answer
+    that went through the withdrawal step showed (`shown`: the check's number, the step, the level) - of a check not
+    older than it (`_ceiling`), or at a step after its take (`_withdraw_further`, fail closed)."""
+    level = _kept_level(made, "workflows")
+    bound = [LEVELS.get(seen, 0) for ask, step, seen in shown if ask >= taken[0] or step > taken[1]]
+    return level is not None and bool(bound) and LEVELS.get(level, 0) > min(bound)
 
 
 def _after(made: DfxAppProvider, order: tuple[str, ...], change: str) -> list[str]:
@@ -927,22 +955,36 @@ def _reached(made: DfxAppProvider) -> bool:
     return kept is not None and GIFT in kept.repos
 
 
-def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> list[bool]:
+def _kept_level(made: DfxAppProvider, permission: str) -> str | None:
+    """The level of `permission` in the kept verification of the further installation (`""` without it), None without
+    a kept verification: what the provider itself grants before the writer's exchange (`_grant`, `_token`), whatever
+    GitHub would answer to the exchange."""
+    kept = made._further.get(GIFTS.installation_id or 0)
+    return None if kept is None else kept.permissions.get(permission, "")
+
+
+def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> tuple[list[bool], list[str | None]]:
     """The steps of two checks `A` and `B` of the further installation as `verify_further` takes them: `+` the check's
     number taken under the lock, `r` GitHub's answer for the installation (`_named`, or the code of its refusal), `w`
     the withdrawal it shows (`_withdraw_further`), `k` the listing and the result taken (`_take_further`), `f` a listing
     that fails (`unreachable`) taken; a change at GitHub or of the time (`_world_changed`), `X` the merge writer's
     exchange, `S` the kept verification's list (`_reached`). The answer: for each `X` whether it got a token, for each
-    `S` whether the kept list reaches `shop`."""
+    `S` whether the kept list reaches `shop`; and for each `X` the kept level of `contents` just before it
+    (`_kept_level`), as a refusal of the GitHub double (`422`) would hide a write grant the provider wrongly restored
+    (Review 2 of #4431)."""
     installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
     asks: dict[str, int] = {}
     reads: dict[str, Read] = {}
     handed: list[bool] = []
+    kept: list[str | None] = []
     for step in steps:
         if step in WORLD_STEPS:
             _world_changed(world, step)
-        elif step in ("X", "S"):
-            handed.append(_merge_handed(made) if step == "X" else _reached(made))
+        elif step == "X":
+            kept.append(_kept_level(made, "contents"))
+            handed.append(_merge_handed(made))
+        elif step == "S":
+            handed.append(_reached(made))
         elif step[1] == "+":
             with made._lock:
                 asks[step[0]] = made._further_asks[installation_id] = made._further_asks.get(installation_id, 0) + 1
@@ -954,47 +996,80 @@ def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> list[
             result = _listed(made, reads[step[0]]) if step[1] == "k" else "unreachable"
             with made._lock:
                 made._take_further(installation_id, account_id, asks[step[0]], result)
-    return handed
+    return handed, kept
 
 
 @pytest.mark.parametrize(
-    ("start", "steps", "handed"),
+    ("start", "steps", "handed", "kept"),
     [
         # a newer check's withdrawal, its listing fails, then the older check's wide result: it stays withdrawn
-        ("warm", ("A+", "Ar", "Aw", "B+", "narrow", "Br", "Bw", "Bf", "Ak", "X"), [False]),
+        ("warm", ("A+", "Ar", "Aw", "B+", "narrow", "Br", "Bw", "Bf", "Ak", "X"), [False], ["read"]),
         # the exchange before the newer withdrawal gets its token; the withdrawal drops it for good
-        ("warm", ("A+", "Ar", "Aw", "X", "B+", "narrow", "Br", "Bw", "X", "Bf", "Ak", "X"), [True, False, False]),
+        (
+            "warm",
+            ("A+", "Ar", "Aw", "X", "B+", "narrow", "Br", "Bw", "X", "Bf", "Ak", "X"),
+            [True, False, False],
+            ["write", "read", "read"],
+        ),
         # the older check's withdrawal step and its take come after the newer withdrawal and the exchange
-        ("warm", ("A+", "Ar", "B+", "narrow", "Br", "Bw", "Bf", "X", "Aw", "Ak", "X"), [False, False]),
+        (
+            "warm",
+            ("A+", "Ar", "B+", "narrow", "Br", "Bw", "Bf", "X", "Aw", "Ak", "X"),
+            [False, False],
+            ["read", "read"],
+        ),
         # the newer check's own take after the older one's: still withdrawn
-        ("warm", ("A+", "Ar", "B+", "narrow", "Br", "Bw", "Aw", "Ak", "X", "Bk", "X"), [False, False]),
+        (
+            "warm",
+            ("A+", "Ar", "B+", "narrow", "Br", "Bw", "Aw", "Ak", "X", "Bk", "X"),
+            [False, False],
+            ["read", "read"],
+        ),
         # fail closed: a late older answer from before a new grant narrows it until the next check
-        ("warm", ("narrow", "A+", "Ar", "wide", "B+", "Br", "Bw", "Bk", "X", "Aw", "Ak", "X"), [True, False]),
+        (
+            "warm",
+            ("narrow", "A+", "Ar", "wide", "B+", "Br", "Bw", "Bk", "X", "Aw", "Ak", "X"),
+            [True, False],
+            ["write", "read"],
+        ),
         # two checks one after the other: the second's withdrawal counts
-        ("warm", ("A+", "Ar", "Aw", "Ak", "narrow", "B+", "Br", "Bw", "Bk", "X"), [False]),
+        ("warm", ("A+", "Ar", "Aw", "Ak", "narrow", "B+", "Br", "Bw", "Bk", "X"), [False], ["read"]),
         # order (a): the older check reads a withdrawal after the newer one was taken; it narrows and drops at once
-        ("warm", ("A+", "B+", "Br", "Bw", "Bk", "X", "narrow", "Ar", "Aw", "Ak", "X"), [True, False]),
+        (
+            "warm",
+            ("A+", "B+", "Br", "Bw", "Bk", "X", "narrow", "Ar", "Aw", "Ak", "X"),
+            [True, False],
+            ["write", "read"],
+        ),
         # order (b): the older check's refusal after the newer one's withdrawal step and failed listing ends it
-        ("warm", ("A+", "B+", "Br", "Bw", "Bf", "X", "suspend", "Ar", "Aw", "Ak", "X"), [True, False]),
+        ("warm", ("A+", "B+", "Br", "Bw", "Bf", "X", "suspend", "Ar", "Aw", "Ak", "X"), [True, False], ["write", None]),
         # cold start: both read the same, the newer listing fails, the older result is taken (Review 2 of #4420)
-        ("cold", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "Ak", "X"), [True]),
+        ("cold", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "Ak", "X"), [True], ["write"]),
         # ... also when the two listings name different repositories
-        ("cold", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "unlist", "Bf", "relist", "Ak", "X"), [True]),
+        ("cold", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "unlist", "Bf", "relist", "Ak", "X"), [True], ["write"]),
         # the older result taken renews the kept verification's time
-        ("warm", ("wait", "A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "Ak", "wait", "X"), [True]),
+        ("warm", ("wait", "A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "Ak", "wait", "X"), [True], ["write"]),
         # the newer check lists without `shop` and is taken: the older listing with it never widens the kept list; the
         # writer's token is GitHub's word at its mint, which selects `shop` again by then
         (
             "warm",
             ("A+", "B+", "Ar", "Br", "Aw", "Bw", "S", "unlist", "Bk", "S", "relist", "Ak", "S", "X"),
             [True, False, False, True],
+            ["write"],
         ),
-        # the newer listing fails: the older one, without `shop`, is taken, and GitHub refuses the token
-        ("warm", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "unlist", "Ak", "S", "X"), [False, False]),
+        # the newer listing fails: the older one, without `shop`, is taken, and GitHub refuses the token for the
+        # selection, not for a permission: the kept grant is GitHub's
+        ("warm", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "unlist", "Ak", "S", "X"), [False, False], ["write"]),
     ],
 )
 def test_one_fence_by_ask_orders_every_take_and_withdrawal_of_two_checks(
-    world: World, key: rsa.RSAPrivateKey, start: str, steps: tuple[str, ...], handed: list[bool]
+    world: World,
+    key: rsa.RSAPrivateKey,
+    *,
+    start: str,
+    steps: tuple[str, ...],
+    handed: list[bool],
+    kept: list[str | None],
 ) -> None:
     """Review 2 of #4390, finding 3, Review 1 and Review 2 of #4420 (two checks and one exchange, `_fenced`): it fails
     closed. A newer check's withdrawal whose listing fails is never undone by an older check's good result that
@@ -1002,13 +1077,16 @@ def test_one_fence_by_ask_orders_every_take_and_withdrawal_of_two_checks(
     and drops at once, also a newer grant until the next check, and its refusal still ends the installation. After the
     next check that nothing overlaps the writer's scope is GitHub's. Red on develop before #4420: the older check's wide
     result restored `contents: write`. Red at 49e567ae: orders (a) and (b). Red at a7c4a846: the cold start and the
-    renewal, where a newer answer that withdrew nothing dropped the older check's whole result."""
+    renewal, where a newer answer that withdrew nothing dropped the older check's whole result. Review 2 of #4431: the
+    kept level of `contents` before each exchange and after the next check, so the double's `422` hides no grant the
+    provider restored wrongly."""
     made = _verified(world, key) if start == "warm" else _cold(world, key)
-    assert _fenced(world, made, steps) == handed
+    assert _fenced(world, made, steps) == (handed, kept)
     made.verify_further()
     suspended = world.gifts.installation.get("suspended_at") is not None
-    granted = world.gifts.installation["permissions"]["contents"] == "write"
-    assert _merge_handed(made) == (granted and not suspended and "shop" in world.gifts.selected)
+    contents = world.gifts.installation["permissions"]["contents"]
+    assert _kept_level(made, "contents") == (None if suspended else contents)
+    assert _merge_handed(made) == (contents == "write" and not suspended and "shop" in world.gifts.selected)
 
 
 @pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])
