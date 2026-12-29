@@ -229,7 +229,7 @@ def test_each_request_around_two_changes_is_charged_by_its_own_use(
     around, between = (lent, own) if own_between else (own, lent)
     record = _record(bill, session, subscription_kind, around)
     times = _changed_twice(bill, record, between, around)
-    fields = {"model": "claude-sonnet-5-5", "access_origin": "operator", "subscription_id": record}
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "subscription_id": record}
     paid = [times[0], times[2]] if own_between else [times[1]]
     if merged:
         used = [{**TOKENS, "output_tokens": 100_000 * (place + 1)} for place in range(3)]
