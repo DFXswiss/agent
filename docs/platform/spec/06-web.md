@@ -3965,18 +3965,20 @@ Until the setting names a task no run can start, and the page says so.
   records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
   a refusal of that record never fails the send.
 - **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
-  every task and session that took part in the pull request (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
-  under every epoch the browser holds, rows and links opened and bound like links): one row per task (at most 100) with
+  the tasks and sessions that took part in the pull request, the ten tasks that took part last
+  (`GET /v1/me/pr-involvement?limit=10` with the tag under every epoch the browser holds, rows and links opened and bound
+  like links) and "Show all {n}" with the hub's total to their list page, which reads on with `before`: one row per task with
   its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
   session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
   per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task
   took no part ("N more sessions of the task took no part").
   Rows and links that do not verify are counted, never
-  shown; a list the hub cut, or more than 100 tasks, says so; a failed read can be repeated.
+  shown; a task whose entries or sessions the hub cut says so; a failed read can be repeated.
+  The number of a review and the time of the first one come from the hub, for a page does not hold every review.
   "Who worked on a pull request?" of the workgroup
   view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
   of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
-  not record it yet (every read answered `404`).
+  not record it yet (the read answered `404`).
 - **Auto-merge** (ADR-695 §10, `ui/pulls/AutoMerge.tsx`, `core/pulls/autoMerge.ts`): a row whose link carries the
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
@@ -4038,7 +4040,8 @@ Until the setting names a task no run can start, and the page says so.
   left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
-  then the tasks of other workgroups that took part; then who worked on it in this workgroup from the same read.
+  then the tasks of other workgroups that took part; then who worked on it in this workgroup, the first ten of their own
+  list (`limit=10`).
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4234,7 +4237,7 @@ Until the setting names a task no run can start, and the page says so.
   The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
   The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
-  Ten blockers stand on the page at a time; with more, "Back" and "Next" turn the pages in the same place (`ui/lists/PlacePages.tsx`), because the blockers belong to the decision they stand below and have no page of their own.
+  The first ten blockers stand on the page; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order, with a search over the words.
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
@@ -4268,10 +4271,10 @@ Until the setting names a task no run can start, and the page says so.
   While visible the card looks for a newer note every 30 seconds and offers it as one line with "Show"; where no note is shown yet, the first one appears by itself.
 - Test IDs of the notes: `notes.section` (`data-org`), `notes.info`, `notes.org`, `notes.fresh` (`.show`), `notes.list`, `notes.note` (`data-note`, `data-class`, `data-head`), `notes.class`, `notes.head`, `notes.task`, `notes.at`, `notes.loading`, `notes.sealed`, `notes.text`, `notes.whole` (`.text`), `notes.failed`, `notes.retry`.
 - Test IDs of their list page and the link to it: `notes.show-all` (`data-total`), `notes.all` (`.back`, `.title`, `.read` with `data-count`, `.rows` with `.older`, `.newer`, `.retry`), `notes.all.empty`, `notes.all.failed`, `notes.all.retry`, `notes.all.invalid`.
-- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.back`, `.blockers.range`, `.blockers.next`, `.note`).
+- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.overview` with `.show-all`, `.note`).
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
-- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all` and `records.findings.all` (`.back`, `.title`, `.rows`).
+- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all`, `records.findings.all` and `records.decision.blockers.all` (`.back`, `.title`, `.rows`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
@@ -5130,7 +5133,7 @@ one; login, source, scopes, signing key yes/no – never the token): "make prima
 signing key" (`signing_key:true`, outcome shown).
 It asks the hub for the first ten of the user's own (`owner` and `limit=10`) and reads no other record; "Show all {n}", with the hub's total, leads to the list page `/settings/connections/github` (list `settings.github`) with a search and an order.
 The list page reads page by page.
-Workgroups whose release did not follow a change of the primary account are named ten at a time, page by page in the message itself.
+Workgroups whose release did not follow a change of the primary account are named in a message, the first ten with "Show all {n}" to their list page `/settings/connections/github?list=release-again`; the message stays until the next change of an account or a saved release.
 When a later read fails, the accounts read before stay and the failure stands above them with "Try again".
 The screen **GitHub** of an organization (`/o/:org/github`) lists
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·

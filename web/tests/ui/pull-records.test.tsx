@@ -630,10 +630,10 @@ describe('the stored decision', () => {
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
     expect(explained('records.decision.info')).toContain('The hub judges them once more right before the merge.');
-    expect(screen.queryByTestId('records.decision.blockers.next')).toBeNull();
+    expect(screen.queryByTestId('records.decision.blockers.overview.show-all')).toBeNull();
   });
 
-  it('shows ten blockers at a time and the others page by page in the same place', async () => {
+  it('shows ten blockers and leads to the page of all of them', async () => {
     const t = await taskWorld();
     const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks' : 'approvals'));
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
@@ -642,14 +642,9 @@ describe('the stored decision', () => {
     const list = await screen.findByTestId('records.decision.blockers');
     const lines = () => within(list).getAllByTestId('records.decision.blocker');
     expect(lines()).toHaveLength(10);
-    expect(screen.getByTestId('records.decision.blockers.range')).toHaveTextContent('1–10 of 12');
-    expect(screen.getByTestId('records.decision.blockers.back')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('records.decision.blockers.next'));
-    expect(lines()).toHaveLength(2);
-    expect(screen.getByTestId('records.decision.blockers.range')).toHaveTextContent('11–12 of 12');
-    expect(screen.getByTestId('records.decision.blockers.next')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('records.decision.blockers.back'));
-    expect(lines()).toHaveLength(10);
+    const all = screen.getByTestId('records.decision.blockers.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `${PAGE_OF}/all?list=blockers&org=${t.org}`);
   });
 
   it('shows no decision the hub marks as not of the head', async () => {
@@ -922,6 +917,24 @@ describe('the list pages of the records', () => {
     cleanup();
     page(t, `list=findings&org=${t.org}&record=none`);
     expect(await screen.findByTestId('records.findings.all.empty')).toHaveTextContent('names no findings');
+  });
+
+  it('shows everything the stored decision misses, with a search over the words', async () => {
+    const t = await taskWorld();
+    const codes = Array.from({ length: 12 }, (_, index) => (index === 11 ? 'draft' : 'checks'));
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
+    page(t, `list=blockers&org=${t.org}`);
+    await waitFor(() => expect(screen.getAllByTestId('records.decision.blocker')).toHaveLength(12));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'is a draft' } });
+    await waitFor(() => expect(screen.getAllByTestId('records.decision.blocker')).toHaveLength(1));
+    cleanup();
+    // no decision of this head, and an address without an organization
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
+    for (const org of [t.org, 'nobody']) {
+      page(t, `list=blockers&org=${org}`);
+      expect(await screen.findByTestId('records.decision.blockers.all.empty')).toHaveAttribute('data-status', 'ready');
+      cleanup();
+    }
   });
 
   it('shows every finding of a review, merge blockers first or in its order', async () => {

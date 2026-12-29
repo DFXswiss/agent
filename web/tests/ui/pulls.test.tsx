@@ -41,7 +41,7 @@ import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeep
 import { TaskPullsScreen } from '../../src/ui/screens/task/TaskPullsScreen';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
 import { idOf } from '../core/log/world';
-import { ENDED_AT, sealedRow, wgKey } from '../core/pulls/rows';
+import { ENDED_AT, sealedRow, wgKey, tookPart } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
@@ -1312,6 +1312,10 @@ describe('situation view line', () => {
   });
 });
 
+const TOOK_PART = 'GET /v1/me/pr-involvement';
+/** What the hub's page of who took part says beside its places and tasks. */
+const PAGE = { unread: [], total: 2, next_before: null, first_review_at: null };
+
 describe('Who is responsible (PR-LIST-OPEN)', () => {
   const SUB_SESSION = '0190f000-0000-7000-8000-0000000000e2';
 
@@ -1361,7 +1365,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
         },
       ],
       tasks: [row({ assignee_id: t.me.id }), row({ task_id: OTHER, number: 42, assignee_id: t.me.id })],
-      unread: [],
+      ...PAGE,
     };
     t.client.on('GET /v1/me/pr-involvement', () => answer);
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
@@ -1401,9 +1405,9 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
         .map((node) => node.dataset.task)
         .sort(),
     ).toEqual([TASK, OTHER].sort());
-    // one read for both answers: no read per tag of the workgroup, no device
-    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(0);
+    // one read over every task for who is responsible, one of ten for the list; no device
+    const limited = t.client.of(TOOK_PART).map(({ target }) => target.includes('&limit=10'));
+    expect(limited.sort()).toEqual([false, true]);
     expect(hubReads(t)).toHaveLength(0);
     // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
     for (const [extra, code, words] of [
@@ -1430,7 +1434,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
       expect(flagged).not.toHaveTextContent(code);
     }
     // no linked task
-    answer = { places: [], tasks: [], unread: [] };
+    answer = { places: [], tasks: [], ...PAGE };
     submit();
     expect(await screen.findByTestId('pulls.responsible.none')).toHaveTextContent('No task of the workgroups you read');
     // a failed read
@@ -1477,7 +1481,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places: [place(t.wg, here), place(other, there)],
       tasks: [row(TASK, t.wg), row(OTHER, other)],
-      unread: [],
+      ...PAGE,
     }));
     act(() => names(t as never, { [t.ada.id]: 'Ada' }, {}));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
@@ -1513,7 +1517,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
         },
       ],
       tasks: [{ ...row(TASK, t.wg), number: null }],
-      unread: [],
+      ...PAGE,
     }));
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
     await waitFor(() => expect(screen.queryByTestId('pulls.responsible.unverified')).not.toBeNull());
@@ -1571,7 +1575,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places,
       tasks: [row(TASK, t.wg), ...tasks.map((task, i) => row(task, others[i]!))],
-      unread: [],
+      ...PAGE,
     }));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await lookupForm();
@@ -1618,10 +1622,9 @@ describe('Who worked on it (ADR-650)', () => {
     const link = await sealedRow(t, { task: TASK, ref: A });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
     statuses(t, [[A, ready(A)]]);
-    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`;
     const rows = [
       await row(t, link.tag, TASK, SUB, 'created', '2026-12-04T10:01:00.000Z'),
-      await row(t, link.tag, TASK, REVIEW, 'reviewed', '2026-12-04T10:02:00.000Z'),
+      { ...(await row(t, link.tag, TASK, REVIEW, 'reviewed', '2026-12-04T10:02:00.000Z')), review: 1 },
       await row(t, link.tag, OTHER, DEVICE, 'pushed', '2026-12-04T10:03:00.000Z'),
     ];
     const sessions = [
@@ -1654,18 +1657,18 @@ describe('Who worked on it (ADR-650)', () => {
         ended_at: null,
       },
     ];
-    t.client.on(route, () => ({
+    const answer = {
       link,
       involved: [...rows, { ...rows[0], role: 'linked' }],
       truncated: true,
       tasks: [{ task_id: TASK, state: 'idle', created_at: rows[0]!.at, sessions, sessions_truncated: false }],
-      tasks_truncated: false,
-    }));
+    };
+    t.client.on(TOOK_PART, () => tookPart(t, [{ tag: link.tag, answer }]));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const first = await screen.findByTestId('pulls.item');
-    expect(t.client.of(route)).toHaveLength(0); // read only when opened
+    expect(t.client.of(TOOK_PART)).toHaveLength(0); // read only when opened
     details(first);
-    expect(t.client.of(route)).toHaveLength(0); // the details alone read nothing
+    expect(t.client.of(TOOK_PART)).toHaveLength(0); // the details alone read nothing
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     const tasks = within(panel).getAllByTestId('pulls.involved.task');
@@ -1687,27 +1690,39 @@ describe('Who worked on it (ADR-650)', () => {
     expect(within(panel).getByTestId('pulls.involved.unverified')).toHaveTextContent('1 entries could not be verified');
   });
 
-  it('shows ten tasks and leads to all of them, with a search and an order', async () => {
+  /** The hub's pages of a pull request twelve tasks worked on: ten that pushed, then the eleventh and the link's. */
+  async function twelve(t: TaskWorld, link: Awaited<ReturnType<typeof sealedRow>>) {
+    const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
+    const pushed = await Promise.all(
+      Array.from({ length: 11 }, async (_, index) => ({
+        ...(await row(t, link.tag, id(index), SUB, 'pushed', '2026-12-04T10:03:00.000Z')),
+        id: id(index + 20),
+      })),
+    );
+    const page = (involved: typeof pushed, tasks: string[], next: string | null) =>
+      tookPart(t, [{ tag: link.tag, answer: { link, involved } }], {
+        tasks: tasks.map((task_id) => ({ task_id })),
+        total: 12,
+        next_before: next,
+      });
+    const newest = pushed.slice(0, 10);
+    const first = page(
+      newest,
+      newest.map((entry) => entry.task_id),
+      'behind',
+    );
+    const second = page(pushed.slice(10), [id(10), TASK], null);
+    t.client.on(TOOK_PART, (_body, target) => (target.includes('before=behind') ? second : first));
+  }
+
+  it('shows ten tasks and leads to all of them, read page by page, with a search', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
     putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
     const link = await sealedRow(t, { task: TASK, ref: A });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
     statuses(t, [[A, ready(A)]]);
-    const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
-    const involved = await Promise.all(
-      Array.from({ length: 11 }, async (_, index) => ({
-        ...(await row(t, link.tag, id(index), SUB, 'pushed', '2026-12-04T10:03:00.000Z')),
-        id: id(index + 20),
-      })),
-    );
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`, () => ({
-      link,
-      involved,
-      truncated: false,
-      tasks: [],
-      tasks_truncated: false,
-    }));
+    await twelve(t, link);
     const { router } = mount(
       t,
       [...SCREEN, { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }],
@@ -1718,6 +1733,7 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     expect(within(panel).getAllByTestId('pulls.involved.task')).toHaveLength(10);
+    expect(within(panel).getByTestId('pulls.involved.overview.show-all')).toHaveTextContent('Show all 12');
     fireEvent.click(within(panel).getByTestId('pulls.involved.overview.show-all'));
     expect(router.state.location.pathname).toBe(`/github/${A.repo}/pull/${A.number}/all`);
     expect(router.state.location.search).toBe(`?list=involved&org=${t.org}&wg=${t.wg}`);
@@ -1734,21 +1750,14 @@ describe('Who worked on it (ADR-650)', () => {
     // no body: neither the repository nor the number is known, only the place of the link
     const link = { ...(await sealedRow(t, { task: TASK, ref: A })), sealed: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
-    const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
-    const involved = await Promise.all(
-      Array.from({ length: 11 }, async (_, index) => ({
-        ...(await row(t, link.tag, id(index), SUB, 'pushed', '2026-12-04T10:03:00.000Z')),
-        id: id(index + 20),
-      })),
-    );
-    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`;
-    t.client.on(route, () => ({ link, involved, truncated: false, tasks: [], tasks_truncated: false }));
+    await twelve(t, link);
     const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const first = await screen.findByTestId('pulls.item');
     details(first);
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     expect(within(panel).getAllByTestId('pulls.involved.task')).toHaveLength(10);
+    expect(within(panel).getByTestId('pulls.involved.overview.show-all')).toHaveTextContent('Show all 12');
     fireEvent.click(within(panel).getByTestId('pulls.involved.overview.show-all'));
     const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
     expect(router.state.location.pathname).toBe(all);
@@ -1756,24 +1765,23 @@ describe('Who worked on it (ADR-650)', () => {
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
     expect(screen.getByTestId('pulls.involved.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
     // a link of an epoch whose key is not held waits for it, an address that names no link finds nobody: both read nothing
-    const reads = t.client.of(route).length;
+    const reads = t.client.of(TOOK_PART).length;
     await act(() => router.navigate(`${all}?list=involved&epoch=2&tag=${link.tag}`));
     expect(await screen.findByTestId('pulls.involved.all.empty')).toHaveTextContent('still being unlocked');
     await act(() => router.navigate(`${all}?list=involved&epoch=x&tag=${link.tag}`));
     await waitFor(() =>
       expect(screen.getByTestId('pulls.involved.all.empty')).toHaveTextContent('No task or session of this workgroup'),
     );
-    expect(t.client.of(route)).toHaveLength(reads);
+    expect(t.client.of(TOOK_PART)).toHaveLength(reads);
   });
 
   it('says a failed read of all of them with a way to try again, and finds nobody at a wrong address', async () => {
     const t = await taskWorld();
     base(t, []);
-    const tag = (await sealedRow(t, { task: TASK, ref: A })).tag;
     let fail = true;
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${tag}`, () => {
+    t.client.on(TOOK_PART, () => {
       if (fail) throw new HubError('unavailable', 503);
-      return { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+      return tookPart(t, []);
     });
     const routes = [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }];
     const at = `/github/${A.repo}/pull/${A.number}/all?list=involved`;
@@ -1796,22 +1804,18 @@ describe('Who worked on it (ADR-650)', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
     statuses(t, [[A, ready(A)]]);
     let release: (value: unknown) => void = () => undefined;
-    t.client.on(
-      `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`,
-      () => new Promise((resolve) => (release = resolve)),
-    );
+    t.client.on(TOOK_PART, () => new Promise((resolve) => (release = resolve)));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const first = await screen.findByTestId('pulls.item');
     details(first);
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
     // the request goes out after the tag is computed: release the answer only once the hub was asked
-    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(1));
+    await waitFor(() => expect(t.client.of(TOOK_PART)).toHaveLength(1));
     act(() => release(null));
     expect(await within(first).findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
     // a failed read can be repeated
-    const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`, () => empty);
+    t.client.on(TOOK_PART, () => tookPart(t, [{ tag: link.tag, answer: { link } }]));
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     expect(within(panel).getByTestId('pulls.involved.line')).toHaveTextContent(/^Opened it \(.+\)$/);
@@ -1823,9 +1827,7 @@ describe('Who worked on it (ADR-650)', () => {
     putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     const tag = (await sealedRow(t, { task: TASK, ref: A })).tag;
-    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${tag}`;
-    const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
-    t.client.on(route, () => empty);
+    t.client.on(TOOK_PART, () => tookPart(t, []));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const lookup = await lookupForm();
     const input = within(lookup).getByTestId('pulls.involved.lookup.input');
@@ -1852,14 +1854,15 @@ describe('Who worked on it (ADR-650)', () => {
       created_at: comment.at,
       ended_at: null,
     };
-    t.client.on(route, () => ({ ...empty, involved: [comment], tasks: [{ task_id: TASK, sessions: [main] }] }));
+    const answer = { link: null, involved: [comment], tasks: [{ task_id: TASK, sessions: [main] }] };
+    t.client.on(TOOK_PART, () => tookPart(t, [{ tag, answer }]));
     fireEvent.change(input, { target: { value: 'Org/App#7' } });
     fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
     const task = await within(lookup).findByTestId('pulls.involved.task');
     expect(within(task).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
     expect(within(task).getByTestId('pulls.involved.line')).toHaveTextContent(/^Main session; Commented \(.+\)$/);
     // a hub without the route records nothing: it says so instead of "nobody"
-    t.client.on(route, () => {
+    t.client.on(TOOK_PART, () => {
       throw new HubError('not_found', 404);
     });
     fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));

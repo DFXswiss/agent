@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.contexts import took_part
+from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import (  # the fixtures by name, as pytest finds them here
     EMPTY,
@@ -99,13 +100,14 @@ def test_without_the_parameters_the_answer_is_the_one_of_before(ops: Ops) -> Non
 
 
 def test_a_pull_request_nothing_names_has_an_empty_page(ops: Ops) -> None:  # noqa: F811
-    assert get(ops, limit="10") == {**EMPTY, "next_before": None, "total": 0}
+    assert get(ops, limit="10") == {**EMPTY, "next_before": None, "total": 0, "first_review_at": None}
     assert across(ops, at(ops.scene.wg), limit="10") == {
         "places": [],
         "tasks": [],
         "unread": [],
         "next_before": None,
         "total": 0,
+        "first_review_at": None,
     }
 
 
@@ -148,6 +150,42 @@ def test_reads_give_way_to_what_changed_the_pull_request(ops: Ops) -> None:  # n
     roles = [row["role"] for row in page["involved"]]
     assert (len(roles), roles.count("pushed"), page["truncated"]) == (took_part.ROWS_MAX, 2, True)
     assert roles[:2] == ["pushed", "pushed"]
+
+
+def reviews(answer: dict[str, Any]) -> list[tuple[str, int | None]]:
+    """The session and the number of each listed review, in the order of the rows."""
+    return [(row["session_id"], row.get("review")) for row in answer["involved"] if row["role"] == "reviewed"]
+
+
+def test_every_page_says_the_number_of_a_review_and_the_time_of_the_first(
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (task, first), (other, foreign) = ops.session(), ops.session()
+    second, third = new_id(), new_id()
+    # the first review stands under an older epoch, and so many rows follow that the page of its task leaves it out
+    rows_of(ops, task, first, minutes=[1], role="reviewed", epoch=1)
+    rows_of(ops, task, second, minutes=[3, 4], role="reviewed", epoch=2)
+    rows_of(ops, task, third, minutes=list(range(5, 5 + took_part.ROWS_MAX)), role="reviewed", epoch=2)
+    rows_of(ops, task, first, minutes=[40], role="reviewed", epoch=2)
+    rows_of(ops, other, foreign, minutes=[50], role="reviewed", epoch=2)
+    wg = ops.scene.wg
+    asked = (at(wg), at(wg, epoch=2))
+    started = format_time(ops.hub.clock() + timedelta(minutes=1))
+    page = across(ops, *asked, limit="1")
+    [place] = page["places"]
+    # every task numbers its own reviews, and the time of the first one stands on every page
+    assert (listed(page), reviews(place["answer"]), page["first_review_at"]) == ([other], [(foreign, 1)], started)
+    assert "first_review_at" not in place["answer"]
+    page = across(ops, *asked, limit="1", before=page["next_before"])
+    shown = [item for place in page["places"] for item in reviews(place["answer"])]
+    assert (listed(page), page["first_review_at"]) == ([task], started)
+    assert set(shown) == {(third, 3), (first, 1)}
+    # behind the reviews the hub reads there is no number, and never a wrong one
+    monkeypatch.setattr(took_part, "REVIEWS_READ", 2)
+    page = across(ops, *asked, limit="20")
+    shown = [item for place in page["places"] for item in reviews(place["answer"])]
+    assert (set(shown), page["first_review_at"]) == ({(third, 3), (first, 1), (foreign, None)}, started)
 
 
 def test_the_sessions_of_a_task_are_bounded_and_hold_the_acting_one(ops: Ops) -> None:  # noqa: F811
@@ -208,5 +246,6 @@ def test_a_page_names_no_workgroup_the_caller_does_not_read(ops: Ops) -> None:  
     rows_of(ops, task, session, minutes=[1])
     stranger = ops.scene.stranger.browser
     answer = stranger.get(ROUTE, params={"at": at(ops.scene.wg), "limit": "10"}).json()
-    assert answer == {"places": [], "tasks": [], "unread": [ops.scene.wg], "next_before": None, "total": 0}
+    nothing = {"places": [], "tasks": [], "next_before": None, "total": 0, "first_review_at": None}
+    assert answer == {**nothing, "unread": [ops.scene.wg]}
     assert stranger.get(path(ops), params={"limit": "10"}).status_code == 404
