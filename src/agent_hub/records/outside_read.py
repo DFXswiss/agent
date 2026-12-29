@@ -49,8 +49,14 @@ A Ready the writer carried out without GitHub naming the head it marked (`outsid
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
 that read, and the writer decides it from them, as `prflow.ready` does with the reader's head.
 
-One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
-call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
+**The head** (ADR-4405). The facts name GitHub's head, and `WRITE` takes it into the row by the rules of
+`agent_hub.records.outside.MOVED`: a push of another account, GitHub's own update of a branch or a merge published
+another way names no registration, and the row would keep the old head for good. A verdict that names another head than
+the row keeps asks for a read (`agent_hub.records.awaited.ROWS`); such a row comes first in the next pass (`ASKED`),
+within the same bounds.
+
+One statement per row besides `DUE` and `ASKED`: `WRITE` (the row by its primary key), each in a transaction of its own
+after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
 trigger).
 """
 
@@ -73,7 +79,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside
+from agent_hub.records import awaited, outside
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -88,6 +94,8 @@ PENDING_SECONDS = 300.0
 within five minutes, not half an hour."""
 RECHECK_SECONDS = 7 * 86400.0
 """How long the hub reads a closed row or one `OUT_OF_SCOPE` again every `QUIET_SECONDS` after its last change."""
+NEW_SECONDS = 300.0
+"""How long a new row may stay unread before it counts as one the hub does not read (`readable`)."""
 PER_PASS = 5
 """The most pull requests outside the core repositories one pass of the reader reads (`DUE`)."""
 HOUR_MAX = 360
@@ -152,7 +160,8 @@ _BUSY: LiteralString = (
 `RECENT_SECONDS`), or whose head, records or facts changed within `RECENT_SECONDS` (module docstring, "The read
 budget")."""
 WRITE: LiteralString = (
-    "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    "UPDATE hub.pull_record_pull p SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    f" {outside.SEEN_SET},"
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
     " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
@@ -161,13 +170,21 @@ WRITE: LiteralString = (
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
-    " THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
+    f" OR {outside.MOVED} THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
 )
 """The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
 the time of the next read (module docstring, "The read budget", the old values of the row: a closed row or one
 `OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY` or pending checks sooner); `updated_at` moves only
-with a change. A Ready `UNCONFIRMED` before the read started (`asked`, its operation as `DUE` named it) becomes
-`COMPARE` when the read named facts."""
+with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
+registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
+(`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts."""
+ASKED: LiteralString = (
+    "SELECT id, repo, number, ready_operation, ready_outcome FROM hub.pull_record_pull"
+    " WHERE id = ANY(%(rows)s::uuid[]) AND org_id = %(org)s AND (read_at IS NULL OR read_at < %(busy)s)"
+    " ORDER BY id LIMIT %(limit)s"
+)
+"""The rows a waiting verdict asks for (`awaited.ROWS`), by their primary keys and in the form of `DUE`: read first, but
+never sooner than `READ_SECONDS` after their last read."""
 
 
 class Budget:
@@ -363,19 +380,38 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
 
 
 def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
-    """The rows `DUE` names, at most `limit`."""
+    """The rows a waiting verdict asks for (`ASKED`), then those `DUE` names, each once and at most `limit`."""
     busy = now - timedelta(seconds=READ_SECONDS)
     params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "limit": limit}
+    waiting = awaited.ROWS.waiting()
     with transaction(context.pool) as connection:
-        return list(connection.execute(DUE, params).fetchall())
+        asked = connection.execute(ASKED, {**params, "rows": waiting}).fetchall() if waiting else []
+        due = connection.execute(DUE, params).fetchall()
+    first = {row[0] for row in asked}
+    return [*asked, *(row for row in due if row[0] not in first)][:limit]
 
 
-def write_params(row: Any, state: str | None, facts: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
-    """The parameters of `WRITE` for one row `DUE` named and its read."""
+def readable(pull: outside.Held, now: datetime) -> bool:
+    """Whether the hub's reader reads the row: not one `OUT_OF_SCOPE` or merged, and not one it never read although it
+    had `NEW_SECONDS` for it (a hub without a client, or an organization the installation does not belong to)."""
+    if pull.state in (OUT_OF_SCOPE, "merged"):
+        return False
+    return pull.read_at is not None or (
+        pull.created_at is not None and pull.created_at > now - timedelta(seconds=NEW_SECONDS)
+    )
+
+
+def write_params(
+    row: Any, state: str | None, facts: dict[str, Any] | None, now: datetime, *, began: datetime | None = None
+) -> dict[str, Any]:
+    """The parameters of `WRITE` for one row `DUE` named and its read, which `began` before GitHub was asked (`now`
+    without it)."""
     return {
         "id": row[0],
         "state": state,
         "facts": None if facts is None else Jsonb(facts),
+        "seen": None if facts is None else facts["head_sha"],
+        "began": now if began is None else began,
         "now": now,
         "recent": now - timedelta(seconds=RECENT_SECONDS),
         "fast": timedelta(seconds=READ_SECONDS),
@@ -400,7 +436,9 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
     rows = _due(context, scope, now, limit)
     for row in rows:
         budget.spend(now)
+        began = context.clock()
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
         with transaction(context.pool) as connection:
-            connection.execute(WRITE, write_params(row, state, facts, context.clock()))
+            connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
+        awaited.ROWS.drop(row[0])
     return len(rows)

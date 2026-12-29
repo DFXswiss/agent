@@ -15,7 +15,15 @@ A repository the hub lists for the organization is never outside: a listed coord
 `hub.core_pull`; one the hub reads only for the overview (`coordinated` false, ADR-1516) is a repository whose own
 workflows still read review comments, so its reviews stay comments and its pull requests get no row (`listed`).
 
-Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` and `HELD` by `pull_record_pull_key`.
+A head also moves without such a registration: another account pushes, GitHub updates the branch, or a merge of the base
+is published another way. So the row takes the head a read of GitHub names (ADR-4405, migration
+`20261229150000_pull_record_pull_head_read`): the hub's own read (`agent_hub.records.outside_read.WRITE`), and for a
+repository the hub's App may not read the `github.get_pull_request` of a session, which the registration of its review
+record names (`agent_hub.operations.review_records`, `SEEN`). A read never writes a row, a task or a workgroup, and
+never moves the head back (`MOVED`).
+
+Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE`, `SEEN` and `HELD` by
+`pull_record_pull_key`.
 `note` runs under the global audit lock its caller takes, so its lock order is the registration's: the audit lock, the
 task, the row of this table (`agent_hub.operations.review_records` holds the row the same way after the task's row).
 
@@ -32,8 +40,8 @@ Nothing is written.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
-from typing import Any, LiteralString
+from datetime import datetime, timedelta
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
@@ -49,28 +57,73 @@ LISTED: LiteralString = (
     "SELECT coordinated FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
 )
 """Whether the organization lists the repository and coordinates it (`core_repo_listed_name`, one row by key)."""
-NOTE: LiteralString = (
-    "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
-    " updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s, %(at)s, %(now)s, %(now)s)"
-    " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, head_sha = EXCLUDED.head_sha,"
-    " task_id = EXCLUDED.task_id, head_at = EXCLUDED.head_at, updated_at = EXCLUDED.updated_at,"
-    " open_blockers = CASE WHEN p.head_sha = EXCLUDED.head_sha THEN p.open_blockers ELSE"
-    " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = EXCLUDED.head_sha"
+GRACE = timedelta(minutes=5)
+"""How long after a push GitHub may still show a read the old head (`agent_hub.workflowruns.target.GRACE`): only a read
+that began this long after the row's newest registration outweighs the head that registration named."""
+_GRACE: LiteralString = "interval '5 minutes'"
+"""`GRACE` in the statements below."""
+_COUNTED: LiteralString = (
+    "COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = {head}"
     " AND r.kind = 'review' AND r.run = 1), 0)"
-    " + COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = EXCLUDED.head_sha"
-    " AND r.kind = 'review' AND r.run = 2), 0) END"
-    " WHERE p.head_at < EXCLUDED.head_at RETURNING id"
+    " + COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = {head}"
+    " AND r.kind = 'review' AND r.run = 2), 0)"
+)
+"""The merge blockers of the review records of a head of the row `p`: each run one probe of
+`pull_record_outside_review`."""
+_READ_LATER: LiteralString = (
+    f"(GREATEST(p.head_at, COALESCE(p.head_read_at, p.head_at)) >= EXCLUDED.head_at + {_GRACE})"
+)
+"""A read of GitHub that began `GRACE` after the registration's operation ended named the row's head already."""
+NOTE: LiteralString = (
+    "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, noted_at,"
+    " created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s, %(at)s,"
+    " %(at)s, %(now)s, %(now)s)"
+    " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, task_id = EXCLUDED.task_id,"
+    " noted_at = EXCLUDED.noted_at, updated_at = EXCLUDED.updated_at,"
+    f" head_sha = CASE WHEN {_READ_LATER} THEN p.head_sha ELSE EXCLUDED.head_sha END,"
+    f" head_at = CASE WHEN {_READ_LATER} THEN p.head_at ELSE EXCLUDED.head_at END,"
+    f" open_blockers = CASE WHEN {_READ_LATER} OR p.head_sha = EXCLUDED.head_sha THEN p.open_blockers ELSE "
+    + _COUNTED.replace("{head}", "EXCLUDED.head_sha")
+    + " END WHERE COALESCE(p.noted_at, p.head_at) < EXCLUDED.noted_at RETURNING id"
 )
 """The row of the pull request (key `pull_record_pull_key`): new, or moved to the newer registration's head, task and
-workgroup; a registration of an operation that ended before the one the row keeps changes nothing (`head_at`). At a
-new head the merge blockers are those of the review records of that head (each run one probe of
-`pull_record_outside_review`; none unless the head returns to an earlier one)."""
+workgroup; a registration of an operation that ended before the one the row keeps changes nothing (`noted_at`). The
+head of a registration that arrives after a later read of GitHub (`_READ_LATER`) stays the read's; the task and the
+workgroup move all the same. At a new head the merge blockers are those of the review records of that head (`_COUNTED`;
+none unless the head returns to an earlier one)."""
+MOVED: LiteralString = (
+    "(p.head_sha IS DISTINCT FROM %(seen)s::text AND %(seen)s::text IS NOT NULL"
+    f" AND COALESCE(p.noted_at, p.head_at) + {_GRACE} <= %(began)s::timestamptz"
+    " AND GREATEST(p.head_at, COALESCE(p.head_read_at, p.head_at)) < %(began)s::timestamptz)"
+)
+"""A read of GitHub that began at `began` and named the head `seen` moves the row `p` to it: only a read newer than
+every read and registration the row keeps, and `GRACE` after its newest registration, so no read moves the row back to
+an older head."""
+SEEN_SET: LiteralString = (
+    f"head_sha = CASE WHEN {MOVED} THEN %(seen)s::text ELSE p.head_sha END,"
+    f" head_at = CASE WHEN {MOVED} THEN %(began)s::timestamptz ELSE p.head_at END,"
+    f" head_read_at = CASE WHEN {MOVED} OR p.head_sha = %(seen)s::text"
+    " THEN GREATEST(p.head_read_at, %(began)s::timestamptz) ELSE p.head_read_at END,"
+    f" open_blockers = CASE WHEN {MOVED} THEN "
+    + _COUNTED.replace("{head}", "%(seen)s::text")
+    + " ELSE p.open_blockers END"
+)
+"""What a read of GitHub writes of the head of the row `p`, the hub's own (`outside_read.WRITE`) and a session's
+(`SEEN`): the head it moves (`MOVED`) with the time the read began and the merge blockers of the records of that head,
+and the start of the newest read that named the row's head (`head_read_at`)."""
+SEEN: LiteralString = (
+    f"UPDATE hub.pull_record_pull p SET {SEEN_SET}, updated_at = CASE WHEN {MOVED} THEN %(now)s ELSE p.updated_at END"
+    " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s RETURNING p.head_sha = %(seen)s::text"
+)
+"""The head a session's read of the pull request named, for its row (key `pull_record_pull_key`): it writes no row,
+task or workgroup."""
 HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true' AND facts ->> 'head_sha' = head_sha,"
-    " false) FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
+    " false), head_read_at, facts ->> 'head_sha', state, read_at, created_at"
+    " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 )
-"""The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`), and
-whether the hub's read of exactly its head found no changed file (`agent_hub.records.outside_read`)."""
+"""The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`, as
+`Held`)."""
 BY_NUMBER: LiteralString = (
     "SELECT id, number, head_sha FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
@@ -185,8 +238,32 @@ def kept_by_one(
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-def held(connection: Any, org: UUID, full_name: str, number: int) -> tuple[UUID, str, UUID, bool] | None:
-    """The row of the pull request held to the end of the transaction (`HELD`): its ID, head, task and whether the head
-    changes no file; None without."""
+def seen(connection: Any, *, org: UUID, pull: tuple[str, int], head: str, began: datetime, now: datetime) -> bool:
+    """Take the head a session's read of `pull` named into its row (`SEEN`); `began` is the hub's time from before the
+    read. True when the row keeps that head now, False without a row or when it keeps another one (`MOVED`)."""
+    params = {"org": org, "repo": pull[0].lower(), "number": pull[1], "seen": head, "began": began, "now": now}
+    row = connection.execute(SEEN, params).fetchone()
+    return row is not None and row[0] is True
+
+
+class Held(NamedTuple):
+    """The row of a pull request outside the core repositories as `HELD` reads it."""
+
+    id: UUID
+    head: str
+    task: UUID
+    unchanged: bool
+    """Whether the hub's read of exactly its head found no changed file (`agent_hub.records.outside_read`)."""
+    head_read_at: datetime | None = None
+    """When the newest read of GitHub that named the head began, the hub's own or a session's."""
+    named: str | None = None
+    """The head the hub's own newest read named; another one than `head` while that read may not move the row yet."""
+    state: str | None = None
+    read_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+def held(connection: Any, org: UUID, full_name: str, number: int) -> Held | None:
+    """The row of the pull request held to the end of the transaction (`HELD`); None without."""
     row = connection.execute(HELD, (org, full_name.lower(), number)).fetchone()
-    return None if row is None else (row[0], row[1], row[2], row[3] is True)
+    return None if row is None else Held(*row)

@@ -475,6 +475,28 @@
                   "type": "null"
                 }
               ]
+            },
+            "read": {
+              "type": "object",
+              "description": "only to a hub with limits.api >= 21 (ADR-4405): the newest succeeded github.get_pull_request of the pull request by the session's task on this device and the head GitHub showed it; absent without one. The hub checks the operation in its own table and, outside the core repositories, takes the head over from it when the row it keeps lags behind",
+              "properties": {
+                "operation_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "head_sha": {
+                  "$ref": "../ops/objects.json#/$defs/sha"
+                }
+              },
+              "required": [
+                "operation_id",
+                "head_sha"
+              ],
+              "additionalProperties": false
+            },
+            "details": {
+              "type": "boolean",
+              "const": true,
+              "description": "only to a hub with limits.api >= 21 (ADR-4405): the runner reads what the answer names beside a reason (head_sha, task_id); a hub names nothing beside it without the field"
             }
           },
           "required": [

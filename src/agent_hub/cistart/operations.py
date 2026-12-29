@@ -46,7 +46,7 @@ SHA_RE = r"^[0-9a-f]{40}([0-9a-f]{24})?$"
 CODES = {"not_found": "not_found", "forbidden": "rights_denied"}
 """The operation's error by the code of a refused start; `conflict` names its reason."""
 OF_OPERATION: LiteralString = (
-    f"SELECT {store.S_COLUMNS}, p.state, p.head_sha, s.rerun FROM hub.ci_start s{store.FACTS}"
+    f"SELECT {store.S_COLUMNS}, p.state, p.head_sha, s.rerun, s.past_review FROM hub.ci_start s{store.FACTS}"
     " WHERE s.id = %s AND s.wg_id = %s AND s.rerun"
 )
 """The rerun of an operation with its pull request's facts, both by key."""

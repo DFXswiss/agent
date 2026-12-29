@@ -1,0 +1,12 @@
+{
+  "verdict_id": "01930051-0000-7000-8000-000000000001",
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "passed",
+  "profile": "review",
+  "review_record": {
+    "refused": "other_task",
+    "message": "review_record=other_task: The verdict is recorded, but the pull request belongs to the task 0193001e-0000-7000-8000-00000000001e, so the hub stored no review record. Its records come from the sessions of that task and of a task of an organization admin: have a session of that task give the verdict; a push or rebase of the pull request by this task moves it to this one. Until then the review stays a comment: post it with github.comment and a38_review."
+  }
+}

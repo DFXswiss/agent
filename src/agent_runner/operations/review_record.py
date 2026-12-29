@@ -13,12 +13,17 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
   (`automerge_class` of `record`, one of `bugfix`, `feature_off` and `tests`) goes with the facts only towards a hub
   of `limits.api` `HUB_CLASS` (`hub_takes_class`, the kind `review_class` of `operations.record_fields`); towards an
   older hub the facts go without it.
+- `read_field(facts, found)`: towards a hub of `limits.api` `HUB_READ` (`hub_takes_read`, the kind `review_read`) the
+  facts also say that this runner reads what the answer names (`details`), and they name the newest
+  `github.get_pull_request` of the pull request by the session's task on this device with the head it showed (`read`,
+  `operations.records.pull_read`). The hub decides with them whether its kept head lags behind (ADR-4405).
 - `parse(value)` / `parse_refused(value)`: the hub's answer `review_record` - to an accepted registration
   `{accepted: true}` (the record is stored) or `{refused: <reason>}` (the verdict is accepted, but the hub stored no
-  record: `not_core`, the review stays a comment; `not_kept`, the session rules say what follows), to a rejection
-  `{refused: <reason>}`; any reason of the form `REASON_RE` (a later hub may name one this runner does not know).
-  `message(reason)` is the session's sentence, `review_record=<reason>: ...`, with a generic sentence for a reason it
-  does not know.
+  record: `not_core` and `other_task`, the review stays a comment; `not_kept`, the session rules say what follows), to
+  a rejection `{refused: <reason>}`; any reason of the form `REASON_RE` (a later hub may name one this runner does not
+  know). Beside a reason the hub names the head it keeps (`head_sha`) and the task the pull request belongs to
+  (`task_id`), read by `names(value)`. `message(reason, named)` is the session's sentence,
+  `review_record=<reason>: ...`, with a generic sentence for a reason it does not know.
 - `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
   field `review_record` the verdict's result names from it (`agent_runner.reviews.executors.verdict`), so the session
   reads whether its record was stored.
@@ -60,10 +65,17 @@ HUB_VISUAL = 13
 """`limits.api` of a hub that takes `visual_record` and `visual_comment` and may answer `decides`."""
 HUB_CLASS = 14
 """`limits.api` of a hub that takes `automerge_class` in `review_record`."""
+HUB_READ = 21
+"""`limits.api` of a hub that takes `read` and `details` in `review_record`."""
 CLASS = "automerge_class"
 """The key of the auto-merge class a review confirms, in `record` and in `review_record`."""
 PREFIX = "review_record="
 REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+NAMED: Mapping[str, re.Pattern[str]] = {
+    "head_sha": re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?"),
+    "task_id": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
+}
+"""What the hub may name beside a reason, with its form (`names`)."""
 
 
 def _api(desired: Mapping[str, Any] | None) -> int:
@@ -85,6 +97,18 @@ def hub_takes_visual(desired: Mapping[str, Any] | None) -> bool:
 def hub_takes_class(desired: Mapping[str, Any] | None) -> bool:
     """The hub takes `automerge_class` in `review_record` (`limits.api` `HUB_CLASS` or more)."""
     return _api(desired) >= HUB_CLASS
+
+
+def hub_takes_read(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `read` and `details` in `review_record` (`limits.api` `HUB_READ` or more)."""
+    return _api(desired) >= HUB_READ
+
+
+def read_field(facts: Mapping[str, Any], found: tuple[str, str] | None) -> dict[str, Any]:
+    """The facts of a review record towards a hub of `HUB_READ` (module docstring): `details`, and `read` when the
+    session's task read the pull request on this device (`found`: that operation and the head it showed)."""
+    read = {} if found is None else {"read": {"operation_id": found[0], "head_sha": found[1]}}
+    return {**facts, "details": True, **read}
 
 
 def _changes(visual: Mapping[str, Any]) -> list[a38_visual.Change]:
@@ -161,8 +185,15 @@ def field(
 
 REFUSED_SENTENCES: Mapping[str, str] = {
     "not_core": (
-        "The verdict is recorded, but the hub keeps no row of the pull requests of this repository, so it stored no"
-        " review record of it; the review stays a comment."
+        "The verdict is recorded, but the hub keeps no row of this pull request, so it stored no review record: its"
+        " repository is read for the overview only, or no task has created, pushed to or rebased the pull request"
+        " through the platform yet. The review stays a comment: post it with github.comment and a38_review."
+    ),
+    "other_task": (
+        "The verdict is recorded, but the pull request belongs to {task}, so the hub stored no review record. Its"
+        " records come from the sessions of that task and of a task of an organization admin: have a session of that"
+        " task give the verdict; a push or rebase of the pull request by this task moves it to this one. Until then"
+        " the review stays a comment: post it with github.comment and a38_review."
     ),
     "review_facts": "The run, the complete passes or the model numbers of the lanes are not within the hub's limits.",
     "findings_limit": "A review record names at most 50 findings.",
@@ -178,8 +209,16 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "The verdict is recorded, but the hub keeps no row of this pull request yet, so it stored no review record;"
         " the session rules say what follows."
     ),
-    "stale_head": "The pull request's head moved; a review record names exactly the head the hub keeps.",
-    "not_reviewer": "This session's task has no link of this pull request, so it does not review it.",
+    "stale_head": (
+        "The hub keeps {head} of this pull request, and the verdict names another one. Read it with"
+        " github.get_pull_request: if GitHub still names the verdict's head, give the verdict again, and the hub takes"
+        " that head over from a read of GitHub (at the earliest five minutes after a push through the platform);"
+        " otherwise review the head GitHub names."
+    ),
+    "not_reviewer": (
+        "This session's task has no link of this pull request, so it does not review it. Read it once with"
+        " github.get_pull_request, which links it to the task, then give the verdict again."
+    ),
     "no_change_yet": (
         "The head changes no file against its base, so there is nothing to review: push the change first, then review"
         " the new head."
@@ -199,15 +238,21 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " (repo, number, class, text); it reaches the responsible task and is shown on the pull request's page."
     ),
 }
-"""The hub's reasons of H3f (`review_record: {refused}`) with their sentences: `not_core` and `not_kept` with an
-accepted verdict, every other one with its rejection."""
+"""The hub's reasons of H3f (`review_record: {refused}`) with their sentences: `not_core`, `not_kept` and `other_task`
+with an accepted verdict, every other one with its rejection. `{task}` and `{head}` are what the hub names beside the
+reason (`message`)."""
 UNKNOWN_SENTENCE = "The hub stored no review record of this verdict."
 
 
-def message(reason: str) -> str:
-    """`review_record=<reason>: <sentence>` (module docstring); the generic `UNKNOWN_SENTENCE` for a reason this runner
-    does not know (`parse` and `parse_refused` take only reasons of the form `REASON_RE`)."""
-    return f"{PREFIX}{reason}: {REFUSED_SENTENCES.get(reason, UNKNOWN_SENTENCE)}"
+def message(reason: str, named: Mapping[str, str] | None = None) -> str:
+    """`review_record=<reason>: <sentence>` (module docstring) with the task and the head the hub `named`, or a neutral
+    word where it named none; the generic `UNKNOWN_SENTENCE` for a reason this runner does not know (`parse` and
+    `parse_refused` take only reasons of the form `REASON_RE`)."""
+    given = named or {}
+    task = f"the task {given['task_id']}" if "task_id" in given else "another task"
+    head = f"the head {given['head_sha']}" if "head_sha" in given else "another head"
+    sentence = REFUSED_SENTENCES.get(reason, UNKNOWN_SENTENCE)
+    return f"{PREFIX}{reason}: {sentence.replace('{task}', task).replace('{head}', head)}"
 
 
 def parse(value: object) -> tuple[bool, str | None]:
@@ -235,23 +280,35 @@ def decides(value: object) -> bool:
 
 
 def parse_refused(value: object) -> str | None:
-    """The reason of an answer's `review_record` (`{refused}`), None when absent; `ValueError` otherwise."""
+    """The reason of an answer's `review_record` (`{refused}`, with what the hub names beside it, `NAMED`), None when
+    absent; `ValueError` otherwise."""
     if value is None:
         return None
-    reason = value.get("refused") if isinstance(value, Mapping) and set(value) == {"refused"} else None
-    if not isinstance(reason, str) or not REASON_RE.fullmatch(reason):
+    reason = value.get("refused") if isinstance(value, Mapping) else None
+    if not isinstance(value, Mapping) or not isinstance(reason, str) or not REASON_RE.fullmatch(reason):
         raise ValueError("decision")
+    for name in set(value) - {"refused"}:
+        given = value[name]
+        if name not in NAMED or not isinstance(given, str) or not NAMED[name].fullmatch(given):
+            raise ValueError("decision")
     return reason
 
 
-def kept(stored: bool, reason: str | None, *, decided: bool = False) -> dict[str, Any]:
+def names(value: object) -> dict[str, str]:
+    """What the hub named beside the reason of a parsed answer (`NAMED`), empty without one."""
+    return {name: str(value[name]) for name in NAMED if name in value} if isinstance(value, Mapping) else {}
+
+
+def kept(
+    stored: bool, reason: str | None, *, decided: bool = False, named: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """What of an accepted answer of a `review.verdict` the pipeline keeps with the checks (`DATA`): the stored record
-    (with `decides` when the record alone counts, `decided`) or the reason the hub stored none; empty when the answer
-    named neither."""
+    (with `decides` when the record alone counts, `decided`) or the reason the hub stored none with what it `named`
+    beside it; empty when the answer named neither."""
     if stored:
         return {DATA: {"accepted": True, "decides": True} if decided else {"accepted": True}}
     if reason is not None:
-        return {DATA: {"refused": reason}}
+        return {DATA: {"refused": reason, **(named or {})}}
     return {}
 
 
@@ -267,5 +324,5 @@ def result(checked: Mapping[str, Any] | None) -> dict[str, Any]:
     if stored:
         return {DATA: {"accepted": True, "decides": True} if decides(found) else {"accepted": True}}
     if reason is not None:
-        return {DATA: {"refused": reason, "message": message(reason)}}
+        return {DATA: {"refused": reason, "message": message(reason, names(found))}}
     return {}

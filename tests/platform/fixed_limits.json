@@ -6937,6 +6937,8 @@
   },
   "contracts/api/device-ci-starts.response.json": {
    "/properties/automatic/maxItems": "page",
+   "/properties/past_review/maxItems": "page",
+   "/properties/past_review/items/properties/checks/maxItems": "answer",
    "/properties/reruns/maxItems": "page",
    "/properties/reruns/items/properties/checks/maxItems": "answer",
    "/properties/session_reruns/maxItems": "page",

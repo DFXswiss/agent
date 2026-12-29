@@ -29,7 +29,9 @@
     ["merge_facts", "jsonb"],
     ["merge_failure", "text"],
     ["merge_built_at", "timestamp with time zone"],
-    ["merge_asked", "text"]
+    ["merge_asked", "text"],
+    ["head_read_at", "timestamp with time zone"],
+    ["noted_at", "timestamp with time zone"]
   ],
   "unique": [
     "org_id, repo, number"
@@ -67,7 +69,9 @@
       "outcome (light_head, light_at, light_outcome) and the time the hub's last read named for the next one",
       "(read_due_at), migration 20261224111500_pull_record_pull_light; the last build of its facts of auto-merge, why",
       "there is none, its time and the head the hub last asked its merge executor for (merge_head, merge_base,",
-      "merge_facts, merge_failure, merge_built_at, merge_asked), migration 20261224121328_pull_record_pull_merge"
+      "merge_facts, merge_failure, merge_built_at, merge_asked), migration 20261224121328_pull_record_pull_merge;",
+      "the newest read of GitHub that named the kept head and the newest registration of the row (head_read_at,",
+      "noted_at), migration 20261229150000_pull_record_pull_head_read"
     ],
     "indexes": [
       "the rows the reader pass reads, of one organization: not merged whose time named by the last read has come",

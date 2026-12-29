@@ -38,6 +38,10 @@
             "type": "boolean",
             "description": "true: the start runs the named checks again on the same head; absent from a hub of before it"
           },
+          "past_review": {
+            "type": "boolean",
+            "description": "true: the Review 1 of the head was missing and an admin passed over it; absent from a hub of before it"
+          },
           "actor_id": {
             "description": "the member who asked for the start; null: the hub ordered it itself",
             "anyOf": [

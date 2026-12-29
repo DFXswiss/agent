@@ -1,10 +1,11 @@
 """Routes of the starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; feature
 `ci_start_action`; `agent_hub.cistart.store`):
 
-- `POST /v1/workgroups/{wg}/ci-starts` (`wg:write`, never a session): a person's start, stored `open` and answered at
-  once; a refusal of the hub's own facts is audited in a transaction of its own (`store.Refused`).
-- `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>[&before=<start>][&limit=<n>]` (`wg:read`): one
-  page of the starts of a pull request, newest first, `store.SHOWN` without `limit`, at most `store.SHOWN_MAX`, with
+- `POST /v1/workgroups/{wg}/ci-starts` (`wg:write` or an admin of the organization, never a session): a
+  person's start, stored `open` and answered at once; a refusal of the hub's own facts is audited in a transaction of
+  its own (`store.Refused`).
+- `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>[&before=<start>][&limit=<n>]` (`wg:read` or an
+  admin of the organization): one page of the starts of a pull request, newest first, `store.SHOWN` without `limit`, at most `store.SHOWN_MAX`, with
   the total of its starts, both from one snapshot.
 - `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}` (`device:wg`): the open starts of the workgroups
   the device is assigned to and the one end of each by its CI controller (`agent_runner.ci.starts`).
@@ -123,6 +124,7 @@ def _create(context: HubContext, principal: Principal, wg: UUID, body: StartRequ
                     head_sha=body.head_sha,
                     checks=body.checks,
                     rerun=body.rerun,
+                    past_review=body.past_review,
                     now=now,
                     session=session_agent(connection, principal),
                     records=context.config.features.enabled(RECORDS_DECIDE),

@@ -34,6 +34,13 @@ TASK: LiteralString = (
 )
 """The task of the row `by` belongs to an admin of the organization of `p` (`agent_hub.automerge.owners` reads it
 too)."""
+OWNER: LiteralString = (
+    "SELECT tk.owner_id FROM hub.task tk JOIN hub.org_member om ON om.principal_id = tk.owner_id"
+    " WHERE tk.id = %s AND om.org_id = %s AND om.kind = 'user' AND om.role = 'admin' AND om.removed_seq IS NULL"
+)
+"""The owner of a task when that person is an admin of the organization now, no row otherwise (the rule of `TASK`; both
+by their keys). A session of such a task gives the review record of another task's pull request
+(`agent_hub.operations.review_records`, ADR-4405)."""
 CORE: LiteralString = (
     "(SELECT COALESCE(bool_and(" + TASK + "), false) FROM hub.core_pull_task by"
     " WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"

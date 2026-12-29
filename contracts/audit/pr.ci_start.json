@@ -47,6 +47,13 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 20
+    },
+    "passed_over": {
+      "type": "string",
+      "enum": [
+        "review1_missing"
+      ],
+      "description": "only with requested: the rule an admin of the organization passed over with the start (ADR-4405)"
     }
   },
   "required": [

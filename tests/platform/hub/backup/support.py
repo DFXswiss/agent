@@ -687,18 +687,19 @@ class Estate:
                 # a pull request outside the core repositories a session of the task pushed to and its review record
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
-                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light and
-                # 20261224121328_pull_record_pull_merge)
+                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light,
+                # 20261224121328_pull_record_pull_merge and 20261229150000_pull_record_pull_head_read)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
-                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked)"
+                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked,"
+                " head_read_at, noted_at)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
                 " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
-                " '{\"open\": true}', 'held:review2', %s, %s)",
+                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s)",
                 (
                     *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
-                    *("d" * 40, now, now, "d" * 40, now, "d" * 40),
+                    *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now),
                 ),
             ),
             (
@@ -1179,11 +1180,11 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now, new_id()),
             ),
             (
-                # a refused start of heavy checks, every column filled (migrations 20261223180000_ci_start and
-                # 20261228231658_ci_start_rerun)
+                # a refused start of heavy checks, every column filled (migrations 20261223180000_ci_start,
+                # 20261228231658_ci_start_rerun and 20261229150100_ci_start_past_review, which excludes a rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
-                " created_at, ended_at, device_id, rerun) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'],"
-                " %s, 'refused', 'unknown_check', %s, %s, %s, true)",
+                " created_at, ended_at, device_id, rerun, past_review) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s,"
+                " ARRAY['e2e'], %s, 'refused', 'unknown_check', %s, %s, %s, true, false)",
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (

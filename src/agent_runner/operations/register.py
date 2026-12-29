@@ -94,7 +94,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `{accepted: true}` (`Decision.review_record`) or the reason it stored none (`Decision.record_refused`): with a
   rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`. The auto-merge class the
   record names (`automerge_class`) goes with the facts only towards a hub with `limits.api` 14 or more
-  (`review_record.hub_takes_class`).
+  (`review_record.hub_takes_class`). Towards a hub of `limits.api` 21 they also name the session's task's newest read of
+  the pull request on this device and say that this runner reads what a reason names (`review_record.read_field`,
+  ADR-4405).
 - `local_ci_record` (pull request records): for a `github.comment` that passed the local checks and posts a local CI
   report of schema `dfx-local-ci/v2`, the clear facts of its run (`local_ci_record.field`), only towards a hub with
   `limits.api` 13 or more that publishes `limits.local_ci_record` true, which it does exactly while its switches
@@ -315,9 +317,11 @@ class Decision:
     comment."""
     record_refused: str | None = None
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
-    refusal, with an accepted verdict `not_core` (the review stays a comment) or `not_kept` (the session rules say what
-    follows); the session reads its
-    sentence (`operations.review_record.message`)."""
+    refusal, with an accepted verdict `not_core` or `other_task` (the review stays a comment) or `not_kept` (the session
+    rules say what follows); the session reads its sentence (`operations.review_record.message`)."""
+    record_named: dict[str, str] | None = None
+    """What the hub named beside `record_refused`: the head it keeps, the task the pull request belongs to
+    (`operations.review_record.names`); None without it."""
     ci_record: bool = False
     """`github.comment` of a local CI report: the hub stored the local CI record its registration named (check H3g)."""
     ci_refused: str | None = None
@@ -569,6 +573,9 @@ async def build(
             | rights.field(op.type, params, enabled=mirror_targets)
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
         )
+        if record_fields.REVIEW_READ in taken and review_record.DATA in body:
+            read = await records.pull_read(conn, op.task_id, str(params["repo"]), int(params["number"]))
+            body[review_record.DATA] = review_record.read_field(body[review_record.DATA], read)
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
 
@@ -999,6 +1006,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             review_record=recorded,
             record_decides=review_record.decides(data.get(review_record.DATA)),
             record_refused=unrecorded,
+            record_named=review_record.names(data.get(review_record.DATA)) or None,
             ci_record=ci_stored,
             ci_refused=ci_unstored,
             ci_alone=data.get(local_ci_record.DATA) == local_ci_record.ALONE,
@@ -1044,6 +1052,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
         record_refused=review_record.parse_refused(data.get(review_record.DATA)),
+        record_named=review_record.names(data.get(review_record.DATA)) or None,
         ci_refused=local_ci_record.parse_refused(data.get(local_ci_record.DATA)),
         notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
         release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),

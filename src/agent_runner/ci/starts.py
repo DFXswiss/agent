@@ -16,7 +16,9 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   know the list `automatic`. A member's reruns (`reruns`, ADR-889, amendment of 2026-12-29) come in a third list, with
   their workgroup: each runs its named checks again whatever their end was. Those a session asked for come in a fourth
   one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
-  check for the first time does not read (`Controller._known_run`).
+  check for the first time does not read (`Controller._known_run`). An admin's starts past the review rule (ADR-4405)
+  come in a fifth one (`past_review`), in the form of `starts` and in no other list, so a controller from before it
+  never takes one and then holds its checks.
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -47,7 +49,7 @@ OUTCOMES = frozenset({"taken", "refused"})
 REASONS = frozenset({"unknown_check"})
 """The one reason the controller refuses a start with; the head and the open pull request the hub judges itself."""
 STARTS_MAX = 20
-"""The most starts one answer of `starts` relays in its four lists (the hub's
+"""The most starts one answer of `starts` relays in its five lists (the hub's
 `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
 `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
@@ -137,6 +139,8 @@ class HubStarts:
     """The members' open reruns of the last `open` (module docstring), which the area relays as `reruns`."""
     session_reruns: list[dict[str, Any]] = field(default_factory=list)
     """The sessions' open reruns of the last `open` (module docstring), which the area relays as `session_reruns`."""
+    past_review: list[dict[str, Any]] = field(default_factory=list)
+    """The admins' open starts past the review rule of the last `open` (module docstring), relayed as `past_review`."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """The open starts, the members' and the hub's own, in `automatic` the hub's own alone and in `reruns` the
@@ -144,7 +148,7 @@ class HubStarts:
         none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
         once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
         starts checks beside the action."""
-        self.automatic, self.reruns, self.session_reruns = [], [], []
+        self.automatic, self.reruns, self.session_reruns, self.past_review = [], [], [], []
         if not fresh and self.clock() < self.off_until:
             return []
         try:
@@ -167,6 +171,8 @@ class HubStarts:
         left = STARTS_MAX - len(starts) - len(self.automatic or [])
         self.reruns = _reruns(answer.get("reruns"))[:left]
         self.session_reruns = _reruns(answer.get("session_reruns"))[: left - len(self.reruns)]
+        left -= len(self.reruns) + len(self.session_reruns)
+        self.past_review = _starts(answer.get("past_review"))[:left]
         return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:

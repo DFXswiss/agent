@@ -250,12 +250,12 @@ child, its `session`/`task` frames and the `session.start` hint).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import psycopg
@@ -358,15 +358,17 @@ IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
-    " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended'"
+    " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
+    " detail->>'review_record_head', detail->>'review_record_task', detail->>'review_record_admin'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
 """The first audit row of an operation, which keeps the `local_check` of its registration, the record it decided under
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
 order; a row keeps at most one of them), of a to-do operation the digest of its clear field and whether its work was
-refused (`_replay`, #2328), and in its last column whether check H3b ended its review comment (`review_ended`,
-contracts/changes/PULL-RECORDS-REVIEW-ENDED.md).
+refused (`_replay`, #2328), whether check H3b ended its review comment (`review_ended`,
+contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), and in its last three columns what a review record's row keeps beside
+its outcome (`review_records.NOTES`, contracts/changes/REVIEW-RECORD-NOT-STRICTER.md).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
 `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
@@ -976,7 +978,7 @@ def _replay(
         now=now,
     )
     # H3f, H3g, H3h and H3b: exactly what the registration decided, kept with its audit row (`_kept_answers`)
-    body.update(readying.refused_field(readied) | _kept_answers(audited, announced=REVIEW_ENDED in announced_now))
+    body.update(readying.refused_field(readied) | _kept_answers(audited, request, announced=REVIEW_ENDED in announced_now))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -1285,14 +1287,21 @@ def _check_kept_todo(request: RegistrationRequest, kept_todo: str | None, switch
         raise HubError("id_conflict")
 
 
-def _kept_answers(audited: tuple[Any, ...], *, announced: bool) -> dict[str, Any]:
+def _kept_answers(audited: tuple[Any, ...], request: RegistrationRequest, *, announced: bool) -> dict[str, Any]:
     """The answers a repetition gives again from the replay's one audit read (`REPLAY_AUDIT`): what H3f, H3g and H3h
     decided, under the field of the record (`review_records.outcome`; the fields of `review_records.ANSWERS` in their
-    order), and the end of a review comment as H3b decided it, to a device whose parser takes the flag (`announced`,
-    `reviews.ended_field`)."""
+    order) with what its row keeps beside it (`review_records.NOTES`), and the end of a review comment as H3b decided
+    it, to a device whose parser takes the flag (`announced`, `reviews.ended_field`)."""
     answers = len(review_records.ANSWERS)
     kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4 : answers + 3]), strict=True))
-    return review_records.replayed(kept) | reviews.ended_field(audited[answers + 3] == "true", announced=announced)
+    notes = dict(zip(review_records.NOTES, audited[answers + 4 :], strict=True))
+    found = review_records.replayed(kept, notes, details=_reads_details(request))
+    return found | reviews.ended_field(audited[answers + 3] == "true", announced=announced)
+
+
+def _reads_details(request: RegistrationRequest) -> bool:
+    """Whether the runner reads the head and the task the answer to a review record names (`RecordFacts.details`)."""
+    return request.review_record is not None and request.review_record.details is True
 
 
 def _replayed_todo_field(
@@ -1655,6 +1664,7 @@ def _record_decision(
             task=task.id,
             session=session,
             now=now,
+            operation=UUID(request.operation_id),
             held=responsible,
         ),
         lambda: local_ci_records.decide(
@@ -1689,6 +1699,7 @@ def _record_decision(
             task=task.id,
             session=session,
             now=now,
+            operation=UUID(request.operation_id),
         ),
         lambda: review_records.decide_comment(
             connection, request.type, request.visual_comment, switches=switches, org=org
@@ -1698,16 +1709,35 @@ def _record_decision(
     return next((found for found in (decide() for decide in deciders) if found is not None), None)
 
 
+class _Recorded(NamedTuple):
+    """What the check of the registration's record decided for the decision written: the record's field, its
+    `review_records.outcome` (None: it decided nothing) and what the audit row keeps beside it
+    (`review_records.Decision.notes`)."""
+
+    field: str = review_records.FIELD
+    outcome: str | None = None
+    notes: Mapping[str, str] = {}
+
+    @classmethod
+    def of(cls, decision: review_records.Decision | None, *, state: str, refused: bool) -> _Recorded:
+        found = review_records.outcome(decision, state=state, refused=refused)
+        if decision is None:
+            return cls()
+        return cls(decision.field, found, {} if found is None else decision.notes())
+
+
 def _refused_fields(
     decision: tuple[str, str | None],
     dispatched: dispatch.Decision | None,
     readied: readying.Decision | None,
-    recorded: tuple[str, str | None],
+    recorded: _Recorded,
+    *,
+    details: bool,
 ) -> dict[str, Any]:
     """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what the
-    record's check decided (`recorded`, its field and `review_records.outcome`: the field's answer, also with an
-    accepted verdict, comment or update)."""
-    found = review_records.field(recorded[1], recorded[0])
+    record's check decided (`recorded`: the field's answer, also with an accepted verdict, comment or update; `details`,
+    `_reads_details`)."""
+    found = review_records.field(recorded.outcome, recorded.field, recorded.notes, details=details)
     if decision == ("rejected", dispatch.CODE):
         found.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
     return found
@@ -2260,7 +2290,7 @@ def _answer_decision(
     task: TaskRow,
     now: datetime,
     executor: UUID | None,
-    refused: tuple[dispatch.Decision | None, readying.Decision | None, tuple[str, str | None]],
+    refused: tuple[dispatch.Decision | None, readying.Decision | None, _Recorded],
     ended: bool,
 ) -> None:
     """The answer of the decision written (`register`, after the child): the body of the decision with the fields the
@@ -2301,7 +2331,10 @@ def _answer_decision(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    refusal = (state, error_code)
+    outcome.body.update(
+        _refused_fields(refusal, dispatched, readied, record_outcome, details=_reads_details(request))
+    )
     # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
     outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
 
@@ -2314,7 +2347,7 @@ def _audit_decision(
     decided: tuple[str, str | None, UUID | None],
     *,
     now: datetime,
-    record: tuple[str, str | None] = (review_records.FIELD, None),
+    record: _Recorded = _Recorded(),  # noqa: B008 - an immutable tuple
     review_ended: bool = False,
     switches: Switches = OFF,
 ) -> tuple[UUID | None, dict[str, Any] | None]:
@@ -2353,7 +2386,8 @@ def _audit_decision(
         local_check=request.local_check,
         on_behalf_of=person,
         # every kind keeps its outcome under the field of its record (`review_records.Decision.field`)
-        record=None if record[1] is None else (record[0], record[1]),
+        record=None if record.outcome is None else (record.field, record.outcome),
+        record_notes=record.notes,
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
         review_ended=review_ended,
@@ -2630,10 +2664,7 @@ def _register(
     )
     # H3f, H3g, H3h: what the record's check decided for the decision written, under the record's field, kept with the
     # audit row so a repetition answers the same
-    record_outcome = (
-        review_records.FIELD if recorded is None else recorded.field,
-        review_records.outcome(recorded, state=state, refused=by_record),
-    )
+    record_outcome = _Recorded.of(recorded, state=state, refused=by_record)
     ended = ended and (state, error_code) == ("rejected", reviews.ENDED_CODE)
     # the person the audit names, the work of an accepted to-do registration, then the decision's audit row
     person, worked = _audit_decision(

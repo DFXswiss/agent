@@ -537,7 +537,7 @@ TODOS_OF_OUTSIDE_BEFORE: LiteralString = (
 OUTSIDE_PULL: LiteralString = (
     "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at,"
     " CASE WHEN state = 'open' AND merge_head = head_sha AND merge_base = facts ->> 'base_ref'"
-    " AND starts_with(merge_failure, 'held:') THEN merge_failure END, merge_built_at"
+    " AND starts_with(merge_failure, 'held:') THEN merge_failure END, merge_built_at, wg_id"
     " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
 """The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
@@ -1817,6 +1817,8 @@ class Outside:
     hold: str | None = None
     """Why the hub does not merge it (`held:<reason>`), None without a hold."""
     built_at: datetime | None = None
+    wg: UUID | None = None
+    """The workgroup of the row, in which its checks are started (`agent_hub.cistart.store`)."""
 
     def api(self, merged_by: str | None) -> dict[str, Any]:
         """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes"), its `hold`
@@ -1831,6 +1833,7 @@ class Outside:
             "number": self.number,
             "head_sha": self.head,
             "task_id": str(self.task),
+            "wg_id": str(self.wg),
             "counts": {"open_blockers": self.open_blockers, "todos_left": self.todos_left},
             "created_at": format_time(self.created_at),
             "updated_at": format_time(self.updated_at),
