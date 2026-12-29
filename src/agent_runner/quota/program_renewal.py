@@ -935,9 +935,10 @@ class ProgramRenewer(OwnLogins):
             raise cache.CredentialUnavailable("refused", "not_found")
         if _record_id(current) != item.id:
             raise cache.CredentialUnavailable("refused", renewal.REPLACED)
-        base = await cache.open_record(self.context, slot.owner, KIND, item.base_record)
-        now_body = await cache.open_record(self.context, slot.owner, KIND, current)
-        new = await cache.open_record(self.context, slot.owner, KIND, item.record)
+        base, now_body, new = [
+            await cache.open_record(self.context, slot.owner, KIND, record)
+            for record in (item.base_record, current, item.record)
+        ]
         try:
             version = int(current["header"]["version"])
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
