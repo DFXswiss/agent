@@ -1001,6 +1001,35 @@ def test_a_definition_that_cannot_be_read_never_extends_the_wait(tmp_path: Path,
     assert [body["check"]["name"] for body in link.ops("check")].count("unit") == 2
 
 
+def test_a_draft_stops_its_light_checks_in_the_wait(tmp_path: Path) -> None:
+    """Review 2 of #4148: a light check no command ordered keeps no VM once the pull request is a draft without the
+    label `ci`, also while a changed definition waits for the `failure` of a heavy check."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    github.files["develop"] = ONE_HEAVY
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands((Order(1, 7, SHA, ("unit",), 2_000_000.0),))
+
+    control.commands = commands
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    runs = {run.check.name: run for run in control.heads[(REPO, 7)].runs}
+    light = str(runs["lint"].check_id)
+    link.finish(str(runs["unit"].check_id), "failed")
+    github.fail["status"] = ["server_error"] * 100
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    asyncio.run(control.poll())
+    assert light not in [body["check_id"] for body in link.ops("cancel")]
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    asyncio.run(control.poll())
+    assert control.heads[(REPO, 7)].outdated_at is not None
+    assert light in [body["check_id"] for body in link.ops("cancel")]
+    _tick(control, poll=False)
+    assert [body["check"]["name"] for body in link.ops("check")].count("lint") == 1
+
+
 def test_a_definition_changed_back_ends_the_wait(tmp_path: Path) -> None:
     """Review 1 of #4148: the same head goes on under its definition, and starts are judged by it again."""
     control, _link, github, _clock, _orders = _failure_waits(tmp_path)

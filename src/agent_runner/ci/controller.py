@@ -136,7 +136,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
    JSON pointer of the problem. The file is read again on every poll for each head the controller follows
    (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
-   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
+   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one, at once
+   unless GitHub has not taken the `failure` of a heavy check yet (`_followed`). The key
    of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
    earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
    not count them.
@@ -278,10 +279,10 @@ reason=<expired|full|kind>`). A followed head that posts a status drops the one 
 (`_overtake`), and a restart loses them all. Where the same pull request is followed again on the same commit after a
 restart and reports the context itself, its earlier turn posts no last word there (`_reported`). Where
 another pull request reports the context on the same commit, a last word gives way to it and the other one's status is
-posted again (`_yields`). So that this never loses a result the merge gate refuses a pull request by, a head whose base
-changed the definition ends only once GitHub took the `failure` of its heavy checks or refused it for good, at the
-latest after `OUTDATED_KEEP_S` (10 min, `_followed`). The link of a last word is the head's page, as for every status
-of a check.
+posted again (`_yields`). So that this does not lose a result the merge gate refuses an open pull request by, a head
+whose base changed the definition ends only once GitHub took the `failure` of its heavy checks or refused it for
+good, at the latest after `OUTDATED_KEEP_S` (10 min, `_followed`). The link of a last word is the head's page, as for
+every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -752,6 +753,9 @@ class Head:
     outdated_at: float | None = None
     """Since when (the controller's clock) the head stays under a definition its base changed, because GitHub has not
     taken the `failure` of a heavy check yet (`Controller._followed`)."""
+    successor: tuple[Check, ...] = ()
+    """While `outdated_at` is set: the checks of the definition that replaces the head's (none: it has none, or it is
+    invalid)."""
     reviewed: bool = False
     """The head's Review 1 counted at the last answer of `Controller._review1`; its checks, light and heavy, start only
     when the answer before the start counts it (ADR-655, ADR-902)."""
@@ -890,8 +894,7 @@ LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
 OUTDATED_KEEP_S = 600.0
 """How long at most a head stays under a definition its base changed, until GitHub took the `failure` of a heavy check
-(`Controller._followed`): far below the hour after which the hub lets a start expire that waits for the new one
-(`cistart.store.OPEN_FOR_S`)."""
+(`Controller._followed`): enough for a passing fault of GitHub, and the new checks do not wait long."""
 PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
 """Refusals that a later post does not change (the commit is gone, GitHub refuses the status for good, or the client
 refuses its text, ADR-657)."""
@@ -2635,12 +2638,14 @@ class Controller:
             del self.start_intents[next(iter(self.start_intents))]
 
     def _start_judged(self, intent: StartIntent) -> str | None:
-        """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
+        """The end of an intent by the definition its head is followed with (`_start_end`), or by the one that replaces
+        it soon (`Head.successor`, so it never expires at the hub meanwhile), None while it waits. A
         refusal is final, so a name no check holds waits while the start may be one the hub ordered itself."""
         head = self.heads.get((intent.repo, intent.number))
-        if head is None or head.sha != intent.sha or head.outdated_at is not None:
+        if head is None or head.sha != intent.sha:
             return None
-        if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
+        checks = head.checks if head.outdated_at is None else head.successor
+        if all(any(orders_check(check, {name}) for check in checks) for name in intent.names):
             return "taken"
         return None if intent.unsure else UNKNOWN_CHECK
 
@@ -2850,8 +2855,8 @@ class Controller:
         changed the definition ends (`superseded`): False, so the pull request is decided anew. It ends at once, except
         while GitHub has not taken the `failure` of a heavy check yet: the merge gate refuses the pull request by it
         also under the new definition (`merge.failed_earlier`), so the head stays as it is and posts it on every tick
-        (`_post`), for at most `OUTDATED_KEEP_S`, and not when GitHub refuses it for good (`owes_failure`). Commands and
-        starts wait for the new definition then."""
+        (`_post`), for at most `OUTDATED_KEEP_S`, and not when GitHub refuses it for good (`owes_failure`). A command
+        waits for the new definition then, a start of the hub is judged by it at once (`Head.successor`)."""
         head = self.heads.get(key)
         if head is None:
             return False
@@ -2859,12 +2864,7 @@ class Controller:
         # once the change was seen, a failed read neither ends the wait nor extends it, and gives the head no command
         if raw == head.definition if read else head.outdated_at is None:
             head.outdated_at = None
-            head.light = light_allowed(pull)
-            # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
-            # starts only while the records decide (`Head.paused`)
-            head.recorded = not head.light and await self._recorded(repository, pull)
-            head.light = head.light or head.recorded
-            await self._pause(head)
+            await self._refresh_light(head, repository, pull)
             self._take_orders(key, head)
             if await self._grow(head):
                 self.pending.pop(key, None)
@@ -2873,11 +2873,27 @@ class Controller:
         if any(owes_failure(run) for run in head.runs):
             if head.outdated_at is None:
                 head.outdated_at = self.clock()
+            if read:
+                head.successor = ()
+                if raw is not None:
+                    with contextlib.suppress(DefinitionError):
+                        head.successor = parse(raw)
             if self.clock() - head.outdated_at < OUTDATED_KEEP_S:
+                await self._refresh_light(head, repository, pull)
                 return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
         del self.heads[key]
         return False
+
+    async def _refresh_light(self, head: Head, repository: Repository, pull: Pull) -> None:
+        """Whether the light checks of a followed head may run now (`Head.light`), and stop those that may not
+        (`_pause`)."""
+        head.light = light_allowed(pull)
+        # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
+        # starts only while the records decide (`Head.paused`)
+        head.recorded = not head.light and await self._recorded(repository, pull)
+        head.light = head.light or head.recorded
+        await self._pause(head)
 
     async def _pause(self, head: Head) -> None:
         """ADR-889 rule 1 for a pull request that became a draft without the label `ci` again: a light check of it that
@@ -3698,8 +3714,8 @@ class Controller:
         """Whether `item`, the last word of the pull request `number`, gives way to another followed pull request that
         reports the context on the same commit. That one posts its status there once more on the next tick (`_post`),
         since the last one GitHub took may be of `number`; an old last word would replace it, and nothing would post it
-        again. A heavy check's `failure`, by which the merge gate refuses `number`, is posted before it could give way
-        while `number` keeps the commit (`_followed`)."""
+        again. While `number` stays open on the commit, its base's change waits up to `OUTDATED_KEEP_S` for GitHub to
+        take a heavy check's `failure`, by which the merge gate refuses it, before that could give way (`_followed`)."""
         found = False
         for head in self.heads.values():
             if head.number == number or (head.repository.key, head.sha) != (item.repository.key, item.sha):
