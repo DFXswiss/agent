@@ -293,6 +293,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-137 | src/agent_runner/install/build.py | fetch_input | web | `GET` of a pinned input's address, for some inputs a release download on `github.com` | Build of the device package | Once per input and digest; kept in the build cache. | no lane, no budget, unauthenticated | A pinned build input, checked against its SHA-256. | None; pinned by digest. |
 | R-138 | src/agent_runner/install/hosttools.py | _install | web | `GET` of a pinned tool's address, a release download on `github.com` for one tool | Host tool installation on a device | Once per tool and digest; none while the tool is installed. | no lane, no budget, unauthenticated | A pinned program archive, checked against its SHA-256. | None; pinned by digest. |
 | R-139 | src/agent_runner/vaultuse/web.py | send | web | One HTTPS request to the address the vault item names, possibly a GitHub host | Operation `web.request` of a session | Once per operation; never cached. | no lane, no budget of the platform | The answer handed to the session, note 17. | The session's own business. |
+| R-140 | src/agent_runner/github/push.py | _compare | REST | `GET /repos/{r}/compare/{default}...{sha}` | Push not to a fork: the head proof's boundary walk (ADR-695) | Once per push; fallback (note 24). | write, `github.push`, core | The commits ahead of the default branch, their parents and its head. | Now; the default branch moves. |
 
 Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
 
@@ -862,6 +863,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-137 | `c-content` | Content: a pinned build input. | The download once per input and digest. | - |
 | R-138 | `c-content` | Content: a pinned program archive. | The download once per tool and digest. | - |
 | R-139 | `c-content` | A session's own request with a released credential: outside the plan. | The request of the session. | - |
+| R-140 | `c-content` | Content: the commit graph ahead of the default branch, which the Git protocol carries without a counted request. | The compare once per push, only when the Git protocol does not answer. | - |
 
 ### Notes on the verdicts
 
