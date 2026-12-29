@@ -3,8 +3,9 @@ its test VMs (`agent_hub.analysis.starts`, 03-api.md section 6.1), read with `vi
 `GET /v1/device/workgroups/{wg}/operations`.
 
 The starts are asked for and judged by the hub's own code (`POST /v1/device/work-start`) in the scene of the placed
-runs: the session's device `short` and the device `room`, both platform devices of the class M6 that take test VMs. Rows a
-judgement cannot give at will (another workgroup, another period, a hub from before the figures) are written directly.
+runs: the session's device `short` and the device `room`, both platform devices of the class M6 that take test VMs.
+Rows a judgement cannot give at will (another workgroup, another period, a hub from before the figures) are written
+directly.
 """
 
 from __future__ import annotations
