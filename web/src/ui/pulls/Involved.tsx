@@ -330,7 +330,7 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
         </p>
       )}
       {!invalid && lookup.kind === 'ready' && lookup.found.responsible !== null && (
-        <ResponsibleAnswer org={org} wg={wg} found={lookup.found.responsible} />
+        <ResponsibleAnswer pull={lookup.pull} org={org} wg={wg} found={lookup.found.responsible} />
       )}
       {!invalid && lookup.kind !== 'closed' && (
         <Reading status={status} org={org} wg={wg} target={{ pull: lookup.pull }} own={null} />

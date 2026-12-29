@@ -164,6 +164,45 @@
         }
       ],
       "description": "only in the answer to a request with before or limit: the time of the first review of the pull request under the named tags, whatever the page, null without one (LISTS-TOOK-PART)"
+    },
+    "made": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "only in the answer to a request with made: the oldest rows of all named tags together in which a session created or adopted the pull request, oldest first, each with its place; the client takes the first one it can verify (LISTS-TOOK-PART-MADE)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "row": {
+            "$ref": "objects.json#/$defs/pr_involvement_row"
+          }
+        },
+        "required": [
+          "wg_id",
+          "epoch",
+          "tag",
+          "row"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "made_tasks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "only in the answer to a request with made: the tasks of the rows in made, then of the links of devices, then of those of persons, each the oldest first, at most 10; a task of the page stands in tasks as well (LISTS-TOOK-PART-MADE)",
+      "items": {
+        "$ref": "#/properties/tasks/items"
+      }
     }
   },
   "required": [

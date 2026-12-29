@@ -1457,7 +1457,8 @@ const SUB_PAGES: Readonly<
   // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module,
   // with `?list=reviews` every organization that keeps the release, each with its reviews, and of one organization every
   // record of its earlier heads, every finding of one review, every blocker of its stored decision, every task that
-  // worked on it and everything one act of a person passed over
+  // worked on it in a workgroup, every task that took part whatever its workgroup and everything one act of a person
+  // passed over
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
@@ -1465,6 +1466,7 @@ const SUB_PAGES: Readonly<
       'src/ui/release/ReleaseReviewsAll.tsx',
       'src/ui/records/RecordLists.tsx',
       'src/ui/pulls/InvolvedAll.tsx',
+      'src/ui/pulls/OthersAll.tsx',
       'src/ui/personacts/PassedAll.tsx',
     ],
   },

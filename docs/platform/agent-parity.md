@@ -2394,6 +2394,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-involved
 - Route: `GET /v1/me/pr-involvement`
   - Actions: pr-involved
+- Route: `POST /v1/me/pr-involvement`
+  - Actions: pr-involved
 - Route: `POST /v1/workgroups/{wg}/pr-involvement`
   - Actions: pr-fix-conflicts
 - Route: `GET /v1/support/releases`

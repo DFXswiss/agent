@@ -2333,6 +2333,7 @@
   },
   "src/agent_hub/contexts/who.py": {
    "PLACES_MAX": "answer",
+   "PLACES_POSTED": "answer",
    "OPENED_MAX": "answer"
   },
   "src/agent_hub/webhooks/deliveries.py": {
@@ -3395,6 +3396,7 @@
   "src/agent_hub/contexts/took_part.py": {
    "PAGE_MAX": "page",
    "PARTS_MAX": "page",
+   "MADE_MAX": "page",
    "ROWS_MAX": "page",
    "SESSIONS_MAX": "page"
   },
@@ -5829,7 +5831,18 @@
   "contracts/api/me-pr-involvement.request.json": {
    "/properties/at/maxItems": "answer"
   },
+  "contracts/api/me-pr-involvement-post.request.json": {
+   "/properties/at/maxItems": "answer",
+   "/properties/limit/maximum": "page"
+  },
+  "contracts/api/me-pr-involvement-post.response.json": {
+   "/properties/places/maxItems": "answer",
+   "/properties/unread/maxItems": "answer"
+  },
   "contracts/api/me-pr-involvement.response.json": {
+   "/properties/made/maxItems": "page",
+   "/properties/made/items/properties/epoch/maximum": "integer",
+   "/properties/made_tasks/maxItems": "page",
    "/properties/places/items/properties/epoch/maximum": "integer",
    "/properties/places/maxItems": "answer",
    "/properties/tasks/maxItems": "answer",

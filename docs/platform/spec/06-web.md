@@ -4036,13 +4036,16 @@ Until the setting names a task no run can start, and the page says so.
   The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
-  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from one
-  `GET /v1/me/pr-involvement` over every workgroup of the organization the user reads (200 places per request, none
-  left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
+  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from two pages of
+  ten tasks of `/v1/me/pr-involvement`, one of this workgroup and one of all others of the organization the user reads.
+  Each names, whatever its tasks, who may answer for the pull request (`made=1`, contracts/changes/LISTS-TOOK-PART-MADE.md).
+  More than 200 key epochs go in the body of the `POST` of the same path, up to 1000, so none of them is missing from a list or its total; past that the oldest are left out, the list says so and names no total.
+  The part shows the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
-  then the tasks of other workgroups that took part; then who worked on it in this workgroup, the first ten of their own
-  list (`limit=10`).
+  then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
+  (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
+  while scrolling; then who worked on it in this workgroup, the first ten of their own list.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4205,7 +4208,7 @@ Until the setting names a task no run can start, and the page says so.
 - Address: owner, name and number follow the rules of a pasted address (§5.6, `parsePullAddress`); owner and name are compared without case, the static segments are matched without case, and a trailing slash is accepted.
 - A malformed address (a name GitHub would not allow, a number with a leading zero or beyond the tag's bound) shows "This is not a pull request address" in the frame of the error pages (§12.6) with the way into the app of "not available" and reads nothing.
 - Sign-in: the route needs the unlocked identity (`ui/shell/guard.ts`); a locked or anonymous browser goes to `/login?next=<the address>` and comes back to it after the sign-in or the unlock.
-- Lookup: per organization of the user, independent of the selected one, the one read of `GET /v1/me/pr-involvement` (ADR-930) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`).
+- Lookup: per organization of the user, independent of the selected one, one page of `/v1/me/pr-involvement` (ADR-930, LISTS-TOOK-PART-MADE) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`); every link stands on it, whatever its tasks.
 - An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
 - Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
@@ -4226,7 +4229,7 @@ Until the setting names a task no run can start, and the page says so.
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
-- Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- Then, per organization that names the pull request, the responsible task and person and the first ten other tasks that took part (`ResponsibleAnswer`, §5.6), with "Show all {n}" to `…/all?list=tasks&org=`.
 - While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
 - For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
 - Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all {n}" with the hub's number (`total`) to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.

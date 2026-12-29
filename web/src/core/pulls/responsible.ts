@@ -2,17 +2,19 @@
 // owner enters a pull request and gets the responsible task and person at once, from the hub's index in one read –
 // never a device, never GitHub.
 //
-// - `readPull`: the pull request's tag under every epoch the browser holds of every workgroup of the organization
-//   the user reads (the verified log), named in `GET /v1/me/pr-involvement?at=…` (ADR-930), `PLACES_MAX` per request
-//   (as `involvement._one_read` of the tool), so no place is left out. A workgroup the user does not read is never
-//   named, so no task of it can be answered. It names no page: the responsible task may stand anywhere among those that
-//   took part, so the read decides over all of them and is no list on the page. Every link and row of an answer
-//   is opened and bound to its place (`openLink`, `openEntry`); one that does not verify is counted and left out.
-// - `lookupPull` serves "Who worked on a pull request?": the responsible task and person of that read, and beside it
-//   the ten tasks that worked on it last in the view's workgroup, a page of their own list (`readInvolvement`).
+// - The hub answers one page of ten tasks and beside it, whatever the page, the rows in which a session made the pull
+//   request and the tasks that may answer for it (`made`, contracts/changes/LISTS-TOOK-PART-MADE.md): so the responsible
+//   task is found among all that took part, and nothing is read that no list shows. The places of a read are the pull
+//   request's tag under every epoch the browser holds of the workgroups of the organization the user reads (the
+//   verified log). A workgroup the user does not read is never named, so no task of it can be answered. Every link and
+//   row of an answer is opened and bound to its place (`openLink`, `openEntry`); one that does not verify is counted and
+//   left out.
+// - `readPull` reads the first page over every workgroup (the deep link), `lookupPull` serves "Who worked on a pull
+//   request?" of a workgroup's view: one page of the view's workgroup, whose tasks are the list of who worked on it, and
+//   one of all others, both with what decides who is responsible. `readOthers` reads the pages of the list of all tasks.
 // - The responsible task: the one whose session created (or adopted) the pull request, else the task of a device's
-//   link, else of a person's link; every other task that took part follows. A pull request without such a task says so
-//   (`linked` false).
+//   link, else of a person's link. A pull request without such a task says so (`linked` false). Of the others that took
+//   part the first page follows, in the hub's order, with the hub's total of the list (`others`).
 // - The responsible person: the task's assignee (`assignee_id`), else the person who opened the task – the signed
 //   author of the first of its oldest `task.meta` events (`opened`) that verifies and is no device, an agent account
 //   resolved to its person through the verified log (`acting`). The hub's `owner_id` is not used for a pull request.
@@ -25,23 +27,22 @@ import { fromUtf8 } from '../encoding/bytes';
 import { isUuid7 } from '../encoding/ids';
 import { checkEvent } from '../log/events';
 import { AGENT, DEVICE, epochKey, USER, WG } from '../log/state';
-import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
-import { prLinkKey, prLinkTag } from '../crypto/context';
 import { type PullRef, pullKey } from './address';
 import {
   type Entry,
   type Involvement,
+  involvementOf,
   openEntry,
   type Place,
-  placeAt,
   placeKey,
-  PLACES_MAX,
-  readInvolvement,
+  placesOf,
+  readTookPart,
+  type TookPart,
 } from './involvement';
-import { heldEpochs, isLinkRow, openLink } from './links';
+import { isLinkRow, openLink } from './links';
 
 export type PersonError = 'older_hub' | 'assignee_unresolved' | 'opener_unresolved' | 'task_unread';
 
@@ -67,10 +68,22 @@ export interface Responsible {
   /** A task is linked to the pull request (it created it, or a link names it). */
   readonly linked: boolean;
   readonly task: ResponsibleTask | null;
-  /** Every other task that took part, in the order of the answer. */
-  readonly others: readonly ResponsibleTask[];
+  /** The other tasks that took part. */
+  readonly others: OtherTasks;
   /** Links and rows that did not verify. */
   readonly unverified: number;
+}
+
+/** One page of the list of the tasks that took part, the one that took part last first. */
+export interface OtherTasks {
+  /** The tasks of the page; beside the responsible task without that one, which stands above them. */
+  readonly tasks: readonly ResponsibleTask[];
+  /** Every task of the list, the responsible one included, as the hub counts them; null: no number. */
+  readonly total: number | null;
+  /** The `before` of the next page, null at the end. */
+  readonly next: string | null;
+  /** The oldest epochs were left out: more of them than one request takes. */
+  readonly truncated: boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -157,70 +170,41 @@ async function titleOf(context: TasksContext, org: string, task: string, item: u
   }
 }
 
-/** The pull request's tag under every held epoch of every workgroup of `org` the user reads. */
-async function placesOf(context: TasksContext, org: string, ref: PullRef): Promise<Place[]> {
-  const { store } = context;
-  const entry = orgEntry(store.getState().orgs, org);
-  const user = store.getState().me.userId;
-  if (entry.log === null || user === null) return [];
-  const wgs = entry.log.state
-    .readableScopes(user)
-    .filter(([scope]) => scope === WG)
-    .map(([, id]) => id);
-  const found: Place[] = [];
-  for (const wg of wgs) {
-    for (const epoch of heldEpochs(store, org, wg)) {
-      const key = entry.keys.get(epochKey(WG, wg, epoch))!;
-      found.push({ wg, epoch, key, tag: await prLinkTag(await prLinkKey(key), ref.repo, ref.number) });
-    }
-  }
-  return found;
-}
-
-/** The one read of a pull request over every readable workgroup (module comment). */
-export interface PullRead {
-  /** Every place asked for. */
-  readonly places: readonly Place[];
-  /** The answer of each place a link or a row names (`placeKey`); a place nothing names has none. */
-  readonly answers: ReadonlyMap<string, Record<string, unknown>>;
-  /** The task rows of the answers by task ID. */
-  readonly rows: ReadonlyMap<string, Record<string, unknown>>;
-}
-
-/**
- * `GET /v1/me/pr-involvement` for every place of `ref` (module comment), `batch` places per request (the hub's
- * `PLACES_MAX`), so a pull request linked under any place is found - none is left out; null from a hub without the
- * route (`404`).
- */
-export async function readPull(
+/** The pull request's tag under every held epoch of every workgroup of `org` the user reads, but for `without`. The
+ *  newest epochs of every workgroup lead, so a request that cannot take them all leaves none of the workgroups out. */
+async function everyPlace(
   context: TasksContext,
   org: string,
   ref: PullRef,
-  batch: number = PLACES_MAX,
-): Promise<PullRead | null> {
-  const places = await placesOf(context, org, ref);
-  const asked = new Map(places.map((place) => [placeKey(place.wg, place.epoch, place.tag), place]));
-  const answers = new Map<string, Record<string, unknown>>();
-  const rows = new Map<string, Record<string, unknown>>();
-  for (let start = 0; start < places.length; start += batch) {
-    const named = places.slice(start, start + batch).map(placeAt);
-    let body: unknown;
-    try {
-      body = await context.client.request('GET', `/v1/me/pr-involvement?${new URLSearchParams(named).toString()}`);
-    } catch (error) {
-      if (error instanceof HubError && error.code === 'not_found') return null;
-      throw error;
-    }
-    if (!isRecord(body) || !Array.isArray(body.places) || !Array.isArray(body.tasks)) {
-      throw new HubError('unavailable', 200);
-    }
-    for (const item of body.places.filter(isRecord)) {
-      const key = placeKey(String(item.wg_id), Number(item.epoch), String(item.tag));
-      if (asked.has(key) && isRecord(item.answer)) answers.set(key, item.answer);
-    }
-    for (const row of body.tasks.filter(isRecord)) if (isUuid7(row.task_id)) rows.set(row.task_id, row);
-  }
-  return { places, answers, rows };
+  without: string | null,
+): Promise<Place[]> {
+  const { store } = context;
+  const { log } = orgEntry(store.getState().orgs, org);
+  const user = store.getState().me.userId;
+  if (log === null || user === null) return [];
+  const wgs = log.state
+    .readableScopes(user)
+    .filter(([scope, id]) => scope === WG && id !== without)
+    .map(([, id]) => id);
+  const held = await Promise.all(wgs.map((wg) => placesOf(context, org, wg, { ref })));
+  return held
+    .flatMap((places) => places.map((place, nth) => ({ place, nth })))
+    .sort((a, b) => a.nth - b.nth)
+    .map(({ place }) => place);
+}
+
+/** One read of a pull request: every place asked for and the page of the hub. */
+export interface PullRead {
+  readonly places: readonly Place[];
+  readonly page: TookPart;
+}
+
+/** The first page over every readable workgroup, with what decides who is responsible (module comment); null from a hub
+ *  without the route (`404`). */
+export async function readPull(context: TasksContext, org: string, ref: PullRef): Promise<PullRead | null> {
+  const places = await everyPlace(context, org, ref, null);
+  const page = await readTookPart(context, places, null, true);
+  return page === null ? null : { places, page };
 }
 
 interface Lead {
@@ -230,8 +214,97 @@ interface Lead {
   readonly at: string;
 }
 
-/** What the lookup of a pull request shows: who is responsible (null from a hub without the one read) and who
- *  worked on it in the workgroup of the view. */
+/** What a read says once its links and rows are opened. */
+interface Opened {
+  readonly candidates: readonly Lead[];
+  /** The workgroup of each task something verified names. */
+  readonly wgs: ReadonlyMap<string, string>;
+  readonly unverified: number;
+}
+
+/** Opens the links and rows of a read (module comment). The hub names a link on every page: `all` counts every one that
+ *  does not verify, else only that of a task of the page, so the pages of a list count it once. */
+async function openRead(
+  context: TasksContext,
+  org: string,
+  ref: PullRef,
+  { places, page }: PullRead,
+  all: boolean,
+): Promise<Opened> {
+  const candidates: Lead[] = [];
+  const wgs = new Map<string, string>();
+  const failed = new Set<unknown>();
+  const listed = new Set(page.tasks.map((row) => row.task_id));
+  const rowsOf = new Map<string, Row[]>();
+  // a row that made the pull request may stand among those of the page as well
+  for (const { wg_id, epoch, tag, row } of page.made) {
+    const key = placeKey(String(wg_id), Number(epoch), String(tag));
+    if (isRecord(row)) rowsOf.set(key, [...(rowsOf.get(key) ?? []), row]);
+  }
+  for (const place of places) {
+    const key = placeKey(place.wg, place.epoch, place.tag);
+    const answer = page.answers.get(key);
+    const link = answer?.link;
+    if (isRecord(link) && (all || listed.has(link.task_id))) {
+      const opened = isLinkRow(link)
+        ? await openLink(context.store, org, place.wg, place.epoch, place.tag, link)
+        : null;
+      if (opened === null || opened.pull === null || pullKey(opened.pull) !== pullKey(ref)) failed.add(link);
+      else {
+        wgs.set(opened.taskId, place.wg);
+        const rank = opened.sessionId !== null ? 1 : 2;
+        candidates.push({ task: opened.taskId, wg: place.wg, rank, at: opened.createdAt });
+      }
+    }
+    const involved = Array.isArray(answer?.involved) ? (answer.involved as unknown[]).filter(isRecord) : [];
+    for (const row of [...(rowsOf.get(key) ?? []), ...involved]) {
+      const entry: Entry | null = await openEntry(place, row);
+      if (entry === null) {
+        failed.add(row.id ?? row);
+        continue;
+      }
+      wgs.set(entry.taskId, place.wg);
+      if ((entry.role === 'created' || entry.role === 'adopted') && entry.sessionId !== null) {
+        candidates.push({ task: entry.taskId, wg: place.wg, rank: 0, at: entry.at });
+      }
+    }
+  }
+  return { candidates, wgs, unverified: failed.size };
+}
+
+/** A task with its number, title and person, from its row of the answers. */
+async function describe(
+  context: TasksContext,
+  org: string,
+  task: string,
+  wg: string,
+  row: Row | undefined,
+): Promise<ResponsibleTask> {
+  const { person, error } = await responsiblePerson(context, org, wg, task, row);
+  const number = row !== undefined && Number.isSafeInteger(row.number) ? (row.number as number) : null;
+  const title = row !== undefined && row.wg_id === wg ? await titleOf(context, org, task, row.title) : null;
+  return { taskId: task, orgId: org, wgId: wg, number, title, person, personError: error };
+}
+
+/** The tasks of a page something verified names, in the hub's order, but for `lead`. */
+async function tasksOf(
+  context: TasksContext,
+  org: string,
+  page: TookPart,
+  wgs: ReadonlyMap<string, string>,
+  lead: string | null,
+): Promise<OtherTasks> {
+  const tasks: ResponsibleTask[] = [];
+  for (const row of page.tasks) {
+    const task = String(row.task_id);
+    const wg = wgs.get(task);
+    if (wg !== undefined && task !== lead) tasks.push(await describe(context, org, task, wg, row));
+  }
+  return { tasks, total: page.total, next: page.next, truncated: page.cut };
+}
+
+/** What the lookup of a pull request shows: who is responsible (null from a hub without the route) and who worked on it
+ *  in the workgroup of the view. */
 export interface PullLookup {
   readonly responsible: Responsible | null;
   readonly involvement: Involvement;
@@ -239,83 +312,72 @@ export interface PullLookup {
 
 /**
  * The lookup of "Who worked on a pull request?" (`ui/pulls/Involved.tsx`, module comment): two reads at once, the
- * responsible task and person over every readable workgroup, and the first page of who worked on it in `wg`.
+ * workgroup of the view and all others, so each list has its own order and total.
  */
-export async function lookupPull(
-  context: TasksContext,
-  org: string,
-  wg: string,
-  ref: PullRef,
-  batch: number = PLACES_MAX,
-): Promise<PullLookup> {
-  const [read, involvement] = await Promise.all([
-    readPull(context, org, ref, batch),
-    readInvolvement(context, org, wg, { ref }),
+export async function lookupPull(context: TasksContext, org: string, wg: string, ref: PullRef): Promise<PullLookup> {
+  const [own, rest] = await Promise.all([
+    placesOf(context, org, wg, { ref }),
+    everyPlace(context, org, ref, wg),
   ]);
-  return { responsible: read === null ? null : await responsibleOf(context, org, ref, read), involvement };
+  const [mine, theirs] = await Promise.all([
+    readTookPart(context, own, null, true),
+    readTookPart(context, rest, null, true),
+  ]);
+  const involvement = await involvementOf(context, org, own, mine);
+  if (mine === null || theirs === null) return { responsible: null, involvement };
+  const others = { places: rest, page: theirs };
+  return { responsible: await responsibleOf(context, org, ref, others, { places: own, page: mine }), involvement };
 }
 
-/** The responsible task and person of the read (module comment). */
+/** The responsible task and person of the reads, and the tasks of `listed`, the one whose list follows (module
+ *  comment); `own` decides with it. */
 export async function responsibleOf(
   context: TasksContext,
   org: string,
   ref: PullRef,
-  read: PullRead,
+  listed: PullRead,
+  own: PullRead | null = null,
 ): Promise<Responsible> {
-  const order: { task: string; wg: string }[] = [];
-  let unverified = 0;
+  const found = await openRead(context, org, ref, listed, true);
+  const beside = own === null ? null : await openRead(context, org, ref, own, true);
   let lead: Lead | null = null;
-  const consider = (candidate: Lead) => {
+  for (const candidate of [...found.candidates, ...(beside?.candidates ?? [])]) {
     if (lead === null || candidate.rank < lead.rank || (candidate.rank === lead.rank && candidate.at < lead.at)) {
       lead = candidate;
     }
-  };
-  for (const place of read.places) {
-    const answer = read.answers.get(placeKey(place.wg, place.epoch, place.tag));
-    if (answer === undefined) continue;
-    const link: unknown = answer.link;
-    if (isRecord(link)) {
-      const opened = isLinkRow(link)
-        ? await openLink(context.store, org, place.wg, place.epoch, place.tag, link)
-        : null;
-      if (opened === null || opened.pull === null || pullKey(opened.pull) !== pullKey(ref)) unverified += 1;
-      else {
-        order.push({ task: opened.taskId, wg: place.wg });
-        consider({ task: opened.taskId, wg: place.wg, rank: opened.sessionId !== null ? 1 : 2, at: opened.createdAt });
-      }
-    }
-    for (const row of (Array.isArray(answer.involved) ? answer.involved : []).filter(isRecord)) {
-      const entry: Entry | null = await openEntry(place, row);
-      if (entry === null) {
-        unverified += 1;
-        continue;
-      }
-      order.push({ task: entry.taskId, wg: place.wg });
-      if ((entry.role === 'created' || entry.role === 'adopted') && entry.sessionId !== null) {
-        consider({ task: entry.taskId, wg: place.wg, rank: 0, at: entry.at });
-      }
-    }
   }
-  const rows = read.rows;
-  const describe = async (task: string, wg: string): Promise<ResponsibleTask> => {
-    const row = rows.get(task);
-    const { person, error } = await responsiblePerson(context, org, wg, task, row);
-    const number = row !== undefined && Number.isSafeInteger(row.number) ? (row.number as number) : null;
-    const title = row !== undefined && row.wg_id === wg ? await titleOf(context, org, task, row.title) : null;
-    return { taskId: task, orgId: org, wgId: wg, number, title, person, personError: error };
-  };
-  const chosen = lead as Lead | null;
-  const seen = new Set<string>(chosen === null ? [] : [chosen.task]);
-  const others: ResponsibleTask[] = [];
-  for (const { task, wg } of order) {
-    if (seen.has(task)) continue;
-    seen.add(task);
-    others.push(await describe(task, wg));
-  }
+  const rows = new Map(
+    [listed, ...(own === null ? [] : [own])]
+      .flatMap(({ page }) => [...page.tasks, ...page.madeTasks])
+      .map((row) => [row.task_id, row] as const),
+  );
   return {
-    linked: chosen !== null,
-    task: chosen === null ? null : await describe(chosen.task, chosen.wg),
-    others,
-    unverified,
+    linked: lead !== null,
+    task: lead === null ? null : await describe(context, org, lead.task, lead.wg, rows.get(lead.task)),
+    others: await tasksOf(context, org, listed.page, found.wgs, lead?.task ?? null),
+    unverified: found.unverified + (beside?.unverified ?? 0),
   };
+}
+
+/** One page of the list of every task that took part, with what did not verify on it. */
+export interface OthersPage extends OtherTasks {
+  readonly unverified: number;
+  /** The read was answered `404`: a hub without the route. */
+  readonly older: boolean;
+}
+
+/** The page behind `before` (null: the first one) of the tasks that took part in every readable workgroup but
+ *  `without`: the list the preview of `responsibleOf` leads to, the responsible task in its place. */
+export async function readOthers(
+  context: TasksContext,
+  org: string,
+  ref: PullRef,
+  without: string | null,
+  before: string | null = null,
+): Promise<OthersPage> {
+  const places = await everyPlace(context, org, ref, without);
+  const page = await readTookPart(context, places, before, false);
+  if (page === null) return { tasks: [], total: null, next: null, truncated: false, unverified: 0, older: true };
+  const { wgs, unverified } = await openRead(context, org, ref, { places, page }, false);
+  return { ...(await tasksOf(context, org, page, wgs, null)), unverified, older: false };
 }

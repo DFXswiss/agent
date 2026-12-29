@@ -8,7 +8,7 @@
 //   (`pullKey`, and the tag of a link is computed from the lower-case repository), so any spelling finds the same pull
 //   request.
 // - `findPull`: the pull request over every organization of the user, independent of the organization selected in
-//   the app. Per organization one read (`readPull` of `responsible.ts`, `GET /v1/me/pr-involvement`) names the pull
+//   the app. Per organization one page (`readPull` of `responsible.ts`, `/v1/me/pr-involvement`) names the pull
 //   request's tag under every held epoch of every workgroup the user reads by the verified log; a workgroup the user
 //   does not read is never named, and the hub answers only the named workgroups the caller reads (`wg:read`, ADR-930),
 //   so the page never learns whether an inaccessible workgroup knows the pull request.
@@ -17,7 +17,8 @@
 //   a body whose recomputed tag is not the asked one; the comparison of the opened pull request (`pullKey`) is a second
 //   guard that holds even if that binding changes. A link that does not open, has no body (`legacy`) or names another
 //   pull request is counted as unverified and never shown.
-//   The responsible task and person and the other tasks that took part come from the same read (`responsibleOf`).
+//   The responsible task and person and the first of the other tasks that took part come from the same read
+//   (`responsibleOf`); every link stands on it, whatever tasks it holds.
 //   A hub without the one read (`404`) is asked workgroup by workgroup (`findLinks`) and names no responsible part.
 //   An organization whose log is not verified yet is verified first (`refreshLog`); one that stays unverified, is
 //   blocked or whose read fails is named in `unchecked` with its code, and the others are still shown.
@@ -59,6 +60,10 @@ export const deepLinkPath = (ref: PullRef): string => `/github/${ref.repo}/pull/
  *  they belong to. */
 export const LIST_KEY = 'list';
 export const INVOLVED_LIST = 'involved';
+/** Every task that took part in the pull request, of every workgroup of the organization or, where the address names one
+ *  (`WITHOUT_KEY`), of all but that. */
+export const OTHERS_LIST = 'tasks';
+export const WITHOUT_KEY = 'without';
 export const FINDINGS_LIST = 'findings';
 export const RECORDS_LIST = 'records';
 export const BLOCKERS_LIST = 'blockers';
@@ -155,7 +160,7 @@ async function findInOrg(context: TasksContext, org: string, ref: PullRef): Prom
     return { hits, responsible: null, unverified, locked };
   }
   for (const place of read.places) {
-    const link = read.answers.get(placeKey(place.wg, place.epoch, place.tag))?.link;
+    const link = read.page.answers.get(placeKey(place.wg, place.epoch, place.tag))?.link;
     // a link that does not verify is counted by `responsibleOf`, which reads the same answers
     if (isLinkRow(link)) keep(await openLink(context.store, org, place.wg, place.epoch, place.tag, link));
   }
@@ -190,7 +195,9 @@ export async function findPull(context: TasksContext, ref: PullRef, orgs: readon
     unverified += found.unverified;
     locked += found.locked;
     const named = found.responsible;
-    if (named !== null && (named.task !== null || named.others.length > 0)) tasks.push({ org, responsible: named });
+    if (named !== null && (named.task !== null || named.others.tasks.length > 0)) {
+      tasks.push({ org, responsible: named });
+    }
   }
   // newest first (CONTRIBUTING "Dashboard lists"): the link made last leads; equal times keep their order
   hits.sort((a, b) => b.link.createdAt.localeCompare(a.link.createdAt));

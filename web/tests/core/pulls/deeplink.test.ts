@@ -33,6 +33,9 @@ interface Place {
   readonly involved?: unknown[];
 }
 
+/** What the hub's page says beside its places and tasks. */
+const PAGE = { unread: [], total: 0, next_before: null, first_review_at: null, made: [], made_tasks: [] };
+
 /** The hub's one read (`GET /v1/me/pr-involvement`) answering `places` among those asked, and `tasks`; every asked
  *  target is recorded. A place it answers that was not asked stays in the answer: the client must ignore it. */
 function oneRead(t: TaskWorld, places: readonly Place[], tasks: unknown[] = []) {
@@ -48,7 +51,7 @@ function oneRead(t: TaskWorld, places: readonly Place[], tasks: unknown[] = []) 
         answer: { link: place.link, involved: place.involved ?? [], truncated: false, tasks: [] },
       })),
       tasks,
-      unread: [],
+      ...PAGE,
     };
   });
   return asked;
@@ -257,7 +260,7 @@ describe('the lookup of the deep link (findPull)', () => {
           answer: { link: elsewhere, involved: [], tasks: [] },
         },
       ];
-      return { places, tasks: [], unread: [] };
+      return { places, tasks: [{ task_id: OTHER }, { task_id: TASK }], ...PAGE };
     });
     // the second organization is found although the first one is the one the app shows
     const found = await findPull(t.context, EXAMPLE, [t.org, second.org]);
@@ -278,7 +281,7 @@ describe('the lookup of the deep link (findPull)', () => {
     expect(found.tasks.map((item) => item.org)).toEqual([t.org, second.org]);
     // the first organization: the earliest device link leads, the other task follows
     expect(found.tasks[0]!.responsible.task!.taskId).toBe(TASK);
-    expect(found.tasks[0]!.responsible.others.map((task) => task.taskId)).toEqual([OTHER]);
+    expect(found.tasks[0]!.responsible.others.tasks.map((task) => task.taskId)).toEqual([OTHER]);
   });
 
   it('says that the user cannot write in a workgroup it only reads', async () => {
@@ -320,12 +323,12 @@ describe('the lookup of the deep link (findPull)', () => {
       number: EXAMPLE.number,
     });
     const row = { task_id: OTHER, session_id: SESSION, user_id: null, role: 'reviewed', sealed, at: '2026-12-01' };
-    oneRead(t, [{ wg: t.wg, org: t.org, tag, link: null, involved: [row] }]);
+    oneRead(t, [{ wg: t.wg, org: t.org, tag, link: null, involved: [row] }], [{ task_id: OTHER }]);
     const found = await findPull(t.context, EXAMPLE, [t.org]);
     expect(found.hits).toEqual([]);
     expect(found.tasks).toHaveLength(1);
     expect(found.tasks[0]!.responsible.task).toBeNull();
-    expect(found.tasks[0]!.responsible.others.map((task) => task.taskId)).toEqual([OTHER]);
+    expect(found.tasks[0]!.responsible.others.tasks.map((task) => task.taskId)).toEqual([OTHER]);
   });
 
   it('asks a hub without the one read workgroup by workgroup and names no responsible part', async () => {
@@ -400,7 +403,7 @@ describe('the lookup of the deep link (findPull)', () => {
     const link = await sealedRow(t, { task: TASK, ref: EXAMPLE });
     t.client.on('GET /v1/me/pr-involvement', (_body, target) => {
       if (target.includes(second.defaultWg)) throw new HubError('unavailable', 503);
-      return { places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link } }], tasks: [] };
+      return { places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link } }], tasks: [], ...PAGE };
     });
     const failing = await idOf('failing org');
     t.context.refreshLog.mockImplementationOnce(async () => {

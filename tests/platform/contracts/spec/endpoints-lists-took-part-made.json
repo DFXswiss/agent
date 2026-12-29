@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by LISTS-TOOK-PART-MADE: the page of GET /v1/me/pr-involvement for more tags than an address carries; 03-api.md section 4.6.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/me/pr-involvement",
+      "rights": [
+        "user"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

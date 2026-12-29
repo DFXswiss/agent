@@ -24,6 +24,10 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
   one review), and `first_review_at` the time of the first review of the pull request, null without one. They are read
   oldest first from the partial index `pr_involvement_reviewed`, at most `REVIEWS_READ` of each place; a review behind
   that bound has no number, never a wrong one.
+- **Made** (`made=1`): who answers for the pull request may have taken part long before the tasks of the page, so a
+  client that asks for it gets, whatever the page, `made`: the `MADE_MAX` oldest rows of all named places in which a
+  session created or adopted the pull request (partial index `pr_involvement_made`), each with its place. The hub does
+  not decide who made it, for it cannot verify a row: the client takes the oldest one that opens.
 """
 
 from __future__ import annotations
@@ -51,6 +55,7 @@ ROWS_READ = 100
 ROWS_MAX = 10
 SESSIONS_MAX = 20
 REVIEWS_READ = 1000
+MADE_MAX = 10
 
 _OF_PLACE = "i.wg_id = p.wg_id AND i.epoch = p.epoch AND i.tag = p.tag"
 _PARTS = (
@@ -94,19 +99,28 @@ _REVIEWS = (
     " ORDER BY i.at, i.id LIMIT %s) r"
 )
 """The oldest reviews of every named place (`pr_involvement_reviewed`), at most `REVIEWS_READ + 1` each."""
+_MADE = (
+    "SELECT p.wg_id, p.epoch, p.tag, r.id, r.task_id, r.session_id, r.user_id, r.role, r.sealed, r.at"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag) CROSS JOIN LATERAL ("
+    "SELECT i.id, i.task_id, i.session_id, i.user_id, i.role, i.sealed, i.at FROM hub.pr_involvement i"
+    f" WHERE {_OF_PLACE} AND i.role IN ('created', 'adopted') AND i.session_id IS NOT NULL"
+    " ORDER BY i.at, i.id LIMIT %s) r ORDER BY r.at, r.id LIMIT %s"
+)
+"""The oldest rows of all named places together in which a session made the pull request (`pr_involvement_made`)."""
 
 
 @dataclass(frozen=True)
 class Page:
     """One page: the answer of each place that has a link or a task of the page, the page's tasks in their order, the
-    cursor of the next page, the total (None: more than `PARTS_MAX` parts, not counted) and the time of the first
-    review of the pull request (None: no review)."""
+    cursor of the next page, the total (None: more than `PARTS_MAX` parts, not counted), the time of the first review of
+    the pull request (None: no review) and the rows that made it (None: not asked for), each with its place."""
 
     answers: dict[Place, dict[str, Any]]
     tasks: list[UUID]
     next_before: str | None
     total: int | None
     first_review_at: datetime | None
+    made: list[tuple[Place, dict[str, Any]]] | None = None
 
     def extra(self) -> dict[str, Any]:
         first = self.first_review_at
@@ -135,6 +149,19 @@ def window(before: str | None, limit: str | None) -> paging.Window | None:
     return paging.Window(
         paged=True, limit=count, before=None if before is None else paging.decode_cursor(before, _task_key)
     )
+
+
+def made_wanted(value: str | None) -> bool:
+    """`made` of the query: `1`, or absent (`400 request_invalid` for anything else)."""
+    if value not in (None, "1"):
+        raise HubError("request_invalid", detail={"pointers": ["/made"]})
+    return value is not None
+
+
+def _made(connection: Connection, named: list[Place]) -> list[tuple[Place, dict[str, Any]]]:
+    """The rows that made the pull request (module docstring, "Made"), the oldest first."""
+    rows = connection.execute(_MADE, (*involvement.columns(named), MADE_MAX, MADE_MAX)).fetchall()
+    return [((row[0], int(row[1]), str(row[2])), involvement.row_json(row[3:])) for row in rows]
 
 
 def _sessions(
@@ -230,12 +257,19 @@ def _row(row: tuple[Any, ...], numbers: Mapping[tuple[UUID, UUID], int]) -> dict
 
 
 def read(
-    connection: Connection, wanted: Sequence[Place], page: paging.Window, *, now: datetime, online_seconds: int
+    connection: Connection,
+    wanted: Sequence[Place],
+    page: paging.Window,
+    *,
+    now: datetime,
+    online_seconds: int,
+    made: bool = False,
 ) -> Page:
-    """The page of the tasks of the named places (module docstring)."""
+    """The page of the tasks of the named places (module docstring), with `made` also the rows that made the pull
+    request."""
     named = list(dict.fromkeys(wanted))
     if not named:
-        return Page({}, [], None, 0, None)
+        return Page({}, [], None, 0, None, [] if made else None)
     links = involvement.links(connection, named, now=now, online_seconds=online_seconds)
     parts = connection.execute(_PARTS, (*involvement.columns(named), PARTS_MAX + 1)).fetchall()
     order, places = _order(links, parts[:PARTS_MAX])
@@ -282,4 +316,4 @@ def read(
             "tasks_truncated": False,
         }
     after = paging.encode_cursor(listed[-1][0], str(listed[-1][1])) if more else None
-    return Page(answers, tasks, after, total, first_review)
+    return Page(answers, tasks, after, total, first_review, _made(connection, named) if made else None)

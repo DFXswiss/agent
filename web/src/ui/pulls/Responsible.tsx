@@ -1,14 +1,20 @@
 // The first answer of "Who worked on a pull request?" (PR-LIST-OPEN, `core/pulls/responsible.ts`, shown by
-// `InvolvedLookup` of `Involved.tsx` from the same one read): the responsible task (number, title, a link to it) and the
-// responsible person (the assignee, else who opened the task), then the other tasks that took part. A pull request
+// `InvolvedLookup` of `Involved.tsx` and by the deep link of a pull request): the responsible task (number, title, a link
+// to it) and the responsible person (the assignee, else who opened the task), then the first of the other tasks that took
+// part, with the hub's total and the link to the list of all of them (`OthersAll.tsx`), which holds the responsible task
+// as well. A pull request
 // without a linked task says so. A person the directory names no name for is "a member of the organization" with the
 // ID behind a copy control (calm pages C9); a person that cannot be resolved is said in words with the request to
 // report it, never shown as unknown and never as a code (C8).
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
+import type { PullRef } from '../../core/pulls/address';
+import { deepLinkPath, LIST_KEY, OTHERS_LIST, WITHOUT_KEY } from '../../core/pulls/deeplink';
 import type { Responsible, ResponsibleTask } from '../../core/pulls/responsible';
 import { CopyButton } from '../calm/CopyButton';
+import { Overview, OverviewList } from '../calm/Overview';
 import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
 import { useDirectory } from '../screens/tasks/hooks';
 import { keyedWords, useStoredLabel } from '../work/TaskName';
 
@@ -39,16 +45,16 @@ function Person({ org, task }: { readonly org: string; readonly task: Responsibl
   );
 }
 
-function TaskLine({
-  org,
-  task,
-  lead,
-}: {
-  readonly org: string;
-  readonly task: ResponsibleTask;
-  readonly lead: boolean;
-}) {
+export const taskKey = (task: ResponsibleTask): string => task.taskId;
+export const taskAttributes = (task: ResponsibleTask) => ({
+  'data-testid': 'pulls.responsible.other',
+  'data-task': task.taskId,
+});
+
+/** One task with its person: the responsible one, and a row of the others here and on their list page. */
+export function TaskRow({ item: task }: RowProps<ResponsibleTask>) {
   const { t } = useI18n();
+  const org = task.orgId;
   const title = task.title ?? t('pulls.task.untitled');
   // work management on: the task's key before its title where its topic has keys (ADR-906 section 2; WM-06)
   const label = keyedWords(
@@ -58,11 +64,7 @@ function TaskLine({
   );
   const error = task.personError;
   return (
-    <li
-      className="flex flex-col gap-1"
-      data-testid={lead ? 'pulls.responsible.task' : 'pulls.responsible.other'}
-      data-task={task.taskId}
-    >
+    <div className="flex min-w-0 flex-col gap-1 text-sm">
       <Link
         className="inline-flex min-h-11 items-center break-words text-blue-800 underline"
         to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task.taskId)}`}
@@ -77,29 +79,27 @@ function TaskLine({
           {t(`pulls.responsible.unresolved.${error!}`)}
         </p>
       )}
-    </li>
+    </div>
   );
 }
-
-/** The most tasks of other workgroups named here: their number is open (each place of a pull request may name up to
- *  100 tasks), so the rest is counted in one line and stays in the views of their own workgroups (ADR-086 section 1). */
-const OTHERS_SHOWN = 10;
 
 /** The responsible part of the lookup (module comment); the other tasks of the view's workgroup `wg` stand in the list
  *  of who worked on it below, so only those of other workgroups are named here (every entry once, 06-web.md 12.3b).
  *  Without a view's workgroup (`wg` null: the deep link of a pull request, PR-DEEP-LINK) every other task is named. */
 export function ResponsibleAnswer({
+  pull,
   org,
   wg,
   found,
 }: {
+  readonly pull: PullRef;
   readonly org: string;
   readonly wg: string | null;
   readonly found: Responsible;
 }) {
   const { t, locale } = useI18n();
-  const others = wg === null ? found.others : found.others.filter((task) => task.wgId !== wg);
-  const shown = others.slice(0, OTHERS_SHOWN);
+  const { others } = found;
+  const heading = t(wg === null ? 'pulls.responsible.others.all' : 'pulls.responsible.others');
   return (
     <section
       className="flex flex-col gap-2 text-sm"
@@ -113,29 +113,36 @@ export function ResponsibleAnswer({
           {t('pulls.responsible.none')}
         </p>
       ) : (
-        <ul className="flex flex-col gap-2">
-          <TaskLine org={org} task={found.task} lead />
-        </ul>
+        <div data-testid="pulls.responsible.task" data-task={found.task.taskId}>
+          <TaskRow item={found.task} />
+        </div>
       )}
-      {others.length > 0 && (
+      {(others.tasks.length > 0 || others.next !== null) && (
         <>
-          <h4 className="font-medium">
-            {t(wg === null ? 'pulls.responsible.others.all' : 'pulls.responsible.others')}
-          </h4>
-          <ul className="flex flex-col gap-2">
-            {shown.map((task) => (
-              <TaskLine key={task.taskId} org={org} task={task} lead={false} />
-            ))}
-          </ul>
-          {others.length > shown.length && (
-            <p className="text-gray-800" data-testid="pulls.responsible.others.more">
-              {/* without a view's workgroup there is no "other" workgroup: the line names the further tasks alone */}
-              {t(wg === null ? 'pulls.responsible.others.all.more' : 'pulls.responsible.others.more', {
-                count: formatNumber(others.length - shown.length, locale),
-              })}
-            </p>
-          )}
+          <h4 className="font-medium">{heading}</h4>
+          <Overview
+            total={others.total}
+            more={others.next !== null}
+            allTo={`${deepLinkPath(pull)}/all`}
+            filters={{ [LIST_KEY]: OTHERS_LIST, org, [WITHOUT_KEY]: wg }}
+            testId="pulls.responsible.others.overview"
+          >
+            <OverviewList
+              items={others.tasks}
+              getKey={taskKey}
+              Row={TaskRow}
+              rowAttributes={taskAttributes}
+              label={heading}
+              framed={false}
+              testId="pulls.responsible.others"
+            />
+          </Overview>
         </>
+      )}
+      {others.truncated && (
+        <p className="text-amber-900" data-testid="pulls.responsible.truncated">
+          {t('pulls.involved.truncated')}
+        </p>
       )}
       {found.unverified > 0 && (
         <p className="text-amber-900" data-testid="pulls.responsible.unverified">

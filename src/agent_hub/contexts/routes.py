@@ -22,7 +22,7 @@
 | `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
-| `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
+| `GET /v1/me/pr-involvement`, `POST /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
 
 The rules live in `agent_hub.contexts.store`; a chunk refused for a quota is audited (`session.context_refused`) in a
 transaction of its own after the refused one was rolled back. A malformed path ID, index, epoch or tag names nothing
@@ -291,6 +291,16 @@ class AskRequest(BaseModel):
     sealed: Sealed
     task_id: Uuid7
     role: Literal["asked"]
+
+
+class WhoRequest(BaseModel):
+    """Body of `POST /v1/me/pr-involvement` (LISTS-TOOK-PART-MADE)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    at: list[str] = Field(min_length=1, max_length=who.PLACES_POSTED)
+    before: str | None = None
+    limit: int = Field(default=took_part.PAGE_DEFAULT, ge=1, le=took_part.PAGE_MAX)
+    made: bool = False
 
 
 def _number(text: str, pattern: re.Pattern[str]) -> int:
@@ -1202,10 +1212,10 @@ AT_RE = re.compile(rf"({UUID7_RE.pattern})\.({EPOCH_RE.pattern})\.({TAG_RE.patte
 """One `at`: `<wg>.<epoch>.<tag>` (no part contains a dot)."""
 
 
-def _places(at: list[str] | None) -> list[who.Place]:
-    """The places of the repeated `at` (`400 request_invalid` at `/at` when absent, more than `PLACES_MAX` or one is
+def _places(at: list[str] | None, most: int) -> list[who.Place]:
+    """The places of the repeated `at` (`400 request_invalid` at `/at` when absent, more than `most` or one is
     malformed)."""
-    if not at or len(at) > who.PLACES_MAX:
+    if not at or len(at) > most:
         raise HubError("request_invalid", detail={"pointers": ["/at"]})
     found: list[who.Place] = []
     for value in at:
@@ -1216,7 +1226,9 @@ def _places(at: list[str] | None) -> list[who.Place]:
     return found
 
 
-def _who(context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None) -> dict[str, Any]:
+def _who(
+    context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None, made: bool
+) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         return who.lookup(
             connection,
@@ -1225,6 +1237,7 @@ def _who(context: HubContext, user: UUID, places: list[who.Place], page: paging.
             now=context.clock(),
             online_seconds=context.config.device_online_seconds,
             page=page,
+            made=made,
         )
 
     if page is not None:  # one snapshot for the page and its total
@@ -1241,6 +1254,17 @@ async def get_my_pr_involvement(
     at: Annotated[list[str] | None, Query()] = None,
     before: str | None = None,
     limit: str | None = None,
+    made: str | None = None,
 ) -> dict[str, Any]:
-    user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_who, context, user, _places(at), took_part.window(before, limit))
+    user, wanted = cast(UUID, principal.principal_id), took_part.made_wanted(made)
+    size = str(took_part.PAGE_DEFAULT) if wanted and limit is None else limit
+    places = _places(at, who.PLACES_MAX)
+    return await asyncio.to_thread(_who, context, user, places, took_part.window(before, size), wanted)
+
+
+@router.post("/v1/me/pr-involvement", auth="browser", right="user")
+async def post_my_pr_involvement(context: Context, principal: CurrentPrincipal, body: WhoRequest) -> dict[str, Any]:
+    """The page of the `GET` for more tags than an address carries; it writes nothing but its audit row."""
+    user, page = cast(UUID, principal.principal_id), took_part.window(body.before, str(body.limit))
+    places = _places(body.at, who.PLACES_POSTED)
+    return await asyncio.to_thread(_who, context, user, places, page, body.made)

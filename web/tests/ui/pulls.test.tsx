@@ -1405,9 +1405,9 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
         .map((node) => node.dataset.task)
         .sort(),
     ).toEqual([TASK, OTHER].sort());
-    // one read over every task for who is responsible, one of ten for the list; no device
-    const limited = t.client.of(TOOK_PART).map(({ target }) => target.includes('&limit=10'));
-    expect(limited.sort()).toEqual([false, true]);
+    // one page of ten for the list and for who is responsible (there is no other workgroup); no device
+    const limited = t.client.of(TOOK_PART).map(({ target }) => target.endsWith('&limit=10&made=1'));
+    expect(limited).toEqual([true]);
     expect(hubReads(t)).toHaveLength(0);
     // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
     for (const [extra, code, words] of [
@@ -1527,7 +1527,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
   });
 
-  it('names at most ten tasks of other workgroups and counts the rest in one line', async () => {
+  it('names at most ten tasks of other workgroups and leads to all of them with their total', async () => {
     const t = await taskWorld({ member: true });
     // eleven other workgroups, each with one linked task: one more than the answer names
     const others: string[] = [];
@@ -1574,8 +1574,11 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     }
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places,
-      tasks: [row(TASK, t.wg), ...tasks.map((task, i) => row(task, others[i]!))],
+      // the hub's page holds ten of the eleven
+      tasks: [row(TASK, t.wg), ...tasks.slice(0, 10).map((task, i) => row(task, others[i]!))],
       ...PAGE,
+      total: 11,
+      next_before: 'behind',
     }));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await lookupForm();
@@ -1583,9 +1586,10 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
     expect(await screen.findByTestId('pulls.responsible.task')).toHaveAttribute('data-task', TASK);
     expect(screen.getAllByTestId('pulls.responsible.other')).toHaveLength(10);
-    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
-      'Further tasks of other workgroups that took part: 1. Their workgroups show them.',
-    );
+    const all = screen.getByTestId('pulls.responsible.others.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    const list = `/github/${A.repo}/pull/${A.number}/all?list=tasks&org=${t.org}&without=${t.wg}`;
+    expect(all).toHaveAttribute('href', list);
   });
 });
 

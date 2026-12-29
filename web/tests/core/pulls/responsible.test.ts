@@ -1,5 +1,5 @@
-// Who is responsible for a pull request (PR-LIST-OPEN, `core/pulls/responsible.ts`): one read of every readable
-// workgroup's tags; the creating task first, else a device's link, else a person's link, the others below; the person
+// Who is responsible for a pull request (PR-LIST-OPEN, `core/pulls/responsible.ts`): one page over every readable
+// workgroup's tags with the candidates the hub names beside it; the creating task first, else a device's link, else a person's link, the others below; the person
 // is the assignee, else who opened the task (the first verified `task.meta` by a person or an agent account, an agent
 // resolved to its person); never an unknown person; no linked task said so; a workgroup the user does not read is
 // never named.
@@ -9,18 +9,29 @@ import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { bodyJson } from '../../../src/core/encoding/json';
 import { AGENT, DEVICE, epochKey, USER, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { PLACES_MAX } from '../../../src/core/pulls/involvement';
-import { lookupPull, personOf, readPull, resolved, responsibleOf } from '../../../src/core/pulls/responsible';
+import { PLACES_MAX, PLACES_POSTED } from '../../../src/core/pulls/involvement';
+import {
+  lookupPull,
+  personOf,
+  readOthers,
+  readPull,
+  resolved,
+  responsibleOf,
+} from '../../../src/core/pulls/responsible';
 import { addKeys, orgEntry, setLog } from '../../../src/core/store/slices/orgs';
 import { type Actor, idOf, TS } from '../log/world';
 import { taskWorld, type TaskWorld } from '../tasks/world';
-import { sealedRow, tookPart, wgKey } from './rows';
+import { sealedRow, wgKey } from './rows';
 
 const REF = { repo: 'Org/App', number: 7 };
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
 const SESSION = '0190f000-0000-7000-8000-0000000000a1';
 const AT = '2026-12-12T10:00:00.000Z';
+const ROUTE = 'GET /v1/me/pr-involvement';
+/** What the hub's page says beside its places and tasks. */
+const PAGE = { unread: [], total: 0, next_before: null, first_review_at: null, made: [], made_tasks: [] };
+const NONE = { tasks: [], total: 0, next: null, truncated: false };
 
 let counter = 0;
 
@@ -80,8 +91,16 @@ function taskRow(t: TaskWorld, task: string, extra: Record<string, unknown>) {
   };
 }
 
-/** The hub's one answer for the pull request; `link`/`rows` of its place, `tasks` the task rows. */
-function answer(t: TaskWorld, tag: string, link: unknown, rows: unknown[], tasks: unknown[]) {
+/** The hub's one answer for the pull request; `link`/`rows` of its place, `tasks` the task rows of its page, `extra` what
+ *  a test says otherwise. */
+function answer(
+  t: TaskWorld,
+  tag: string,
+  link: unknown,
+  rows: unknown[],
+  tasks: unknown[],
+  extra: Record<string, unknown> = {},
+) {
   const asked: string[] = [];
   t.client.on('GET /v1/me/pr-involvement', (_body, target) => {
     asked.push(target);
@@ -90,7 +109,9 @@ function answer(t: TaskWorld, tag: string, link: unknown, rows: unknown[], tasks
         { wg_id: t.wg, org_id: t.org, epoch: 1, tag, answer: { link, involved: rows, truncated: false, tasks: [] } },
       ],
       tasks,
-      unread: [],
+      ...PAGE,
+      total: tasks.length,
+      ...extra,
     };
   });
   return asked;
@@ -129,10 +150,12 @@ describe('who is responsible (readPull, responsibleOf)', () => {
       person: { userId: t.ada.id, rule: 'opener', via: null },
       personError: null,
     });
-    expect(found.others.map((task) => [task.taskId, task.title, task.person?.userId])).toEqual([
+    expect(found.others.tasks.map((task) => [task.taskId, task.title, task.person?.userId])).toEqual([
       [OTHER, null, t.ada.id],
     ]);
-    expect(found.unverified).toBe(0);
+    // the hub's total of the list, which holds the responsible task as well
+    expect([found.others.total, found.others.next, found.unverified]).toEqual([2, null, 0]);
+    expect(asked[0]).toContain('&limit=10&made=1');
   });
 
   it('takes the assignee first and names an unresolvable person explicitly, never as unknown', async () => {
@@ -182,7 +205,7 @@ describe('who is responsible (readPull, responsibleOf)', () => {
     expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
-      others: [],
+      others: NONE,
       unverified: 0,
     });
     const opened = await meta(t, OTHER, 'Push');
@@ -194,7 +217,7 @@ describe('who is responsible (readPull, responsibleOf)', () => {
       [taskRow(t, OTHER, { title: null, assignee_id: null, opened: [opened] })],
     );
     const pushed = await responsible(t);
-    expect([pushed.linked, pushed.task, pushed.others.map((task) => task.taskId)]).toEqual([false, null, [OTHER]]);
+    expect([pushed.linked, pushed.task, pushed.others.tasks.map((task) => task.taskId)]).toEqual([false, null, [OTHER]]);
     // a device's link without a creating row names its task; a person's link too
     answer(t, link.tag, link, [], [taskRow(t, TASK, { title: null, assignee_id: null, opened: [] })]);
     expect((await responsible(t)).task!.taskId).toBe(TASK);
@@ -213,7 +236,7 @@ describe('who is responsible (readPull, responsibleOf)', () => {
     expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
-      others: [],
+      others: NONE,
       unverified: 2,
     });
   });
@@ -242,7 +265,7 @@ describe('who is responsible (readPull, responsibleOf)', () => {
     expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
-      others: [],
+      others: NONE,
       unverified: 0,
     });
     expect(asked).toHaveLength(1);
@@ -288,14 +311,16 @@ describe('answers of other forms', () => {
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places: [
         { wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link: { task_id: 5 }, involved: 'x' } },
+        'no place',
+        { wg_id: t.wg, epoch: 1, tag: 'not asked for', answer: { link } },
       ],
-      tasks: [],
-      unread: [],
+      tasks: ['no task'],
+      ...PAGE,
     }));
     expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
-      others: [],
+      others: NONE,
       unverified: 1,
     });
   });
@@ -343,69 +368,181 @@ describe('a title under an epoch the browser holds no key for', () => {
 });
 
 describe('many places', () => {
-  it('reads every place in batches of the hub bound and finds a link beyond the first 200', async () => {
+  /** A world whose user holds `count` epochs of the workgroup, all with the key of the first. */
+  const held = async (count: number) => {
     const t = await taskWorld();
-    // 201 held epochs of the workgroup: 201 places, the hub takes at most 200 per request
-    const extra = new Map(
-      Array.from({ length: PLACES_MAX }, (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const),
-    );
-    addKeys(t.store, t.org, extra);
-    const tag = await prLinkTag(await prLinkKey(wgKey(t)), REF.repo, REF.number);
-    // the link is under epoch 1, the 201st place (epochs are named newest first)
+    const extra = Array.from({ length: count - 1 }, (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const);
+    addKeys(t.store, t.org, new Map(extra));
+    return t;
+  };
+
+  it('names every place in the body of one request when an address cannot carry them, so none is left out', async () => {
+    const t = await held(PLACES_MAX + 1);
+    // the link is under epoch 1, the last place (the newest epochs are named first)
     const link = await sealedRow(t, { task: TASK, ref: REF });
-    const asked: string[][] = [];
-    t.client.on('GET /v1/me/pr-involvement', (_body, target) => {
-      const named = new URLSearchParams(target.split('?')[1]).getAll('at');
-      asked.push(named);
-      const wanted = `${t.wg}.1.${tag}`;
+    const bodies: { at: string[]; limit: number; made?: boolean; before?: string }[] = [];
+    t.client.on('POST /v1/me/pr-involvement', (body) => {
+      bodies.push(body as (typeof bodies)[number]);
+      const answered = { link, involved: [], truncated: false, tasks: [] };
       return {
-        places: named.includes(wanted)
-          ? [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag, answer: { link, involved: [], truncated: false, tasks: [] } }]
-          : [],
-        tasks: [],
-        unread: [],
+        places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: answered }],
+        tasks: [taskRow(t, TASK, { title: null })],
+        ...PAGE,
+        total: 12,
+        next_before: 'behind',
       };
     });
     const found = await responsible(t);
-    expect(asked.map((named) => named.length)).toEqual([PLACES_MAX, 1]);
-    expect(new Set(asked.flat()).size).toBe(PLACES_MAX + 1);
-    expect(asked[1]).toEqual([`${t.wg}.1.${tag}`]);
-    expect(found.linked).toBe(true);
+    expect([bodies.length, bodies[0]!.limit, bodies[0]!.made, 'before' in bodies[0]!]).toEqual([1, 10, true, false]);
+    expect(new Set(bodies[0]!.at).size).toBe(PLACES_MAX + 1);
+    expect(bodies[0]!.at.at(-1)).toBe(`${t.wg}.1.${link.tag}`);
     expect(found.task?.taskId).toBe(TASK);
+    expect(found.others).toEqual({ tasks: [], total: 12, next: 'behind', truncated: false });
+    const further = await readOthers(t.context, t.org, REF, null, 'behind');
+    expect([bodies[1]!.before, 'made' in bodies[1]!]).toEqual(['behind', false]);
+    expect(further.tasks.map((task) => task.taskId)).toEqual([TASK]);
+    // up to the bound of the address the address names them
+    expect(t.client.of(ROUTE)).toEqual([]);
+  });
+
+  it('leaves the oldest epochs of every workgroup out past the bound of a body, and names no total then', async () => {
+    const t = await taskWorld({ member: true });
+    const other = await idOf('second wg');
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: other, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: other, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    const extra = Array.from(
+      { length: PLACES_POSTED },
+      (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
+    );
+    addKeys(t.store, t.org, new Map(extra));
+    let named: string[] = [];
+    t.client.on('POST /v1/me/pr-involvement', (body) => {
+      named = (body as { at: string[] }).at;
+      return { places: [], tasks: [], ...PAGE, total: 7 };
+    });
+    expect((await responsible(t)).others).toEqual({ tasks: [], total: null, next: null, truncated: true });
+    expect(named).toHaveLength(PLACES_POSTED);
+    // the one epoch of the other workgroup stands among the first
+    expect(named.slice(0, 2).some((place) => place.startsWith(other))).toBe(true);
+    expect(named.some((place) => place.startsWith(`${t.wg}.1.`))).toBe(false);
   });
 });
 
 describe('the lookup (lookupPull)', () => {
-  it('reads who is responsible over every task and the first page of who worked on it', async () => {
-    const t = await taskWorld();
-    const link = await sealedRow(t, { task: TASK, ref: REF });
-    const page = tookPart(t, [{ tag: link.tag, answer: { link, involved: [] } }], { total: 12, next_before: 'behind' });
-    const limits: (string | null)[] = [];
-    t.client.on('GET /v1/me/pr-involvement', (_body, target) => {
-      limits.push(new URLSearchParams(target.split('?')[1]).get('limit'));
-      return page;
+  /** A world whose user reads a second workgroup. */
+  const two = async () => {
+    const t = await taskWorld({ member: true });
+    const other = await idOf('second wg');
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: other, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: other, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    return { t, other };
+  };
+
+  it('reads one page of the workgroup and one of the others, each with who made the pull request', async () => {
+    const { t, other } = await two();
+    const here = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id });
+    const there = await sealedRow(t, { task: OTHER, ref: REF, wg: other });
+    const asked: string[] = [];
+    t.client.on(ROUTE, (_body, target) => {
+      asked.push(target);
+      const place = (wg_id: string, link: { tag: string }) => ({
+        places: [{ wg_id, org_id: t.org, epoch: 1, tag: link.tag, answer: { link, involved: [], tasks: [] } }],
+      });
+      return target.includes(other)
+        ? {
+            ...PAGE,
+            ...place(other, there),
+            tasks: [{ task_id: OTHER, wg_id: other }],
+            total: 11,
+            next_before: 'behind',
+          }
+        : { ...PAGE, ...place(t.wg, here), tasks: [{ task_id: TASK, wg_id: t.wg }], total: 1 };
     });
     const found = await lookupPull(t.context, t.org, t.wg, REF);
-    expect(found.responsible?.task?.taskId).toBe(TASK);
-    expect(found.involvement).toMatchObject({ total: 12, next: 'behind', tasks: [{ taskId: TASK }] });
-    // the read that decides names no page, the list one of ten
-    expect(new Set(limits)).toEqual(new Set([null, '10']));
-    expect(limits).toHaveLength(2);
+    expect(asked).toHaveLength(2);
+    expect(asked.every((target) => target.endsWith('&limit=10&made=1'))).toBe(true);
+    expect(asked.map((target) => new URLSearchParams(target.split('?')[1]).getAll('at').length)).toEqual([1, 1]);
+    // the device's link of the other workgroup leads before a person's link of this one
+    expect(found.responsible?.task).toMatchObject({ taskId: OTHER, wgId: other });
+    // the responsible task stands above, so not once more below it; the total is that of the whole list
+    expect(found.responsible?.others).toEqual({ tasks: [], total: 11, next: 'behind', truncated: false });
+    expect(found.involvement).toMatchObject({ total: 1, next: null, tasks: [{ taskId: TASK }] });
+  });
+
+  it('finds the task that made it when the page holds others alone', async () => {
+    const t = await taskWorld();
+    const { tag } = await sealedRow(t, { task: TASK, ref: REF });
+    const made = async (task: string, role: string, at: string, extra = {}) => ({
+      wg_id: t.wg,
+      epoch: 1,
+      tag,
+      row: { ...(await involved(t, tag, task, role)), at, ...extra },
+    });
+    const older = await made(TASK, 'created', '2026-12-01T10:00:00.000Z');
+    const newer = await made(OTHER, 'adopted', '2026-12-02T10:00:00.000Z');
+    // the oldest of all does not open: it is counted and the next one leads
+    const forged = await made(OTHER, 'created', '2026-11-01T10:00:00.000Z', { sealed: 'AAAA', id: 'forged' });
+    const pushed = await involved(t, tag, OTHER, 'pushed');
+    answer(t, tag, null, [pushed], [taskRow(t, OTHER, { title: null })], {
+      total: 40,
+      next_before: 'behind',
+      made: [forged, older, newer, { ...newer, row: 'x' }],
+      made_tasks: [
+        taskRow(t, TASK, { title: await meta(t, TASK, 'Release notes'), assignee_id: t.ada.id, opened: [] }),
+      ],
+    });
+    const { responsible: found } = await lookupPull(t.context, t.org, t.wg, REF);
+    expect(found).toMatchObject({ linked: true, unverified: 1 });
+    expect(found!.task).toMatchObject({ taskId: TASK, number: 41, title: 'Release notes', personError: null });
+    // the view's own workgroup is the only one: there is no list of others and no second request
+    expect(found!.others).toEqual(NONE);
+    expect(t.client.of(ROUTE)).toHaveLength(1);
   });
 
   it('answers nobody responsible from a hub without the route, and passes another failure on', async () => {
     const t = await taskWorld();
-    t.client.on('GET /v1/me/pr-involvement', () => {
+    t.client.on(ROUTE, () => {
       throw new HubError('not_found', 404);
     });
     const found = await lookupPull(t.context, t.org, t.wg, REF);
     expect(found.responsible).toBeNull();
     expect(found.involvement).toMatchObject({ tasks: [], older: true });
-    t.client.on('GET /v1/me/pr-involvement', () => {
+    expect(await readOthers(t.context, t.org, REF, null)).toMatchObject({ tasks: [], older: true });
+    t.client.on(ROUTE, () => {
       throw new HubError('unavailable', 503);
     });
     await expect(responsible(t)).rejects.toMatchObject({ code: 'unavailable' });
     await expect(lookupPull(t.context, t.org, t.wg, REF)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+});
+
+describe('the pages of every task that took part (readOthers)', () => {
+  it('keeps the order and the total of the hub, and counts a link once, on the page of its task', async () => {
+    const t = await taskWorld();
+    const link = await sealedRow(t, { task: TASK, ref: REF });
+    const broken = { ...link, sealed: 'AAAA' };
+    const pushed = await involved(t, link.tag, OTHER, 'pushed');
+    const page = { total: 12, next_before: 'behind' };
+    answer(t, link.tag, broken, [pushed], [taskRow(t, OTHER, { title: null })], page);
+    const first = await readOthers(t.context, t.org, REF, null);
+    expect(first).toMatchObject({ total: 12, next: 'behind', truncated: false, unverified: 0, older: false });
+    expect(first.tasks.map((task) => task.taskId)).toEqual([OTHER]);
+    // the page of the link's task: nothing of it verifies, so it is counted and not shown
+    const asked = answer(t, link.tag, broken, [], [taskRow(t, TASK, { title: null })], { total: 12 });
+    const second = await readOthers(t.context, t.org, REF, null, 'behind');
+    expect([second.tasks, second.next, second.unverified]).toEqual([[], null, 1]);
+    expect(asked[0]).toMatch(/&limit=10&before=behind$/);
+    // without the workgroup whose own list names its tasks nothing is left to read here
+    expect(await readOthers(t.context, t.org, REF, t.wg)).toMatchObject({ tasks: [], total: 0, unverified: 0 });
+    expect(asked).toHaveLength(1);
   });
 });
 
@@ -433,11 +570,11 @@ describe('two links of the pull request', () => {
     });
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places: [place(t.wg, newer), place(other, older)],
-      tasks: [],
-      unread: [],
+      tasks: [{ task_id: TASK }, { task_id: OTHER }],
+      ...PAGE,
     }));
     const found = await responsible(t);
-    expect([found.task?.taskId, found.others.map((task) => task.taskId)]).toEqual([OTHER, [TASK]]);
+    expect([found.task?.taskId, found.others.tasks.map((task) => task.taskId)]).toEqual([OTHER, [TASK]]);
   });
 });
 
@@ -445,9 +582,12 @@ describe('the creating task', () => {
   it('leads before the task a person linked the pull request to, which follows', async () => {
     const t = await taskWorld();
     const personLink = await sealedRow(t, { task: OTHER, ref: REF, linkedBy: t.ada.id });
-    answer(t, personLink.tag, personLink, [await involved(t, personLink.tag, TASK, 'adopted')], []);
+    answer(t, personLink.tag, personLink, [await involved(t, personLink.tag, TASK, 'adopted')], [
+      { task_id: TASK },
+      { task_id: OTHER },
+    ]);
     const found = await responsible(t);
-    expect([found.task?.taskId, found.others.map((task) => task.taskId)]).toEqual([TASK, [OTHER]]);
+    expect([found.task?.taskId, found.others.tasks.map((task) => task.taskId)]).toEqual([TASK, [OTHER]]);
   });
 });
 

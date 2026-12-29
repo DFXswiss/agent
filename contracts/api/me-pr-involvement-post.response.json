@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-pr-involvement-post.response.json",
+  "title": "POST /v1/me/pr-involvement response",
+  "description": "Body of a successful response to POST /v1/me/pr-involvement (03-api.md section 4.6, LISTS-TOOK-PART-MADE): the page GET /v1/me/pr-involvement answers with limit, for up to 1000 tags.",
+  "type": "object",
+  "properties": {
+    "places": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "me-pr-involvement.response.json#/properties/places/items"
+      }
+    },
+    "tasks": {
+      "$ref": "me-pr-involvement.response.json#/properties/tasks"
+    },
+    "unread": {
+      "type": "array",
+      "maxItems": 1000,
+      "description": "the named workgroups the caller does not read, sorted",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    },
+    "next_before": {
+      "$ref": "me-pr-involvement.response.json#/properties/next_before"
+    },
+    "total": {
+      "$ref": "me-pr-involvement.response.json#/properties/total"
+    },
+    "first_review_at": {
+      "$ref": "me-pr-involvement.response.json#/properties/first_review_at"
+    },
+    "made": {
+      "$ref": "me-pr-involvement.response.json#/properties/made"
+    },
+    "made_tasks": {
+      "$ref": "me-pr-involvement.response.json#/properties/made_tasks"
+    }
+  },
+  "required": [
+    "places",
+    "tasks",
+    "unread",
+    "next_before",
+    "total",
+    "first_review_at"
+  ],
+  "additionalProperties": false
+}

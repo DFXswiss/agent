@@ -5,7 +5,9 @@
 // - `readInvolvement`: one page of the tasks, `GET /v1/me/pr-involvement?at=…&limit=10` with the tag of the pull
 //   request under every epoch of the workgroup the browser holds (LISTS-TOOK-PART; a link whose body does not open, and
 //   one named by its place alone, is read under its own epoch and tag only), so a task under several epochs is one
-//   entry and counts once. The tasks stand in the hub's order, the one that took part last first, with the hub's total
+//   entry and counts once. More tags than an address carries (`PLACES_MAX`) go in the body of the `POST` of the same
+//   path, never in several requests: only one answer has an order and a total. Past `PLACES_POSTED` the oldest epochs are
+//   left out, which `truncated` says, and there is no total. The tasks stand in the hub's order, the one that took part last first, with the hub's total
 //   (null: more than it counts) and `next`, the `before` of the page after it. Every row is opened with the workgroup
 //   key of the epoch, bound to the row's workgroup, epoch, tag, task and origin (`device:<session>` or, for `asked`,
 //   `user:<person>`) with its tag recomputed (`openPrLink`): a row that does not open or does not fit the row shape is
@@ -37,8 +39,10 @@ import type { PullLink } from './state';
 /** The tasks of one page: what the preview shows, and what the list page reads on with. */
 export const TASKS_PAGE = 10;
 
-/** The tags one request names at most (`PLACES_MAX` of `agent_hub.contexts.who`). */
+/** The tags the address and the body of one request name at most (`PLACES_MAX` and `PLACES_POSTED` of
+ *  `agent_hub.contexts.who`). */
 export const PLACES_MAX = 200;
+export const PLACES_POSTED = 1000;
 
 export const ROLES = [
   'created',
@@ -134,11 +138,11 @@ export interface Place {
   readonly key: Secret;
 }
 
-/** The key of a place among those a request names (`readInvolvement`, `responsible.ts` `readPull`). */
+/** The key of a place among those a request names (`readTookPart`). */
 export const placeKey = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 
-/** A place as `at` of `GET /v1/me/pr-involvement` names it. */
-export const placeAt = ({ wg, epoch, tag }: Place): [string, string] => ['at', `${wg}.${epoch}.${tag}`];
+/** A place as `at` of `/v1/me/pr-involvement` names it. */
+const placeAt = ({ wg, epoch, tag }: Place): string => `${wg}.${epoch}.${tag}`;
 
 /** A row of an answer opened and bound to its place, null when it does not verify (module comment). */
 export async function openEntry(place: Place, row: Record<string, unknown>): Promise<Entry | null> {
@@ -171,36 +175,96 @@ export async function openEntry(place: Place, row: Record<string, unknown>): Pro
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-/** The hub's page of the tasks of the named places; null from an older hub without the route (module comment). */
-async function answerOf(
+/** The hub's page of the tasks that took part under the places asked for. */
+export interface TookPart {
+  /** The answer of each place a link or a row of the page names (`placeKey`); a place nothing names has none. */
+  readonly answers: ReadonlyMap<string, Record<string, unknown>>;
+  /** The task rows of the page in the hub's order. */
+  readonly tasks: readonly Record<string, unknown>[];
+  /** Every task that took part; null: more than the hub counts, or places left out (`cut`). */
+  readonly total: number | null;
+  readonly next: string | null;
+  readonly firstReviewAt: string | null;
+  /** Asked for with `made`: the oldest rows in which a session made the pull request, each with its place, and the
+   *  tasks that may answer for it, whatever the page. */
+  readonly made: readonly Record<string, unknown>[];
+  readonly madeTasks: readonly Record<string, unknown>[];
+  /** More places than one request takes: the last of them were not asked for. */
+  readonly cut: boolean;
+}
+
+const NOBODY: TookPart = {
+  answers: new Map(),
+  tasks: [],
+  total: 0,
+  next: null,
+  firstReviewAt: null,
+  made: [],
+  madeTasks: [],
+  cut: false,
+};
+
+/** The page behind `before` (null: the first one) of the tasks that took part under `held`, whose last places are left
+ *  out past the bound; without a place nothing is asked. Null from an older hub without the route (module comment). */
+export async function readTookPart(
   context: TasksContext,
-  named: readonly Place[],
+  held: readonly Place[],
   before: string | null,
-): Promise<Record<string, unknown> | null> {
-  const query = new URLSearchParams([...named.map(placeAt), ['limit', String(TASKS_PAGE)]]);
-  if (before !== null) query.set('before', before);
+  made: boolean,
+): Promise<TookPart | null> {
+  const named = held.slice(0, PLACES_POSTED);
+  if (named.length === 0) return NOBODY;
+  const at = named.map(placeAt);
+  const path = '/v1/me/pr-involvement';
+  let body: unknown;
   try {
-    const body = await context.client.request('GET', `/v1/me/pr-involvement?${query.toString()}`);
-    if (
-      !isRecord(body) ||
-      !Array.isArray(body.places) ||
-      !Array.isArray(body.tasks) ||
-      !(body.total === null || isCount(body.total)) ||
-      !(body.next_before === null || typeof body.next_before === 'string') ||
-      !(body.first_review_at === null || typeof body.first_review_at === 'string')
-    ) {
-      throw new HubError('unavailable', 200);
+    if (at.length > PLACES_MAX) {
+      const page = { at, limit: TASKS_PAGE, ...(before !== null && { before }), ...(made && { made }) };
+      body = await context.client.request('POST', path, { body: page });
+    } else {
+      const query = new URLSearchParams([...at.map((place) => ['at', place]), ['limit', String(TASKS_PAGE)]]);
+      if (before !== null) query.set('before', before);
+      if (made) query.set('made', '1');
+      body = await context.client.request('GET', `${path}?${query.toString()}`);
     }
-    return body;
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
   }
+  // a hub before the numbers of the reviews says nothing of the first one: its page is one all the same
+  const firstReviewAt = isRecord(body) ? (body.first_review_at ?? null) : null;
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.places) ||
+    !Array.isArray(body.tasks) ||
+    !(body.total === null || isCount(body.total)) ||
+    !(body.next_before === null || typeof body.next_before === 'string') ||
+    !(firstReviewAt === null || typeof firstReviewAt === 'string')
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  const asked = new Set(named.map((place) => placeKey(place.wg, place.epoch, place.tag)));
+  const answers = new Map<string, Record<string, unknown>>();
+  for (const item of body.places.filter(isRecord)) {
+    const key = placeKey(String(item.wg_id), Number(item.epoch), String(item.tag));
+    if (asked.has(key) && isRecord(item.answer)) answers.set(key, item.answer);
+  }
+  const cut = held.length > named.length;
+  return {
+    answers,
+    tasks: body.tasks.filter(isRecord),
+    total: cut ? null : body.total,
+    next: body.next_before,
+    firstReviewAt,
+    made: listOf(body.made).filter(isRecord),
+    madeTasks: listOf(body.made_tasks).filter(isRecord),
+    cut,
+  };
 }
 
-/** The tags to read: every held epoch of the pull request, or the link's own tag when its body did not open or only
- *  its place is known. */
-async function places(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
+/** The tags to read: every held epoch of the pull request, the newest first, or the link's own tag when its body did
+ *  not open or only its place is known. */
+export async function placesOf(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
   const keys = orgEntry(context.store.getState().orgs, org).keys;
   const ref = 'ref' in target ? target.ref : 'link' in target ? target.link.pull : null;
   if (ref === null) {
@@ -252,37 +316,37 @@ export async function readInvolvement(
   target: Target,
   before: string | null = null,
 ): Promise<Involvement> {
-  const nothing = { tasks: [], total: null, next: null, unverified: 0, truncated: false, older: false };
-  // the newest epochs lead, so more of them than one request names leave out the oldest ones
-  const held = await places(context, org, wg, target);
-  const named = held.slice(0, PLACES_MAX);
+  const held = await placesOf(context, org, wg, target);
   // without the key of its epoch a link's own entry cannot be verified either
-  if (named.length === 0) return { ...nothing, unverified: 'link' in target ? 1 : 0 };
-  const body = await answerOf(context, named, before);
-  if (body === null) return { ...nothing, older: true };
-  const order = [
-    ...new Set(
-      listOf(body.tasks)
-        .filter(isRecord)
-        .map((row) => row.task_id),
-    ),
-  ].filter(isUuid7);
-  const asked = new Map(named.map((place) => [placeKey(wg, place.epoch, place.tag), place]));
-  const firstReview = body.first_review_at as string | null;
+  if (held.length === 0) return { ...NOTHING, unverified: 'link' in target ? 1 : 0 };
+  return involvementOf(context, org, held, await readTookPart(context, held, before, false));
+}
+
+const NOTHING: Involvement = { tasks: [], total: null, next: null, unverified: 0, truncated: false, older: false };
+
+/** The tasks of the page of one workgroup's places with what each did (module comment); null: an older hub. */
+export async function involvementOf(
+  context: TasksContext,
+  org: string,
+  held: readonly Place[],
+  page: TookPart | null,
+): Promise<Involvement> {
+  if (page === null) return { ...NOTHING, older: true };
+  const order = [...new Set(page.tasks.map((row) => row.task_id))].filter(isUuid7);
+  const firstReview = page.firstReviewAt;
   const entries: Entry[] = [];
   const links: PullLink[] = [];
   const hubTasks = new Map<unknown, Record<string, unknown>>();
   let unverified = 0;
-  let truncated = held.length > named.length;
-  for (const item of listOf(body.places).filter(isRecord)) {
-    const place = asked.get(placeKey(String(item.wg_id), Number(item.epoch), String(item.tag)));
-    const { answer } = item;
-    if (place === undefined || !isRecord(answer)) continue;
+  let truncated = page.cut;
+  for (const place of held) {
+    const answer = page.answers.get(placeKey(place.wg, place.epoch, place.tag));
+    if (answer === undefined) continue;
     // the hub names the link on every page; it is an entry of its task, so it counts on the page of that task alone
     if (isLinkRow(answer.link) && order.includes(answer.link.task_id)) {
       // a link whose body does not open is left out and counted, as the tool does; one an older runner registered
       // without a body (`legacy`) stands as it is
-      const link = await openLink(context.store, org, wg, place.epoch, place.tag, answer.link);
+      const link = await openLink(context.store, org, place.wg, place.epoch, place.tag, answer.link);
       if (link.code === null || link.code === 'legacy') links.push(link);
       else unverified += 1;
     }
@@ -322,14 +386,7 @@ export async function readInvolvement(
       },
     ];
   });
-  return {
-    tasks,
-    total: body.total as number | null,
-    next: body.next_before as string | null,
-    unverified,
-    truncated,
-    older: false,
-  };
+  return { tasks, total: page.total, next: page.next, unverified, truncated, older: false };
 }
 
 /**
