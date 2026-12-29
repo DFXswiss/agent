@@ -80,6 +80,7 @@ What existed before this decision:
 - At most one live request (`queued` or `running`) of an organization exists per pull request: a second one is `conflict` reason `duplicate`, whoever of the organization asks.
 - Every key of the queue names the organization (the unique indexes, the locks, the claim), so one tenant never blocks another tenant's requests and never learns of them.
 - `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one, and one that waits in its base's merge queue (section 4), is marked `cancel_requested`, and the executor honours that before its write or by taking it out of the merge queue first.
+  One that waits after a refusal that may hide a merge (`merge_unconfirmed`, `merge_unconfirmed_workflows`) is marked as well: the executor's next claim reads the hub's facts first, `merged` where they show the merge, else `cancelled` (follow-up of #4428).
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
 ### 3. Automatic paths enter the same queue
@@ -185,6 +186,8 @@ What existed before this decision:
 - A row that follows a refusal of GitHub, of the merge call or of the enqueue, also keeps GitHub's HTTP status (`github_status`) and the class of its reason (`github_cause`, addendum of 2026-12-29).
   The class comes from GitHub's own words, from a closed list (`github_writer.CAUSES`): `workflows`, `queue`, `draft`, `head_moved`, `base_moved`, `review_required`, `required_check`, `merge_method`, `not_mergeable`, `forbidden`, `not_found`, `silent` (no message) and `other`.
   GitHub's text itself is never kept, as it may name a file or a branch; no decision reads either field, so every outcome stays as it was.
+  The rows that carry them: `refused`, `cancelled` and `failed` right after such a refusal, `requeued` after an unclear answer (a moved base), at the begin of the wait for the facts and after an enqueue GitHub refused once sent (a `4xx` that is no rate limit, still `enqueued`), and `merged` where the facts prove the merge at the refusal.
+  None carry them after a stop of the hub (`lease_expired`), a token never given (`writer_unavailable`), a refused read of GitHub, or a later pass.
 - A read that fails in a look at an enqueued request leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it (since Review 2 of #4187 at 515e2272 no read comes before a refusal is recorded).
 
 ### 5. The decision engine decides, the executor obeys

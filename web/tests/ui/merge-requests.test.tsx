@@ -695,6 +695,19 @@ describe('merge by the hub: states and lists', () => {
     expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
   });
 
+  it('says that the facts decide a requested stop of a merge GitHub may have made already', async () => {
+    const t = await taskWorld();
+    t.client.on(pullPath(t), () => row());
+    t.client.on(`GET ${requestsPath(t)}`, () => ({
+      requests: [request(t, { state: 'queued', reason: 'merge_unconfirmed', cancel_requested: true })],
+      cut: false,
+    }));
+    t.client.on(auditPath(t), () => ({ rows: [] }));
+    renderSection(t);
+    const stop = await screen.findByTestId('merge.request.cancel_requested');
+    expect(stop).toHaveTextContent('ends it merged if its own facts show the merge, else stopped');
+  });
+
   it('names a person by name or in words, never by the bare ID, and shows the newest transition first', async () => {
     const t = await taskWorld();
     const stranger = '0193002d-0000-7000-8000-0000000000c1';

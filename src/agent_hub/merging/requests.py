@@ -1025,11 +1025,21 @@ _WRITTEN = (
 what the hub sees at GitHub ends it (`agent_hub.personacts.settle`)."""
 
 
+UNCONFIRMED_WAITING = frozenset({"merge_unconfirmed", "merge_unconfirmed_workflows"})
+"""The reasons of a request that waits after a refusal that may hide a merge (`executor.UNCONFIRMED_WAITING`, which
+asserts it is the same set): a cancel only marks it, so the executor's claim reads the hub's facts first (`cancel`)."""
+
+
+def _marks_only(row: tuple[Any, ...]) -> bool:
+    """A cancel of the request `row` only marks it `cancel_requested`: it runs, waits in its base's merge queue
+    (`enqueued_at`), or waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`)."""
+    return row[14] == "running" or row[24] is not None or row[15] in UNCONFIRMED_WAITING
+
+
 def _settled(row: tuple[Any, ...]) -> bool:
-    """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
-    (`enqueued_at`) and is marked `cancel_requested` already."""
-    state, marked, enqueued = row[14], bool(row[16]), row[24] is not None
-    return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
+    """A cancel changes nothing of the request `row`: it ended, or it is marked `cancel_requested` already where a mark
+    is all a cancel writes (`_marks_only`)."""
+    return row[14] not in ("queued", "running") or (bool(row[16]) and _marks_only(row))
 
 
 def cancel(
@@ -1039,7 +1049,10 @@ def cancel(
     organization, `grants.may_ask`): the requesting person or an admin of the organization. A queued request ends
     `cancelled` at once; a running one, and a queued one that waits in its base's merge queue (`enqueued_at`), is marked
     `cancel_requested`, which the executor honours before its write or by taking it out of the merge queue first; an
-    ended one stays as it is.
+    ended one stays as it is. A queued one that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`) is
+    marked as well and answered `queued` with the mark: the executor's next pass claims it and reads the hub's facts
+    first, `merged` where they show the merge, else `cancelled` (`executor._unsettled_end`), so a merge whose facts
+    arrive late is never recorded `cancelled` (follow-up of #4428).
 
     A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
@@ -1061,7 +1074,7 @@ def cancel(
         unchanged()  # ended or marked between the read and the lock
         return view(row)
     written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
-    if row[14] == "queued" and row[24] is None and not written:
+    if not _marks_only(row) and not written:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",

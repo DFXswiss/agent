@@ -188,6 +188,7 @@ UNCONFIRMED: dict[str, str] = {
 named: queued, no attempt, decided by the hub's facts alone (module docstring, "One write")."""
 UNCONFIRMED_WAITING = frozenset(UNCONFIRMED.values())
 """The waiting reasons of `UNCONFIRMED`: each ends `merged` by the facts or `failed` with `MERGE_UNCONFIRMED`."""
+assert requests.UNCONFIRMED_WAITING == UNCONFIRMED_WAITING  # a cancel only marks these (`requests.cancel`)
 CONFIRM_SECONDS = 600
 """How long a refusal that may hide a merge waits for the hub's facts of the pull request (`_MERGED_KNOWN`) at most,
 from its refusal; a merge's delivery reaches the hub within seconds (`agent_hub.personacts.settle.UNCLEAR` alike)."""
@@ -756,8 +757,16 @@ def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
         connection.execute(_BASE_MOVED, keys)
 
 
-def _merged(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], sha: str) -> str:
-    """End the claimed request `merged` with the merge commit `sha`."""
+def _merged(
+    pool: Pool,
+    clock: Callable[[], datetime],
+    row: tuple[Any, ...],
+    sha: str,
+    *,
+    told: dict[str, int | str] | None = None,
+) -> str:
+    """End the claimed request `merged` with the merge commit `sha`; its audit row keeps what GitHub said when it
+    refused just before the hub's facts proved the merge (`told`, `_proven`; follow-up of #4428)."""
     _base_moved(pool, clock(), row)
     with pool.connection() as connection, connection.transaction():
         now = clock()
@@ -770,7 +779,7 @@ def _merged(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], sha
         )
         if done is None:
             return "lost"
-        requests.audit(connection, done, "merged", now=now, actor=None)
+        requests.audit(connection, done, "merged", now=now, actor=None, said=told)
     return "merged"
 
 
@@ -1332,7 +1341,7 @@ def _confirmed(
         if not (merged and sha is not None):
             waiting = cast(str, fresh[REASON])
             return _unsettled_end(connection, fresh, clock(), waiting, told=told, known=True, begins=begins)
-    return _merged(pool, clock, row, sha)
+    return _merged(pool, clock, row, sha, told=told)
 
 
 def _proven(
@@ -1362,7 +1371,8 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
             " enqueued_at = %s, looked_at = %s",
             (ENQUEUED, now, now, now),
         )
-        requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
+        # an enqueue GitHub refused after it was sent (`code` `unclear`) keeps its status and class (`said`)
+        requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None, said=said(written))
         return ENQUEUED
     if written.outcome == UNWRITTEN:  # back after `RECHECK_SECONDS` (`_DUE`), so a writer that keeps failing loops not
         done = _update(
