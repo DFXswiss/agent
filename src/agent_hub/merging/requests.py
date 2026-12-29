@@ -1031,9 +1031,10 @@ def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write` or an active admin of the
-    organization, `grants.may_ask`): the requesting person or an admin of the organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
-    merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
-    it out of the merge queue first; an ended one stays as it is.
+    organization, `grants.may_ask`): the requesting person or an admin of the organization. A queued request ends
+    `cancelled` at once; a running one, and a queued one that waits in its base's merge queue (`enqueued_at`), is marked
+    `cancel_requested`, which the executor honours before its write or by taking it out of the merge queue first; an
+    ended one stays as it is.
 
     A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that

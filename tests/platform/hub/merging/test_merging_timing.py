@@ -90,6 +90,16 @@ MEASURED, CANCELLED = 500, 501
 """The pull request a new request names on every call, and the one whose fresh queued request each cancel ends."""
 
 
+def _without_access(owner: psycopg.Connection[Any], person: str, prepare_one: Callable[[], None]) -> Callable[[], None]:
+    """The state of a call by an admin who has no write access of their own, the longest check of `grants.may_ask`."""
+
+    def reset() -> None:
+        owner.execute("UPDATE hub.wg_access SET access = 'read' WHERE user_id = %s", (person,))
+        prepare_one()
+
+    return reset
+
+
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
     """Seed the volume, grant the admin and the writer and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
@@ -169,17 +179,6 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             (ident, org, wg, scene_.writer.id, scene_.admin.id, hub.clock()),
         )
         fresh.append(ident)
-
-    def without_access(prepare_one: Callable[[], None]) -> Callable[[], None]:
-        """The state of a call by an admin who has no write access of their own, the longest check of `may_ask`."""
-
-        def reset() -> None:
-            owner.execute(
-                "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %s AND user_id = %s", (wg, scene_.admin.id)
-            )
-            prepare_one()
-
-        return reset
 
     def thaw(frozen: bool = False) -> None:
         owner.execute(
@@ -278,11 +277,11 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
-        "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": without_access(
-            lambda: end_live(MEASURED)
+        "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": _without_access(
+            owner, scene_.admin.id, lambda: end_live(MEASURED)
         ),
-        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (an admin without write access)": without_access(
-            queue_one
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (an admin without write access)": _without_access(
+            owner, scene_.admin.id, queue_one
         ),
         "POST /v1/workgroups/{wg}/merge-grants (unchanged)": grant_one,
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,

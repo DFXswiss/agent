@@ -7,7 +7,8 @@
   `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (an admin or a live merge manager, never a session): `grants`.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`), `POST /v1/workgroups/{wg}/merge-requests` and
   `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write` or an active admin of the organization,
-  `grants.may_ask`, never a session; a session asks through its operation `github.merge`, `requests.for_task`, ADR-1905): `requests`.
+  `grants.may_ask`, never a session; a session asks through its operation `github.merge`, `requests.for_task`,
+  ADR-1905): `requests`.
 - `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`): every condition of the hub's
   merge of a pull request as a tree, `conditions`.
 - `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (an admin or a live merge
@@ -211,9 +212,7 @@ def _cancel(context: HubContext, principal: Principal, wg: UUID, request: UUID) 
         )
 
 
-@router.post(
-    REQUESTS + "/{request}/cancel", auth="browser", right=("wg:write", "org:admin"), feature=MERGE_REQUESTS
-)
+@router.post(REQUESTS + "/{request}/cancel", auth="browser", right=("wg:write", "org:admin"), feature=MERGE_REQUESTS)
 async def post_merge_request_cancel(
     context: Context, principal: CurrentPrincipal, wg: str, request: str
 ) -> dict[str, Any]:
