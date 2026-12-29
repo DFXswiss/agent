@@ -178,9 +178,9 @@ export type WindowedListProps<T> = Content<T> & {
   /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
    *  collapsed), so nothing in it is built anew when the last row goes; `empty` is not shown then. */
   readonly frame?: boolean;
-  /** The caller itself gives the focus of a row that leaves the list its next place (a move into a collapsed group,
-   *  whose header takes it): the list then moves it to no other row. */
-  readonly focusPlaced?: boolean;
+  /** The key of a row that leaves the list and whose focus the caller itself gives its next place (a move into a
+   *  collapsed group, whose header takes it): the list moves the focus of this row to no other one. */
+  readonly focusPlaced?: string;
 };
 
 interface Snapshot {
@@ -581,7 +581,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (focused === null || holding !== null || moved.current === focused) return;
     const key = focused;
     moved.current = key;
-    if (props.focusPlaced === true) return; // the caller places it
+    if (props.focusPlaced === key) return; // the caller places it
     if (document.activeElement !== document.body) return; // focus went elsewhere meanwhile
     const index = previous.indexOf(key);
     for (let distance = 1; distance < previous.length; distance += 1) {

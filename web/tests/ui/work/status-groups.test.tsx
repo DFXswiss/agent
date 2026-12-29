@@ -306,6 +306,30 @@ describe('the status groups of the task list', () => {
     expect(document.activeElement).toBe(handle());
   });
 
+  it('move the focus of another row that leaves while a move waits in a collapsed group to the row beside it', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const D = '0190f000-0000-7000-8000-00000000000d';
+    const t = await workWorld();
+    const more = [C, D].map((task_id, index) =>
+      taskRow(t, { task_id, status: 'todo', main_session_id: null, state: 'idle', number: index + 3 }),
+    );
+    serve(t).push(...more);
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', C)).not.toBeNull());
+    fireEvent.click(within(section('inProgress')).getByTestId('tasks.group.header'));
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    act(() => within(rowIn('todo', C) as HTMLElement).getByTestId('tasks.move.handle').focus());
+    // another person begins C: it goes into the collapsed group as well
+    const begunRow = { ...more[0]!, status: 'inProgress', last_activity_at: '2026-11-21T12:00:01.000Z' };
+    act(() => putTasks(t.store, [begunRow as TaskRow]));
+    await waitFor(() => expect(rowIn('todo', C)).toBeNull());
+    expect(rowIn('todo', D)!.contains(document.activeElement)).toBe(true);
+  });
+
   it('give the focus parked on a collapsed header to the waiting row once the group is expanded', async () => {
     const t = await workWorld();
     serve(t);
