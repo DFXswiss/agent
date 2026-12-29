@@ -308,7 +308,7 @@ def _left(
         if answer is not None:
             return answer
         # its row is held, or another request opened it meanwhile: then it is checked like every ticket that is there
-        row =db.execute(TICKET_SQL, key).fetchone()
+        row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
         # held or not committed yet by the other request: the worker judges it. Not written because
         # another ticket of the same operation is being opened: the next poll opens it, or is refused
@@ -407,8 +407,7 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         if failed >= runplace.RUN_ATTEMPTS:
             return starts._end(db, seq, starts.REFUSED, starts.attempts(disk_need, req.cpus, failed), now)
         since = created if last_ended is None else max(created, last_ended)
-    with _lock:
-        judged = _found.get(_key(device, req))
+    judged = _last(_key(device, req))
     if judged is not None and judged.retry_at != retry:
         judged = None  # the ticket was judged, refused or placed since
     if judged is not None and judged.final and now - judged.at <= judged.stands:
@@ -455,17 +454,26 @@ def told(
 ) -> dict[str, Any]:
     """The answer `waiting` of a poll before its ticket's retry time with the `held_back` of the judgement that stands:
     the worker made it after an answer, so none named it yet. Any other answer as it is. One that says the ticket is
-    `moving` ends the wait kept before it: the runner dropped its reason, also where a held row kept this request from
-    writing the ticket (`starts._unjudged`)."""
+    `moving` ends the reason of every judgement until then (`_last`): the runner dropped it, also where a held row kept
+    this request from writing the ticket (`starts._unjudged`)."""
     if answer["state"] == starts.MOVING:
-        key = _key(device, req)
         with _lock:
-            before = _found.get(key)
-            if before is not None and not before.final and before.at <= now:
-                del _found[key]
+            for old in [one for one, at in _moved.items() if now - at > starts.LEASE]:
+                del _moved[old]
+            _moved[_key(device, req)] = now
         return answer
     kept = _standing(db, device, req, answer, now)
     return answer if kept is None else {**answer, HELD_BACK: kept.answer[HELD_BACK]}
+
+
+def _last(key: Key) -> Found | None:
+    """What the last judgement of the ticket `key` answered, for its next request; a wait no more once a request that
+    began after that judgement answered `moving`, also when the worker keeps the wait only then."""
+    with _lock:
+        kept, moved = _found.get(key), _moved.get(key)
+    if kept is None or kept.final or moved is None:
+        return kept
+    return kept if kept.at > moved else None
 
 
 def _standing(
@@ -476,8 +484,7 @@ def _standing(
     ticket's key, and only when such a wait is kept."""
     if answer != {"state": "waiting"}:
         return None
-    with _lock:
-        kept = _found.get(_key(device, req))
+    kept = _last(_key(device, req))
     if kept is None or kept.final or kept.retry_at <= now:
         return None
     found = db.execute(RETRY_SQL, (req.session_id, req.ticket, device, req.kind)).fetchone()
@@ -602,6 +609,7 @@ _lock = threading.Lock()
 _pending: OrderedDict[Key, Entry] = OrderedDict()  # the tickets not judged yet, each once, oldest first
 _waiting: dict[Key, Wait] = {}  # since when each ticket without a judgement waits for it, over all its requests
 _found: dict[Key, Found] = {}  # what the worker's last judgement of a ticket answered, for `starts.LEASE`
+_moved: dict[Key, datetime] = {}  # when a request last answered `moving` for a ticket, for `starts.LEASE` (`_last`)
 _past: dict[Key, tuple[datetime, datetime]] = {}  # the first and last poll of a ticket past the backstop (`_graced`)
 _refused: dict[Key, Refused] = {}  # the refusals whose grant is not given back yet (module docstring)
 _drain: dict[str, Future[None]] = {}  # "drain": the one drain scheduled or running on the worker

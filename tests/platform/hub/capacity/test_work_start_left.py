@@ -384,6 +384,15 @@ def test_a_poll_during_its_own_judgement_keeps_why_the_start_waits(
     assert waits(answer) == ("waiting", starts.DISK)
 
 
+def release_over(scene: Moves, session: str) -> None:
+    """The release `release_asked` asked for is off again, as after its device answered `busy`."""
+    scene.desk.execute(
+        "UPDATE hub.session SET release_requested_at = NULL, release_target = NULL, release_cut = NULL,"
+        " release_need_mib = NULL WHERE id = %s",
+        session,
+    )
+
+
 @pytest.mark.parametrize("session_held", [False, True])
 def test_a_move_ends_the_reason_of_the_judgement_before_it(scene: Moves, session_held: bool) -> None:
     """The task's release was asked and its device answered `busy`, both before the retry time of a wait for the disk;
@@ -400,11 +409,31 @@ def test_a_move_ends_the_reason_of_the_judgement_before_it(scene: Moves, session
         if session_held:
             writer.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (found.session,))
         assert found.post().json() == {"state": "moving"}
-    scene.desk.execute(
-        "UPDATE hub.session SET release_requested_at = NULL, release_target = NULL, release_cut = NULL,"
-        " release_need_mib = NULL WHERE id = %s",
-        found.session,
-    )
+    release_over(scene, found.session)
+    assert found.post().json() == {"state": "waiting"}
+
+
+def test_a_move_told_before_the_worker_kept_the_reason_ends_it_too(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The move is asked and told between the commit of the judgement and the word the worker keeps of it."""
+    found = start(scene, "work")
+    have(scene, "work", MINI_FULL)
+    keep = later._keep
+    told: list[dict[str, Any]] = []
+
+    def late(*args: Any) -> None:
+        release_asked(scene, found.session)
+        with scene.desk.hub.pool.connection() as writer, writer.transaction():
+            writer.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (found.session,))
+            told.append(found.post().json())
+        keep(*args)
+
+    monkeypatch.setattr(later, "_keep", late)
+    found.post()
+    later.wait()
+    assert told == [{"state": "moving"}]
+    release_over(scene, found.session)
     assert found.post().json() == {"state": "waiting"}
 
 
