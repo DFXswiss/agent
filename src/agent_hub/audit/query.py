@@ -196,7 +196,7 @@ def decode_before(text: str) -> int:
 def encode_place(reached: int, searched: Search | None) -> str:
     """The cursor of a page (`agent_hub.audit.walk.Page`): the place it reached and what a search of many workgroups
     through several pages found, within `paging.CURSOR_MAX`. Each part names the reader's own workgroups, by their
-    number among these, and places of their rows alone."""
+    number among these, and places of their rows alone; the bound of a search is sealed (`agent_hub.audit.bound`)."""
     seq = min(reached, SEQ_MAX)
     return encode_before(seq) if searched is None else b64u_encode(searched.packed(seq))
 
@@ -213,7 +213,11 @@ def decode_place(text: str) -> tuple[int, Search | None]:
             return unpacked(packed)
         parts = json.loads(packed)
         if isinstance(parts, dict) and set(parts) == {"newest", "seq", "wg"}:
-            text = encode_before(parts["seq"])
+            seq, newest, wg = decode_before(encode_before(parts["seq"])), parts["newest"], parts["wg"]
+            whole = type(newest) is int and 0 <= newest < seq and isinstance(wg, str)
+            if not whole or canonical(parts) != packed or str(UUID(wg)) != wg:
+                raise ValueError("not a cursor")
+            return seq, None
         return decode_before(text), None
     except (CryptoError, ValueError, RecursionError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
@@ -310,12 +314,14 @@ def list_audit(
     before: str | None,
     limit: int,
     window: Window,
+    key: bytes,
     paged: bool = False,
     counted_task: bool = False,
 ) -> dict[str, Any]:
-    """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`. `paged`: the
-    request names `before` or `limit`, so the page of a merge request's history gets its `total`. `counted_task`: the
-    first page of the task `filters` names, with its `total` (`task_window_statement`)."""
+    """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`, `key` that of
+    `agent_hub.audit.bound`. `paged`: the request names `before` or `limit`, so the page of a merge request's history
+    gets its `total`. `counted_task`: the first page of the task `filters` names, with its `total`
+    (`task_window_statement`)."""
     begun = walk.clock()
     counted = paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS
     role = org_role(connection, org, user)
@@ -353,7 +359,9 @@ def list_audit(
     else:
         reader = None if member is None else (member, _workgroups(connection, org, member))
         asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
-        page, total = _plain(connection, asked, cursor, searched, limit, counted_task=counted_task, begun=begun)
+        page, total = _plain(
+            connection, asked, cursor, searched, limit, key=key, counted_task=counted_task, begun=begun
+        )
         found, full_window_low, searched = page.records, page.reached, page.searched
         if counted:
             total = _member_total(connection, asked, until=begun + 2 * walk.PAGE_SECONDS)
@@ -438,6 +446,7 @@ def _plain(
     searched: Search | None,
     limit: int,
     *,
+    key: bytes,
     counted_task: bool,
     begun: float,
 ) -> tuple[walk.Page, dict[str, int]]:
@@ -454,6 +463,7 @@ def _plain(
         at=SEQ_MAX + 1 if cursor is None else cursor,
         limit=max(limit, TASK_MAX) if counted_task else limit,
         columns=COLUMNS,
+        key=key,
         searched=searched,
         begun=begun,
     )

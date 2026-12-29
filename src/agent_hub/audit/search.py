@@ -7,7 +7,12 @@ other workgroup searched can have a row above it. So once all are searched the r
 workgroups and the member's own actions, whatever the number of workgroups.
 
 A number says something only within the same list, so `of` is a digest of it: once a right was given or withdrawn, the
-search begins anew where the list stands, and no row of a workgroup that came in is left out."""
+search begins anew where the list stands, and no row of a workgroup that came in is left out.
+
+`bound` is the sealed place every page of the search reads down from (`agent_hub.audit.bound`). Only the search a list
+begins with needs one: a later one begins below a row the list has shown, where no row is written any more. Whether a
+cursor has one follows from its place alone (`LARGEST`: no page has reached a row yet), never from how that place lies
+to the bound."""
 
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ from dataclasses import dataclass
 from hashlib import blake2b
 from uuid import UUID
 
+from agent_hub.audit.bound import SEALED
 from agent_hub.events import paging
 
 MARK = 0
@@ -49,7 +55,8 @@ def _numbers(packed: bytes) -> Iterator[int]:
 
 
 ROOM = paging.CURSOR_MAX * 3 // 4 - 1 - DIGEST - 3 * len(_number(LARGEST))
-"""The bytes the kept workgroups may take beside the mark, the digest, the place of the page, `searched` and `floor`."""
+"""The bytes the kept workgroups may take beside the mark, the digest, the place of the page, `searched` and `floor`;
+the sealed bound takes its part of them (`Search.joined`)."""
 
 
 def digest(wgs: Sequence[UUID]) -> bytes:
@@ -66,40 +73,42 @@ class Search:
     searched: int = 0
     floor: int = 0
     best: tuple[tuple[int, int], ...] = ()
+    bound: bytes = b""
 
     def joined(self, places: Iterable[tuple[int, int]], searched: int, most: int) -> Search:
         """With the places of further workgroups, which are searched up to the number `searched` now; at most `most` and
-        no more than `ROOM` holds are kept."""
+        no more than `ROOM` holds beside the bound are kept."""
         every = [*self.best, *((number, place) for number, place in places if place > self.floor)]
         every.sort(key=lambda entry: -entry[1])
-        below, room, kept = [*(place for _number, place in every[1:]), self.floor], ROOM, 0
+        below, room, kept = [*(place for _number, place in every[1:]), self.floor], ROOM - len(self.bound), 0
         for (number, place), following in zip(every[:most], below, strict=False):
             room -= len(_number(number)) + len(_number(place - following))
             if room < 0:
                 break
             kept += 1
         floor = every[kept][1] if kept < len(every) else self.floor
-        return Search(self.of, searched, floor, tuple(every[:kept]))
+        return Search(self.of, searched, floor, tuple(every[:kept]), self.bound)
 
     def packed(self, seq: int) -> bytes:
         """The search with the place `seq` its page goes on below. The places are named by their distance to the next
-        lower one, the last one by that to `floor`."""
+        lower one, the last one by that to `floor`; the bound comes last, with the place `LARGEST` alone."""
         numbers, last = [seq, self.searched, self.floor], self.floor
         for number, place in reversed(self.best):
             numbers += number, place - last
             last = place
-        return bytes([MARK]) + self.of + b"".join(map(_number, numbers))
+        return bytes([MARK]) + self.of + b"".join(map(_number, numbers)) + (self.bound if seq == LARGEST else b"")
 
 
 def unpacked(packed: bytes) -> tuple[int, Search]:
     """The place and the search of `Search.packed`; `ValueError` for anything it does not write."""
-    seq, searched, floor, *kept = _numbers(packed[1 + DIGEST :])
+    end = len(packed) - (SEALED if next(_numbers(packed[1 + DIGEST :]), 0) == LARGEST else 0)
+    seq, searched, floor, *kept = _numbers(packed[1 + DIGEST : end])
     best, last = list[tuple[int, int]](), floor
     for number, distance in zip(kept[::2], kept[1::2], strict=True):
         last += distance
         best.append((number, last))
-    found = Search(packed[1 : 1 + DIGEST], searched, floor, tuple(reversed(best)))
+    found = Search(packed[1 : 1 + DIGEST], searched, floor, tuple(reversed(best)), packed[end:])
     whole = floor < seq <= LARGEST and last <= LARGEST and all(number < searched for number, _place in best)
-    if not whole or found.packed(seq) != packed:
+    if not whole or len(found.bound) != (SEALED if seq == LARGEST else 0) or found.packed(seq) != packed:
         raise ValueError("not a search")
     return seq, found
