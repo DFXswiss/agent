@@ -1781,6 +1781,7 @@ async def put_subscription_transfer_item(
             root_key=context.config.platform_root_key,
             create_further=_creates_program(context),
             given=given(body.address, body.addresses, needed=True),
+            use=None if body.use is None else (body.use.pool, body.use.orgs),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored:

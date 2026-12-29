@@ -3996,6 +3996,7 @@ The caller's primary `claude_subscription` record moves too and becomes a furthe
 A further one of the caller moves alike for either program.
 While the switch `org_program_subscriptions` is off, a move to an organization that holds one is `409 conflict` with reason `exists`.
 The way back takes the primary record and a further one alike and by the same rule: the caller's primary record while there is none, else a further one (ADR-1882 as amended on 2026-12-27; before, a second one was refused with `exists`).
+It stays a further one for either program when the item's `use` names the pool or anybody in `orgs`, when the item names no `use`, and while a device of the caller has not announced `subscriptions.own_words` (ADR-1882 as amended on 2026-12-29).
 While a pending item of another job reserves the login: `409 conflict` with reason `duplicate` and that job's `transfer_id` (the caller goes on with it).
 A start releases a reservation that cannot finish any more - the item older than an hour (`orgowned.RESERVATION_S`), its job's starter no active admin of its organization, or its job towards another organization -: the item ends `failed` with reason `released`; audit `subscription.transfer_start` (a release `subscription.transfer_item`) |
 | `GET /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | → `{transfers}`: the 20 newest jobs without items; read log `read.org.subscription_transfers` |

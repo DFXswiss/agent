@@ -261,6 +261,72 @@ def test_an_older_client_brings_a_record_back_without_a_mirror(desk: Any, kind: 
 
 
 @both_programs
+@pytest.mark.parametrize("named", ["organizations", "pool", "person", "unnamed"])
+def test_a_record_with_a_chosen_use_comes_back_as_a_further_one(desk: Any, kind: str, named: str) -> None:
+    """ADR-1882: a chosen use ends the mark, so a record whose use names anybody is no primary one when it comes back,
+    although the person holds none: as one it would serve its owner's sessions alone (`shared.RELEASABLE`). In doubt -
+    an older client names no use - it is a further one as well."""
+    studio = second_program._studio(desk)
+    admin, elsewhere = studio.scene.admin, str(uuid7())
+    use: Json = {
+        "organizations": {"pool": False, "orgs": [studio.org, elsewhere]},
+        "pool": {"pool": True, "orgs": []},
+        "person": {"pool": False, "orgs": [admin.id]},
+        "unnamed": {"pool": False, "orgs": []},
+    }[named]
+    record_id = str(uuid7())
+    stored = second_program._put(admin, _own(studio, kind, record_id), 0, use=use)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1}), stored.text
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, use)
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3, None if named == "unnamed" else use)
+    query = "SELECT owner_id::text, is_primary FROM hub.credential WHERE id = %s"
+    assert studio.rows(query, record_id) == [(admin.id, False)]
+    if named == "unnamed":
+        return
+    [(owner, pool, orgs)] = _moved_mirror(studio, record_id)
+    assert (owner, pool, sorted(orgs)) == (admin.id, use["pool"], sorted(use["orgs"]))
+    if named == "organizations":  # the members of the organization keep it
+        seen(desk.hub)
+        shared = studio.scene.reader.browser.get("/v1/me/subscriptions").json()["shared"]
+        assert [row["id"] for row in shared] == [record_id]
+
+
+@both_programs
+def test_the_reading_and_the_used_up_marks_of_a_primary_record_move_with_it(desk: Any, kind: str) -> None:
+    """What the hub keeps under the owner of a person's primary record goes to the record's ID when it moves to the
+    organization, so no session is placed on a used-up login there, and back to the owner when it returns as the
+    primary one; a second move finds each mark once."""
+    studio = second_program._studio(desk)
+    admin, nobody = studio.scene.admin, {"pool": False, "orgs": []}
+    record_id = str(uuid7())
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+    _measured(desk, admin, kind, record_id)
+    seen(desk.hub)
+    before = _row(admin, record_id)
+    assert (before["primary"], before["reading"]["windows"][0]["used_percent"]) == (True, 100)
+    own_key = limits.own_key(admin.id, None if kind == KIND else "openai")
+
+    def holding(key: str) -> int:
+        marks = (
+            "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL"
+            " AND until > %s"
+        )
+        [(count,)] = studio.rows(marks, key, studio.hub.clock())
+        return int(count)
+
+    reading = "SELECT owner_id::text, windows->0->>'used_percent' FROM hub.subscription_quota WHERE credential_id = %s"
+    for version in (2, 4):
+        _move(studio, "to_org", _orgs(studio, kind, record_id, version), version, {"pool": False, "orgs": [studio.org]})
+        [(owner, used)] = studio.rows(reading, record_id)
+        assert (owner, float(used), holding(record_id)) == (studio.org, 100, 1)
+        _move(studio, "to_user", _own(studio, kind, record_id, version + 1), version + 1, nobody)
+        assert (holding(own_key), holding(record_id)) == (1, 0)
+        seen(desk.hub)
+        after = _row(admin, record_id)
+        assert (after["primary"], after["reading"]) == (True, before["reading"])
+
+
+@both_programs
 def test_an_older_client_moves_a_record_to_an_organization(desk: Any, kind: str) -> None:
     """Every runner opens an organization's record of the second program without a use, so it serves the organization;
     one of the first program without a use is measured only until its admin names one, as before."""

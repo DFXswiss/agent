@@ -1328,6 +1328,11 @@ The owner ordered that no difference between the kinds remains.
    At an organization a record of the first program is a further one, because an organization holds a primary record of the second program alone (`records.ORG_PRIMARY_KINDS`, the constraint `credential_org_check`).
    Back at the person a record of either program is the login of the own sessions again while the person holds none of its kind, else a further one.
    The first program's came back as a further one before, so a move there and back took the login away from the own sessions.
+   A record whose use names the pool, an organization or the person stays a further one all the same: a chosen use ends the mark, and with the mark it would be taken from those it serves (`orgowned._returns_further`).
+   In doubt it is a further one too: when the item names no use, as an older client's, and while a device of the person has not announced `subscriptions.own_words`, because the hub cannot read whether the sealed body holds a name or a note, with which an older runner takes a primary record for a further one.
+   Both programs follow this one rule.
+   The marks of a used-up quota and the newest reading that the hub keeps under the owner of a primary record go with it: to its ID when it leaves (`store.carry`), back to the owner when it returns as the primary one (`store.carry_back`).
+   Without them the organization's sessions were placed on a used-up login.
 3. **An open login holds the move up for either program** (`409 conflict`, `in_use`).
    A login that is still running could write after the move and give the former owner a second record of the account.
    For the second program the trigger `subscription_transfer_item_login_open` refuses the item; for the first one the hub asks the same question under the same locks (`orgowned._login_open`), so no migration is needed.

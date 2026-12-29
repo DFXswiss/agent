@@ -28,7 +28,7 @@ from agent_hub.credentials.given import KINDS, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
 from agent_hub.health import subscriptions as health_subscriptions
@@ -1064,6 +1064,8 @@ def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: An
     it is the person's primary record again, also the further one and also the primary one beside a further one."""
     studio = _studio(desk)
     admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    for device in (studio.scene.device, studio.scene.other_device):
+        _announce(studio, device, OWN_WORDS)
     first, second = _to_org(studio, admin), _to_org(studio, other)
     assert _held(studio) == [(first, True, 2), (second, False, 2)]
     assert [(row["id"], row["primary"]) for row in _list(studio)["program_records"]] == [(first, True), (second, False)]
@@ -1076,7 +1078,8 @@ def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: An
         job, started = _transfer(studio, person, "to_user", record_id)
         assert started.status_code == 200, started.text
         back = desk.record(person, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-        assert _item(studio, person, job, back, 2).json() == {"state": "done", "version": 3}
+        nobody = {"pool": False, "orgs": []}
+        assert _item(studio, person, job, back, 2, use=nobody).json() == {"state": "done", "version": 3}
         assert _mark(studio, record_id) == [(person.id, "user", True, 3)]
         assert person.browser.get(f"/v1/me/credentials/{KIND}").json()["record"] == back
     assert _held(studio) == []

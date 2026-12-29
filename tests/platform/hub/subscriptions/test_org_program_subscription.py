@@ -29,6 +29,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import OWN_WORDS
 from agent_hub.models import occasions
 from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
@@ -309,9 +310,21 @@ def _job(studio: Studio, person: Any, direction: str, record_id: str, filter_tex
     return job
 
 
-def _item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
+NOBODY: Json = {"pool": False, "orgs": []}
+"""The use a client names for a record without one that comes back to a person."""
+
+
+def _item(studio: Studio, person: Any, job: str, record: Json, expected: int, use: Json | None = None) -> Any:
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record['header']['id']}"
-    return person.browser.put(url, json={"record": record, "expected_version": expected})
+    body: Json = {"record": record, "expected_version": expected}
+    return person.browser.put(url, json=body if use is None else {**body, "use": use})
+
+
+def _own_words(studio: Studio) -> None:
+    """Every device announced `subscriptions.own_words`: a login that comes back may be the one of the own sessions."""
+    studio.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)", OWN_WORDS, OWN_WORDS
+    )
 
 
 def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
@@ -357,7 +370,7 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     # the way back: the same record under the person's own key again
     back = _job(studio, admin, "to_user", record_id, f"back={job}")
     returned = studio.desk.record(admin, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-    assert _item(studio, admin, back, returned, 2).json() == {"state": "done", "version": 3}
+    assert _item(studio, admin, back, returned, 2, NOBODY).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(admin.id, "user", True, 3)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"] == []
 
@@ -1649,12 +1662,37 @@ def test_the_login_of_the_own_sessions_moves_and_comes_back_for_either_program(d
     _asked(studio, second, kind, record_id)
     back = _job(studio, second, "to_user", record_id, f"back={job}")
     returned = desk.record(second, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-    held = _item(studio, second, back, returned, 2)
+    _own_words(studio)
+    held = _item(studio, second, back, returned, 2, NOBODY)
     assert (held.status_code, held.json()) == IN_USE
     assert _expire(studio, second) == 1
-    assert _item(studio, second, back, returned, 2).json() == {"state": "done", "version": 3}
+    assert _item(studio, second, back, returned, 2, NOBODY).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(second.id, "user", True, 3)]
     assert second.browser.get(mine).json() == {"record": returned}
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_login_comes_back_as_a_further_one_while_a_device_of_the_person_is_older(desk: Any, kind: str) -> None:
+    """The hub cannot read whether the sealed body holds a name or a note, with which a runner without
+    `subscriptions.own_words` takes a primary record for a further one: in doubt it stays a further one, for either
+    program, and no other record becomes the login of the own sessions."""
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    own = desk.record(second, kind, body=PROGRAM_LOGIN)
+    record_id, mine = str(own["header"]["id"]), f"/v1/me/credentials/{kind}"
+    assert second.browser.put(mine, json={"record": own, "expected_version": 0}).status_code == 200
+    job = _job(studio, second, "to_org", record_id)
+    assert _item(studio, second, job, _sealed(studio, second, kind, record_id, 2), 1).status_code == 200
+    _own_words(studio)
+    studio.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", OWN_WORDS, studio.scene.device.id
+    )
+    back = _job(studio, second, "to_user", record_id, f"back={job}")
+    returned = desk.record(second, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    assert _item(studio, second, back, returned, 2, NOBODY).json() == {"state": "done", "version": 3}
+    assert _owner(studio, record_id) == [(second.id, "user", False, 3)]
+    assert second.browser.get(mine).status_code == 404
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", KIND])
@@ -1692,7 +1730,7 @@ def test_a_login_that_comes_back_beside_a_newer_one_is_a_further_one(desk: Any, 
     assert admin.browser.put(mine, json={"record": newer, "expected_version": 0}).status_code == 200
     back = _job(studio, admin, "to_user", record_id, f"back={job}")
     returned = desk.record(admin, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-    assert _item(studio, admin, back, returned, 2).json() == {"state": "done", "version": 3}
+    assert _item(studio, admin, back, returned, 2, NOBODY).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(admin.id, "user", False, 3)]
     assert _owner(studio, newer_id) == [(admin.id, "user", True, 1)]
     assert admin.browser.get(mine).json() == {"record": newer}

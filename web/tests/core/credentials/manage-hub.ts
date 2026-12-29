@@ -344,9 +344,12 @@ export async function manageWorld(options: ManageOptions = {}) {
     if (header.owner !== target_ || header.id !== subscription || header.version !== expected + 1)
       throw new HubError('request_invalid', 400, { pointers: ['/record'] });
     const program = isProgram(row);
+    // back at a person a record is a further one unless the item says that its use names nobody
+    const { use } = sent.body as { use?: { pool: boolean; orgs: string[] } };
+    const chosen = target_ === me && !(use?.pool === false && use.orgs.length === 0);
     hub.rows.set(subscription!, {
       // an organization holds a primary record of the second provider alone (`ORG_PRIMARY_KINDS`)
-      primary: (program || target_ === me) && of(target_, program).every(([, item]) => !item.primary),
+      primary: !chosen && (program || target_ === me) && of(target_, program).every(([, item]) => !item.primary),
       record,
       version: expected + 1,
       reading: null,

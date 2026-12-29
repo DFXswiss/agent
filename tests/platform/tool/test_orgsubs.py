@@ -346,9 +346,10 @@ class Hub:
             if self.further.pop(rid, None) is None:
                 self.own_program = None
         else:
-            if self.own_program is None:
+            nobody = {"pool": False, "orgs": []}
+            if self.own_program is None and (not self.knows_use or body.get("use") == nobody):
                 self.own_program = record
-            else:  # beside the user's own login it becomes a further one
+            else:  # beside the user's own login, or with a use that names somebody, it becomes a further one
                 self.further[rid] = record
             del self.program[item["subscription_id"]]
         self.program_rows = [{"kind": PROGRAM, "record": found} for found in self.program.values()]

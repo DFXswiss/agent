@@ -151,7 +151,8 @@ describe('a move to an organization', () => {
       expect(w.owner(id)).toBe('org');
       w.fail.item = [unknown(), unknown()];
       expect(await moveBack(w.t.context, w.t.org, provider, id)).toEqual({ notCompared: [], useNotTaken: true });
-      expect([w.owner(id), w.hub.rows.get(id)!.primary, (await w.opened(id)).use]).toEqual(['me', primary, use]);
+      // a chosen use ends the mark of the own sessions, and so does an item that names none
+      expect([w.owner(id), w.hub.rows.get(id)!.primary, (await w.opened(id)).use]).toEqual(['me', false, use]);
       // no job is left behind
       expect([...w.jobs.values()].flatMap((job) => [...job.items.values()])).toEqual(['done', 'done']);
       const newer = (sent: unknown) => ['expected_sig', 'use'].filter((field) => field in (sent as object));
