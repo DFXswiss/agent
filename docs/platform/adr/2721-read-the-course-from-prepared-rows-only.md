@@ -82,7 +82,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    It watches the sockets: when the server closes one, the pool checks its idle connections at once, before a borrower meets a broken one.
    While the database does not answer it tries one connection every 20 ms; then it opens the others one after the other, 30 ms apart, or without a pause while a borrower waits.
    A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up and without a rehearsal.
-   Since #4275 one small statement reads the system catalogs on it first (`agent_hub.db.pool.configure_cold`), so the borrower's first statement does not carry that read.
+   Since #4275 two small statements read the system catalogs on it first (`agent_hub.db.pool.configure_cold`), so the borrower's first statement does not carry that read.
    One that replaces a connection of the pool's highest age (an hour) is warmed as at the start.
    The number of connections stays at 10 per lane: the pool still decides how many there are and asks for each.
    The thread uses the public interface of psycopg_pool alone (`connection_class`, `kwargs`, `num_workers`, `check`, `get_stats`); the two private names the hub's pool needs stay in `HubPool`.

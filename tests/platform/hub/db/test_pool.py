@@ -430,9 +430,9 @@ def test_the_warm_up_plans_every_hub_table_in_statements_of_its_batch(
 
 
 def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db: HubDatabase) -> None:
-    """After a restart of the database under a running hub a connection gets `WARM_COUNT` and no part of the warm-up:
-    a statement of its own reads the system catalogs, not the borrower's first one (ADR-1191). The connection is idle
-    and has the hub's settings."""
+    """After a restart of the database under a running hub a connection gets `COLD_READS` and no part of the warm-up:
+    statements of their own read the system catalogs, not the borrower's first one (ADR-1191). The connection is idle
+    and has the hub's settings, also when the lock of a table is held: it waits no longer than `WARM_LOCK_TIMEOUT`."""
     sent: list[str] = []
 
     class Cursor(psycopg.Cursor[Any]):
@@ -440,13 +440,19 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
             sent.append(str(query))
             return super().execute(query, *args, **named)
 
-    with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
-        patch.setattr(pool_module, "TimedCursor", Cursor)
-        tables = pool_module.configure_cold(connection)
-        assert sent == [pool_module.SESSION, pool_module.WARM_COUNT]
-        assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
-        assert not connection.autocommit
-        assert connection.execute(pool_module.WARM_COUNT).fetchone() == (tables,)
+    with psycopg.connect(migrated_db.owner_url) as holder:
+        for locked in (False, True):
+            if locked:
+                holder.execute("LOCK TABLE hub.task IN ACCESS EXCLUSIVE MODE")
+            sent.clear()
+            with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
+                patch.setattr(pool_module, "TimedCursor", Cursor)
+                pool_module.configure_cold(connection)
+                assert sent == [pool_module.SESSION, *pool_module.COLD_READS]
+                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                assert not connection.autocommit
+                assert connection.execute("SHOW lock_timeout").fetchone() == ("0",)
+        holder.rollback()
     pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
     try:
         assert pool.opener is not None

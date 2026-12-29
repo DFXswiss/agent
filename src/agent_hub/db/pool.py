@@ -11,7 +11,7 @@ import select
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, LiteralString
 
 import psycopg
@@ -194,8 +194,20 @@ _WARM_TABLES: LiteralString = (
 
 
 WARM_COUNT: LiteralString = "SELECT count(*)" + _WARM_TABLES
-"""The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`) and, for what
-it reads of the catalog on its way, on a connection without the warm-up (`configure_cold`)."""
+"""The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`)."""
+
+
+COLD_READS: tuple[LiteralString, ...] = tuple(
+    f"SET LOCAL lock_timeout = '{WARM_LOCK_TIMEOUT}'; EXPLAIN {read}"
+    for read in (
+        "SELECT 1 FROM hub.task WHERE id = '00000000-0000-0000-0000-000000000000'",
+        "SELECT s.task_id, count(*) FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+        " WHERE s.ended_at IS NULL AND s.created_at >= now() GROUP BY s.task_id ORDER BY 1",
+    )
+)
+"""What a connection lent without the warm-up plans first (`configure_cold`): a lookup, then a join with a count, each
+one simple query, so its `lock_timeout` ends with it. They read no row, and between them the system catalogs that nearly
+every statement of the hub needs."""
 
 
 def warm_part(offset: int) -> LiteralString:
@@ -227,11 +239,22 @@ cold: its first statement on this connection builds its caches as without the wa
 block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
 
 
-def configure_cold(connection: psycopg.Connection[Any]) -> int:
-    """`configure`, then `WARM_COUNT`; the number of tables. A connection the served hub lends without the warm-up
-    (`agent_hub.db.opener`) gets this alone: after a restart of the database's machine its first statement otherwise
-    also reads from the disk the system catalogs every statement needs (up to 109.2 ms, V16.PR4260 of the hub call
-    inventory). The small statement takes that part, and the borrower waits no longer than before."""
+def configure_cold(connection: psycopg.Connection[Any]) -> None:
+    """`configure`, then `COLD_READS`: a connection the served hub lends without the warm-up (`agent_hub.db.opener`).
+    After a restart of the database's machine its first statement otherwise also reads from the disk what every
+    statement needs of the system catalogs (up to 109.2 ms, V16.PR4260 of the hub call inventory). A table whose lock
+    is not granted within `WARM_LOCK_TIMEOUT` is passed over, as in the warm-up."""
+    configure(connection)
+    for read in COLD_READS:
+        with suppress(psycopg.errors.LockNotAvailable):
+            _session(connection, read)
+
+
+def configure_warm(connection: psycopg.Connection[Any]) -> None:
+    """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
+    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
+    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last
+    the reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
     configure(connection)
     connection.autocommit = True
     try:
@@ -239,15 +262,8 @@ def configure_cold(connection: psycopg.Connection[Any]) -> int:
             found = connection.execute(WARM_COUNT, prepare=False).fetchone()
     finally:
         connection.autocommit = False
-    return int(found[0]) if found is not None else 0
-
-
-def configure_warm(connection: psycopg.Connection[Any]) -> None:
-    """`configure_cold`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
-    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
-    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last
-    the reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
-    for offset in range(0, configure_cold(connection), WARM_BATCH):
+    tables = int(found[0]) if found is not None else 0
+    for offset in range(0, tables, WARM_BATCH):
         _session(connection, warm_part(offset))
     from agent_hub.operations import rehearsal  # noqa: PLC0415 - the operations use this module
 

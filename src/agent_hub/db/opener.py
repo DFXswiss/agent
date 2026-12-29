@@ -10,8 +10,8 @@ others, and after an outage of eight seconds for up to seven seconds more. `Open
 - It opens one connection at a time. While the database does not answer it tries again every `RETRY_SECONDS`; then it
   opens the others one after the other, with a pause of `PAUSE_SECONDS` in which the requests get the processor, or
   without one while a borrower waits.
-- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up, after one small
-  read of the system catalogs (`agent_hub.db.pool.configure_cold`). The connections opened before the hub serves, and
+- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up, after two small
+  reads of the system catalogs (`agent_hub.db.pool.configure_cold`). The connections opened before the hub serves, and
   later those that replace one that reached its age, are warmed. The latter also get the preparation their lane was
   given (`Lane.prepare`, `agent_hub.device.rehearsal`), so no request does it.
 
@@ -100,7 +100,7 @@ class Opener:
     """The thread of the module docstring. `warm` and `cold` set up a new connection with and without the warm-up. The
     hub calls `serve` once its pools are open and `stop` before it closes them."""
 
-    def __init__(self, *, warm: Callable[[Connection], object], cold: Callable[[Connection], object]) -> None:
+    def __init__(self, *, warm: Callable[[Connection], None], cold: Callable[[Connection], None]) -> None:
         self.warm = warm
         self.cold = cold
         self.lanes: list[Lane] = []
