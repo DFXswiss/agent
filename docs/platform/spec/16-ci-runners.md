@@ -2342,9 +2342,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A `success` that waits is not dropped for an older status of another pull request: it waits on.
    It is no last word where the check ended in a newer `failure` or `error` for whichever pull request on the commit, also
    when GitHub refused that status and it gave way since: an `error` with the reason why the head was superseded is posted
-   instead, or nothing while a `failure` GitHub took is the newest status there.
+   instead, or nothing while a `failure` GitHub took is the newest status there or the newer result waits as well.
    Only the `failure` below that waits for a changed definition and then goes is no such result any more: the last words
-   held behind it are posted.
+   held behind it are measured by the results of the other pull requests alone.
    Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
    that context itself, its earlier turn posts no last word there: the newer status stays.
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's

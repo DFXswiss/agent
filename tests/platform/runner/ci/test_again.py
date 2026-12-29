@@ -1723,6 +1723,41 @@ def test_an_older_success_does_not_end_the_pending_after_a_failure_github_took(t
     assert _results(github) == ["failure", "error"]
 
 
+def test_a_failure_that_stayed_and_goes_takes_no_other_result_with_it(tmp_path: Path) -> None:
+    """Review 2 of #4237 (security): GitHub took the `failure` of 9, then refuses every status. 8 passes, then 10 fails
+    and its `failure` gives way. The `failure` of 7 waits for a changed definition and goes with 7, and 8 gets a newer
+    head. The `failure` of 10 still counts: 9 posts its own again, also after one more refusal, and no `success`
+    follows."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.pulls[10] = PR_OWNER
+    github.open = [*github.open, Pull(10, SHA, "main")]
+    for _ in range(2):
+        _tick(control)
+    [tenth] = [run for run in control.heads[(REPO, 10)].runs if run.check.name == "unit"]
+    link.finish(checks[9], "failed")
+    _tick(control, poll=False)
+    assert _results(github) == ["failure"]
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    link.finish(str(tenth.check_id), "failed")
+    _tick(control, poll=False)
+    github.open = [*github.open[:-1], Pull(10, NEW, "main")]
+    asyncio.run(control.poll())
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7)]
+    for moved in (github.open[1:], [Pull(8, NEW, "main"), *github.open[2:]]):
+        github.open = moved
+        asyncio.run(control.poll())
+    _tick(control, poll=False)
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "failure"]
+
+
 def test_an_older_failure_is_not_repeated_after_a_newer_success_as_the_last_word(tmp_path: Path) -> None:
     """Review 1 of #4148: GitHub took the `failure` of 7 and refused the later `success` of 9. In one poll 8, whose
     check runs, and then 9 get a newer head: 7 is to post its `failure` again, but the `success` goes first and is the
