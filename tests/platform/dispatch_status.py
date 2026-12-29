@@ -264,8 +264,9 @@ def branch_step(name: str, job: dict[str, Any]) -> dict[str, Any]:
 
 
 def not_refused(name: str) -> str:
-    """The condition besides of a step that posts the result of a suite: a refused start ran nothing, and its commit may
-    be the head of a pull request on another branch, so it posts no red there (ADR-3794)."""
+    """The condition besides of a step that posts the result of a suite, and of the aggregator's step that takes an
+    earlier one off: a refused start ran nothing, and its commit may be the head of a pull request on another branch, so
+    it posts no red there and leaves the result that stands (ADR-3794)."""
     if name not in AGGREGATORS:
         return "steps.branch.outcome != 'failure'"
     asked = " || ".join(f"needs.{job}.outputs.branch != 'failure'" for job in BRANCH_JOBS[name])
@@ -351,14 +352,18 @@ def replace_step(contexts: str, condition: str, *, head_input: bool = False, wor
 
 def heavy_replace(name: str, job_name: str, *, workdir: bool = False) -> list[dict[str, Any]]:
     """The step of the job `job_name` of the heavy suite file `name`, after its step `BRANCH_STEP` or, in a job that
-    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. A suite that
-    platform-runner.yml calls also takes off the result of that suite, whose own first job a repeat may leave out."""
+    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. The aggregator
+    also runs after a refused start, which posts no result, so there the step leaves the earlier one (`not_refused`). A
+    suite that platform-runner.yml calls also takes off the result of that suite, whose own first job a repeat may leave
+    out."""
     if job_name == CANCELLED_JOB:
         return []
     context = HEAVY_STEPS[name][job_name][0]
     if name == "platform-guest-linux.yml":
         context += "\n${{ inputs.suite }}\n"
     condition = suite_condition(name, DISPATCH)
+    if job_name == AGGREGATORS.get(name):
+        condition = f"{not_refused(name)} && {condition}"
     if job_name not in BRANCH_JOBS[name]:
         condition = f"{AGAIN} && {condition}"
     return [replace_step(context, condition, workdir=workdir)]

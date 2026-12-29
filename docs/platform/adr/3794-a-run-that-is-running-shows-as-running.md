@@ -87,6 +87,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    Every job that begins a run does this, and a job that waits for others does it when the run is repeated, so "Re-run failed jobs" is covered as well.
    A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
    The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when an earlier check fails.
+   A final verdict of `heavy test rows` stays for the same reason.
    `release source branch` stays as well: its run ends within seconds, and only a run for a head a newer one replaced posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
    A start of `platform-heavy-results-check` replaces its own earlier verdict in the same way.
    The gate `ci-after-review-1.yml` posts nothing before a dispatch, and `error` when GitHub refuses it.
@@ -111,6 +112,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    The first step of `due-tests.yml`, `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`, `platform-guest-linux.yml`, `platform-hub-volume.yml` and `heavy-results.yml` refuses, before it checks anything out, every ref that is not the head branch of an open pull request of this repository.
    It refuses as well when GitHub gives no usable answer after three tries.
    A refused start posts no commit status, because it says nothing about the commit.
+   So a refused repeat also leaves the earlier result as it is.
    The exceptions, each with its reason:
    - `develop`, `staging` and `main` pass everywhere but in `due-tests.yml`: a release needs results of these branches, also at a moment without an open release pull request.
      `due-tests.yml` runs what a branch changes against `develop`, so it needs a pull request; `develop` and `staging` pass there while their release pull request is open, because they are its head.

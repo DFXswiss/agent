@@ -178,6 +178,40 @@ def test_a_repeat_of_the_failed_jobs_alone_takes_the_result_off(tmp_path: Path) 
     assert after[RUNNER][0] == "pending"
 
 
+def holds(condition: str, values: dict[str, Any]) -> bool:
+    """What GitHub makes of the condition of a step of an aggregator; a value `values` does not name is empty."""
+    text = condition.replace("always()", "True").replace("&&", "and").replace("||", "or")
+    text = re.sub(r"\b(?:github|inputs|needs)\.[\w.-]+", lambda found: repr(values.get(found[0], "")), text)
+    return bool(eval(text, {"__builtins__": {}}))  # a pinned condition of this repository's own workflow files
+
+
+@pytest.mark.parametrize(("name", "job"), sorted(ds.AGGREGATORS.items()))
+def test_a_refused_repeat_leaves_the_earlier_result(name: str, job: str) -> None:
+    """The aggregator runs also after its first jobs refused the branch, and then posts no result (ADR-3794 point 9). So
+    its first step must not post `pending` either: nothing would ever replace it."""
+    (step,) = replacing(name, job)
+    final = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"][job]["steps"][-1]
+
+    def posts(attempt: int, *outcomes: str) -> tuple[bool, bool]:
+        values = {"github.event_name": "workflow_dispatch", "github.run_attempt": attempt}
+        asked = {
+            f"needs.{first}.outputs.branch": outcome
+            for first, outcome in zip(ds.BRANCH_JOBS[name], outcomes, strict=True)
+        }
+        return holds(step["if"], values | asked), holds(final["if"], values | asked)
+
+    count = len(ds.BRANCH_JOBS[name])
+    assert posts(1, *["failure"] * count) == (False, False)
+    assert posts(2, *["failure"] * count) == (False, False)
+    # `skipped`: a run heavy-results.yml calls; empty: a first job cut off before it asked
+    for outcome in ("success", "skipped", ""):
+        assert posts(1, *[outcome] * count) == (False, True), outcome
+        assert posts(2, *[outcome] * count) == (True, True), outcome
+        # one first job that was not refused ran, so the run has a result
+        if count > 1:
+            assert posts(2, "failure", *[outcome] * (count - 1)) == (True, True), outcome
+
+
 @pytest.mark.parametrize(("fail", "calls"), [("read", ["read"] * 3), ("post", ["read"] + ["post"] * 3)])
 def test_a_status_github_does_not_give_or_take_never_stops_the_run(tmp_path: Path, fail: str, calls: list[str]) -> None:
     step = replacing("test.yml", "shard")[0]

@@ -648,7 +648,7 @@ jobs:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
       - name: An earlier result counts no longer while this run goes
-        if: github.run_attempt > 1 && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: github.run_attempt > 1 && needs.plan.outputs.branch != 'failure' && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXTS: platform-runner (workflow_dispatch)
