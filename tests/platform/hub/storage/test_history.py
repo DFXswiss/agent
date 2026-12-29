@@ -215,6 +215,14 @@ MANUAL_CLEANUP = {
     # reaches it (task 01a2699c). The archives are named by a composed identifier, which the scan does not see.
     ("storage/classes.py", "delete", "row_history"),
 }
+UNWATCHED_ON_PURPOSE = {
+    # the figures of a waiting start's last judgement (migration 20261229040702_work_start_refusals, 02-data-model.md
+    # `held`): they move with every judgement, every 3 s, and are cleared with the reason they belong to, which the
+    # history keeps; a device's own figures over time are in the metric series
+    ("work_start", "held"),
+}
+"""The columns the hub sets to NULL although the history trigger of their table does not watch them, each a decision of
+the data model with its reason; every other column stays in the guard."""
 
 
 def _text(node: ast.AST) -> str | None:
@@ -273,6 +281,7 @@ def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
     missing = []
     dynamic = set()
     manual = set()
+    unwatched = set()
     for name, operations in sources().items():
         for operation, table, column in operations:
             if operation == "dynamic":
@@ -280,10 +289,15 @@ def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
             elif (name, operation, table) in MANUAL_CLEANUP:
                 manual.add((name, operation, table))
             elif not covered(operation, table, column):
-                missing.append((name, operation, table, column))
+                if operation == "null" and (table, column) in UNWATCHED_ON_PURPOSE:
+                    unwatched.add((table, column))
+                else:
+                    missing.append((name, operation, table, column))
     assert missing == []
     assert dynamic == set(DYNAMIC)
     assert manual == MANUAL_CLEANUP
+    assert unwatched == UNWATCHED_ON_PURPOSE
+    assert covered("null", "work_start", "reason")  # what the cleared figures belong to is kept
     # the scan finds the known places (a scan that finds nothing would pass as well)
     found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
     known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("subscription_course", "delete")}
@@ -1119,6 +1133,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_pull_decision",
         # PR-2915: a failed post of a head's CI entry that changes only its retry (20261226132046_core_head_light)
         "core_head_light",
+        # ADR-3794: a check run of a dispatched run that changes only its retry (20261228095911_core_run_check)
+        "core_run_check",
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",

@@ -344,6 +344,11 @@ PROGRAM_RENEWAL = "central.program_renewal"
 `agent_runner.central.renewals`). An older executor files every one as one of the first kind, so the hub hands a pending
 renewal of the second kind only to an executor that announced this (`agent_hub.central.renewals.hand_over`); without one
 the runner device keeps and writes it itself, as before. Every runner of the release announces it."""
+RENEWAL_FRESHNESS = "central.renewal_freshness"
+"""The central executor never writes the access token of a handed renewal over a newer one of the same refresh token
+(`agent_runner.quota.renewal.outdated`, for both kinds of subscriptions). An older executor does not compare, so the hub
+lists and hands a renewal it opened again (`hub.renewal_handover.reopened`) only to an executor that announced this;
+every other renewal goes to every executor (`agent_hub.central.renewals`). Every runner of the release announces it."""
 OWN_WORDS = "subscriptions.own_words"
 """The runner takes a person's primary record of the first agent program for the login of the own sessions with a name,
 a note or a mailbox too (ADR-1882 as amended on 2026-12-29). An older one takes a record with a name, a note or a use
@@ -549,7 +554,11 @@ it as well of a fully configured central executor, and the clients then treat th
 
 Since `central.program_renewal` (ADR-538 step P2) every runner announces one more, so the largest valid announcement is
 70 tokens and 72 leaves room for two. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
-for it, only of a fully configured central executor."""
+for it, only of a fully configured central executor.
+
+Since `central.renewal_freshness` (ADR-538 step P2) every runner announces one more, so the largest valid announcement
+is 71 tokens and 72 leaves room for one. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more
+token for it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

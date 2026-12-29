@@ -31,8 +31,9 @@ from __future__ import annotations
 import itertools
 import time
 from collections.abc import Callable, Collection
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -562,6 +563,55 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     reviewed_once(owner, hub, now, scene_, database=migrated_db, measured=measured)
     under_old_statistics(owner, hub, now, scene_, database=migrated_db, measured=measured)
     unqualified_ahead(owner, hub, now, scene_, database=migrated_db, measured=measured)
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+def full_list(now: datetime) -> None:
+    """`WAITING_MAX` entries in every state of the list - due now, due again, waiting, live -, each with a link of one
+    of 50 workgroups and a decided link, as sweeps leave them."""
+    hubdecide.WAITING.clear()
+    repo = uuid4()
+    second = timedelta(seconds=1)
+    for number in range(hubdecide.WAITING_MAX):
+        state = number % 4
+        hubdecide.WAITING[(repo, number)] = hubdecide.Waiting(
+            now - number * second,
+            next(hubdecide._TURNS),
+            again=state == 1,
+            until=None if state in {0, 3} else now + (number % 120 - 60) * second,
+            live=state == 3,
+            wgs=frozenset({f"wg-{number % 50}"}),
+            decided=frozenset({(f"wg-{number % 50}", 1, f"tag-{number}")}),
+        )
+
+
+@pytest.mark.timing
+def test_the_work_on_the_waiting_list_stays_below_100_ms(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #4209 at ac436270, finding 4d: what a pass, a build and a writer do on the full waiting list
+    (`WAITING_MAX` entries) under `_WAITING_LOCK` - put a sweep's 500 finds in past the bound (`_enter`, `_bounded`),
+    take the due ones (`_taken`), settle `SCAN_LIMIT` pull requests (`_settle`), wake a workgroup and every pull request
+    (`again`) - each call within 100 ms, the first one included. Memory only: no statement."""
+    monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
+    now = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
+    measured: dict[str, list[float]] = {}
+    full_list(now)
+    finds = {(uuid4(), number): now for number in range(hubdecide.WINDOWS_PER_SWEEP * hubdecide.FINISHED_WINDOW_LIMIT)}
+    measure(measured, "a sweep's finds past the bound", lambda: hubdecide._enter(finds, now))
+    assert len(hubdecide.WAITING) == hubdecide.WAITING_MAX
+    full_list(now)
+    taken = measure(measured, "the due ones", lambda: hubdecide._taken(now))
+    assert len(taken) == hubdecide.SCAN_LIMIT
+    read = hubdecide.Read(taken=taken, pulled=dict.fromkeys(taken, now), examined={pull: set() for pull in taken})
+    measure(measured, "settled", lambda: hubdecide._settle(read, set(), set(), now, hubdecide._generation()))
+    measure(measured, "a workgroup woken", lambda: hubdecide.again(wg="wg-7"))
+    measure(measured, "every one woken", lambda: hubdecide.again(every=True))
+    hubdecide.WAITING.clear()
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

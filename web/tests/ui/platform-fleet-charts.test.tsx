@@ -532,6 +532,19 @@ describe('the one state of a device', () => {
     }
   });
 
+  it.each([
+    ['en', 'None in the last 30 minutes'],
+    ['de', 'Keine in den letzten 30 Minuten'],
+  ] as const)('says on the page of a device that every start came up (%s)', async (locale, text) => {
+    const none = { count: 0, failing: false, threshold: 3, window_seconds: 1800 };
+    const devices = [{ device_id: DEVICE, status: statusJson('online'), start_failures: none }];
+    const w = await adminWorld(() => fleetBody(devices, { offline: 0, paused: 0, restricted: 0, online: 1 }));
+    mount(w, at, `/platform/fleet/${DEVICE}`, {}, locale);
+    const values = await screen.findByTestId('platform-fleet.device.values');
+    if (values.dataset.open !== 'true') fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
+    expect(await screen.findByTestId('platform-fleet.device.starts.detail')).toHaveTextContent(text);
+  });
+
   it('says exactly one failing start and several starts that are not failing, in English and German', async () => {
     // Review 2 of #3523, point 5: the two texts the test above leaves out (`useStartsText`): the hub takes the first
     // device out of the placement for its one start (threshold 1), and counted five on the second below its threshold

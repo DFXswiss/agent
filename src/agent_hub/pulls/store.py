@@ -319,8 +319,9 @@ class Stored:
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
     own: tuple[str, ...] = ()
-    """The states of the hub's own statuses on the head (`derive.HUB_STATUSES`): the stored `ci` leaves them out and
-    GitHub's rollup counts them (`derive.with_own`)."""
+    """The results of the hub's own entries on the head: its statuses (`derive.HUB_STATUSES`), the check run of the
+    light checks and the newest shown run of each name (ADR-3794). The stored `ci` leaves them out and GitHub's rollup
+    counts them (`derive.with_own`)."""
     miscounted: bool = False
     """The open pull request's stored `ci` counts nothing but the hub's own statuses (a row written while `agent/hub`
     still counted): it equals GitHub's rollup, so the reconciliation reads the pull request for this alone
@@ -358,7 +359,12 @@ def _stored(records: bool) -> str:
         " review2_result, review2_head_sha, class, merge_ready, h.model_unread, p.review2_count > 0, p.review2_model,"
         " (p.state = 'open' AND h.unflagged), "
         + review_source.stale("h")
-        + ", s.own, CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
+        + ", s.own || ARRAY(SELECT l.state FROM hub.core_head_light l WHERE l.repo_id = p.repo_id"
+        " AND l.head_sha = p.head_sha AND l.check_run_id IS NOT NULL AND l.state IS NOT NULL"
+        " UNION ALL (SELECT DISTINCT ON (d.name) COALESCE(d.conclusion, 'pending') FROM hub.core_run_check d"
+        " WHERE d.repo_id = p.repo_id AND d.head_sha = p.head_sha AND d.check_run_id IS NOT NULL"
+        " ORDER BY d.name, d.check_run_id DESC)),"
+        " CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
         " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
         " OR (c.kind = 'status' AND c.name <> ALL(%s))) LIMIT 1) IS NULL ELSE false END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"

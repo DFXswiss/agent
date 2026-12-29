@@ -15,6 +15,7 @@ import {
   FROM,
   ORG,
   overview,
+  person,
   personAnswer,
   personTask,
   TASK_A,
@@ -57,6 +58,18 @@ describe('every person', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: 'bob' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.person.row')).toHaveLength(1));
     expect(screen.getByTestId('costs.person.link')).toHaveTextContent('Bob Builder');
+  });
+
+  it('reads on while scrolled and names each person once, also one who moved between two pages', async () => {
+    const [ada, bob] = [person(ADA, 9_000_000, 40_000_000, 3), person(BOB, 3_000_000, 16_780_000, 1)];
+    open(`${COSTS}/people`, (target) => {
+      const further = paramsOf(target).before === 'c2';
+      return { ...overview({ people: further ? [ada, bob] : [ada] }), next: further ? null : 'c2' };
+    });
+    const people = () => screen.getAllByTestId('costs.person.link').map((link) => link.textContent);
+    await waitFor(() => expect(people()).toEqual(['Ada Lovelace']));
+    readOn('costs.people.page.rows');
+    await waitFor(() => expect(people()).toEqual(['Ada Lovelace', 'Bob Builder']));
   });
 
   it('says when nobody has costs, and shows a failure in place of the list', async () => {
@@ -123,6 +136,13 @@ describe('every task', () => {
 });
 
 describe("one person's page", () => {
+  it('asks nothing while the chosen span is no span, and says so', async () => {
+    const { targets } = open(`${COSTS}/people/${BOB}?period=range&from=x`, () => personAnswer(BOB, []));
+    expect(await screen.findByTestId('costs.range-invalid')).toBeVisible();
+    expect(targets()).toEqual([]);
+    expect(screen.queryByTestId('costs.loading')).toBeNull();
+  });
+
   it("shows the person's figures and tasks, each linking to its consumption", async () => {
     const { targets } = open(`${COSTS}/people/${ADA}?period=7d`, () =>
       personAnswer(ADA, [

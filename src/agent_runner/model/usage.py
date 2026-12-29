@@ -30,9 +30,9 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   the acting user of its turn; a child: the acting user of its `subagent.request`); null when unknown.
 - `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the
   subscription record that served the request (`model.served.of_request`): the one the guest's record names, for an
-  older guest the only one the session ever held - never the one the session runs on when the record is handled -, else
-  null; `subscription_unknown: true` beside a null where a subscription may have served it, only towards a hub with
-  `subscriptions.usage_unknown`.
+  older guest the only one the session ever held, except in the relay form - never the one the session runs on when the
+  record is handled -, else null; `subscription_unknown: true` beside a null where a subscription may have served it,
+  only towards a hub with `subscriptions.usage_unknown`.
 
 **The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
 deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are

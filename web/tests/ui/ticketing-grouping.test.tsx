@@ -324,6 +324,63 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     expect(titles()).toHaveLength(4);
   });
 
+  it('has no end to read on at while every group is collapsed, in the list and in the table', async () => {
+    // the further page never answers here: the list has one more to read all along
+    const t = await world(true, new Promise(() => undefined));
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    fireEvent.click(screen.getByTestId('tasks.group.topic'));
+    await waitFor(() => expect(headers()).toEqual(['▾Security (1)', '▾No topic (3)']));
+    expect(screen.getByTestId('tasks.groups.rows.older')).toBeInTheDocument();
+    fireEvent.click(header(TOPIC));
+    expect(screen.getByTestId('tasks.groups.rows.older')).toBeInTheDocument();
+    fireEvent.click(header('none'));
+    expect(headers()).toEqual(['▸Security (1)', '▸No topic (3)']);
+    expect(screen.queryByTestId('tasks.groups.rows.older')).toBeNull();
+    fireEvent.click(header('none'));
+    expect(screen.getByTestId('tasks.groups.rows.older')).toBeInTheDocument();
+    // the saved view: a table grouped by status with "Completed" collapsed
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(3));
+    expect(screen.getByTestId('table.rows.older')).toBeInTheDocument();
+    fireEvent.click(header('todo'));
+    expect(headers()).toEqual(['▸To do (3)', '▸Completed (1)']);
+    expect(screen.queryByTestId('table.rows.older')).toBeNull();
+    fireEvent.click(header('todo'));
+    expect(screen.getByTestId('table.rows.older')).toBeInTheDocument();
+  });
+
+  it('keeps the head of a table group with the focus while the window moves past its rows', async () => {
+    const t = await world();
+    const many = Array.from(
+      { length: 250 },
+      (_, index) =>
+        taskRow(t, {
+          task_id: `0190f000-0000-7000-8000-${(0x800 + index).toString(16).padStart(12, '0')}`,
+          number: index + 1,
+          status: index < 20 ? 'todo' : 'completed',
+          main_session_id: null,
+        }) as TaskRow,
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(20));
+    fireEvent.click(header('completed'));
+    act(() => header('todo').focus());
+    while (screen.queryByTestId('table.rows.older') !== null) readOn('table.rows');
+    // the rows of "To do" are above the window now: its head stands without them as long as it has the focus
+    const rows = (group: string) =>
+      document.querySelectorAll(`[data-testid="table.group"][data-group="${group}"] [data-testid="table.row"]`);
+    expect(headers()).toEqual(['▾To do (20)', '▾Completed (230)']);
+    expect(rows('todo')).toHaveLength(0);
+    expect(rows('completed')).toHaveLength(200);
+    expect(header('todo')).toHaveFocus();
+    act(() => header('todo').blur());
+    expect(headers()).toEqual(['▾Completed (230)']);
+  });
+
   it("reads the tasks' values only for a grouping by labels or a field, never for the built-in groupings", async () => {
     const t = await world();
     const valueReads = () =>

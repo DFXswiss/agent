@@ -64,7 +64,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
     assert features.PROGRAM_OPTIONS in runner_ws.FEATURES  # ADR-1027 as amended 2026-12-27
     assert OWN_WORDS in runner_ws.FEATURES  # ADR-1882 as amended 2026-12-29, read by the clients
-    assert features.PROGRAM_RENEWAL in runner_ws.CENTRAL_FEATURES  # ADR-538 step P2
+    assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(runner_ws.CENTRAL_FEATURES)  # ADR-538 step P2
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
 
@@ -101,7 +101,7 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     cut = ordered[bound:]
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
-    assert {features.PROGRAM_PERSONAL, features.PROGRAM_RENEWAL} <= set(kept)
+    assert {features.PROGRAM_PERSONAL, features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
     assert (features.PROGRAM_SESSIONS in kept) is (bound > 48)  # a hub of 48 is older than that token
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 

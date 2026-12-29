@@ -4,12 +4,14 @@ import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { b64uEncode } from '../../../src/core/encoding/b64u';
 import { entryHash } from '../../../src/core/log/entries';
+import type { JobContext } from '../../../src/core/jobs';
 import { checkLh, fetchLog, job, refreshPlatform, verifyOrgLog } from '../../../src/core/jobs/log-verify';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { committed, openDatabase } from '../../../src/core/persist';
 import { orgEntry } from '../../../src/core/store/slices/orgs';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { actors, type Actor } from '../log/world';
-import { JobHub, signedIn } from './hub';
+import { JobHub, signedIn, type Setup } from './hub';
 
 let alice: Actor, bob: Actor, carol: Actor;
 let hub: JobHub;
@@ -164,7 +166,7 @@ describe('log verification job', () => {
   it('a stored pin overrides genesis (L3: a replaced founder is log_genesis)', async () => {
     const factory = new IDBFactory();
     const setup = await signedIn(hub, alice, factory);
-    await setup.persist.savePinned(hub.world.org, { founder: b64uEncode(bob.identity.sigPublic()), head: null });
+    await setup.persist.savePinned(hub.world.org, { founder: b64uEncode(bob.identity.sigPublic()), head: null }, null);
     expect(await rejection(() => verifyOrgLog(setup.context, hub.world.org))).toBe('log_genesis');
   });
 
@@ -250,20 +252,106 @@ describe('sign-out and concurrency', () => {
     const pinned = await newer.persist.loadPinned(hub.world.org);
     expect(pinned!.head).toEqual(hub.world.log!.head);
     // the older tab still holds the first head; an incremental run must not lower the pin
-    await newer.persist.savePinned(hub.world.org, {
-      founder: pinned!.founder,
-      head: { seq: hub.world.log!.head.seq + 10, hash: 'x' },
-    });
+    await newer.persist.savePinned(
+      hub.world.org,
+      { founder: pinned!.founder, head: { seq: hub.world.log!.head.seq + 10, hash: 'x' } },
+      pinned,
+    );
     await hub.world.admitUser(alice, carol);
     await verifyOrgLog(older.context, hub.world.org);
     expect((await older.persist.loadPinned(hub.world.org))!.head!.hash).toBe('x');
     expect(orgEntry(older.store.getState().orgs, hub.world.org).log!.head).toEqual(hub.world.log!.head);
-    await newer.persist.savePinned(hub.world.org, {
-      founder: pinned!.founder,
-      head: { seq: first.seq, hash: 'off-chain' },
-    });
+    // no tab sets a pin back; the off-chain one is written past `Persist`
+    const db = await openDatabase(factory);
+    const change = db.transaction('heads', 'readwrite');
+    change
+      .objectStore('heads')
+      .put({ founder: pinned!.founder, head: { seq: first.seq, hash: 'off-chain' } }, hub.world.org);
+    await committed(change);
+    db.close();
     await hub.world.admitUser(alice, (await actors('dave'))[0]);
     expect(await rejection(() => verifyOrgLog(older.context, hub.world.org))).toBe('log_rollback');
+  });
+});
+
+describe('a head another tab stores between the check and the save', () => {
+  /** `setup` with `before` run right before its first save of the kind `method`. */
+  function racing(setup: Setup, method: 'savePinned' | 'savePlatformHead', before: () => Promise<unknown>): JobContext {
+    let first = true;
+    const once = async (kind: typeof method): Promise<void> => {
+      if (kind !== method || !first) return;
+      first = false;
+      await before();
+    };
+    const { persist } = setup;
+    return {
+      ...setup.context,
+      persist: {
+        loadPinned: (org) => persist.loadPinned(org),
+        loadPlatformHead: () => persist.loadPlatformHead(),
+        savePinned: async (org, pinned, seen) => {
+          await once('savePinned');
+          return persist.savePinned(org, pinned, seen);
+        },
+        savePlatformHead: async (head, seen) => {
+          await once('savePlatformHead');
+          return persist.savePlatformHead(head, seen);
+        },
+      },
+    };
+  }
+
+  it('refuses a conflicting head of the platform log and uses nothing of it', async () => {
+    const setup = await signedIn(hub, alice);
+    const fork = { seq: 0, hash: 'fork' };
+    const context = racing(setup, 'savePlatformHead', () => setup.persist.savePlatformHead(fork, null));
+    expect(await rejection(() => verifyOrgLog(context, hub.world.org))).toBe('log_rollback');
+    expect(setup.store.getState().orgs.platform).toBeNull();
+    expect(orgEntry(setup.store.getState().orgs, hub.world.org).blocked!.code).toBe('log_rollback');
+    expect(await setup.persist.loadPlatformHead()).toEqual(fork);
+  });
+
+  it('refuses a conflicting pin of the org and uses nothing of the log', async () => {
+    const founder = b64uEncode(alice.identity.sigPublic());
+    const { seq } = hub.world.log!.head;
+    const pins = [
+      { pin: { founder, head: { seq, hash: 'fork' } }, code: 'log_rollback' },
+      { pin: { founder: b64uEncode(bob.identity.sigPublic()), head: null }, code: 'log_genesis' },
+    ];
+    for (const { pin, code } of pins) {
+      const setup = await signedIn(hub, alice);
+      const context = racing(setup, 'savePinned', () => setup.persist.savePinned(hub.world.org, pin, null));
+      expect(await rejection(() => verifyOrgLog(context, hub.world.org))).toBe(code);
+      const entry = orgEntry(setup.store.getState().orgs, hub.world.org);
+      expect([entry.log, entry.blocked!.code]).toEqual([null, code]);
+      expect(await setup.persist.loadPinned(hub.world.org)).toEqual(pin);
+    }
+  });
+
+  it('goes on when the other tab stored the same head or a newer one', async () => {
+    const founder = b64uEncode(alice.identity.sigPublic());
+    const { head } = hub.world.log!;
+    for (const stored of [head, { seq: head.seq + 5, hash: 'newer' }]) {
+      const setup = await signedIn(hub, alice);
+      const pin = { founder, head: stored };
+      const context = racing(setup, 'savePinned', () => setup.persist.savePinned(hub.world.org, pin, null));
+      await verifyOrgLog(context, hub.world.org);
+      const entry = orgEntry(setup.store.getState().orgs, hub.world.org);
+      expect([entry.log!.head, entry.blocked]).toEqual([head, null]);
+      expect(await setup.persist.loadPinned(hub.world.org)).toEqual(pin);
+    }
+  });
+
+  it('writes nothing to a store that was reset during the save', async () => {
+    const platform = await signedIn(hub, alice);
+    await refreshPlatform(racing(platform, 'savePlatformHead', async () => platform.store.reset()));
+    expect(platform.store.getState().orgs).toEqual({ byId: {}, platform: null });
+    const org = await signedIn(hub, alice);
+    await verifyOrgLog(
+      racing(org, 'savePinned', async () => org.store.reset()),
+      hub.world.org,
+    );
+    expect(org.store.getState().orgs).toEqual({ byId: {}, platform: null });
   });
 });
 
@@ -289,22 +377,60 @@ describe('platform log', () => {
     expect(orgEntry(setup.store.getState().orgs, hub.world.org).log).not.toBeNull();
   });
 
-  it('appends new platform entries to the verified platform log', async () => {
+  /** The platform log grows by one entry. */
+  async function grow(): Promise<void> {
     const { buildPlatformEntries } = await import('../../../src/core/log/entries');
     const { ed25519KeyPair } = await import('../../../src/core/crypto/keys');
     const { seed, EXPIRES, TS, inviteFor } = await import('../log/world');
-    const setup = await signedIn(hub, alice);
-    const first = (await refreshPlatform(setup.context))!;
     const root = await ed25519KeyPair(await seed('platform root'));
     const invite = await inviteFor('platform user');
-    const head = { seq: first.state.seq, hash: first.state.head };
     const more = await buildPlatformEntries(
-      head,
+      (await hub.served('platform')).head!,
       root.privateKey,
       [{ type: 'user_invite', invite_id: invite.inviteId, pk_inv: invite.pkInv, expires: EXPIRES }],
       TS,
     );
     hub.platform.entries.push(...more);
+  }
+
+  it('takes a head another tab stored during the read for no rollback and keeps it', async () => {
+    const factory = new IDBFactory();
+    const slow = await signedIn(hub, alice, factory);
+    const other = await signedIn(hub, alice, factory);
+    hub.serve.platform = async (served) => {
+      // the slow tab's answer is made; before it arrives the log grows and the other tab verifies it
+      delete hub.serve.platform;
+      await grow();
+      await refreshPlatform(other.context);
+      return served;
+    };
+    await verifyOrgLog(slow.context, hub.world.org);
+    expect(orgEntry(slow.store.getState().orgs, hub.world.org).blocked).toBeNull();
+    expect(slow.store.getState().orgs.platform!.state.seq).toBe(0);
+    const newest = (await hub.served('platform')).head!;
+    expect(newest.seq).toBe(1);
+    expect(await slow.persist.loadPlatformHead()).toEqual(newest);
+    // a log that lacks what was stored before the read is a rollback as before
+    const first = { seq: 0, hash: await entryHash(hub.platform.entries[0]) };
+    hub.serve.platform = (served) => ({ entries: served.entries.slice(0, 1), head: first });
+    const reload = await signedIn(hub, alice, factory);
+    expect(await rejection(() => refreshPlatform(reload.context))).toBe('log_rollback');
+  });
+
+  it('refuses a platform log off the head another tab stored during the read', async () => {
+    const setup = await signedIn(hub, alice);
+    hub.serve.platform = async (served) => {
+      await setup.persist.savePlatformHead({ seq: 0, hash: 'off-chain' }, null);
+      return served;
+    };
+    expect(await rejection(() => refreshPlatform(setup.context))).toBe('log_rollback');
+    expect(setup.store.getState().orgs.platform).toBeNull();
+  });
+
+  it('appends new platform entries to the verified platform log', async () => {
+    const setup = await signedIn(hub, alice);
+    await refreshPlatform(setup.context);
+    await grow();
     const next = (await refreshPlatform(setup.context))!;
     expect(next.state.seq).toBe(1);
     expect(await setup.persist.loadPlatformHead()).toEqual({ seq: 1, hash: next.state.head });

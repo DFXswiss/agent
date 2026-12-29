@@ -50,8 +50,10 @@ ones wait for. It is kept in memory, since exactly one hub process runs per data
 1. The start of the light checks (`prflow.dispatch`) and Ready (`prflow.ready`) never wait for room. They are booked all
    the same, below zero if need be, and every other write waits until that is made up for.
 2. The other kinds of this job but the status, those that start checks first.
-3. The entry of the light checks (`prflow.ci_status`), which leaves `ENTRY_KEEP` requests of room to them. Among the
-   entries the results go first, then the runs that go, then the waits (`cistatus`, "Writing").
+3. The entry of the light checks (`prflow.ci_status`) and the check runs that show the dispatched runs
+   (`prflow.run_checks`, ADR-3794), which leave `ENTRY_KEEP` requests of room to them. Among the entries the results go
+   first, then the runs that go, then the waits (`cistatus`, "Writing"); among the check runs the ends, then the starts
+   (`runchecks`).
 4. The explanation (`status`), which leaves `STATUS_KEEP`, so also room for the entries.
 
 A write that finds no room waits and keeps no record, but for a note of an entry of the light checks (`cistatus`,
@@ -685,7 +687,8 @@ class Pace:
 
 
 PACE: list[Pace] = [Pace()]
-"""The one budget of the jobs `prflow.live`, `prflow.ci_status`, `prflow.dispatch` and `prflow.ready`."""
+"""The one budget of the jobs `prflow.live`, `prflow.ci_status`, `prflow.run_checks`, `prflow.dispatch` and
+`prflow.ready`."""
 
 
 def requests_of(write: Write) -> int:

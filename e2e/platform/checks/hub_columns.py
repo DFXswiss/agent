@@ -214,6 +214,7 @@ release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids w
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code kind:code generation:code generation_sig:bytes confirmed_generation:code
+  reopened:flag
 minted_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number owner_id:uuid ref:code
   sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid outcome:code
 central_route: operations | id:number operation_id:uuid session_id:uuid device_id:uuid type:code executor_id:uuid
@@ -242,7 +243,7 @@ context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uu
   released_at:time
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
-  address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes
+  address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes ended_version:number
 credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_at:time
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time

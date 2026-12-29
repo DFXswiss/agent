@@ -162,6 +162,24 @@ describe('the charges of a task per person', () => {
     expect(screen.getByTestId('task.charges.people.page.sort')).toBeInTheDocument();
   });
 
+  it('says a failed first read of the people instead of the list, then that the task has no charges', async () => {
+    const t = await world();
+    let fail = true;
+    t.client.on(PEOPLE, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { people: [], next_before: null, total: 0 };
+    });
+    showPeople(t);
+    const failed = await screen.findByTestId('task.charges.people.page.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.charges.people.page.failed.retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.charges.people.page.empty')).toHaveTextContent('No charges for this task.'),
+    );
+    expect(t.client.of(PEOPLE)).toHaveLength(2);
+  });
+
   it('says a failed further page above the people read before, with Read again', async () => {
     const t = await world();
     let fail = true;

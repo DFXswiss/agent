@@ -117,7 +117,8 @@ Every runner of this release announces the central functions it can take (`centr
 alone changes nothing.
 Since step P4 every runner also announces `central.revocation`, under the same rule.
 Since 2026-12-29 it also announces `central.program_renewal`, under the same rule: the executor takes the handed-over renewals of ChatGPT logins as well.
-Update the executor before the runner devices: until it announces that feature each runner device writes those renewals itself, and while the measurement runs centrally the hub takes such a write only from the device that claimed the renewal; any other row waits for the updated executor.
+Since pull request #4350 it also announces `central.renewal_freshness`: the hub gives a renewal it opened again only to an executor with it, and such a renewal waits until the executor is updated.
+Update the executor before the runner devices: until it announces `central.program_renewal` each runner device writes those renewals itself, and while the measurement runs centrally the hub takes such a write only from the device that claimed the renewal; any other row waits for the updated executor.
 
 Never name a host that provides VMs for sessions in a central certificate (step 4).
 
@@ -288,7 +289,7 @@ Plan a second executor before the first one is the only way.
   addressed to it, on the hub host:
 
   ```sql
-  SELECT count(*) FROM hub.renewal_handover WHERE executor_id = '<device id>' AND confirmed_at IS NULL;
+  SELECT count(*) FROM hub.renewal_handover WHERE executor_id = '<device id>' AND (confirmed_at IS NULL OR reopened);
   ```
 
   Wait until it is 0 (the executor writes and confirms what it holds within a few minutes while it runs), then certify

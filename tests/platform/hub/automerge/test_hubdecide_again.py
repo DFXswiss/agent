@@ -16,6 +16,8 @@ The merge conditions stay as they are: a refusal of the same head orders nothing
 
 from __future__ import annotations
 
+import inspect
+import itertools
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -452,7 +454,7 @@ def test_a_builds_pass_that_decides_only_one_of_two_links_makes_its_pull_request
 ) -> None:
     """Review 1 of #4209 at 75dffb98, (a): `DECIDE_PER_PASS` (here one) ends a build's pass before the second link of
     its pull request; the pull request is due and the next sweep, with the real limit, goes through it in full. Red on
-    75dffb98."""
+    75dffb98. No entry is in the waiting list before the build's pass: it puts one in with the link it decided."""
     limit = hubdecide.DECIDE_PER_PASS
     monkeypatch.setattr(hubdecide, "DECIDE_PER_PASS", 1)
     pull = ready_one(checkpoints, monkeypatch)
@@ -471,7 +473,9 @@ def test_a_builds_pass_that_decides_only_one_of_two_links_makes_its_pull_request
     monkeypatch.setattr(hubdecide, "DECIDE_PER_PASS", limit)  # the real limit
     hubdecide._FINISHED_AFTER["pulls"] = pull  # the cursor has passed it
     assert hub_pass(checkpoints) == 1
-    assert decided == [TAG, TAG, other[2]]  # read again from its first link, in full
+    # gone through in full: the link the build's pass decided on the same build and generation is not decided twice
+    # (`Waiting.decided`, since #4209); the expectation [TAG, TAG, other] was red on develop since #4209 as well
+    assert decided == [TAG, other[2]]
 
 
 def test_a_write_that_overtakes_a_builds_pass_makes_its_pull_request_due(
@@ -526,27 +530,27 @@ def test_a_write_that_overtakes_the_pass_of_a_due_pull_request_makes_it_due_agai
 
 
 def test_a_pass_takes_at_most_scan_limit_due_ones_in_their_place(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 of #4209 at 75dffb98: the order of the waiting list (`_place`). First those never decided, woken or not
-    finished, in the order they became due; then those due again, the longest due first; never one that waits or has a
-    live attempt. `SCAN_LIMIT` bounds what a pass takes; the rest stay in their place for the next passes."""
+    """Review 2 of #4209 at ac436270: the order of a pass (`_taken`). First the newest build, due now before due again
+    (`_newest`), then the longest due: those due now in the order they became due, then those due again (`_place`);
+    never one that waits or has a live attempt. `SCAN_LIMIT` bounds what a pass takes; the rest stay due."""
     monkeypatch.setattr(hubdecide, "SCAN_LIMIT", 3)
     now = parse_time("2026-12-28T10:00:00.000Z")
     second = timedelta(seconds=1)
-    first, woken, later, waiting, live, longer = ((uuid4(), number) for number in range(6))
+    longest, newer, newest, again, waiting, live = ((uuid4(), number) for number in range(6))
     hubdecide.WAITING.update(
         {
-            later: hubdecide.Waiting(now, 5),
-            first: hubdecide.Waiting(now - second, 3),
-            woken: hubdecide.Waiting(now, 4, again=True, until=now - 10 * second),
-            waiting: hubdecide.Waiting(now, 1, again=True, until=now + 10 * second),
-            live: hubdecide.Waiting(now, 2, live=True),
-            longer: hubdecide.Waiting(now, 6, again=True, until=now - 20 * second),
+            newer: hubdecide.Waiting(now, 5),
+            longest: hubdecide.Waiting(now - 2 * second, 1),
+            newest: hubdecide.Waiting(now + second, 7),
+            again: hubdecide.Waiting(now + 2 * second, 4, again=True, until=now - 10 * second),
+            waiting: hubdecide.Waiting(now + 3 * second, 2, again=True, until=now + 10 * second),
+            live: hubdecide.Waiting(now + 4 * second, 3, live=True),
         }
     )
-    assert hubdecide._taken(now) == [first, later, longer]
+    assert hubdecide._taken(now) == [newest, longest, newer]
     monkeypatch.setattr(hubdecide, "SCAN_LIMIT", 40)
-    assert hubdecide._taken(now) == [first, later, longer, woken]
-    assert hubdecide._taken(now + 10 * second) == [first, later, longer, woken, waiting]
+    assert hubdecide._taken(now) == [newest, longest, newer, again]
+    assert hubdecide._taken(now + 10 * second) == [newest, longest, newer, again, waiting]
 
 
 def test_a_wake_keeps_the_order_in_which_the_woken_ones_were_due(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1017,6 +1021,219 @@ def test_an_older_pass_never_lets_a_live_attempt_wait() -> None:
     hubdecide._settle(read, set(), set(), now, hubdecide._generation(), mark=hubdecide._mark())  # a later snapshot
     assert not hubdecide.WAITING[pull].live
     assert pull in waiting_at(now)
+
+
+FIRST = ("wg", 1, "first")
+SECOND = ("wg", 1, "second")
+NOW = parse_time("2026-12-28T10:00:00.000Z")
+
+
+def split(pull: Any) -> Any:
+    """A pass that read both links of `pull` and decided only the first (`DECIDE_PER_PASS`, a lock)."""
+    found = [(FIRST, NOW, pull)]
+    return hubdecide.Read(taken=[pull], pulled={pull: NOW}, examined={pull: {FIRST, SECOND}}, found=found)
+
+
+def through(pull: Any) -> Any:
+    """A pass that read and decided both links of `pull` without an order."""
+    found = [(FIRST, NOW, pull), (SECOND, NOW, pull)]
+    return hubdecide.Read(taken=[pull], pulled={pull: NOW}, examined={pull: {FIRST, SECOND}}, found=found)
+
+
+@pytest.mark.usefixtures("woken")
+def test_a_split_pull_request_due_again_is_due_now_in_its_turn() -> None:
+    """Review 2 of #4209 at ac436270, finding 3: a pass splits a pull request that was due again; it is due now with
+    its turn, so one woken later never overtakes it."""
+    pull, woken = (uuid4(), 1), (uuid4(), 2)
+    hubdecide.WAITING[pull] = hubdecide.Waiting(NOW, 1, again=True, until=NOW - timedelta(seconds=1))
+    hubdecide._settle(split(pull), {FIRST}, set(), NOW, hubdecide._generation())
+    entry = hubdecide.WAITING[pull]
+    assert (entry.again, entry.until, entry.turn, entry.decided) == (False, None, 1, frozenset({FIRST}))
+    hubdecide.WAITING[woken] = hubdecide.Waiting(NOW, 2)
+    assert hubdecide._taken(NOW)[0] == pull
+
+
+@pytest.mark.usefixtures("woken")
+def test_a_pull_request_a_pass_took_but_never_reached_stays_due_again() -> None:
+    """Review 1 of #4320 at 3eb9e02f, finding 1: a pass took a pull request that was due again but ended (a lock,
+    `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`) before its first link; it stays due again, so one a write wakes later
+    stands ahead of it."""
+    pull, woken = (uuid4(), 1), (uuid4(), 2)
+    hubdecide.WAITING[pull] = hubdecide.Waiting(NOW, 1, again=True, until=NOW - timedelta(seconds=1))
+    taken = hubdecide.Read(taken=[pull], pulled={pull: NOW}, examined={pull: {FIRST, SECOND}})
+    hubdecide._settle(taken, set(), set(), NOW, hubdecide._generation(), mark=hubdecide._mark())
+    entry = hubdecide.WAITING[pull]
+    assert (entry.again, entry.until, entry.turn) == (True, NOW - timedelta(seconds=1), 1)
+    hubdecide.WAITING[woken] = hubdecide.Waiting(NOW - timedelta(hours=1), 2)  # woken with an older build
+    assert hubdecide._taken(NOW) == [woken, pull]
+
+
+@pytest.mark.usefixtures("woken")
+def test_an_older_pass_never_lets_a_split_a_builds_pass_left_due_wait() -> None:
+    """Review 1 of #4209 at ac436270, finding 4a: after the hub's Ready the build carries its facts (`hubfacts._carry`)
+    and its own pass splits the pull request after a sweep took its snapshot; the sweep, which decided both links on the
+    state before, settles after it and leaves it due, so it waits no `TRIED_SECONDS`."""
+    pull = (uuid4(), 1)
+    generation, mark = hubdecide._generation(), hubdecide._mark()  # the sweep, before its snapshot
+    hubdecide._settle(split(pull), {FIRST}, set(), NOW, hubdecide._generation(), mark=hubdecide._mark())
+    hubdecide._settle(through(pull), {FIRST, SECOND}, set(), NOW, generation, mark=mark)
+    assert hubdecide._taken(NOW) == [pull]
+
+
+@pytest.mark.usefixtures("woken")
+def test_a_newer_pass_that_settles_after_an_older_one_is_kept() -> None:
+    """Review 1 of #4320 at 3eb9e02f, finding 2: the reversed order. A sweep takes its mark, then a build's own pass
+    takes a later one and sees newer facts; the sweep settles first (on the older state its pull request waits), the
+    build's pass after it splits the pull request: its result counts, as its snapshot is the newer one
+    (`Waiting.settled` holds the settling pass's mark, not the turn of its settling), so the ready link waits no
+    `TRIED_SECONDS`."""
+    pull = (uuid4(), 1)
+    generation, mark = hubdecide._generation(), hubdecide._mark()  # the sweep, before its snapshot
+    builds, later = hubdecide._generation(), hubdecide._mark()  # the build's pass, after it
+    hubdecide._settle(through(pull), {FIRST, SECOND}, set(), NOW, generation, mark=mark)
+    assert hubdecide._taken(NOW) == []  # the sweep let it wait
+    hubdecide._settle(split(pull), {FIRST}, set(), NOW, builds, mark=later)
+    assert hubdecide._taken(NOW) == [pull]
+
+
+@pytest.mark.usefixtures("woken")
+def test_a_pass_that_took_the_outcome_makes_a_newer_live_entry_due() -> None:
+    """Review 1 of #4209 at ac436270, finding 4e: a build's pass hands an attempt over after a sweep's mark, the attempt
+    ends before the sweep's snapshot, and the sweep takes its outcome (`ended`): the pull request is due now, not asked
+    for its live attempt one more round."""
+    pull = (uuid4(), 1)
+    generation, mark = hubdecide._generation(), hubdecide._mark()
+    handed = hubdecide.Read(taken=[pull], pulled={pull: NOW}, examined={pull: set()})
+    hubdecide._settle(handed, set(), {pull}, NOW, hubdecide._generation(), mark=hubdecide._mark())
+    assert hubdecide.WAITING[pull].live
+    hubdecide._settle(through(pull), {FIRST, SECOND}, set(), NOW, generation, mark=mark, ended={pull})
+    assert hubdecide._taken(NOW) == [pull]
+
+
+def test_a_new_build_of_a_due_pull_request_skips_none_of_its_links() -> None:
+    """Review 1 of #4209 at ac436270, finding 4b: the windows find a newer build of a due pull request a pass split
+    (`_enter`): the links that pass decided were decided on the older build, so the next pass skips none of them."""
+    pull = (uuid4(), 1)
+    hubdecide.WAITING[pull] = hubdecide.Waiting(NOW, 1, decided=frozenset({FIRST}), generation=hubdecide._generation())
+    hubdecide._enter({pull: NOW + timedelta(seconds=1)}, NOW)
+    entry = hubdecide.WAITING[pull]
+    assert (entry.built, entry.turn, entry.decided) == (NOW + timedelta(seconds=1), 1, frozenset())
+
+
+OLD_BUILD, NEW_BUILD = NOW - timedelta(minutes=10), NOW - timedelta(minutes=5)
+OUTCOMES = ("ordered", "live", "waiting", "split", "not reached", "ended")
+"""What one pass did with the pull request: handed an attempt over; went through it and saw a live attempt; went
+through it (it waits); decided one of its two links; took it and reached none; took the outcome of an attempt."""
+BUILDS = ((OLD_BUILD, OLD_BUILD), (OLD_BUILD, NEW_BUILD), (NEW_BUILD, NEW_BUILD))
+"""The builds the older and the newer pass read: a newer snapshot never reads an older build."""
+STARTS = ("none", "due now", "due again")
+
+
+def one_pass(pull: Any, outcome: str, built: Any) -> tuple[Any, set[Any], set[Any], set[Any]]:
+    """The read, the links decided, the pull requests ordered and those whose outcome was taken of one pass."""
+    found = [(FIRST, built, pull), (SECOND, built, pull)]
+    decided = {FIRST, SECOND}
+    if outcome == "split":
+        found, decided = found[:1], {FIRST}
+    elif outcome == "not reached":
+        decided = set()
+    live = {pull} if outcome == "live" else set()
+    read = hubdecide.Read(taken=[pull], pulled={pull: built}, found=found, examined={pull: {FIRST, SECOND}}, live=live)
+    return read, decided, {pull} if outcome == "ordered" else set(), {pull} if outcome == "ended" else set()
+
+
+def kind(entry: Any) -> str:
+    """Where the entry stands after both passes."""
+    if entry is None:
+        return "gone"
+    if entry.live:
+        return "live"
+    if entry.until is None:
+        return "due now"
+    return "due again" if entry.until <= NOW else "waits"
+
+
+def interleaved(start: str, older: str, newer: str, builds: Any, *, older_first: bool) -> tuple[Any, Any]:
+    """Two passes that overlap - both marks before both settlings - settled in one order: the entry before and after."""
+    hubdecide.WAITING.clear()
+    pull = (uuid4(), 1)
+    if start != "none":
+        due_again: dict[str, Any] = {"again": True, "until": NOW - timedelta(seconds=1)} if start == "due again" else {}
+        hubdecide.WAITING[pull] = hubdecide.Waiting(OLD_BUILD, next(hubdecide._TURNS), **due_again)
+    before = hubdecide.WAITING.get(pull)
+    generation = hubdecide._generation()
+    first = (one_pass(pull, older, builds[0]), hubdecide._mark())
+    passes = [first, (one_pass(pull, newer, builds[1]), hubdecide._mark())]
+    with_ended = "ended" in inspect.signature(hubdecide._settle).parameters  # develop has no `ended`
+    for (read, decided, ordered, ended), mark in passes if older_first else passes[::-1]:
+        extra: dict[str, Any] = {"ended": ended} if with_ended else {}
+        hubdecide._settle(read, decided, ordered, NOW, generation, mark=mark, **extra)
+    return before, hubdecide.WAITING.get(pull)
+
+
+def broken(start: str, older: str, newer: str, builds: Any, *, before: Any, entry: Any) -> list[str]:
+    """The invariants the entry breaks after both passes."""
+    found, top = kind(entry), max(builds)
+    held = {"live", "due now"}
+    out: list[str] = []
+    if entry is None:
+        return ["disappeared"]
+    if ("ordered" in (older, newer) or newer == "live") and found not in held:
+        out.append("live attempt forgotten")
+    if newer == "split" and found not in held:
+        out.append("newer result lost")
+    if not entry.live and entry.built < top:
+        out.append("older build written back")
+    newly = start == "none" or top > OLD_BUILD
+    if newer in ("split", "not reached") and newly and found not in held:
+        out.append("newly built one not due now")
+    if older == "split" and newer == "not reached" and builds[0] == builds[1] and found not in held:
+        out.append("split not due now")
+    # a link the next sweep skips was decided by a pass on the entry's build
+    passes = ((older, builds[0]), (newer, builds[1]))
+    allowed = {key for outcome, built in passes if built == entry.built for key in links(outcome)}
+    if not entry.decided <= allowed:
+        out.append("decided on another build")
+    unreached = older == newer == "not reached" and builds == (OLD_BUILD, OLD_BUILD)
+    if unreached and before is not None and (found, entry.turn) != (kind(before), before.turn):
+        out.append("not reached but moved")
+    return out
+
+
+def links(outcome: str) -> set[Any]:
+    """The links a pass with this outcome decided (`one_pass`)."""
+    return {"split": {FIRST}, "not reached": set()}.get(outcome, {FIRST, SECOND})
+
+
+@pytest.mark.usefixtures("woken")
+def test_two_overlapping_passes_keep_every_invariant() -> None:
+    """Review 1 of #4320 at 2fed9df8: every order of two passes that overlap for one pull request - each with an
+    outcome of `OUTCOMES` on the same or a newer build (`BUILDS`), from no entry, one due now or one due again - keeps
+    the invariants: a live attempt is never forgotten, a newer snapshot's result is never lost to an older one, a newer
+    build is never replaced by an older one, a split or newly built one is due now, nothing disappears, and a pass that
+    reached nothing moves nothing. Red at 3eb9e02f (a newer split lost, not reached but moved) and at 2fed9df8 (an
+    attempt handed over forgotten, an older build written back). Prints both orders from one due now on one build."""
+    failures: list[str] = []
+    table: dict[tuple[bool, str, str], str] = {}
+    for start, older, newer, builds, older_first in itertools.product(
+        STARTS, OUTCOMES, OUTCOMES, BUILDS, (True, False)
+    ):
+        before, entry = interleaved(start, older, newer, builds, older_first=older_first)
+        if start == "due now" and builds == (OLD_BUILD, OLD_BUILD):
+            table[(older_first, older, newer)] = kind(entry)
+        for invariant in broken(start, older, newer, builds, before=before, entry=entry):
+            build = {OLD_BUILD: "same", NEW_BUILD: "both newer"}[builds[0]] if builds[0] == builds[1] else "newer"
+            first = "older first" if older_first else "newer first"
+            failures.append(f"{invariant}: from {start}, older {older}, newer {newer}, {build} build, {first}")
+    for older_first in (True, False):
+        print(f"interleavings: {'older' if older_first else 'newer'} pass settles first (rows older, columns newer)")
+        for older in OUTCOMES:
+            print(f"interleavings: {older:>11} | " + " | ".join(table[(older_first, older, n)] for n in OUTCOMES))
+    for invariant in sorted({failure.split(":")[0] for failure in failures}):
+        print(f"interleavings: broken {invariant}: {sum(f.startswith(invariant) for f in failures)}")
+    for failure in failures[:24]:
+        print(f"interleavings: {failure}")
+    assert failures == []
 
 
 @pytest.mark.usefixtures("woken")

@@ -651,6 +651,72 @@ def test_how_a_taken_renewal_ended_is_what_the_executor_confirms(store_dsn: str,
 
 
 @EVERY_KIND
+@pytest.mark.parametrize("since", ["two-edits", "mark"])
+def test_a_renewal_opened_again_is_recovered_into_what_was_written_since(store_dsn: str, kind: str, since: str) -> None:
+    """The hand-over holds the only copy of the rotated refresh token: two edits of the owner or the mark of a device
+    that lost the race replaced the record, and the renewed login is written into it."""
+
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        item = entry(rig, record, renewed(rig, record))
+        if since == "two-edits":
+            rig.add(login(name="Renamed", note="Edited twice"), version=3, record_id=record)
+        else:
+            left = {name: value for name, value in login().items() if "token" not in name and name != "expires_at"}
+            rig.add({**left, "relogin": renewal.RELOGIN}, version=2, record_id=record)
+        version = 4 if since == "two-edits" else 3
+        desired = central(rig.env, DEVICE, renewals=[item])
+        polls = rig.poller()
+        for at in (0, renewal.RETRY_S, 2 * renewal.RETRY_S):
+            await polls.tick(desired, NOW + at)
+        found = rig.records.opened(record)
+        tokens = (codes.access_token(SEED, 7), codes.refresh_token(SEED, 7))
+        assert (found["token"], found["refresh_token"], "relogin" in found) == (*tokens, False)
+        assert found["name"] == ("Renamed" if since == "two-edits" else "Team")
+        assert rig.records.served[record].record["header"]["version"] == version
+        assert {(done["handover_id"], done["outcome"]) for done in rig.hub.confirms} == {
+            (item["handover_id"], "written")
+        }
+        assert await rig.rows() == []
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_a_renewal_opened_again_never_replaces_a_competing_one_with_a_newer_access_token(
+    store_dsn: str, kind: str
+) -> None:
+    """Another device renewed the same version and the provider kept the refresh token (`renewal.outdated`)."""
+
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        older = make_record(
+            login(codes.access_token(SEED, 7), expires_at=time_text(NOW + 2 * LIFETIME)),
+            owner=ALICE,
+            kind=kind,
+            version=2,
+            author=OTHER,
+            record_id=record,
+        )
+        item = entry(rig, record, older)
+        rig.add(
+            login(codes.access_token(SEED, 8), expires_at=time_text(NOW + 3 * LIFETIME)), version=2, record_id=record
+        )
+        desired = central(rig.env, DEVICE, renewals=[item])
+        polls = rig.poller()
+        for at in (0, renewal.RETRY_S, 2 * renewal.RETRY_S):
+            await polls.tick(desired, NOW + at)
+        header = rig.records.served[record].record["header"]
+        assert (header["version"], header["author"]) == (2, pid("alice"))
+        assert {(done["handover_id"], done["outcome"]) for done in rig.hub.confirms} == {
+            (item["handover_id"], "superseded")
+        }
+        assert await rig.rows() == []
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
 def test_a_confirmation_the_hub_did_not_get_is_tried_again(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = rig.add(login())

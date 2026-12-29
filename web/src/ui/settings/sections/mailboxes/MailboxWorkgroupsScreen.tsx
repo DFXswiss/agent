@@ -21,7 +21,8 @@ interface Item {
 
 const keyOf = (item: Item): string => item.wg;
 const textOf = (item: Item): string => item.name;
-const sameItem = (a: Item, b: Item): boolean => a.wg === b.wg && a.name === b.name;
+/** Two builds of a row (one workgroup, `keyOf`) show the same while its name is the same. */
+const sameItem = (a: Item, b: Item): boolean => a.name === b.name;
 
 function WorkgroupRow({ item }: RowProps<Item>) {
   return <span className="min-w-0 break-words">{item.name}</span>;

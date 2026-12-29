@@ -126,9 +126,9 @@ def test_a_decision_reads_the_limits_and_readings_of_the_subscriptions_once(
     order = _decide(keys, _session(keys), keys.hub.clock())
     assert order is not None
     assert order.source == access.SHARED
-    # the statement of `store.readings_of` (`FURTHER_READINGS`), by its start: a shape's text may be shortened
-    start = FURTHER_READINGS.split(" FROM ", 1)[0]
-    readings = [text for text in texts if text.startswith(start)]
+    # the statement of `store.readings_of`, as its shape shows it: only its start, which is shorter than its columns
+    shown = timing.shape_of(FURTHER_READINGS.format(where="credential_id = ANY(%s::uuid[])")).text
+    readings = [text for text in texts if text == shown]
     lists = [text for text in texts if text == timing.shape_of(candidate_rows.READ).text]
     assert (len(readings), len(lists)) == ((0, 1) if prepared else (1, 0)), texts
     # the limits that hold for the same subscriptions (`limits.active`) serve their states and the session's marks

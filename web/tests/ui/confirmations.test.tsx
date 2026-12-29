@@ -19,6 +19,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
+import { readOn } from './reach';
 import { askedAct, HEAD, NODE } from '../core/personacts/acts-hub';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn(), seal: vi.fn() }));
@@ -368,6 +369,15 @@ describe('the confirmations section', () => {
       expect(long!.queryByTestId('confirmations.act.conditions.unseen')).toBeNull();
     });
 
+    it('leaves out how an act merges and its ID at GitHub where the agent named none', async () => {
+      const close = row({ act: 'close', method: null, node_id: null, passed_over: [] });
+      mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [close], cut: false } });
+      const shown = await screen.findByTestId('confirmations.act');
+      const fields = [...shown.querySelectorAll<HTMLElement>('[data-field]')].map((field) => field.dataset.field);
+      expect(fields).toEqual(['act', 'repo', 'pull', 'base', 'head']);
+      expect(shown).toHaveTextContent('Close');
+    });
+
     it('names a run and a workflow', async () => {
       const again = row({ ...NO_PULL, act: 'rerun', run_id: 77, failed_only: true });
       const start = row({ ...NO_PULL, act: 'dispatch', workflow: 'ci.yml', branch: 'feature' });
@@ -429,6 +439,36 @@ describe('the list page of the confirmations', () => {
     expect(calls).toContainEqual(['GET', '/v1/me/step-confirmations?limit=100', undefined]);
     fireEvent.click(within(items[0]!).getByTestId('confirmations.decline'));
     expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.declined'));
+  });
+
+  it('reads on at the end of the list and shows every request of both pages once', async () => {
+    // the hub's order: of the same expiry the larger ID first, and a page begins behind the last row of the one before
+    const all = many(105).reverse();
+    let reads = 0;
+    const calls = mountSection(
+      {
+        'GET /v1/me/step-confirmations': () => {
+          reads += 1;
+          return reads === 1
+            ? { confirmations: all.slice(0, 100), cut: true, next_before: 'next', total: 105 }
+            : { confirmations: all.slice(100), cut: false, next_before: null, total: 105 };
+        },
+      },
+      null,
+      [],
+      { features: { step_confirmation: true } },
+    );
+    await screen.findAllByTestId('confirmations.item');
+    for (const shown of [75, 100]) {
+      readOn('confirmations.all.rows');
+      expect(screen.getAllByTestId('confirmations.item')).toHaveLength(shown);
+    }
+    readOn('confirmations.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('confirmations.item')).toHaveLength(105));
+    expect(screen.getAllByTestId('confirmations.item').map((item) => item.dataset.confirmation)).toEqual(
+      all.map((row) => row.confirmation_id),
+    );
+    expect(calls.map(([, target]) => target)).toContain('/v1/me/step-confirmations?before=next&limit=100');
   });
 
   it('says so when no agent waits', async () => {
