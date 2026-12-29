@@ -32,28 +32,26 @@ well, every other device judges without it and takes the releases by name alone.
 
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
-owner's own access then: exactly those count for it (`pooled`), on every device its task may run on, not only on the one
-where it failed. While no organization serves it, it walks as every session. One whose program the hub chose and that
-never worked counts those of both programs, also without a pin (`CHOSEN_AGAIN`): a hosted orchestrator the hub gave the
-first program has none."""
+owner's own access then: exactly those count for it (`pooled`). While no organization serves it, it walks as every
+session. One whose program the hub chose and that never worked counts those of both programs, also without a pin
+(`CHOSEN_AGAIN`): a hosted orchestrator the hub gave the first program has none."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.agents import combinations, pinning
-from agent_hub.credentials.eligibility import owners_by_device
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF
 from agent_hub.models import access
 from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.scheduler import load, reach, settings
+from agent_hub.scheduler import load, settings
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import shared, verdict
@@ -186,97 +184,67 @@ STORED_SINCE = (
 """One of the records was stored after the session was created."""
 
 
-_HOSTED = (
-    "SELECT s.id, s.org_id, s.owner_id, t.id, t.wg_id, t.placement_device_id::text FROM hub.session s"
-    " JOIN hub.task t ON t.id = s.task_id WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0"
-)
-"""Of each main session its organization and owner, and its task with the workgroup and the device the task names."""
-
-
-class _Pool:
-    """What serves the hosted orchestrators one call of `pooled` judges, each question read once."""
-
-    def __init__(self, connection: Connection, root_key: bytes) -> None:
-        self._connection = connection
-        self._platform = platform_state(connection, root_key)
-        self._served: dict[tuple[object, ...], dict[str, frozenset[str]]] = {}
-        self._own: dict[tuple[UUID, tuple[str, ...]], bool] = {}
-
-    def served(
-        self, org: UUID, owner: UUID, walk: reach.Walk, devices: Mapping[str, frozenset[str]]
-    ) -> dict[str, frozenset[str]]:
-        """By device of `devices` (each with its features) that runs a hosted orchestrator of the walk's program, as the
-        placement asks it (`load.with_type`), the records that serve it there (`reach.hosted_records`): none where no
-        organization serves."""
-        runtime = None if walk.program is None else combinations.RUNTIME_FEATURES.get(walk.program.program)
-        needed: set[str] = set() if runtime is None else {runtime}
-        if runtime == AGENT_CODEX:
-            needed.add(PROGRAM_SESSIONS)
-        runs = tuple(device for device, features in devices.items() if needed <= features)
-        if not runs:
-            return {}
-        key = (org, owner, walk.program, runs)
-        if key not in self._served:
-            found = reach.hosted_records(self._connection, org, owner, walk, runs, platform=self._platform)
-            self._served[key] = {device: found.get(device, frozenset()) for device in runs}
-        return self._served[key]
-
-    def own(self, owner: UUID, devices: Iterable[str]) -> bool:
-        """One of `devices` opens the owner's own records."""
-        asked = tuple(sorted(devices))
-        key = (owner, asked)
-        if key not in self._own:
-            self._own[key] = bool(owners_by_device(self._connection, asked, [owner]))
-        return self._own[key]
+def _pool_records(connection: Connection, facts: access.Facts, org: UUID) -> list[UUID]:
+    """The subscriptions of `org` the hosted orchestrator of `facts` may run on: those `access.pool_org` found the
+    organization by - of a further program the records the organization holds while their use names it
+    (`shared.SERVES_OWNER`) and those persons released for it (`shared.lent`), as far as the device takes them, else the
+    releases of the first program -, each only while its device opens it and the hub's verdict verifies it."""
+    pinned = facts.pinned
+    if pinned is not None and pinned.further:
+        kind = replace(pinned, kind=combinations.SUBSCRIPTION).credential_kind
+        primary = access.org_record(connection, org, kind)
+        further = shared.org_further(connection, org, kind) if facts.takes_further else ()
+        releases = shared.lent(connection, [org], facts.platform, kind) if facts.takes_lent else []
+        held = [(record, org) for record in (*(() if primary is None else (primary,)), *further)]
+    else:
+        releases = shared.released_in(connection, [str(org)], facts.platform, kinds=shared.walk_kinds())
+        held = []
+    held += [(release.id, release.owner) for release in releases]
+    opened = access.released_owners(connection, facts.device, [owner for _record, owner in held])
+    held = [(record, owner) for record, owner in held if owner in opened]
+    judged = verdict.of_records(connection, held, facts.platform, kinds=SUBSCRIPTION_KINDS)
+    return [record for record, _owner in held if judged[record] == verdict.VERIFIED]
 
 
 def pooled(
     connection: Connection, failed: Mapping[UUID, Mapping[str, Any]], *, since_start: bool = False
 ) -> dict[UUID, bool]:
-    """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves,
-    and whether a subscription of that organization counts for it: any, with `since_start` one stored after the session
-    was created. A session left out is judged as every other one.
-
-    The next attempt may run on another device than the failed one, so every device the task may run on is judged
-    (`load.structural_devices`; for a task an operator tied to one device, `load.task_pin`, that one alone), for either
-    program, by the rule of the placement and of the access decision there (`reach.hosted_records`): each device alone,
-    with its own organizations, features and platform state, and only for records it opens itself. For a session whose
-    program the hub chooses again the subscriptions of both programs count, each as for an orchestrator of that program.
-    Where no organization serves on one of the devices, a session walks its owner's own accesses there
-    (`access.pool_org`): while such a device opens the owner's records and no subscription of an organization counts,
-    the session is left out as well, so the owner's own login continues it.
-
-    It reads nothing without a hosted orchestrator, else a few statements for each however many devices there are; what
-    serves an owner in one organization, for one program and the same devices, is read once for all of them. It writes
-    nothing: a caller may take the audit lock only later, and a decision writes the prepared candidate rows while it
-    holds that lock (`agent_hub.models.candidate_rows.read`)."""
+    """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves
+    (`access.pool_org`, by the facts of the access decision itself), and whether a subscription of that organization
+    counts for it: any, with `since_start` one stored after the session was created. A session left out is judged as
+    every other one. For one whose program the hub chooses again the subscriptions of both programs count, each as for
+    an orchestrator of that program. It reads nothing without a hosted orchestrator, else a few statements for each; the
+    subscriptions an organization has for one program and device are read once for all of them. It writes nothing: a
+    caller may take the audit lock only later, and a decision writes the prepared candidate rows while it holds that
+    lock (`agent_hub.models.candidate_rows.read`)."""
     known = settings.access()
     hosted = [session for session, facts in failed.items() if facts.get("hosted") and _pin(facts) is not None]
     if known is None or not hosted:
         return {}
-    rows = connection.execute(_HOSTED, (hosted,)).fetchall()
-    tied = load.pinned_tasks(connection, {row[3] for row in rows if row[5] is not None})
-    by_wg = load.structural_devices(connection, {row[4] for row in rows})
-    pool = _Pool(connection, known.root_key)
+    verified = access.platform_once(known.root_key)
+    verified.store, verified.shared = False, {}
+    now = datetime.now(UTC)  # only the relay of a relayed family reads it, and no hosted orchestrator has one
     found: dict[UUID, bool] = {}
-    for session, org, owner, task, wg, chosen in rows:
-        walk = reach.walked(connection, task, owner, session)
-        if not walk.hosted:
+    kept: dict[tuple[object, ...], list[UUID]] = {}
+    for session in hosted:
+        decided = access.facts_of(connection, session, now, known.root_key, verified)
+        if decided is None:
             continue
-        devices = {device: has for device, has in by_wg[wg].items() if task not in tied or device == chosen}
         # one of the first program is judged without a pin, as the hub leaves it (`agent_hub.agents.pinning`)
-        either = [replace(walk, pinned=pin) for pin in (None, pinning.SECOND)] if _open(failed[session]) else [walk]
-        served: dict[str, frozenset[str]] = {}
-        for asked in either:
-            for device, ids in pool.served(org, owner, asked, devices).items():
-                served[device] = served.get(device, frozenset()) | ids
-        records = sorted({record for ids in served.values() for record in ids})
-        if not records:
-            continue
-        if not since_start or connection.execute(STORED_SINCE, (records, session)).fetchone() is not None:
-            found[session] = True
-        elif not pool.own(owner, [device for device, ids in served.items() if not ids]):
-            found[session] = False
+        either = [replace(decided, pinned=pin) for pin in (None, pinning.SECOND)]
+        for facts in either if _open(failed[session]) else [decided]:
+            if found.get(session):
+                break
+            org = access.pool_org(connection, facts)
+            if org is None:
+                continue
+            if not since_start:
+                found[session] = True
+                continue
+            key = (org, facts.device, facts.pinned, facts.takes_further)
+            if key not in kept:
+                kept[key] = _pool_records(connection, facts, org)
+            found[session] = connection.execute(STORED_SINCE, (kept[key], session)).fetchone() is not None
     return found
 
 

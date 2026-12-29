@@ -614,7 +614,6 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
         with keys.hub.pool.connection() as connection:
             pinning.store(connection, task, pinning.SECOND, T0)
     access_cases.lacking(_desk(keys), case, session)
-    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)  # only a device that runs its program counts
     failed, attempt = UUID(session), object()
     monkeypatch.setattr(retry, "planned", lambda *_args: attempt)
 
@@ -688,7 +687,6 @@ def test_what_counts_for_a_hosted_orchestrator_is_read_without_a_write(
     else:
         _further(keys, writer, 20)
     access_cases.lacking(_desk(keys), case, session)
-    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)  # only a device that runs its program counts
     _holds_key(keys)
     failed = UUID(session)
     written = "SELECT (SELECT count(*) FROM hub.access_candidate) + (SELECT count(*) FROM hub.access_candidate_list)"

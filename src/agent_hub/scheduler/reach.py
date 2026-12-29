@@ -645,34 +645,6 @@ def _hosted(
     return list(records.values()), served
 
 
-def hosted_records(
-    connection: Connection,
-    org: UUID | str,
-    owner: UUID | str,
-    walk: Walk,
-    devices: Sequence[str],
-    *,
-    platform: PlatformState | None,
-) -> dict[str, frozenset[str]]:
-    """By device of `devices`, the records of the walk's program a hosted orchestrator of `owner` in `org` may run on
-    there: those of the one organization that serves it on that device (`_hosted`), only the ones the device opens
-    itself. A device where no organization serves is left out. Each device is judged alone, by its own organizations,
-    features and platform state, so nothing one device has counts for another; the number of statements does not grow
-    with the devices (`agent_hub.sessions.model_kinds.pooled`)."""
-    from agent_hub.credentials.eligibility import owners_by_device  # noqa: PLC0415 - eligibility reaches the scheduler
-
-    records, served = _hosted(connection, str(org), owner, walk.serving(), devices, platform=platform)
-    if not served:
-        return {}
-    opens = owners_by_device(connection, served, {record.owner for record in records})
-    return {
-        device: frozenset(
-            record.id for record in records if record.id in ids and record.owner in opens.get(device, set())
-        )
-        for device, ids in served.items()
-    }
-
-
 def _verified(
     connection: Connection, records: Sequence[_Record], walk: Walk, platform: PlatformState | None
 ) -> list[_Record]:

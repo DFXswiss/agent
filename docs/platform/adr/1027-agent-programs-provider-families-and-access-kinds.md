@@ -916,9 +916,7 @@ Decided by the pull request, each with its reason:
    Reason: with such a task nobody decided for a program and no conversation belongs to one.
 2. **The next attempt chooses the program again.**
    Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).
-   That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up, also one that opens a task closed since.
-   It holds as well for every other start of the hub after such a failure: a report on a pull request, auto-fix, the guard of open pull requests, the coordinator's wake, a monitor's run and the notices of a hosted orchestrator (`rechoice.after_failure`).
-   When only its device kept the session from its access, the platform's own starts keep the program and try another device first.
+   That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up.
    Reason: a login that continues a task which then starts on the other program would end in the same failure.
 3. **What somebody decided stays.**
    A combination a person named, an admin-set default, a program a named model decided and a model a person chose are never chosen again.
@@ -933,7 +931,6 @@ Decided by the pull request, each with its reason:
    The hub gives it no pin for the first program, so one created while its organization had no subscription continued only with a login of the first one.
    Without a pin, without a named model and without work it now continues with a subscription of either program of an organization of its owner, and the hub makes the choice of section 13 again before the attempt.
    The second program chosen like this is pinned with `by_hub`, so it is as open as the first one.
-   What counts is judged on every device its task may run on, each alone, and not only on the one it failed on (`agent_hub.sessions.model_kinds.pooled`): the next attempt may go to another device, and a login judged on the failed one alone was used up.
    A second program pinned before this release carries no `by_hub` and stays: the stored row does not tell the hub's choice from a person's.
 7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
    It walks those then as every session does, but it got the first program whatever its owner held.

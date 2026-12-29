@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-371 section 1): what the hub reads about hosted orchestrators that wait for an
 access stays within 100 ms per call, for both agent programs: whether a subscription of the organization that serves one
-counts for it on a device its task may run on (`agent_hub.sessions.model_kinds.pooled`), at each of its callers.
+counts for it (`agent_hub.sessions.model_kinds.pooled`), at each of its callers.
 
 The scene, chosen, not read from production: the owner is a member of `EMPTY_ORGS` organizations in which the device
 acts and that have no subscription, all of them asked before the one that serves (`access.pool_org` takes the first by
@@ -28,7 +28,6 @@ import pytest
 
 from agent_hub.agents import combinations, pinning
 from agent_hub.contexts import watch
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
@@ -86,9 +85,6 @@ def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_100_
             for task in tasks.values():
                 pinning.store(connection, task, pin, T0)
     access_cases.lacking(_desk(keys), case, *sessions)
-    # both devices of the workgroup run either program, so both are judged
-    runs = [AGENT_CODEX, PROGRAM_SESSIONS]
-    keys.execute("UPDATE hub.device SET features = %s WHERE id = ANY(%s::uuid[])", runs, [device.id, keys.issuer.id])
     if second:
         _org_record(keys)
         _holds_key(keys)

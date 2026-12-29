@@ -1471,21 +1471,8 @@ def _start(
     scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
     session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request, #2397 on `develop`,
     V17). `decided`: the placement the caller decided before it took the task's row (`placement`; the sweep of
-    auto-fix, so it holds no row while the placement reads).
-
-    After a start without a model access the hub chooses the program it chose itself again before the placement
-    (`agent_hub.sessions.rechoice.after_failure`; a report starts at most `STARTS_PER_REPORT` tasks, so it makes no more
-    choices than that). With `decided` that runs under the audit lock `placed` tries, as every choice does, and when the
-    program changed the placement decided for the former one is void: the scheduler's worker places the session, as for
-    `later`, so no placement reads under the row."""
-    from agent_hub.sessions import rechoice  # noqa: PLC0415 - its imports reach this area
-
+    auto-fix, so it holds no row while the placement reads)."""
     at = _start_at(connection, task.id, now)
-    if decided is not None and placed is not None:
-        placed()
-        placed = None
-    if rechoice.after_failure(connection, task, at) and decided is not None:
-        decided, later = None, True
     decision: Decision
     if decided is not None:
         decision = decided

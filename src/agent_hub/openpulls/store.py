@@ -554,18 +554,13 @@ def start_main(
     `contexts.watch._start`), reopening a closed task as a person's prompt does; also the start of the coordinator's
     wake for a job no session can take (`agent_hub.coordinator.store.wake`, ADR-1417 addendum of 2026-12-21).
     `decided`: the placement the caller decided before it ended the session this one replaces
-    (`agent_hub.coordinator.untaken`). After a start without a model access the hub chooses the program it chose itself
-    again before the placement (`agent_hub.sessions.rechoice.after_failure`); a session `untaken` replaces had its
-    access and was ended as `stalled`, so its program stays."""
-    from agent_hub.sessions import rechoice  # noqa: PLC0415 - its imports reach this area
+    (`agent_hub.coordinator.untaken`)."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
         "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
     ).fetchone()
     at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
-    if decided is None:
-        rechoice.after_failure(connection, task, at)
     decision = decided or load.decide(
         connection,
         task.wg_id,

@@ -18,10 +18,10 @@ from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.whole import WholeCursor
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
 from agent_hub.http import timing
+from agent_hub.models import access
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
-from agent_hub.scheduler import reach, settings
+from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_kinds, prompts, recovery
 from agent_hub.sessions.taskstate import TaskRow
@@ -496,10 +496,8 @@ def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
 def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: access_cases.Case, served: bool
 ) -> None:
-    """Its owner holds no access: the subscriptions of the organization that serves it on a device its task may run on
-    count (`reach.hosted_records`)."""
+    """Its owner holds no access: the subscriptions of the organization that serves it (`access.pool_org`) count."""
     desk = checkpoints.outbox.desk
-    desk.execute("UPDATE hub.device SET features = features || %s::text[]", [AGENT_CODEX, PROGRAM_SESSIONS])
     task, session = scene(checkpoints)
     if case.pin is not None:
         desk.execute(
@@ -513,8 +511,8 @@ def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
     failed(checkpoints, session, case.reason)
     access_cases.lacking(desk, case, session)
     settings.bind(desk.hub.config)
-    on = {str(checkpoints.scene.device.id): frozenset({str(uuid7())})} if served else {}
-    monkeypatch.setattr(reach, "hosted_records", lambda *_asked, **_platform: on)
+    org = UUID(str(desk.org)) if served else None
+    monkeypatch.setattr(access, "pool_org", lambda _connection, _facts: org)
     expected = answer("started" if served else "waits")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + served,)]

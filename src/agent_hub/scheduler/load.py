@@ -493,27 +493,6 @@ def other_structural(
     return bool(row is not None and row[0])
 
 
-def structural_devices(connection: Connection, wgs: Iterable[UUID]) -> dict[UUID, dict[str, frozenset[str]]]:
-    """By workgroup of `wgs` the devices a session of it may ever run on, by ID, each with the features it announced:
-    those `candidates` finds by the conditions that do not depend on the moment (`structural_sql`), so one that is
-    offline or full now counts, as for `other_structural`. One statement for all of them, none without a workgroup."""
-    wanted = sorted(set(wgs))
-    found: dict[UUID, dict[str, frozenset[str]]] = {wg: {} for wg in wanted}
-    if not wanted:
-        return found
-    rows = connection.execute(
-        "SELECT a.wg_id, d.id::text, d.features"
-        + ASSIGNED
-        + " WHERE a.wg_id = ANY(%s::uuid[]) AND a.unassigned_seq IS NULL"
-        + structural_sql()
-        + " ORDER BY d.id",
-        (uuid_array(wanted),),
-    ).fetchall()
-    for wg, device, features in rows:
-        found[wg][device] = frozenset(features or ())
-    return found
-
-
 def among(found: list[Candidate], devices: Collection[str] | None) -> list[Candidate]:
     """The candidates among `devices`, those that open an access of the child
     (`agent_hub.agents.combinations.Combination.devices`); all of them for None."""

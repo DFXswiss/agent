@@ -42,7 +42,7 @@ from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitorops import messages, placement
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, rechoice
+from agent_hub.sessions import failover
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import HUB, audit, lock_task
@@ -119,18 +119,7 @@ def place(
         # the device that keeps the parked orchestrator's state is preferred (never the only candidate, E-78 point 6),
         # so the new session takes it over without a new browser approval (ADR-940 section 7, 2026-12-22)
         pin = load.Pin(str(kept), None)
-    rechoice.after_failure(connection, task, at)  # after a start without a model access, before the placement
-    # `task`: only a device that runs the program of the orchestrator and opens a subscription that serves it there
-    decision = load.decide(
-        connection,
-        task.wg_id,
-        at,
-        online_seconds,
-        pin=pin,
-        owner=task.owner_id,
-        task=task_id,
-        model=load.task_model(connection, task_id),
-    )
+    decision = load.decide(connection, task.wg_id, at, online_seconds, pin=pin, owner=task.owner_id)
     created_id = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
     create_main_session(connection, task, created_id, decision, at, actor=HUB, effects=effects, reason=REASON)
     detail = {
