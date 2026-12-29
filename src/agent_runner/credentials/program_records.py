@@ -308,9 +308,9 @@ async def store_login(
 ) -> int:
     """Store a login as the owner's record `record_id` of `kind`, a further one or the primary one; without an ID as
     the primary one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same
-    account - the address of the record stay unless `fields` names them. With `same_account` a login of another account than the
-    record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no longer
-    the one the login began with (`subscriptions.check_started`)."""
+    account - the address of the record stay unless `fields` names them. With `same_account` a login of another account
+    than the record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no
+    longer the one the login began with (`subscriptions.check_started`)."""
     how: dict[str, Any] = {"kind": kind, "same_account": same_account, "started": started}
     how |= {"delays": delays, "sleep": sleep}
     if record_id is not None:
