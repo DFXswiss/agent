@@ -8331,8 +8331,9 @@ the hub made no decision), because the child starts before the next device state
 (`agent_hub.models.access.model_of`).
 For a review subagent of a preferred Review 2 model the hub cannot use it decides for the base's `review2_model`
 instead (ADR-1882 amendment of 2026-12-23): `session.requested_model` and `child_model` then name that model, required,
-and the runner starts the child on `child_model`, not on the request's `model_id`; the request's `model_id` counts at
-the runner only for an answer whose `child_model` names no model (ADR-818 §5, amendment of 2026-12-23).
+and the runner starts the child on `child_model`, not on the request's `model_id` (ADR-818 §5, amendment of 2026-12-23).
+A `child_model` with `model_id` null is the hub's decision too: the runner starts the child on its program's default, also when the request named a model (rule E-76, ADR-1027 amendment of 2026-12-29).
+The request's `model_id` counts at the runner only for an answer without `child_model` (an older hub).
 The hub decides the access for the registration's `child_model`, else the
 model of the task owner's setting for subagents, else the task's (the request's and the task's required when a person
 chose them, a preference when the hub chose them as an executor or role model, ADR-1012 §4; the setting's always

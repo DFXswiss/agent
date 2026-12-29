@@ -278,6 +278,34 @@ def test_a_refused_null_of_a_session_that_moved_on_is_followed_by_its_current_st
     run(body)
 
 
+@each_kind()
+def test_the_final_state_goes_again_when_an_earlier_one_was_refused_in_the_same_push(
+    harness: Harness, subscription_kind: str
+) -> None:
+    """`working` and `stopped` of one session wait together and are both refused for a null: the one answer a session
+    gets in a push is for the later body, so the hub learns that it ended and hears nothing of the older state."""
+    sent, known = fields_of(subscription_kind)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await rolled_back(env)
+            session_id = await add_session(env, "stopped", model_access="subscription")
+            for state in ("working", "stopped"):
+                await env.enqueue("session_transition", transition(session_id, state, **sent))
+            outcome = await env.sync.pusher.push_once()
+            assert (outcome.sent, env.sync.pusher.rejected) == (2, 2)  # one push held both
+            await env.sync.pusher.drain()
+            set_nulls_aside(env)
+            assert [item["body"] for item in env.hub.items()] == [
+                transition(session_id, "working", **sent),
+                transition(session_id, "stopped", **sent),
+                transition(session_id, "stopped", **known),
+            ]
+            assert env.sync.pusher.rejected == 2
+
+    run(body)
+
+
 def test_a_refused_report_that_named_null_goes_once_more_without_it(harness: Harness) -> None:
     """The refused step named no null, but the full state that follows does: it is refused in turn and goes again
     without the null, still as a full-state report. That one is not repeated when the hub refuses it too."""
