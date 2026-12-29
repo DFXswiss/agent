@@ -89,10 +89,9 @@ stored version to keep (`expected_version` 0), is `400 params_invalid`.
 **A write that ends the login** (`logout: true`, ADR-1882 as amended on 2026-12-29). A logout seals the record without a
 token, which the hub cannot see either, and it brings the `address` of its account, because a hub from before takes it
 for a login. With the word no task continues, no used-up mark, block or stored address ends, a renewal the device still
-makes for the former login ends, and the access of the owner's live sessions is decided again. (A logout by ID, `PUT
-/v1/subscriptions/{id}` without `address`, has no such word: it continues tasks as a login without an address does.) It
-is refused where `same_login` is, with it, and with an `account_ref`, which names the account of a login
-(`400 params_invalid`).
+makes for the former login ends, and the access of the owner's live sessions is decided again. It is refused where
+`same_login` is, with it, and with an `account_ref`, which names the account of a login (`400 params_invalid`). A logout
+by ID, `PUT /v1/subscriptions/{id}`, says the same word (`agent_hub.subscriptions.routes`).
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -261,6 +260,14 @@ class RulesPutBody(RecordBody):
     wg: Annotated[str, Field(pattern=UUID7)]
 
 
+class ReplacedRecord(BaseModel):
+    """One stored record a rotation replaces, as the caller opened it (`records.rotate`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=UUID7)]
+    sig: Signature
+
+
 class RotateBody(BaseModel):
     """Body of `POST /v1/me/credentials/rotate`."""
 
@@ -268,6 +275,7 @@ class RotateBody(BaseModel):
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     records: list[dict[str, Any]] = Field(max_length=ROTATION_RECORDS)
+    replaced: list[ReplacedRecord] | None = Field(default=None, max_length=ROTATION_RECORDS)
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
@@ -502,6 +510,7 @@ async def rotate_credentials(context: Context, principal: CurrentPrincipal, body
             records=body.records,
             now=now,
             root_key=context.config.platform_root_key,
+            replaced={item.id: b64u_decode(item.sig) for item in body.replaced or ()},
         )
         kinds = dict(
             connection.execute(

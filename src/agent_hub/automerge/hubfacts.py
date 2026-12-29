@@ -28,8 +28,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
   costs none of them. The files of a pull request come from the comparison of its base's and its head's SHA, whose
   paths, states and counts stay without any code (`AppRead._pull_files`): GitHub's own list names no head in its path,
-  so a kept one could serve another head (three reviews of #2617), and it is read only where the comparison does not
-  give the figures GitHub names for the pull request.
+  so a kept one could serve another head (three reviews of #2617), and it is read, one counted read per 100 entries,
+  only where no comparison is asked for the files (a fork, or `COMPARE_FILES` counted files or more) or the comparison
+  does not read, names other figures than GitHub for the pull request, or has `COMPARE_FILES` entries or more, which
+  may be cut, also for fewer counted files (a type change is two entries and one file, `_file_facts`). The comparison
+  of the same pair asked only for its merge base (`declared.merge_base`) takes no file from its page and is asked
+  whatever the count.
 - **A file a repository does not have** (`AppRead._file`): GitHub's `404` carries no ETag, so it cost each rebuild one
   counted read per missing file; now it is kept, for good at a commit's SHA and confirmed by the free listing of its
   directory at a branch.
@@ -211,7 +215,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -448,7 +452,9 @@ _PULL_FILES_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0
 COMPARE_FILES = 300
 """The files GitHub names in a comparison at most, all on its first page. A page of this many entries or more may be
 cut and never stands in for a list (`_file_facts`, `_files_moved`), whatever it holds: a pull request with this many
-files or more is listed page by page (`AppRead._pull_files`), as elsewhere in the repository (Review 1 of #4289)."""
+counted files or more asks no comparison for its files, and one with fewer whose comparison has this many entries or
+more (a type change is two entries and one file) falls back after it; both are listed page by page
+(`AppRead._pull_files`), as elsewhere in the repository (Review 1 of #4289)."""
 _CONTENTS_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/contents/(.+)")
 LISTING_MAX = 1000
 """GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
@@ -837,9 +843,9 @@ class AppRead:
 
     def _pair(self, path: str, max_pages: int) -> tuple[str, dict[str, Any]] | None:
         """The comparison of the base's and the head's SHA of the pull request whose file list `path` names, with the
-        build's newest answer of that pull request; None for another path, a fork, more files than a comparison or the
-        asked pages hold and a pull request not read yet. A pull request of `COMPARE_FILES` files or more asks no
-        comparison: its page would have that many entries or more and could not be used (`_file_facts`)."""
+        build's newest answer of that pull request; None for another path, a fork, more files than the asked pages hold
+        and a pull request not read yet. A pull request of `COMPARE_FILES` counted files or more asks no comparison for
+        its files: its page would have that many entries or more and could not be used (`_file_facts`)."""
         match = _PULL_FILES_RE.fullmatch(path)
         if match is None:
             return None
@@ -854,8 +860,10 @@ class AppRead:
     async def _pull_files(self, path: str, max_pages: int, ask: Callable[[], Any]) -> Any:
         """The files of a pull request (`GET /pulls/{n}/files`) as the comparison of its base's and its head's SHA names
         them, read once per pair and then given from `SETTLED` without a request. `ask`'s list, as before, where there
-        is no such pair (`_pair`), where GitHub's figures of the pull request differ (`_file_facts`) and where the
-        comparison does not read. A pair that did not fit is kept as such, so it costs no second comparison."""
+        is no such pair (`_pair`: a fork, `COMPARE_FILES` counted files or more), where GitHub's figures of the pull
+        request differ or the comparison has `COMPARE_FILES` entries or more, also for fewer counted files
+        (`_file_facts`), and where the comparison does not read. A pair that did not fit is kept as such, so it costs no
+        second comparison. The same comparison asked only for its merge base (`declared.merge_base`) takes no file."""
         cache, pair = self.settled_cache, self._pair(path, max_pages)
         if cache is None or pair is None:
             return await ask()
@@ -4190,6 +4198,13 @@ _KEPT_MANY_RECORDED = (
 """`_KEPT_MANY` with the review columns of each pull request, the classes their records confirm and the time of the
 Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), read only while the switch
 `records_decide` is on."""
+_NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""`kept_many` runs without JIT compilation, local to the caller's transaction (one statement, so psycopg may prepare
+it; as `agent_hub.automerge.hubdecide.NO_JIT` and `agent_hub.contexts.store.NO_JIT` for theirs). With a plan of the
+values of the largest report (100 links) the estimate of `_KEPT_MANY_RECORDED`, with its subplans of the review
+columns per link, passed `jit_above_cost`, and compiling took about 310 ms on each of the first calls of a connection,
+until the generic plan with its smaller estimate took over (`test_holds_timing.py`, the measuring run of #4209, where
+every call is timed); the read itself takes about 10 ms."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
@@ -4247,6 +4262,7 @@ def kept_many(
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
+    connection.execute(_NO_JIT)
     rows = connection.execute(
         _KEPT_MANY_RECORDED if records else _KEPT_MANY,
         {

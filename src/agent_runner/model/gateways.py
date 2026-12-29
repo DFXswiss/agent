@@ -116,7 +116,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent_runner.credentials import cache, program_records
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, credential_not_taken
 from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation, served
@@ -746,13 +746,15 @@ async def owner_target(
     # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions, and so is
     # one that holds another record of the owner at that version (the stamp names its record, for every family), and one
     # that holds the owner's record of the other kind: an API key and a subscription of the same owner may both be at
-    # version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1)
+    # version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1). A login
+    # stored again under the same ID and version is another one as well: its signature tells (`Stamp.signature`)
     record = access.record_of(found)
     if (
         known is not None
         and held.kind == kind
         and held.owner(session) == owner
         and (known.version, known.record) == (found[0], record)
+        and access.same_login(known.signature, cache.signature(found[1]))
     ):
         return known, None
     return await _opened_target(env, session, wanted, family)
@@ -768,13 +770,14 @@ async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, fa
         if isinstance(opened, str):
             return KEEP
         body = access.own_body(env, wanted, str(kind), opened, family)
-        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.source), body
+        sig = opened.signature
+        return Stamp(str(kind), owner, version=opened.version, record=opened.source, signature=sig), body
     first = await access.owner_opened(env, owner, credential_kind)
     if isinstance(first, str):
         return KEEP
     upstream = access.upstream_anthropic(env.context)
     body = provision.owner_credential(kind=str(kind), secret=first.secret, upstream=upstream, catalog=env.catalog)
-    return Stamp(access=str(kind), owner_id=owner, version=first.version, record=first.source), body
+    return Stamp(str(kind), owner, version=first.version, record=first.source, signature=first.signature), body
 
 
 async def bound_target(env: SessionEnv, session: LocalSession, name: str) -> tuple[Stamp, dict[str, Any] | None] | str:
@@ -1472,8 +1475,24 @@ def subscribe(context: Any) -> None:
     found.subscribed = True
 
 
+async def _overtaken(context: Any, record_id: str, replaced: Mapping[str, Any]) -> bool:
+    """The login a renewal was made of, the sealed record `replaced`, is not the present one any more: the copy by its
+    ID is another login, or this device knows of a newer one (`cache.superseded`)."""
+    async with store_session(context.pool) as conn:
+        copy = await subscriptions.cached(conn, record_id)
+        if copy is not None and copy.state != (replaced["header"]["version"], cache.signature(replaced)):
+            return True
+        return await cache.superseded(conn, replaced)
+
+
 async def hand_over(
-    context: Any, record_id: str, version: int, token: str, expires_at: str | None = None, *, at: str | None = None
+    context: Any,
+    record_id: str,
+    version: int,
+    token: str,
+    expires_at: str | None = None,
+    *,
+    replaced: Mapping[str, Any] | None = None,
 ) -> None:
     """A renewal of this device (`quota.renewal`, module docstring): the new token of the shared subscription
     `sub-<record_id>` becomes the pool's entry with the identity of the record version that will hold it and its end
@@ -1483,16 +1502,25 @@ async def hand_over(
     stays, so the former token of the entry is not handed out either, and the verified use of the record stays. Every
     hand-over to a pool marks its version (`operator.handed`), whatever its token is and whether the pool holds the
     entry, so no refresh publishes a lower version of the record (Review 2 of #2371 at 3ef3e7ad), unless the record was
-    signed later than the login the renewal replaced, which was signed `at`: that one was stored again."""
+    signed later than the login the renewal replaced, the sealed record `replaced`: that one was stored again.
+
+    The hand-over is bound to that login, by its time and signature: once another one took its place on this device
+    (`_overtaken`) neither the pool nor a session changes. That is decided under the pool's lock (`Pool.refreshing`), so
+    no refresh opens the new login between the decision and the entry."""
     pool = operator.pool_for(context)
     service = running_service(context)
     name = operator.SHARED_PREFIX + record_id
-    if pool is not None:
-        operator.handed(pool, name, version, at)
-    if pool is None or service is None or name not in pool.shared or operator.parse_token(token.encode()) is None:
+    if pool is None:
         return
-    if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token), expires_at):
-        return
+    async with pool.refreshing:
+        if replaced is not None and await _overtaken(context, record_id, replaced):
+            pool.log(f"runner.model hand_over_superseded id={record_id} version={version}")
+            return
+        operator.handed(pool, name, version, None if replaced is None else str(replaced["header"]["ts"]))
+        if service is None or name not in pool.shared or operator.parse_token(token.encode()) is None:
+            return
+        if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token), expires_at):
+            return
     env = service.env
     for session in await live_sessions(env, set(service.tasks), RENEWED):
         if pool.bindings.get(session.id) == name:

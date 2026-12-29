@@ -387,18 +387,18 @@ def test_a_version_that_changes_while_the_record_is_opened_is_not_claimed(
 ) -> None:
     async def body(env: Env) -> None:
         found = await running(env, "api_key")
-        real = cache.opened_header
+        real = cache.opened_copy
         changes: list[str] = []
 
         @contextlib.asynccontextmanager
         async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
-            async with real(context, owner, kind) as header_body:
+            async with real(context, owner, kind) as copy_body:
                 # the credential step stores a new version (or purges) while the record is open
                 async with env.pool.connection() as conn:
                     await conn.execute(changes.pop(0))
-                yield header_body
+                yield copy_body
 
-        monkeypatch.setattr(cache, "opened_header", opened)
+        monkeypatch.setattr(cache, "opened_copy", opened)
         changes.append("UPDATE runner.credential_cache SET version = 2")
         opening = await access.owner_opened(found.session_env, desired().owner_id, "anthropic_api_key")
         assert isinstance(opening, access.Opened)

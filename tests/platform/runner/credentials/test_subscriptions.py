@@ -18,13 +18,14 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
+from agent_runner.orgs import audit
 from agent_runner.quota.reader import QuotaOptions
 from agent_runner.sessions import service as session_service
 from agent_runner.sync.http import HubRefusal
 
 from .identity_kit import ORG_A
 from .kit import ALICE, BOB, WALL, Env, Stored, ck, kit_env, make_record, ms, opened_addresses, seal_request
-from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
+from .subscription_kit import EVERY_KIND, KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 
@@ -213,7 +214,7 @@ def test_one_list_brings_both_copies_of_a_primary_record_to_the_login_the_hub_ho
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 @pytest.mark.parametrize("owner", [ALICE, ORG_A])
 def test_only_a_record_signed_later_takes_the_place_of_a_higher_version(store_dsn: str, owner: str, kind: str) -> None:
     """A record removed and stored again while the device was away begins at version 1 again. A former version, which a
@@ -279,10 +280,9 @@ async def _held_twice(env: Env, hub: SubscriptionHub, record: str, kind: str) ->
 
 
 EITHER_CACHE = pytest.mark.parametrize("primary", [True, False], ids=["owner", "id"])
-EITHER_KIND = pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 def test_no_version_of_an_ended_generation_is_taken_again(store_dsn: str, kind: str, primary: bool) -> None:
     """The record was removed and stored again: from version 5 to 1. The former version 4 was signed before that login,
@@ -312,7 +312,7 @@ def test_no_version_of_an_ended_generation_is_taken_again(store_dsn: str, kind: 
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 @pytest.mark.parametrize("before", [[(1, 0.0)], [(5, 0.0), (1, 10.0)]], ids=["first", "second"])
 @pytest.mark.parametrize("seen", [True, False], ids=["removal-seen", "removal-missed"])
@@ -346,7 +346,7 @@ def test_a_reset_to_the_version_held_begins_a_generation_as_well(
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 def test_the_clocks_of_a_record_never_stored_again_are_not_compared(store_dsn: str, kind: str, primary: bool) -> None:
     """The next version was signed by a device whose clock is behind, also after a `404` that was none for good."""
@@ -368,7 +368,120 @@ def test_the_clocks_of_a_record_never_stored_again_are_not_compared(store_dsn: s
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("asked", [True, False], ids=["owner-asked", "id-asked"])
+def test_an_earlier_login_of_the_same_version_is_refused_without_a_known_reset(
+    store_dsn: str, kind: str, primary: bool, asked: bool
+) -> None:
+    """The device sees the record for the first time after it was stored again, so it knows of no generation. The former
+    version 1 is refused in either cache all the same, and the next write passes, also one a slower clock signed."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 1
+        present = (record, 1, hub.served[record].record["sig"])
+        _offer(hub, record, kind, 1, at=0, primary=asked)
+        assert await _read(env, record, kind, primary=asked) == (1 if asked == primary else None)
+        assert "code=version_conflict" in env.log()
+        assert await _stands(env, present, primary=primary)
+        _offer(hub, record, kind, 2, at=-10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 2
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_refused_login_begins_no_generation(store_dsn: str, kind: str, primary: bool) -> None:
+    """The other cache is behind at version 5, and version 1 was signed after that one but before version 6, which this
+    cache holds. It is refused there and leaves no start behind: the next version, signed by a slower clock, passes."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        for version, at, read in ((5, 0.0, not primary), (6, 20.0, primary)):
+            _offer(hub, record, kind, version, at=at, primary=read)
+            assert await _read(env, record, kind, primary=read) == version
+        _offer(hub, record, kind, 1, at=10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 6
+        assert "code=version_conflict" in env.log()
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+        _offer(hub, record, kind, 7, at=5, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 7
+
+    run(store_dsn, body)
+
+
+def test_an_earlier_login_answered_uncached_is_refused_as_well(store_dsn: str) -> None:
+    """The primary record of the second program, asked for by its ID: the owner's copy is the later one."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, PROGRAM_KIND, 1, at=10, primary=True)
+        assert await _read(env, record, PROGRAM_KIND, primary=True) == 1
+        _offer(hub, record, PROGRAM_KIND, 1, at=0, primary=True)
+        with pytest.raises(RecordRefused, match="version_conflict") as refused:
+            await subscriptions.fetch(env.context, record, PROGRAM_KIND)
+        assert refused.value.primary_of == ALICE
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("at", [-10.0, 0.0], ids=["clock-behind", "same-millisecond"])
+def test_a_login_served_after_a_seen_removal_stands_whatever_clock_signed_it(
+    store_dsn: str, kind: str, primary: bool, at: float
+) -> None:
+    """The device held none of the record any more, so what the hub serves then is the present login, and every report
+    about it is stored, although its author's clock is behind the one of the login that left."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 5, at=0, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 5
+        del hub.served[record]
+        env.hub.records.pop((ALICE, kind), None)
+        assert await _read(env, record, kind, primary=primary) is None
+        for _read_again in range(2):
+            _offer(hub, record, kind, 1, at=at, primary=primary)
+            assert await _read(env, record, kind, primary=primary) == 1
+            assert await _stands(env, (record, 1, hub.served[record].record["sig"]), primary=primary)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("first", [True, False], ids=["owner-first", "id-first"])
+def test_of_two_logins_signed_at_the_same_time_the_higher_version_is_kept_in_mind(
+    store_dsn: str, kind: str, first: bool
+) -> None:
+    """The two caches hold versions 5 and 6 of one record, signed in the same millisecond, and both leave."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        for version, primary in ((5, True), (6, False)):
+            _offer(hub, record, kind, version, at=0, primary=primary)
+            assert await _read(env, record, kind, primary=primary) == version
+        for primary in (first, not first):
+            if primary:
+                assert await cache.purge(env.context, ALICE, kind)
+            else:
+                assert await subscriptions.purge(env.context, record, kind)
+        found = await env.rows("SELECT gone_version, gone_ts FROM runner.subscription_generation")
+        assert found == [(6, ms(WALL))]
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
 @EITHER_CACHE
 def test_a_removal_the_device_saw_begins_a_generation_as_well(store_dsn: str, kind: str, primary: bool) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
@@ -386,7 +499,7 @@ def test_a_removal_the_device_saw_begins_a_generation_as_well(store_dsn: str, ki
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 def test_a_write_of_this_device_keeps_the_start_of_the_generation(store_dsn: str, kind: str, primary: bool) -> None:
     """Its clock is behind the one that signed the login stored again: it signs no time before that one, so its own
@@ -416,7 +529,7 @@ def test_a_write_of_this_device_keeps_the_start_of_the_generation(store_dsn: str
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 def test_a_write_over_a_login_a_faster_clock_signed_begins_no_generation(
     store_dsn: str, kind: str, primary: bool
@@ -446,7 +559,7 @@ def test_a_write_over_a_login_a_faster_clock_signed_begins_no_generation(
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 @pytest.mark.parametrize("version", [6, 5, 1], ids=["next-version", "same-version", "lower-version"])
 def test_a_login_never_stands_again_once_the_newer_one_left_its_cache(
@@ -485,7 +598,7 @@ def test_a_login_never_stands_again_once_the_newer_one_left_its_cache(
 WAITING = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 def test_no_login_enters_an_empty_cache_while_a_report_is_stored(store_dsn: str, kind: str, primary: bool) -> None:
     """Only one cache holds the login a report is about. The next one reaches the other cache, which has no row to lock,
@@ -511,14 +624,14 @@ def test_no_login_enters_an_empty_cache_while_a_report_is_stored(store_dsn: str,
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 @pytest.mark.parametrize("at", [0.0, 60.0], ids=["same-time", "clock-ahead"])
 def test_a_write_knows_the_time_of_a_login_that_left_the_cache(
     store_dsn: str, kind: str, primary: bool, at: float
 ) -> None:
-    """The next version is signed no earlier than it. A version that is not above it stores the deleted record again and
-    is signed after it, also when both clocks name the same millisecond."""
+    """The next version is signed no earlier than it. One of the same version or a lower one, version 1 of the deleted
+    record for example, takes its place and is signed after it, also when both clocks name the same millisecond."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -535,24 +648,192 @@ def test_a_write_knows_the_time_of_a_login_that_left_the_cache(
     run(store_dsn, body)
 
 
+@EVERY_KIND
 @pytest.mark.parametrize("first", [True, False], ids=["owner-first", "id-first"])
-def test_a_write_knows_the_later_login_of_the_other_cache(store_dsn: str, first: bool) -> None:
-    """The primary record of the first program is kept in both; only one of them holds the login signed last."""
+def test_a_write_knows_the_later_login_of_the_other_cache(store_dsn: str, kind: str, first: bool) -> None:
+    """The primary record of the first program is kept in both, one of the second only while its use changes; only one
+    of them holds the login signed last."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         record, login = uuid7(), subscription_body("double-subscription-token-own")
         for version, at, primary in ((5, 0.0, first), (6, 60.0, not first)):
-            _offer(hub, record, KIND, version, at=at, primary=True)
-            assert await _read(env, record, KIND, primary=primary) == version
-        for version, signed in ((6, ms(WALL + 60)), (5, ms(WALL + 60.001))):
-            sealed = await cache.seal(env.context, ALICE, KIND, record, version=version, body=login)
+            _offer(hub, record, kind, version, at=at, primary=primary or kind == KIND)
+            assert await _read(env, record, kind, primary=primary) == version
+        for version, signed in ((6, ms(WALL + 60)), (5, ms(WALL + 60.001))):  # over version 5: in place of version 6
+            sealed = await cache.seal(env.context, ALICE, kind, record, version=version, body=login)
             assert sealed["header"]["ts"] == signed
 
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
+@EITHER_CACHE
+def test_no_renewal_signs_a_release_anew_the_other_copy_saw_withdrawn(store_dsn: str, kind: str, primary: bool) -> None:
+    """The hub serves version 4 with the release version 6 withdrew, and only the other cache knows version 6. The
+    renewed version 5 has no release, begins no generation, and version 6 is taken again when the hub returns to it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        released = subscription_body(use={"pool": True, "orgs": [ORG_A, ALICE]})
+        withdrawn = subscription_body(use={"pool": False, "orgs": [ALICE]})
+        record = uuid7()
+
+        async def then(login: dict[str, Any], version: int, at: float, *, own: bool) -> int | None:
+            hub.add(login, owner=ALICE, kind=kind, primary=own, version=version, record_id=record, ts=WALL + at)
+            return await _read(env, record, kind, primary=own)
+
+        assert await then(released, 3, 0, own=primary) == 3
+        assert await then(withdrawn, 6, 10, own=not primary) == 6
+        assert await then(released, 4, 5, own=primary) == 4
+        sig = hub.served[record].record["sig"]
+        sealed = await cache.seal(env.context, ALICE, kind, record, version=4, body=released)
+        if primary:
+            stored = await cache.put_renewal(env.context, ALICE, kind, sealed, 4, sig=sig)
+        else:
+            stored = await subscriptions.put_sealed(env.context, ALICE, record, 4, sealed, sig=sig, kind=kind)
+        assert stored == 5
+        assert hub.opened(record) == withdrawn
+        assert await _stands(env, (record, 5, sealed["sig"]), primary=primary)
+        assert await then(withdrawn, 6, 10, own=primary) == 6
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+async def _write_over(
+    env: Env, hub: SubscriptionHub, record: str, kind: str, body: dict[str, Any], *, primary: bool
+) -> int:
+    """This device seals `body` over the login the hub holds and stores it, under the owner or by the record's ID."""
+    held = hub.served[record].record
+    version = int(held["header"]["version"])
+    sealed = await cache.seal(env.context, ALICE, kind, record, version=version, body=body)
+    if primary:
+        stored = await cache.put_renewal(env.context, ALICE, kind, sealed, version, sig=held["sig"])
+    else:
+        stored = await subscriptions.put_sealed(env.context, ALICE, record, version, sealed, sig=held["sig"], kind=kind)
+    assert stored is not None
+    return stored
+
+
+async def _held(env: Env, record: str, kind: str, *, primary: bool) -> int | None:
+    """The version one of the two caches holds, without a read of the hub."""
+    async with env.pool.connection() as conn:
+        if primary:
+            own = await cache.cached(conn, ALICE, kind)
+            return None if own is None else own[0]
+        copy = await subscriptions.cached(conn, record, kind)
+        return None if copy is None else copy.version
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_login_that_arrives_while_a_write_runs_stays(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, primary: bool
+) -> None:
+    """Another device stores version 6 right after this device's write of version 5, with a clock that is behind. The
+    other cache reads it before the write is answered: the write takes the place of what this device knew before it, and
+    the owner is read again."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        record, send = uuid7(), cache.send_expecting
+        _offer(hub, record, kind, 4, at=0, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 4
+
+        async def answered_late(*args: Any, **options: Any) -> Any:
+            answer = await send(*args, **options)
+            _offer(hub, record, kind, 6, at=-10, primary=not primary)
+            assert await _read(env, record, kind, primary=not primary) == 6
+            return answer
+
+        monkeypatch.setattr(cache, "send_expecting", answered_late)
+        login = subscription_body("double-subscription-token-own")
+        assert await _write_over(env, hub, record, kind, login, primary=primary) == 5
+        held = [await _held(env, record, kind, primary=read) for read in (primary, not primary)]
+        assert held == [5, 6]
+        assert ALICE in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_write_over_a_former_version_keeps_the_withdrawal_in_mind(store_dsn: str, kind: str, primary: bool) -> None:
+    """Version 7 withdrew the release, the hub is back at version 4 and this device writes version 5 over it. Version 6,
+    from before the withdrawal, is a former login when the hub serves it then, and version 7 is not. The next write over
+    the own one is free to release again: whoever writes it saw what was withdrawn."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        released = subscription_body(use={"pool": True, "orgs": [ORG_A, ALICE]})
+        withdrawn = subscription_body(use={"pool": False, "orgs": [ALICE]})
+        record = uuid7()
+
+        async def then(login: dict[str, Any], version: int, at: float, *, own: bool) -> bool:
+            """The hub serves the login and this device takes it; whether it knows a newer one."""
+            hub.add(login, owner=ALICE, kind=kind, primary=own, version=version, record_id=record, ts=WALL + at)
+            assert await _read(env, record, kind, primary=own) == version
+            async with env.pool.connection() as conn:
+                return await cache.superseded(conn, hub.served[record].record)
+
+        assert not await then(released, 3, 0, own=primary)
+        assert not await then(withdrawn, 7, 10, own=not primary)
+        assert await then(released, 4, 5, own=primary)
+        assert await _write_over(env, hub, record, kind, released, primary=primary) == 5
+        assert hub.opened(record) == withdrawn
+        assert await _held(env, record, kind, primary=not primary) is None
+        again = await cache.seal(env.context, ALICE, kind, record, version=5, body=released)
+        assert await cache.open_record(env.context, ALICE, kind, again) == released
+        assert await then(released, 6, 8, own=primary)
+        assert not await then(withdrawn, 7, 10, own=primary)
+
+    run(store_dsn, body)
+
+
+class Between:
+    """A connection to the store on which something happens right after its first statement."""
+
+    def __init__(self, conn: Any, happens: Callable[[], Awaitable[object]]) -> None:
+        self.conn = conn
+        self.happens: Callable[[], Awaitable[object]] | None = happens
+
+    async def execute(self, *args: Any) -> Any:
+        found = await self.conn.execute(*args)
+        if self.happens is not None:
+            happens, self.happens = self.happens, None
+            await happens()
+        return found
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_login_that_leaves_its_cache_meanwhile_is_still_known(store_dsn: str, kind: str, primary: bool) -> None:
+    """What a cache holds and what left one are read at once, so a purge in between hides no login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 5, at=0, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 5
+
+        async def leaves() -> None:
+            await (cache.purge(env.context, ALICE, kind) if primary else subscriptions.purge(env.context, record, kind))
+
+        async with env.pool.connection() as conn:
+            between: Any = Between(conn, leaves)
+            known = await cache._known(between, record, kind)
+            assert [one["version"] for one in known.above(1)] == [5]
+            left = await cache._known(conn, record, kind)
+            assert ([one["version"] for one in left.above(1)], left.held) == ([5], [])
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
 @pytest.mark.parametrize("at", [0.0, 60.0], ids=["same-time", "clock-ahead"])
 def test_a_login_that_stores_a_deleted_record_again_begins_a_generation(store_dsn: str, kind: str, at: float) -> None:
     """This device writes version 1 under the ID of the version 5 it held. Every reader tells the two apart by the time:
@@ -576,7 +857,7 @@ def test_a_login_that_stores_a_deleted_record_again_begins_a_generation(store_ds
     run(store_dsn, body)
 
 
-@EITHER_KIND
+@EVERY_KIND
 @EITHER_CACHE
 def test_a_generation_ends_once_the_deleted_record_is_long_gone(store_dsn: str, kind: str, primary: bool) -> None:
     """The row of a record a cache holds stays however old it is. After the deletion its days begin anew with every
@@ -612,6 +893,42 @@ def test_a_generation_ends_once_the_deleted_record_is_long_gone(store_dsn: str, 
             await cache.lock_generation(other, hub.served[record].record)
             assert await after(2) == (0, 1)  # its record is being written: left to the next round
         assert await after(0) == (1, 0)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_the_retention_never_ends_a_generation_right_after_a_refusal(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, primary: bool
+) -> None:
+    """The boundary is old and the record in no cache. A round of the retention runs once the former version was refused
+    and before that is audited: the time of the refusal is stored already."""
+    rejects = audit.reject
+    deleted: list[int] = []
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        async def reject(*args: Any, **kwargs: Any) -> None:
+            async with env.pool.connection() as conn, conn.transaction():
+                deleted.append(await cache.prune_generations(conn))
+            await rejects(*args, **kwargs)
+
+        await env.add_ck()
+        record = uuid7()
+        for version, at in ((5, 0.0), (1, 10.0)):
+            _offer(hub, record, kind, version, at=at, primary=primary)
+            assert await _read(env, record, kind, primary=primary) == version
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.credential_cache")
+            await conn.execute("DELETE FROM runner.subscription_cache")
+            await conn.execute(
+                "UPDATE runner.subscription_generation SET changed_at = changed_at - make_interval(days => %s)",
+                (cache.GENERATION_KEEP_DAYS + 1,),
+            )
+        monkeypatch.setattr(audit, "reject", reject)
+        _offer(hub, record, kind, 4, at=-10, primary=primary)
+        assert [await _read(env, record, kind, primary=primary) for _ in range(2)] == [None, None]
+        assert deleted == [0, 0]
 
     run(store_dsn, body)
 
@@ -914,7 +1231,7 @@ def test_a_change_without_a_token_creates_nothing_and_keeps_the_address(store_ds
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 def test_a_new_record_of_an_organization_names_it_for_the_first_program(store_dsn: str, kind: str) -> None:
     """ADR-1882, amendment of 2026-12-27: an older runner refuses an organization's record of the first program whose
     body names no use, so a login seals the organization into a new one; it opens one of the second program without. A
@@ -941,7 +1258,7 @@ def test_a_new_record_of_an_organization_names_it_for_the_first_program(store_ds
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 def test_a_login_no_person_chose_never_replaces_another_account(store_dsn: str, kind: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -1071,5 +1388,57 @@ def test_the_reconcile_step_and_the_hint_list_the_changed_owners_subscriptions(s
             found = await subscriptions.cached(conn, record_id)
         assert found is not None
         assert found.version == 2
+
+    run(store_dsn, body)
+
+
+def _asked(env: Env, record: str) -> int:
+    """How often the hub was asked for the record by its ID."""
+    return sum(item.method == "GET" and record in item.target for item in env.hub.requests)
+
+
+@EVERY_KIND
+def test_a_notice_finds_a_further_login_stored_again_at_its_version(store_dsn: str, kind: str) -> None:
+    """The list names the version alone, which did not change: only the notice makes the device read the record,
+    once."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=0, primary=False)
+        assert await _read(env, record, kind, primary=False) == 1
+        _offer(hub, record, kind, 1, at=10, primary=False)
+        present, asked = (record, 1, hub.served[record].record["sig"]), _asked(env, record)
+        assert await subscriptions.sync_owner(env.context, ALICE, kind)
+        assert (await _stands(env, present, primary=False), _asked(env, record)) == (False, asked)
+        subscriptions.noticed(env.context, ALICE)
+        for _list in range(3):
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            assert (await _stands(env, present, primary=False), _asked(env, record)) == (True, asked + 1)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_what_a_notice_owes_is_repeated_only_while_the_hub_cannot_answer(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        answers = [HubRefusal(503, "unavailable"), HubRefusal(403, "forbidden")]
+        tried: list[str] = []
+
+        async def fetch(_context: Any, record_id: str, _kind: str = KIND) -> None:
+            tried.append(record_id)
+            raise answers.pop(0)
+
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=0, primary=False)
+        assert await _read(env, record, kind, primary=False) == 1
+        monkeypatch.setattr(subscriptions, "fetch", fetch)
+        subscriptions.noticed(env.context, ALICE)
+        for expected in (1, 2, 2):  # `503`: again with the next list; `403`: that would fail again
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            assert tried == [record] * expected
 
     run(store_dsn, body)

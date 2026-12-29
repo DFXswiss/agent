@@ -691,7 +691,7 @@ Size limits from `04-crypto.md` E8.
   - Partial index `access_limit_open` (`access_key`) WHERE `ended_at` IS NULL AND `kind` <> `deferred` (rule E-87, hub migration `20261215134311_session_live`): the limits that can still hold, which `agent_hub.models.limits._UNDECIDED` probes for each live session, not every limit ever kept under a key.
   - `session_id` is null only for an `exhausted` mark made from a limit an older runner reported of an own subscription (`quota_limit`), which no session observed (`limits.carry_reported`, hub migration `20261229033535_access_limit_without_session`).
   - Notes: the limits the hub keeps centrally (ADR-818 §6, `agent_hub.models.limits`): a limit holds from `at` until `until`, a new version of its record or `ended_at` (set by a newer reading, or for the block of a record by an answered request after it);
-    an `exhausted` mark of an own subscription also ends by a new version of it that is no login of the same account (a device's renewal, or an upload naming the account the current version's upload named), with `ended_at` set, never before the mark's `at`, and `ended_by` `version` (ADR-818 §6 amendment 2026-12-17);
+    an `exhausted` mark of an own subscription also ends by a new version of it that is no login of the same account (a device's renewal, an upload naming the account the current version's upload named, or a write whose client says that the login stayed, `same_login`), with `ended_at` set, never before the mark's `at`, and `ended_by` `version` (ADR-818 §6 amendment 2026-12-17);
     a `blocked` limit of a record carries in `identity` the version the observation named (`record_version`, ADR-818 §6 amendment 2026-12-14), else the record's version when the hub made the limit;
     a `runner_refused` limit (ADR-818 §5) is kept under the access the refused order named - also `apikey:<owner>` for an own API key and `platform:<device>` for the platform key of a platform device - and holds for 300 s on the device that refused only,
     also for the organization's record of a further program (`access.candidates`, ADR-1882 as amended on 2026-12-23);
@@ -2999,7 +2999,7 @@ The backup exports none of them: a restored hub projects its audit again.
     index (`org_id`,`slot`)
   - Notes: the tokens of every session per five-minute slot, person, access kind and model (ADR-896 §8, hub migration `20261212095519_token_usage`):
     every `usage` item adds its delta, whatever served it - the slot and the person of `subscription_usage`, the access kind from the record it names (pool, the owner's primary record, a record released to the session's organization) else from the runner's `access_origin` and the session's `model_access` (`agent_hub.subscriptions.tokens`);
-    `unknown` when the item says that a subscription the runner cannot name may have served the request (`subscription_unknown`, ADR-103 §1);
+    `unknown` when the record it names may not serve the session (any more), or when the item says that a subscription the runner cannot name may have served the request (`subscription_unknown`, ADR-103 §1);
     the migration took the rows of `subscription_usage` over slot by slot (no cost, the session's model).
     Read per organization and span by `GET /v1/orgs/{org}/usage/hours` for the hours that are not in the day rows (ADR-2880)
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a record released to an organization its owner is an active admin of counts as a record released to the session's organization (ADR-1907).
@@ -3197,6 +3197,15 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `renewal_handover`
   - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (the `platform_seq` of the executor's certification whose keys the copy is sealed to), `subscription_id`, `owner_id`, `base_version` bigint ≥ 0, `sealed` bytea (48 to 196608 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`written`, `gone`, `superseded`,
     `refused`; the three set together); UNIQUE (`device_id`, `subscription_id`, `base_version`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261211140635_renewal_handover`)
+  - Columns since hub migration `20261229075000_renewal_generation`: `kind` text NULL (the subscription kind of the record at the hand-over), `generation` text NULL (64 lower-case hexadecimal digits), `generation_sig` bytea NULL (64 bytes; set together with `generation`).
+    The unique constraint is now `renewal_handover_once` UNIQUE NULLS NOT DISTINCT (`device_id`, `subscription_id`, `base_version`, `generation`, `executor_id`, `executor_seq`).
+    A row without `generation` comes from an older runner or from before the migration, which filled `kind` from the present record of the ID or its history.
+    `kind` is NULL where neither names one, and where a record of the same ID and the other kind was deleted before.
+    Since pull request #4309 a hand-over whose generation is the one of the present record always stores that record's kind, and a row without a kind gets it with the next hand-over that knows it.
+  - Column since hub migration `20261229090300_renewal_proof`: `confirmed_generation` text NULL (64 lower-case hexadecimal digits), the generation a confirmation names.
+    The trigger `renewal_handover_proof` (BEFORE UPDATE, per row) skips an update that confirms a row with a `generation` and does not name exactly that one, so a confirmation of the hub code from before the generations ends no such row, also after a rollback.
+    A row without `generation` is confirmed as before.
+    The migration opened again, once, every row with a `generation` that was confirmed as `written`, `gone` or `superseded` while another generation of the same sender, record and version had a row, because nothing tells which of them that confirmation meant; `hub.row_history` keeps what those rows held.
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
     the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely.
@@ -3859,9 +3868,11 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` uuid PK (the record), `began` text NULL, `gone_version` and `gone_ts` (both NULL or none), `changed_at`
   - Notes: for a subscription record of either program that was removed and stored again under its ID: the signed time (`ts`) of the login that began its present generation; no version signed before it is taken again (§10.6 of [05-runner.md](05-runner.md)).
     One row serves `credential_cache` and `subscription_cache`; `gone_version` and `gone_ts` name the latest signed login that left one of them.
+    A newer login that gives way to this device's own write over a former version (`cache._stands_in`) is one of them.
+    They name the login stored just now instead when the hub serves it once no cache holds the record (`cache.former`).
     The row stays when the record is deleted, because the ID may come back; it holds only an ID, a version and times.
     The task `retention` deletes it 90 days after `changed_at` (the last write, or the last former version the hub served and the device refused), and never while either cache holds the record.
-    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6 of 05-runner.md), so none ever caches a record past the boundary.
+    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6), so none ever caches a record past the boundary.
 - Table: `central_kept_copy` (ADR-538 §4b point 3, runner migrations `20261216230556_central_kept`, `20261219180336_central_ended`)
   - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL, `version` bigint (from 1)
   - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.

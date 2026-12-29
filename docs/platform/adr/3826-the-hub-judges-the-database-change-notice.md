@@ -108,7 +108,7 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, and point 7 is 
    GitHub lists the files of a pull request since the merge base of its base and its head.
    A base that moves during a build can bring another merge base, with an ordinary file swapped for a migration while the number of files, the added and deleted lines and the definition of the checks stay the same.
    A build whose base the notice's rule selects therefore compares, where its last read names another base SHA than its first, the new base's SHA with the head (`GET …/compare/{base}...{head}`) and raises `Moved` unless that comparison names exactly the files it judged, by name, old name and state (`hubfacts._files_moved`).
-   A comparison that does not read, names another number of files or cannot name them all on its one page (300 files or more, third amendment) moves the build as well; the next build reads the new list.
+   A comparison that does not read, names another number of files or cannot name them all on its one page (300 counted files or 300 entries or more, third amendment) moves the build as well; the next build reads the new list.
    The comparison of two SHAs is kept for good (`SETTLED`), so it costs one request per new base and head, and only such a build asks it: a base that did not move, a cut list (judged as the worst case already) and every other build read nothing more.
 3. **Kept facts carry the version of the judged evidence (new, point 7).**
    Facts that a hub before the current judgement kept as green may say green where the current build holds the head.
@@ -163,7 +163,9 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    The hub facts count the observed pair of `removed` and `added` as one file (`_file_count`) in three places that set a list against `changed_files`: the read of `GET /pulls/{n}/files` (`changed_files`), the comparison that stands in for it (`_file_facts`), and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
    How GitHub counts a removal with a rename or copy onto the same path is not observed: the read of the list counts it as two, so neither answer makes a complete list look cut, and the comparison of a moved base accepts one or two for it (`_remade_count`), so a count that differs only there does not move the build.
    A comparison of `COMPARE_FILES` (300) or more entries proves no completeness, whatever it holds: its full page may be cut, even between the two entries of a pair, and still agree with GitHub's count.
-   It never stands in for the paginated list, and it moves a build whose base moved; a pull request of 300 files or more asks no comparison and is read page by page, as elsewhere in the repository.
+   It never stands in for the paginated list, and it moves a build whose base moved, as elsewhere in the repository.
+   A pull request of 300 counted files or more asks no comparison for its files; one of fewer whose comparison has 300 entries or more (a type change is two entries and one file) asks it and then falls back; both are read page by page.
+   The comparison of the same pair asked only for the merge base (`declared.merge_base`) takes no file from its page and is asked whatever the count.
    Not covered: `rules/pull_text.markdown_only` still compares the plain length, since it must give the device's answer for the same input (`test_text_parity`); there a type change makes the list look one entry longer, which holds no pull request.
    The notice judges both entries, so a type change of a migration needs the line.
    A renamed or copied entry whose old name is its own name says what no rename or copy is and is out of form (`_formed`).

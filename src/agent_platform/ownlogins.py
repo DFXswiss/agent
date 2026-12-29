@@ -1,0 +1,229 @@
+"""The user's own subscriptions beside the primary one, and which of them holds a login that is about to be stored
+(ADR-1882, "Built: a token entered by hand seals whom it serves"); one rule for every provider.
+
+A user without a primary record may hold the login all the same: once its owner chose whom a subscription serves it is
+no primary one any more, and it keeps its ID. So before a record is created the user's own ones are opened, also those
+the hub does not list (`own_logins`). A login of the same account is written into the record that holds it, by its ID,
+and its name, note, use and mailbox stay as they are (`into`). An organization's subscription is never among them.
+
+The record that holds it is the one of the same token, else one of the same address and no two different account IDs
+(`holding`; the rule of `subscriptions.continues`): the members of a team share the account ID, each with an address of
+their own. A record whose body names no address is known by the one the hub keeps beside it (`_stored_addresses`). Only
+the record in the state that was compared is written; when another write reached it meanwhile the caller compares again,
+`COMPARISONS` times at most.
+
+The hub's refusal of an account that already is a subscription of the user's organization
+(`subscription_duplicate_account`) is one of the primary record alone, for every provider: that one would come first in
+the selection and spend the same quota twice. A further record is no such duplicate, so `into` names no `account_ref`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from dataclasses import replace as replaced
+from typing import Any
+
+from agent_platform import subaddresses, sublist
+from agent_platform.account import Account
+from agent_platform.credentials import ReadFirst, Told, put_record, whom
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.ids import uuid7
+from agent_runner.quota.program_account import account_of
+
+COMPARISONS = 3
+"""How often a login is compared with the own records while the one that holds it changes before the write."""
+FULL_LOGIN = "oauth_login"
+"""The kind of a login that renews itself."""
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True)
+class OwnLogin:
+    """An own subscription that is not the primary one: the kind of its login (None: a pasted token that names none),
+    the address its body names (`email`), the address it is known by - that one, else the one the hub keeps beside it
+    (`address`) -, the account ID its login names (`account`), a digest of its token (None: none), whom it serves as
+    the tool shows it (`use`) and the state it was read in, the only one a login is written over."""
+
+    id: str
+    kind: str | None
+    email: str | None
+    address: str | None
+    account: str | None
+    token: str | None
+    use: object
+    seen: sublist.Seen
+
+
+class Held(Exception):
+    """The own record `login` holds the account of the login to store; `verified`: the provider named the account of
+    the address the login carries."""
+
+    def __init__(self, login: OwnLogin, verified: bool) -> None:
+        super().__init__()
+        self.login = login
+        self.verified = verified
+
+
+class Moved(Exception):
+    """An own record is not in the state it was opened in any more (`_stored_addresses`): the caller compares again."""
+
+
+def _stored_addresses(account: Account, nameless: list[OwnLogin]) -> dict[str, str | None]:
+    """The address the hub keeps beside each own record whose body names none, by the record's ID. The list names a
+    version and no signature, and a record deleted and created again under its ID may hold another account at the same
+    version. So the list is read after the records were opened and each record once more after the list: one with the
+    same signature both times is the one the list spoke of; any other one is `Moved`."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    entries: dict[str, dict[str, Any]] = {}
+    subscriptions.listing(account, entries)
+    opener, owner = subaddresses.Opener(account), subaddresses.Owner(str(account.user_id), account.cred_keys())
+    found: dict[str, str | None] = {}
+    for login in nameless:
+        answer = subscriptions.fetch(account, login.id)
+        if answer is None or sublist.seen(answer.get("record")) != login.seen:
+            raise Moved
+        found[login.id] = subaddresses.stored_address(opener, owner, entries.get(login.id), login.seen[0])
+    return found
+
+
+def own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
+    """The user's own records of `kind` but the primary one, also those the hub does not list
+    (`subscriptions.own_records`), and whether the account of one of them is not known. `Moved` when one changed while
+    its stored address was read."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    found: list[OwnLogin] = []
+    unknown = False
+    for record in subscriptions.own_records(account, (kind,)):
+        if record.primary:
+            continue
+        body = record.body
+        if body is None or record.seen is None:
+            unknown = True
+            continue
+        email, token, login_kind = subaddresses.body_address(kind, body), body.get("token"), body.get("kind")
+        found.append(
+            OwnLogin(
+                id=record.id,
+                kind=login_kind if isinstance(login_kind, str) else None,
+                email=email,
+                address=email,
+                account=account_of(body),
+                token=token_digest(token) if isinstance(token, str) else None,
+                use=record.shown(account),
+                seen=record.seen,
+            )
+        )
+        (body.pop("mailbox", None) or {}).clear()
+        body.clear()
+    nameless = [item for item in found if item.address is None]
+    if nameless:
+        stored = _stored_addresses(account, nameless)
+        found = [replaced(item, address=item.address or stored.get(item.id)) for item in found]
+    return found, unknown or any(item.address is None for item in found)
+
+
+def holding(logins: list[OwnLogin], login: Mapping[str, Any], email: str | None) -> OwnLogin | None:
+    """The record that holds the token of `login`, else one of the address `email` whose login names no other account
+    ID: first one of the same kind of login, and a full login, which renews itself, only when no other is of that
+    account."""
+    digest, account, kind = token_digest(str(login["token"])), account_of(login), login.get("kind")
+    same = [item for item in logins if item.token == digest]
+    named = [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
+    named = [item for item in named if None in (item.account, account) or item.account == account]
+    named.sort(key=lambda item: (item.kind != kind, item.kind == FULL_LOGIN))
+    return next(iter([*same, *named]), None)
+
+
+def into(
+    account: Account, kind: str, held: OwnLogin, login: Mapping[str, Any], *, verified: bool
+) -> dict[str, Any] | None:
+    """Write `login` into the own record `held` of `kind` by its ID, with everything its owner set on it and nothing
+    more: one that seals no use stays without, since a further record is released only by its owner's choice. None when
+    the record is not in the state it was compared in any more, or gone: nothing is written then. `verified`: the
+    provider named the account of the login's address."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    # the address as the record names it, which this write leaves; for a record that names none the one the provider
+    # named for the token, else the one the hub keeps beside the record (stored by a login or by the provider's word),
+    # which counts for more than an unverified local one, and that only without either
+    known = subaddresses.body_address(kind, dict(login))
+    email = held.email or (known if verified else None) or held.address or known
+    use: dict[str, Any] = {}
+
+    def edit(body: dict[str, Any]) -> None:
+        kept = {name: body[name] for name in subscriptions.KEPT if name in body}
+        body.clear()
+        body.update({**login, **kept})
+        if "email" in login:  # else the token itself names the address
+            body["email"] = email
+        # a further record that seals no use serves nobody, and the write tells the hub so (`subscriptions.change`)
+        use.clear()
+        use.update(subscriptions.shown_use(account, body.get("use", {"pool": False, "orgs": []})))
+
+    try:
+        stored = subscriptions.change(account, held.id, edit, only=held.seen)
+    except PlatformError as error:
+        if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
+            return None
+        subaddresses.add_stored(error, stored=True, email=email, use=use)
+        raise
+    return {"stored": True, **stored, "email": email, **whom(held.id, use)}
+
+
+def store_token(
+    account: Account, kind: str, login: dict[str, Any], *, account_ref: str | None, verified: bool
+) -> dict[str, Any]:
+    """Store a token entered by hand whose account the token or its owner names: over the primary record, without one
+    into the own record of the same account (`into`), else as a new primary record - also when the account of an own
+    record is not known, because a person asked for this login. `account_ref` goes with a write of the primary record,
+    whose account the hub compares with the subscriptions of the user's organizations; a hub that does not know the
+    field gets the write once more without it. The answer names the record that holds the login and whom it serves, by
+    the body this write sealed."""
+    named = {} if account_ref is None else {"account_ref": account_ref}
+    own: list[OwnLogin] = []
+    # `first`: every comparison writes over the one record the first of them read
+    fresh, told, first = uuid7(), Told(), ReadFirst()
+
+    def guard(_new: Mapping[str, Any], record: object, _current: Mapping[str, Any] | None) -> None:
+        own[:] = [] if record is not None else own_logins(account, kind)[0]
+
+    def fields() -> dict[str, Any]:
+        holder = holding(own, login, subaddresses.body_address(kind, login))
+        if holder is not None:
+            raise Held(holder, verified)
+        return dict(named)
+
+    def put() -> dict[str, Any]:
+        return put_record(account, kind, login, guard, fields, new_id=fresh, first=first, told=told)
+
+    def put_known() -> dict[str, Any]:
+        try:
+            return put()
+        except PlatformError as error:
+            if not named or error.fields.get("hub_error") != "params_invalid":
+                raise
+        named.clear()
+        return put()
+
+    for _attempt in range(COMPARISONS):
+        try:
+            result = put_known()
+        except Moved:
+            continue
+        except Held as held:
+            written = into(account, kind, held.login, login, verified=held.verified)
+            if written is None:
+                continue
+            return written
+        except PlatformError as error:
+            told.add_incomplete(error)
+            raise
+        return {**told.answer(), **result}
+    raise PlatformError("hub_refused", hub_error="version_conflict")

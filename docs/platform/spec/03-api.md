@@ -2273,7 +2273,8 @@ With these terms the hub moves a task off a short device
 or a CI check to a device with room (`13-work-vm.md` §12.2a).
 While the hub switch `child_anywhere` is on, the hub places a new subagent on the first usable device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request (rule E-92).
 It waits only while another device of the workgroup could ever start it (one the scheduler could take for the task, that takes a remote child and runs the program the task is pinned to); else the request is denied `workvm_unavailable`.
-A reviewer of its own program (ADR-1882, amendment of 2026-12-26) needs a device that runs that program as well; where none could ever start it, it falls back to the base's model instead.
+Its parent's device counts for that wait as well once its runner announced `subagent.beside`.
+A reviewer of its own program (ADR-1882, amendments of 2026-12-26 and 2026-12-29) needs a device that runs that program as well, its parent's or another; where none could ever start it, one of the second program falls back to the base's model instead.
 It also waits only while its task has fewer sessions that have not ended than the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2); else the request is denied `limit_exceeded`.
 It also waits only while fewer first children of the sessions of its parent's device wait without a device than the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000, ADR-088 section 2), so that device's listing of them stays bounded; else the request is denied `limit_exceeded`.
 Its parent's device takes it like every other one once its runner announced `subagent.beside` (ADR-2928); an older one starts no child it did not request in that moment.
@@ -2281,11 +2282,11 @@ A waiting subagent is placed by the 15 s job once a device has room, or ended `s
 `PUT /v1/tasks/{task}/placement` runs no pass of the scheduler itself, with the switch on or off (ADR-2431, "Placements after the answer" in §4.6.2): after its commit its workgroup goes to the scheduler's signal thread (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`).
 While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
 A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
-Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: RAM that is not short, a disk that holds a work VM and no RAM asked for in its queue); one where the subagent joins a session VM keeps it also while strained.
+Otherwise the parent's device - for a subagent of another program than its task only while its runner starts that program (`placement.parent_starts`) - keeps it only while it has room and is not strained (`room_key`: RAM that is not short, a disk that holds a work VM and no RAM asked for in its queue); one where the subagent joins a session VM keeps it also while strained.
 A strained device of the parent keeps it as well while the first other device with room is delayed (prompts wait there too long) and its own is not.
 On every path a device where the subagent joins a running session VM of its workgroup and program, or one on its way, comes before a device that would need a new VM (ADR-3028).
 Even then the subagent goes elsewhere when the first other device with room whose runner takes a remote child - the least strained first - is as little strained and less occupied once it takes the subagent, or, at equal occupancy, freer when every eligible device reports its free figure (ML-22).
-When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or the subagent runs another program than its task (ADR-1882).
+When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or its runner does not start the program of the subagent (ADR-1882).
 That the parent's device comes first at all while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
 All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
 The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
@@ -2900,7 +2901,7 @@ names its own in `combination_detail` (below).
   Every other record that is deferred, on probation or refused the session lately is passed over; while none is free, the session waits for the earliest release among them (`access.pool`), as with Claude Code.
   Equal figures go to the record with the fewest placements, then to the lower ID.
   A reviewer of ADR-1882 starts on a further record only on such a device, also after a refusal for lack of capacity.
-  Its next attempt after such a refusal judges the access again: with none usable it falls back to the base's model with the reason `quota` or `credential`, with a usable one no other device could ever start with `no_device`; while such a device is only closed for new sessions, offline or full, it waits on its own model (ADR-1882, amendment of 2026-12-26).
+  Its next attempt after such a refusal judges the access again: with none usable it falls back to the base's model with the reason `quota` or `credential`, with a usable one no device could ever start with `no_device`; while such a device is only closed for new sessions, offline or full, it waits on its own model (ADR-1882, amendment of 2026-12-26).
   A session of an admin's private organization, while the switch `admin_private_accesses` is on, also takes the records of each organization its owner is an active admin of in which its device acts (`access.admin_served`), in one ranking with its own organization's, judged and released exactly as for a session of that organization (ADR-1907).
   The own step of both kinds is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
@@ -3729,7 +3730,9 @@ A write by an agent notifies the user as every credential write does, except for
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only,
 so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078).
 After the primary record was deleted the old endpoints answer `404` as after a disconnect.
-| `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
+| `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[],replaced?}` → `{}` (CK rotation, all records re-encrypted atomically;
+`replaced`, `[{id,sig}]`, names the signature of each stored record the caller opened: another one of the same version, or the record under another ID, is `409 version_conflict`;
+non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
 | `GET /v1/me/github-identities` | user | `?owner=&before=&limit=` (all optional, below) →
 `{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}],defaults:[{scope,scope_id,identity_id,set_by,set_at}],enablement:[{identity_id,wg_id}],choices:[{wg_id,usable,usable_others?,automatic}]}`: the caller's own `github` records and the company records of every organization the caller is an active member of;
 the defaults of those organizations and of their workgroups the caller reads, without a default naming a company record in a private organization; the workgroups each of those company records is enabled for, among the workgroups the caller reads (every workgroup of an organization the caller administers);
@@ -3954,7 +3957,7 @@ The access key is the record's ID, for the primary record `own:<owner>`; the his
 `status` is the status of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first (`401`, `403`, `429`, `402`, `model_not_in_plan`; a `success` row of the same push is never taken), null for a refusal of the runner's own check; the provider's error text is stored nowhere and not part of the answer.
 `identity` is the record version the limit was made for (null for the primary record's).
 `end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
-A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, or an upload naming the account the current version's upload named): its `end` is `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
+A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, an upload naming the account the current version's upload named, or a write whose client says that the login stayed, `same_login`): its `end` is `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
 The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
 That holds for an end the hub infers from a new version; an `exhausted` mark a new version ended keeps the time of that write, or the mark's own `at` when that is later, in `hub.access_limit.ended_at`, and `at` names it also after later versions.
 A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or an older one when the record's current version was written before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, a greater one until the record reaches that version.
@@ -3968,6 +3971,7 @@ Read log `read.subscription.limits` |
 the optional `expected_sig` is the signature of the stored record the caller opened: another record of the same version, and none at all, is `409 version_conflict` like another version;
 the optional `compared` `{id,version,sig}` names the other record of the same owner the caller compared this one with (one account, one record, ADR-1882): when it is another one by now, or gone, the write is `409 version_conflict` with `detail.compared`, its ID, judged under the same lock;
 the optional `same_login` (only `true`, `400 params_invalid` with `expected_version` 0 or `address`) says that the login stayed, so a claim on its renewal goes along;
+the optional `logout` (only `true`, `400 params_invalid` with `expected_version` 0 or `same_login`) says that the login ended, so the write continues no waiting task (contracts/changes/SUBSCRIPTION-LOGOUT-BY-ID-SAID.md);
 a person's primary record is written here with its `use` alone, else `403 forbidden` (`PUT /v1/me/credentials/{kind}` takes it): the record is no primary one any more from then on, its reading and its used-up limits stay with it, and no other record becomes one (ADR-1882 as amended on 2026-12-28);
 `expected_sig` is compared before that, and a repeat of the stored bytes seals no use and is `409 version_conflict` while the record has its mark; in both cases nothing is stored and the record keeps its mark;
 a renewal of the login on a device never holds the write back, the device writes it by the ID (05-runner.md §10.6); at most 200 records per user of each agent program, the primary one included (`size_exceeded`; 40 until 2026-12-04).
@@ -4190,12 +4194,14 @@ over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/c
 attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
+A task whose program the hub chose and none of whose sessions ever worked continues with a login of either agent program, always right after the answer, and that attempt chooses its program and its role model again (ADR-1027, amendment of 2026-12-29 of #4288); one with a model a person chose keeps its program.
+The same holds for a hosted orchestrator whose program the hub chose, also while it has no `combination`: a subscription of either program that serves it continues it, and the attempt chooses its program again.
 A login of a person's further subscription, of either agent program (`PUT /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`), continues in the same way, all of them right after the answer, the owner's tasks whose organization the subscription is released to.
 A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}`, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
-A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login`.
+A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login` or `logout`.
 A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
-A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout by kind (`logout`) continue nothing.
-A logout by ID says nothing that tells it from a login without `address`, so it continues them as such a login does, for either provider.
+A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout (`logout`), by kind or by ID and of either provider, continue nothing.
+A logout by ID of a client from before that word counts as a login and continues them.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
@@ -4538,14 +4544,13 @@ Follow-up requests
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
-    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is mostly full while there are rows, but may stay short like any other;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows takes one probe per workgroup and may need more than one request: such a page may hold no row,
-    its `next_before` names how far the search got and the workgroups with the newest rows, some 40 to 50, by this member's own workgroups and rows alone, and the next page goes on there;
-    once all are searched the pages go down the rows of these workgroups, and only below them does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    for a member of more than 100 workgroups the search for the newest rows may need more than one request: such a page may hold no row, and the next page goes on with the search from its `next_before`;
+    a right given or withdrawn in between begins the search again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
@@ -4557,7 +4562,7 @@ Follow-up requests
     The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
     - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
     - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
-      With `from` after `to` nothing is read and it is 0.
+      With `from` after `to` no row is read and it is 0.
     - It is absent whenever the hub cannot settle it within its bounds of rows and time.
       A client then shows no number and concludes nothing from it, neither that there are no rows nor that there are many.
     - With or without it a page may hold fewer rows than `limit`, even none, and `next_before` alone says whether the list goes on.
@@ -4566,9 +4571,9 @@ Follow-up requests
       - A history is counted among a bounded number of rows, mostly the newest 5000: for an admin those of the whole history, also with `wg`; for a member those of the target this member may read, whatever their action.
         With a `wg` the member reads these are the rows of the target there, with another one the member's own actions on the target.
         So a long history may have a `total` for one reader and none for another.
-      - Over more than 100 workgroups a member's history without `wg` may also stay without one because the time of the request or the 10,000 entries such a count passes at most ran out.
+      - Over more than 100 workgroups a member's history without `wg` may also stay without one that these newest rows would settle, because the count ran out of time or would have to read too much.
       - For a task the hub mostly looks at the newest 250 rows the reader may read, before any other filter and with the rows no list answers (`task.rank`, below) among them; they settle no `total` when there are 250 and at most 200 of them are rows asked for.
-      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle; with `wg` also after the time of a page has ended.
+      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle, for instance with `wg`, even when the time of a page has ended before.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -5391,13 +5396,24 @@ judges only the newest of each device, the one with the highest `seq`.
     `handed: false` (nothing stored): no central executor that takes the measurement is eligible for the owner, or the record is gone, primary or another owner's - the device writes the renewal itself as before.
     A renewal of an `openai_subscription` record is handed over the same way (ADR-1882 amendment of 2026-12-29), but only to a central executor that announced `central.program_renewal`: while none of the owner's did, `handed` is `false`, and an executor without it is listed no such row.
     Otherwise every item for a central executor of the owner whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, record, replaced version, executor and the executor's valid certification `seq` (`hub.renewal_handover.executor_seq`;
-    the same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
+    The body may name the `generation` of the renewal, the digest of the signature of the record it replaces (64 hexadecimal digits), and then every item carries `generation_sig`, the sender's signature over it (04-crypto.md §4.15c); one without the other is `400 params_invalid`.
+    That refusal has the pointer `/generation` and is given also when no executor would get the renewal, and an explicit null of either is `400 request_invalid`.
+    The generation is part of that identity: a login deleted and stored again under the same ID that reaches the same version is another hand-over, and it is never answered with the end of the former one.
+    A request without a generation comes from an older runner and is kept apart from every generation (`generation` NULL).
+    It is told how it ended only while no record of this ID was ever deleted; after a deletion the hub cannot tell which login it means, so it answers `confirmed: false` for good, the device keeps its row, and its updated runner names the generation.
+    The row stores the subscription kind of the record at that moment, which decides later to whom it is listed.
+    A generation that is the one of the present record has that record's kind.
+    For any other renewal the row stores no kind when a deleted record of the same ID was of the other kind, because the renewal may be of that one, unless an earlier copy of the same generation names it.
+    The kind is known before anything is stored: a renewal of unknown kind goes only to an executor that announced `central.program_renewal`, and while none of the owner's did, `handed` is `false`, so `handed: true` always names a renewal an executor can be listed.
+    The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
     `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
+    Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
+    The confirmation names that generation in the store, which skips one that does not (02-data-model.md §2.7): a hub release from before the generations answers `{}` and ends nothing then, the row stays listed, and the executor confirms it again.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**
   - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
@@ -6316,10 +6332,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     A booking a member cancelled while it waited for its box is no longer listed: the runner books no box for it, and a box it already handed to the holder before the cancel reached it stays until its minimum period passed and is charged at the Mac hour as a Mac of no booking (`12-billing.md` §4).
-    `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
+    `central:{api:4,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
+    Since `api` 4 an entry of `renewals` also carries `generation` and `generation_sig` when its sender named them (§4.16a); an older executor ignores both, and a runner deletes a handed renewal only on the word of a hub of `api` 4 or more.
+    A renewal whose stored kind is `openai_subscription`, or unknown, is listed only to an executor that announced `central.program_renewal`, whatever its record is now.
     Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
     `relay?` for a central executor that announced `central.relay`: `{sessions, runs}` (ADR-538 §3a, §4.16a; `runs` ADR-2970: the live test runs that asked for model access and whose lease holds, at most 100, those with a grant first, then the oldest).
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
@@ -7452,7 +7470,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     One that names the current version blocks nothing while the record was written within 180 s before the refusal or after it, and later blocks that version, which the record's next version ends.
     A `401`/`403` without a version, of a subscription record written within 60 s before the refusal or after it, blocks nothing (the request may still have carried the token its renewal revoked).
     A `429` of an owner's own subscription names no version: while the owner's record was written within 60 s before it or after it it counts for nothing, so a late `429` of a former login never marks a new one (ADR-818 §6 amendment 2026-12-17).
-    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal or an upload naming the account the current version was named with (ADR-818 §6 amendment 2026-12-17).
+    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal, an upload naming the account the current version was named with, or a write whose client says that the login stayed (`same_login`; ADR-818 §6 amendment 2026-12-17).
     Only the stored naming of the current version's upload makes the next upload of that account the same login: a measurement of that account leaves it, a measurement of another account replaces it, and an upload replaces a stored naming also when its time is ahead of the hub's (ADR-081 §8 amendment 2026-12-18).
     The 60 s of grace after the order do not hold for a `401`/`403` of a session whose earlier orders named no other access and were all carried out, a first placement above all (`limits.Observed.before`, ADR-818 §6 amendment 2026-12-17).
     A success is taken from the `usage` item of a session (output tokens).

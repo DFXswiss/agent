@@ -1436,7 +1436,7 @@ It exists only while the hub has the switch `ci_start_action` on; otherwise the 
 The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
 The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
-A check that ended runs again by a plain start only when it ended `error`, or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
+A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
@@ -1932,6 +1932,12 @@ printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family claude --email me@example.com  # the long-lived token of `claude setup-token`; it names no address, so --email is required
+                                             # the answer of either names the login (`subscription_id`, `email`) and `use`:
+                                             # `own_sessions` with the command that changes it in `next`; or `own_sessions`
+                                             # false: it is not released for your user's own sessions; `next` says what
+                                             # your user does. Without a login for the own sessions the token goes into
+                                             # your user's own subscription of the same account, if there is one: the
+                                             # answer names that one, and its `use` stays as it is
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox

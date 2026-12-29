@@ -504,11 +504,12 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
 
 
 @pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
-def test_a_logout_says_so_where_the_hub_knows_it(kind: str) -> None:
-    """By the kind alone, where the hub takes every other new version for a login; a hub from before `logout` refuses
-    the word and is asked once more without it. The write by the ID has no such word."""
+@pytest.mark.parametrize("by_id", [False, True], ids=["by its kind", "by its ID"])
+def test_a_logout_says_so_where_the_hub_knows_it(kind: str, by_id: bool) -> None:
+    """The hub takes every other new version for a login; one from before `logout` refuses the word and is asked once
+    more without it, never without the signature."""
     put = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c", "address": {"epoch": 1, "sealed": "x"}}
-    path = ("PUT", f"/v1/me/credentials/{kind}")
+    path, own_kind = (("PUT", BY_ID), None) if by_id else (("PUT", f"/v1/me/credentials/{kind}"), kind)
 
     class Before(Account):
         def call(self, method: str, path: str, body: Any = None) -> Json:
@@ -518,17 +519,37 @@ def test_a_logout_says_so_where_the_hub_knows_it(kind: str) -> None:
             return answer
 
     account = at({path: {"version": 4}})
-    assert sublist.store(account, RECORD, put, own_kind=kind, logout=True) == {"version": 4}
+    assert sublist.store(account, RECORD, put, own_kind=own_kind, logout=True) == {"version": 4}
     assert account.bodies == [{**put, "logout": True}]
     before = cast(Any, Before({path: {"version": 4}}))
-    assert sublist.store(before, RECORD, put, own_kind=kind, logout=True) == {"version": 4}
+    assert sublist.store(before, RECORD, put, own_kind=own_kind, logout=True) == {"version": 4}
     assert before.bodies == [{**put, "logout": True}, put]
-    # one that was logged out already keeps what it is, and by its ID no word is needed
+    # one that was logged out already keeps what it is
     kept = {"record": login(), "expected_version": 3}
-    account = at({path: {"version": 4}, ("PUT", BY_ID): {"version": 4}})
-    sublist.store(account, RECORD, kept, own_kind=kind, same_login=True, logout=True)
-    sublist.store(account, RECORD, kept, logout=True)
-    assert account.bodies == [{**kept, "same_login": True}, kept]
+    account = at({path: {"version": 4}})
+    sublist.store(account, RECORD, kept, own_kind=own_kind, same_login=True, logout=True)
+    assert account.bodies == [{**kept, "same_login": True}]
+
+
+def test_a_logout_over_two_records_loses_the_newest_word_first() -> None:
+    """The hub knows `compared` but not `logout`: the write by the ID goes on comparing both records."""
+    put = {
+        "record": login(),
+        "expected_version": 3,
+        "expected_sig": "a-b_c",
+        "compared": {"id": RECORD, "version": 1, "sig": "d"},
+    }
+
+    class Before(Account):
+        def call(self, method: str, path: str, body: Any = None) -> Json:
+            answer = super().call(method, path, body)
+            if "logout" in body:
+                raise refused("request_invalid", {"pointers": [""]})
+            return answer
+
+    before = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
+    assert sublist.store(before, RECORD, put, logout=True) == {"version": 4}
+    assert before.bodies == [{**put, "logout": True}, put]
 
 
 @pytest.mark.parametrize("own_kind", [None, CLAUDE_KIND, PROGRAM_KIND])

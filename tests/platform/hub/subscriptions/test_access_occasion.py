@@ -360,6 +360,20 @@ def test_a_new_record_and_one_that_names_an_account_are_never_the_same_login_by_
     assert desk.stored(writer, subscription_kind) == []
 
 
+@each_kind()
+@pytest.mark.parametrize("said", [{"expected_version": 0}, {"same_login": True}], ids=["new record", "same login"])
+def test_a_new_record_and_a_login_that_stayed_are_never_logged_out_by_id(
+    desk: Desk, said: dict[str, Any], subscription_kind: str
+) -> None:
+    """As for the write by kind (`test_only_a_stored_subscription_is_logged_out`): refused, and nothing is stored."""
+    writer = desk.scene.writer
+    record = desk.record(writer, subscription_kind)
+    body = {"record": record, "expected_version": 1, "logout": True, **said}
+    answer = writer.browser.put(f"/v1/subscriptions/{record['header']['id']}", json=body)
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    assert desk.stored(writer, subscription_kind) == []
+
+
 def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

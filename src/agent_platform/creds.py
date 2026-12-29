@@ -95,6 +95,7 @@ from agent_platform import githubapp, identities, orgkas
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
+    CHOOSE_USE,
     KINDS,
     MAX_RELEASES,
     PRINTABLE_RE,
@@ -103,12 +104,12 @@ from agent_platform.credentials import (
     is_email,
     put_record,
     revocable,
+    serves_own,
     valid_body,
     valid_cloudflare_pages,
     valid_dfx_debug,
     valid_kas,
     valid_mailbox,
-    valid_use,
 )
 from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
@@ -727,36 +728,29 @@ def _login_step(account: Account, prepared: dict[str, Any], found: dict[str, Any
     result = ended(account, prepared, subscriptions.step_shown(found), org)
     if found["step"] == "verify":
         result["next"] = subscriptions.next_step(prepared, found)
-    kind = subscriptions.REQUESTED_KINDS[prepared["kind"]]
-    if found["step"] == "done" and org is None and _use_leaves_own(account, kind):
-        result.update(own_sessions=False, next=CHOOSE_USE)
+    if found["step"] == "done" and org is None:
+        result.update(left_out(account, subscriptions.REQUESTED_KINDS[prepared["kind"]]))
     return result
 
 
-CHOOSE_USE = (
-    "the login is stored, but the use kept in this subscription does not name your user, so your user's own sessions "
-    'do not run on it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
-)
-"""What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
+def left_out(account: Account, kind: str) -> dict[str, Any]:
+    """What the answer to a login a device stored without an ID adds, of either program: nothing, or that the use kept
+    in the user's primary record of `kind` leaves the own sessions out (`_use_leaves_own`) and what the user does then.
+    A token this tool stores is judged by the body it sealed instead (`credentials.Told`)."""
+    return {"own_sessions": False, "next": CHOOSE_USE} if _use_leaves_own(account, kind) else {}
 
 
 def _use_leaves_own(account: Account, kind: str) -> bool:
-    """The user's primary record of `kind` holds a sealed use that does not name the user. A device keeps the use at a
-    login, and every runner gives the own sessions no login whose use leaves them out, nor one of the first program with
-    a name or a note and without a use (`agent_runner.model.operator.serves_owner`), so a login would look right and
-    serve nobody. False as well when the record is gone or does not open here: the login is stored whatever this read
-    says."""
-    from agent_runner.model.provision import unchosen  # noqa: PLC0415 - only a finished login asks for it
-
+    """The user's primary record of `kind` does not serve the own sessions (`credentials.serves_own`). A device keeps
+    the use at a login, and every runner gives the own sessions no login that leaves them out, so a login would look
+    right and serve nobody. False as well when the record is gone or does not open here: the login is stored whatever
+    this read says."""
     try:
         record = fetch_record(account, kind)
         body = {} if record is None else opened_body(account, kind, record)[2]
     except (PlatformError, Unverifiable):
         return False
-    if "use" in body:
-        left = not (valid_use(body["use"]) and account.user_id in body["use"]["orgs"])
-    else:
-        left = unchosen(kind, body)
+    left = not serves_own(kind, account.user_id, body)
     body.clear()
     return left
 

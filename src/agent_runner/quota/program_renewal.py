@@ -45,7 +45,8 @@ openai_subscription`:
    was made of - it holds the refresh token the renewal replaced (the owner or a renewal changed another field), or it
    is the mark `relogin: "renewal_refused"` that took the place of exactly the renewed version (another device lost the
    race) -, the new tokens are merged into it (its other fields win), sealed for its version and kept for the next try;
-   otherwise a newer login or a logout won and the row goes. A gone record drops the row, a primary one
+   otherwise a newer login or a logout won and the row goes, as it does when the record holds a later renewal that kept
+   the refresh token (`renewal.outdated`). A gone record drops the row, a primary one
    as a further one only on proof, as in `quota.renewal`: after `forbidden` or `not_found` (for a primary
    one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a
    hub that serves the kind. A record the list names, a list that was not read, a hub below `program_records.API` (it
@@ -905,7 +906,9 @@ class ProgramRenewer(OwnLogins):
             try:
                 sealed = await self._resealed(item)
                 try:
-                    stored = await self._write(slot, sealed, item.replaces, renewed=True)
+                    stored = None  # never over a base from before the record was stored again: rebased or kept
+                    if not await renewal.ended(self.context, item.base_record):
+                        stored = await self._write(slot, sealed, item.replaces, renewed=True)
                 except cache.CredentialUnavailable as refused:
                     if refused.code != "epoch_stale":
                         raise
@@ -960,7 +963,8 @@ class ProgramRenewer(OwnLogins):
     async def _rebase(self, item: Pending) -> Pending | None:
         """After a `version_conflict`: the row merged into the current record (kept), or None (dropped) when the
         current record is no longer the login the renewal was made of (`renewal.follows`): a newer login or a logout
-        won, or it holds the renewed login already (an earlier write arrived, only its answer was lost), which only both
+        won, a later renewal of the same login did (`renewal.outdated`), or it holds the renewed login already (an
+        earlier write arrived, only its answer was lost), which only both
         tokens prove, as in `quota.renewal._rebase`. A record the hub does not
         answer is no proof that it is gone, and neither is another record in its place, which never takes these tokens:
         `_kept` decides."""
@@ -979,7 +983,9 @@ class ProgramRenewer(OwnLogins):
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
-            if not renewal.follows(base, item.base_version, now_body, version):
+            reset = await renewal.ended(self.context, item.base_record)
+            follows = renewal.follows(base, item.base_version, now_body, version, reset=reset)
+            if renewal.outdated(base, new, now_body) or not follows:
                 await _drop(self.context, item, "newer_login")
                 return None
             merged = {name: value for name, value in now_body.items() if name != "relogin"}

@@ -1157,7 +1157,7 @@ jobs:
           limit=540
           other=13
           static=2
-          if [ "$EVENT" = push ]; then other=71; static=5; fi
+          if [ "$EVENT" = push ]; then other=79; static=5; fi
           api="repos/$GITHUB_REPOSITORY"
           now=$(date -u +%s)
           filter='[.jobs[] | select(.started_at != null and .conclusion != "skipped")
