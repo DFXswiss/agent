@@ -1,0 +1,99 @@
+# PULLS-LINK-STATES – one definition of open for the linked pull requests, stored states and figures
+
+The owner's order of 2026-12-29: the page "Pull Requests" is a correct overview, every figure says exactly what its label says and leads to a list that shows exactly the rows it counts.
+It carries out KONZEPT E-101 for the links of a workgroup: a background job works out every state, age class and figure and stores it, and a request selects and sorts stored rows.
+PULLS-OVERVIEW-FIGURES.md does the same for the organization's lists over the core repositories; both use the same words for the age class and for a total that is null.
+
+There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as they are.
+
+## Words
+
+- `open`: the hub holds the pull request of the link as open, in a row of its reader (`hub.core_pull`) or in its own read of a named pull request (`hub.pr_link_pull`).
+- `ended`: the hub holds it as merged or closed, or a device reported its end.
+- `unknown`: neither; the hub never read the pull request or cannot read it.
+  An unknown link is in no open figure and in no open list.
+- Age: the time since GitHub opened the pull request, for a link whose opening the hub does not hold the time since the link was made.
+- Age class: the largest bound the pull request is open for longer than, `24h`, `3d` or `7d`; null within the first 24 hours.
+  The filter `age=24h` holds the classes `24h`, `3d` and `7d`.
+- Counted link: of several links of one pull request the one that stands for it (PR-LINK-SAME.md); the lists of a workgroup and every figure hold it alone.
+
+## Queries of `GET /v1/workgroups/{wg}/pr-links`
+
+| Query | With | Values |
+|---|---|---|
+| `state` | – | `open`, `obligation`, new `unknown` |
+| `reason` (new) | `state=unknown` | `not_core`, `not_tied`, `not_read_yet`, `read_failed` |
+| `person`, `age` | every `state`, without `task` | as before, now also with `unknown` |
+| `sort` | every `state`, without `task` | `newest` (default), `oldest`; `need` with `open` only |
+| `kept`, `auto`, `people` | `state=open`, without `task` | as before |
+| `total` | every list | `true` |
+
+Any other combination is `400 request_invalid` at the name of the parameter.
+
+- `state=open` holds only links whose stored state is `open`.
+- The default order of every list with `state` and without `task` is newest first by `opened_at`, the order of the organization's list; the cursor is one of this order.
+- A list without `state`, and a task's list, keep their order by the link's `created_at`.
+- A cursor made before this change is `400 request_invalid` at `/cursor`; a client starts again at the first page.
+
+## Rows
+
+Each field is present in every row of the route and absent from an older hub.
+
+- `state`: `open`, `ended` or `unknown`.
+- `state_reason`: null while `open`; `merged` or `closed` while `ended`; while `unknown` one of
+  - `not_core`: the hub does not read the repository of the pull request;
+  - `not_tied`: no device and no member named the pull request of the link to the hub;
+  - `not_read_yet`: the hub reads the repository, and holds no row of the pull request yet;
+  - `read_failed`: the hub tried to read the pull request and could not.
+- `opened_at`: time, the start of the age.
+- `age`: `24h`, `3d`, `7d` or null, the age class.
+- `stale` stays: true exactly while `state` is `open` and `age` is not null.
+- `watch.state` stays the kept state of the conflict watch, also `conflict` for a link that ended; a client shows it for an open link only.
+
+A link made within the last seconds has no stored state yet: it is answered as `unknown` with `not_tied`, and no list with `state` holds it.
+
+## Figures
+
+`counts` stands on the first page of `state=open` without `task`, for the `person` and `age` of the request, whatever `kept`, `auto` and `sort`.
+
+- `open`: the open ones.
+- `conflict`: the open ones with a kept conflict.
+- `untold`: the open ones past the bound of ADR-608: a conflict no session was told of, or no state read for 15 minutes.
+- `waiting`: the open ones whose auto-merge waits; a link the hub cannot act on (`not_tied`, `not_read_yet`) is not open and so not in it.
+- `stale`: the open ones with an age class, so those older than 24 hours; with `age` it equals `open`.
+- `unknown` (new): integer, the unknown ones.
+- `unknown_reasons` (new): an object with every reason above as a key and an integer; they add up to `unknown`.
+- `obligation` (new): integer, the links whose merge left an obligation open.
+
+Each figure is the `total` of the list with its filter: `kept=conflict`, `kept=untold`, `auto=waiting`, `age=24h`, `state=unknown`, `state=unknown&reason=...`, `state=obligation`.
+
+`stale_people`, `open_people`, `stale_people_total` and `open_people_total` keep their form and are stored figures as well.
+
+## Total
+
+`total` is an integer or null, on the first page of a request with `total`.
+It is the stored figure with exactly the filters of the request.
+A figure is stored for the workgroup and for each responsible person, each with every age (none, `24h`, `3d`, `7d`), for
+
+- `state=open`, alone or with one value of `kept` or of `auto`;
+- `state=unknown`, alone or with one `reason`;
+- `state=obligation`.
+
+Every other list answers null: `kept` together with `auto`, a task's list and the list of every link.
+A page without a total goes on by `next_cursor`.
+The bound of 10,001 is gone for the stored figures: they are exact.
+
+## Order of the releases
+
+Every change of a field is additive except the null `total`, so the web client of this change accepts it.
+Hub and web ship in one hub image and one release.
+
+## Hub
+
+- The states, the figures and the job are those of `agent_hub.contexts.linkstates`; the job works out every link that has not ended and writes only what changed.
+- A changed input shows after the next pass of the job, some seconds later.
+
+## Clients
+
+- The web client of this change reads a null `total` and shows no new field; the page is rebuilt on them by a pull request of its own.
+- `agent-platform pr list` prints the stored state and its reason.
