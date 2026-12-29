@@ -251,15 +251,18 @@ def link_pass(checkpoints: HasOutbox) -> int:
 
 def held_open(checkpoints: HasOutbox, *, one: bool = False) -> None:
     """The hub's own read of the pull request of every link that has none yet (`hub.pr_link_pull`), as old as the link:
-    open, or the end the link reports; `one`: every link is one pull request, else each its own."""
+    open, or the end the link reports; `one`: every link is one pull request, which a link's own `closed` does not end,
+    else each its own."""
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at, state, github_at,"
         " read_at) SELECT l.wg_id, l.epoch, l.tag, %s, 'example-org/held',"
         " CASE WHEN %s THEN 4212 ELSE (SELECT count(*) FROM hub.pr_link_pull) + row_number() OVER () END, 'device',"
-        " l.created_at, coalesce(l.outcome, 'open'), l.created_at, l.created_at FROM hub.pr_link l"
+        " l.created_at, CASE WHEN %s AND l.outcome = 'closed' THEN 'open' ELSE coalesce(l.outcome, 'open') END,"
+        " l.created_at, l.created_at FROM hub.pr_link l"
         " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch"
         " AND p.tag = l.tag)",
         checkpoints.outbox.scene.org,
+        one,
         one,
     )
 
@@ -280,7 +283,8 @@ def tied(
     seed = Seed(checkpoints.outbox.hub.pool, str(scene.org), now)
     task = desk.rows("SELECT task_id::text FROM hub.pr_link WHERE wg_id = %s AND tag = %s", scene.wg, link)[0][0]
     listed, row = uuid7(), uuid7()
-    seed.repo(repo or f"example-org/r{listed[-12:]}", id=listed, read_at=now, reconciled_at=now)
+    current = {"reader": "ok", "reconcile_seconds": 60, "read_at": now, "reconciled_at": now}
+    seed.repo(repo or f"example-org/r{listed[-12:]}", id=listed, **current)
     values = {"id": uuid7(), "created_at": now - timedelta(seconds=opened), **pull}
     held = seed.pull(listed, 1, **values)
     desk.execute(
@@ -358,7 +362,7 @@ def auto_state(checkpoints: HasOutbox, link: str, state: str, reason: str | None
 
 def waits(row: Json) -> bool:
     """Whether the auto-merge of the row waits for something the hub can act on, by what the row shows."""
-    held = ("not_tied", "not_core", "not_read_yet", "workgroup_off", "no_merge_account")
+    held = (None, "not_tied", "not_core", "not_read_yet", "workgroup_off", "no_merge_account")
     return row["auto_merge"]["state"] == "waiting" and row["auto_merge"]["reason"] not in held
 
 

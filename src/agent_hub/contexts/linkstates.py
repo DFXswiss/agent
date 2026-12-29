@@ -10,8 +10,9 @@ that applies:
 1. `ended`/`merged`: the hub holds the pull request as merged, a device reported the merge, or the conflict watch kept
    it. A merge is final.
 2. `open`, or `ended`/`closed`: what the hub holds, in the row of its reader (`hub.core_pull`) of a listed repository it
-   can read, else in its own read of the named pull request (`hub.pr_link_pull`) while that read did not fail. A device
-   that reported the end after the hub's row was read is newer: `closed`. So a pull request opened again is open again.
+   can read, else in its own read of the named pull request (`hub.pr_link_pull`) while that read did not fail. An end in
+   the row of a repository the reader no longer keeps stays true until the hub's own read says otherwise. A device that
+   reported the end after the hub's row was read is newer: `closed`. So a pull request opened again is open again.
 3. `unknown` while a link of it has not ended by a device's report: nobody told the hub's reader of it.
 4. `ended`/`closed`: a device reported every link of it closed.
 
@@ -122,12 +123,16 @@ class Fact:
 
     @property
     def held(self) -> tuple[str, datetime | None] | None:
-        """What the hub holds of the pull request itself and since when it knows it; None where it holds nothing."""
-        if self.core is not None and (self.core != OPEN or (self.listed and self.readable)):
+        """What the hub holds of the pull request itself and since when it knows it; None where it holds nothing. While
+        the reader keeps the repository, its row; else the hub's own read, unless the row says an end seen later."""
+        read = None if self.read is None or self.read_error is not None else (self.read, self.read_at)
+        if self.core is None:
+            return read
+        if self.listed and self.readable:
             return self.core, self.core_at
-        if self.core is None and self.read is not None and self.read_error is None:
-            return self.read, self.read_at
-        return None
+        if read is not None and (self.core == OPEN or not _after(self.core_at, self.read_at)):
+            return read
+        return None if self.core == OPEN else (self.core, self.core_at)
 
 
 @dataclass(frozen=True)

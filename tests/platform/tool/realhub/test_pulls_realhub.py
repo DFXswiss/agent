@@ -5,6 +5,9 @@ task as an ordinary prompt."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from agent_hub.contexts.linkstates import LinkStates
 from agent_platform import pulls
 
 from .support import RealHub, pair, person, run_ok
@@ -33,18 +36,23 @@ def test_link_list_show_fix_and_unlink(real: RealHub) -> None:
     # linked already: reported with its task, also for the short form in another spelling
     again = run_ok(ada.tool, "pr", "link", "octo-org/login.service#42", "--task", other)
     assert (again["created"], again["link"]["task_id"]) == (False, task)
-    listed = run_ok(ada.tool, "pr", "list", "--wg", wg, "--no-status")
+    # nobody named the pull request to the hub: unknown with its reason once the job looked, never open
+    states = SimpleNamespace(pool=real.harness.pool, clock=real.harness.clock)
+    assert LinkStates()(states) == 1
+    assert run_ok(ada.tool, "pr", "list", "--wg", wg, "--no-status")["links"] == []
+    listed = run_ok(ada.tool, "pr", "list", "--wg", wg, "--unknown", "--no-status")
     assert [(item["repo"], item["number"], item["task_id"]) for item in listed["links"]] == [
         ("Octo-Org/Login.Service", 42, task)
     ]
+    assert [(item["link_state"], item["link_state_reason"]) for item in listed["links"]] == [("unknown", "not_tied")]
     assert listed["unverified"] == 0
     assert run_ok(ada.tool, "pr", "list", "--task", other, "--no-status")["links"] == []
-    # the open list from the hub alone (`state=open`, PR-LIST-OPEN; ADR-1316 P2): no device is asked, the list comes at
-    # once, and the state of a pull request whose repository the hub does not keep is named `not_kept`
-    plain = run_ok(ada.tool, "pr", "list", "--org", org)["links"]
+    # the list from the hub alone (`state`, PR-LIST-OPEN; ADR-1316 P2): no device is asked, the list comes at once, and
+    # the state of a pull request whose repository the hub does not keep is named `not_kept`
+    plain = run_ok(ada.tool, "pr", "list", "--org", org, "--unknown")["links"]
     assert [(i["number"], i["merge_state"], i["status_error"]) for i in plain] == [(42, None, "not_kept")]
     # --fresh reads nothing more (the hub has no read on request): the same answer with the note `fresh`
-    fresh = run_ok(ada.tool, "pr", "list", "--org", org, "--fresh")
+    fresh = run_ok(ada.tool, "pr", "list", "--org", org, "--unknown", "--fresh")
     assert (fresh["links"][0]["status_error"], "fresh" in fresh) == ("not_kept", True)
     shown = run_ok(ada.tool, "pr", "show", address, "--no-status")
     assert [item["task_id"] for item in shown["links"]] == [task]
@@ -58,6 +66,6 @@ def test_link_list_show_fix_and_unlink(real: RealHub) -> None:
     # removed again
     unlinked = run_ok(ada.tool, "pr", "unlink", address)
     assert ([item["task_id"] for item in unlinked["unlinked"]], unlinked["kept"]) == ([task], [])
-    assert run_ok(ada.tool, "pr", "list", "--wg", wg, "--no-status")["links"] == []
+    assert run_ok(ada.tool, "pr", "list", "--wg", wg, "--unknown", "--no-status")["links"] == []
     code, missing = ada.tool.run("pr", "unlink", address)
     assert (code, missing["error"]) == (1, "pr_not_linked")

@@ -611,14 +611,17 @@ def _titled(
 def _rows(
     account: Account, wg: str, task: str | None, lists: tuple[str | None, ...], titles: dict[str, Any]
 ) -> Iterator[dict[str, Any]]:
-    """The rows of several lists (`_pages`), each link once: its state may change between the reads."""
-    seen: set[tuple[str, str]] = set()
+    """The rows of several lists (`_pages`), without a link an earlier list held already: its state may change between
+    the reads. Within one list every row stays, so one that does not verify is counted."""
+    before: set[tuple[str, str]] = set()
     for listed in lists:
+        seen: set[tuple[str, str]] = set()
         for row in _pages(account, wg, task, listed, titles):
             key = (str(row.get("epoch")), str(row.get("tag")))
-            if key not in seen:
-                seen.add(key)
+            seen.add(key)
+            if key not in before:
                 yield row
+        before |= seen
 
 
 def raw_pages(account: Account, wg: str) -> Iterator[dict[str, Any]]:

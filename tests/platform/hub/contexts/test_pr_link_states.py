@@ -94,6 +94,11 @@ def shown(*links: Fact) -> tuple[str, str | None]:
         (replace(CORE, listed=False, core="merged"), ("ended", "merged")),
         (replace(CORE, readable=False, core="closed"), ("ended", "closed")),
         (replace(CORE, core="merged"), ("ended", "merged")),
+        # and the hub's own read of such a pull request counts, unless the reader saw an end later
+        (replace(CORE, listed=False, read="open", read_at=EARLIER), ("open", None)),
+        (replace(CORE, readable=False, core="closed", read="open", read_at=LATER), ("open", None)),
+        (replace(CORE, readable=False, core="closed", read="open", read_at=EARLIER), ("ended", "closed")),
+        (replace(CORE, core="closed", read="open", read_at=LATER), ("ended", "closed")),
         (replace(NAMED, read="closed"), ("ended", "closed")),
         # what a device reported: a merge is final, a close only while the hub read nothing newer
         (replace(FACT, outcome="merged", outcome_seen_at=EARLIER), ("ended", "merged")),
@@ -227,7 +232,8 @@ def test_the_wrong_stored_links_of_before_are_repaired_by_the_first_pass(checkpo
     tied(checkpoints, closed, state="closed", closed_at=now)
     listed, held = tied(checkpoints, unread)
     tied(checkpoints, opened, opened=2 * HOUR)
-    checkpoints.outbox.desk.execute("DELETE FROM hub.core_pull WHERE id = %s", held)
+    # the reader keeps no row of it: the one row of its repository is of another pull request
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET number = 99 WHERE id = %s", held)
     checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", listed)
     for link in (closed, untied):
         watched(checkpoints, link, "conflict")
@@ -291,12 +297,12 @@ def test_a_request_answers_the_stored_rows_and_figures_as_they_stand(checkpoints
     """KONZEPT E-101: every state, age class, figure, person and total is the stored value, changed here behind the
     job's back to one no link gives - and no answer follows from the links or the clock."""
     task, _session = checkpoints.outbox.session()
-    link, scene, desk = linked(checkpoints, task, 1, age=2 * HOUR), checkpoints.scene, checkpoints.outbox.desk
+    link, scene, desk = linked(checkpoints, task, 1, age=23.9 * HOUR), checkpoints.scene, checkpoints.outbox.desk
     stored_states(checkpoints)
     row = page(checkpoints, state="open")["items"][0]
     assert (row["state"], row["state_reason"], row["age"], row["stale"]) == ("open", None, None, False)
-    # the hub's time goes on by a month: without a pass nothing is older
-    checkpoints.outbox.hub.clock.advance(30 * 24 * HOUR)
+    # the hub's time goes past the bound of 24 hours: without a pass nothing is older
+    checkpoints.outbox.hub.clock.advance(0.2 * HOUR)
     assert page(checkpoints, state="open")["items"][0]["age"] is None
     assert page(checkpoints, state="open", age="24h")["items"] == []
     opened = checkpoints.outbox.hub.clock() - timedelta(minutes=3)
@@ -372,7 +378,7 @@ def test_a_request_answers_the_stored_rows_and_figures_as_they_stand(checkpoints
 
 
 def test_the_figures_follow_a_change_of_state_person_and_age(checkpoints: Checkpoints) -> None:
-    """A pass moves a link's figures with it: over an age bound as the hub's time goes on, to another person, and to
+    """A pass moves a link's figures with it: to another person, over an age bound as the hub's time goes on, and to
     nothing once it ended; the figure of nobody's links falls to 0 and its row stays."""
     task, _session = checkpoints.outbox.session()
     link, scene, desk = linked(checkpoints, task, 1, age=23 * HOUR), checkpoints.scene, checkpoints.outbox.desk
@@ -384,16 +390,16 @@ def test_the_figures_follow_a_change_of_state_person_and_age(checkpoints: Checkp
 
     before = page(checkpoints, state="open")["items"][0]["person_id"]
     assert [figure(before, hours) for hours in (0, 24, 72, 168)] == [1, 0, 0, 0]
-    # an hour past each bound: 25 hours, 73 hours and 169 hours old
-    for further, expected in ((2, [1, 1, 0, 0]), (48, [1, 1, 1, 0]), (96, [1, 1, 1, 1])):
-        checkpoints.outbox.hub.clock.advance(further * HOUR)
-        link_pass(checkpoints)
-        assert [figure(before, hours) for hours in (0, 24, 72, 168)] == expected
-        assert [figure(store.NOBODY, hours) for hours in (0, 24, 72, 168)] == expected
     other = scene.reader.id if before != scene.reader.id else scene.writer.id
     assert put_person(checkpoints, link, other)[0] == 200
     link_pass(checkpoints)
     assert (figure(before, 0), figure(other, 0), figure(store.NOBODY, 0)) == (0, 1, 1)
+    # an hour past each bound: 25 hours, 73 hours and 169 hours old
+    for further, expected in ((2, [1, 1, 0, 0]), (48, [1, 1, 1, 0]), (96, [1, 1, 1, 1])):
+        checkpoints.outbox.hub.clock.advance(further * HOUR)
+        link_pass(checkpoints)
+        assert [figure(other, hours) for hours in (0, 24, 72, 168)] == expected
+        assert [figure(store.NOBODY, hours) for hours in (0, 24, 72, 168)] == expected
     desk.execute("UPDATE hub.pr_link_pull SET state = 'closed'")
     link_pass(checkpoints)
     assert (figure(other, 0), figure(store.NOBODY, 0)) == (0, 0)

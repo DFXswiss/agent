@@ -8,7 +8,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -55,7 +55,7 @@ def test_the_statements_of_a_pass_over_a_large_workgroup(checkpoints: Checkpoint
         " untold = false, auto = NULL"
     )
     desk.execute("UPDATE hub.pr_link_figure SET links = 0")
-    job, now = LinkStates(), hub.clock()
+    job, now = LinkStates(), datetime.now(UTC)  # the seed's links are made at the database's time
 
     def a_pass(what: str, hours: int = 0) -> int:
         pool = Pool(hub.pool)
