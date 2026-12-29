@@ -29,6 +29,7 @@ export const OWN = [
   'run_unread',
   'node_mismatch',
   'method_not_allowed',
+  'method_ruled',
   'nothing_failed',
   'facts_missing',
   'conditions_changed',

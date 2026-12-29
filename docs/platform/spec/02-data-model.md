@@ -434,6 +434,14 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` bigint identity PK, `session_id`, and the ten figures of `session_figure` as the changes not folded yet; index `session_figure_delta_session` (`session_id`).
   - Inserted only by the trigger functions `hub.session_figure_session`, `hub.session_figure_usage`, `hub.session_figure_charge` and `hub.session_figure_operation` (owner's rights, enabled always), and only by a statement that changes a figure; a usage counter that moves to another session takes its figures with it (#3000).
   - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them.
+- Table: `task_figure` ([ADR-477](../adr/477-what-every-task-has-consumed.md) section 4, #4196, hub migration `20261229023000_task_figures`)
+  - Columns: `task_id` uuid PK (FK `task`, deleted with it), `wg_id`, and as bigint `tokens`, `value_micro_usd`, `core_ms`, `memory_peak_bytes`, `runtime_ms`, `equivalent_micro_usd`; `core_ms` and `memory_peak_bytes` are NULL while never measured.
+  - Six indexes, one per order of the task list: `wg_id`, the figure descending (one never measured as -1), `task_id` descending.
+  - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
+  - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
+    A statement takes at most 25 tasks and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+  - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
+  - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
   - The number of open sessions is this total plus the rows of `session_open_delta` of the same workgroup and VM.
@@ -2658,17 +2666,20 @@ The backup exports none of them: a restored hub projects its audit again.
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC); index (`created_at`) where `state` is `waiting`
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
-- Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
-  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proven_account` bigint NULL; index (`account_id`)
+- Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`; ADR-3819, migration `20261228231500_person_proof_record`)
+  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proof_account` bigint NULL, `proof_record` uuid NULL and `proof_sig` bytea NULL (all or none),
+    `proven_account` bigint NULL (dead: the trigger `github_account_proof` keeps it null, whoever writes); index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
     A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`.
-    `proven_account` (ADR-3819) is the account GitHub named for the person's token to the central executor; it counts only while it equals `account_id`
+    `proof_account` (ADR-3819) is the account GitHub named for the person's token to the central executor, `proof_record` the ID and `proof_sig` the signature of the record that token came from;
+    the proof counts only while `proof_account` equals `account_id` and the person's primary `github` record in `credential` has exactly this ID and signature.
+    Every write of that record clears the proof in its own commit (triggers `credential_ends_proof_*` on `credential`), and so does another account (trigger `github_account_proof`)
 - Table: `github_right` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history), `expired_at` NULL (since when the right is too old to be shown, set by the job `personacts.settle`; migration `20261228164000_person_offers`)
   - Notes: the right GitHub gives a named account in a coordinated repository, read by the job `personacts.rights` every two minutes; it counts for 15 minutes after its read (`rights.MAX_AGE`), and an account GitHub does not list has the role `none`
 - Table: `person_pull` (ADR-3819, migration `20261228191500_person_acts_any_repository`)
   - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),
-    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods allowed there) and `method` (the proposed one), null unless the outcome is `read`,
+    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods the repository's settings allow), `ruled` (those of them a rule of the base excludes, migration `20261228231500_person_proof_record`) and `method` (the proposed one), null unless the outcome is `read`,
     `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
   - Notes: a pull request of a repository the hub does not keep, as the hub last read it for the person who named it (`agent_hub.personacts.outside`, job `personacts.pulls`).
     Read and shown only for the person's proven account; only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`
@@ -2994,8 +3005,8 @@ The backup exports none of them: a restored hub projects its audit again.
     the general record (primary) has no row
 - Table: `subscription_quota`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
-  - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`)
-  - Notes: also the newest reading of each subscription of the second agent program (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
+  - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary Claude record keeps `quota_snapshot`)
+  - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`unreadable`),
@@ -3027,7 +3038,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - A measurement that names the copy it read (`quota.read_copy`) names the record only while the stored record is that copy, with the version's time as `seen_at` whatever the device's clock says; it replaces every naming but an upload's of the same account of a person's primary record.
   - One without it (an older runner) names such a record only from one minute after a new version on; both also over an upload's naming of the same account.
   - A device's renewal or re-seal, a transfer and a key rotation keep the login, so `seen_at` of a naming of the current version moves on with the new version (`accounts.login_renewed`, `accounts.logins_kept`).
-  - Notes: the account behind each Claude subscription record as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
+  - Notes: the account behind each subscription record, Claude or ChatGPT, as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
 - Table: `subscription_transfer`
   - Columns: `id` PK, `org_id` → `org`, `started_by` → `principal`, `direction` CHECK in (`to_org`,`to_user`), `filter` (at most 200 characters), `items` (1 to 200), `done`, `failed`, `created_at`, `updated_at`; index (`org_id`, `created_at` DESC, `id` DESC)
   - Notes: a transfer job of subscriptions between a user and an organization (ADR-1892 §4, hub migration `20261221110000_subscription_transfer`): started by an admin of the organization for its own records, read by every admin; never deleted
@@ -3553,6 +3564,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (V54): `audit_count_open`, `audit_count_closed` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
+  - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
@@ -3724,7 +3736,8 @@ wipe never changes the identity (legacy rule).
   - Columns: `scope_id` PK, `scope_seq` (runner migration `20261225021500_inbox_begin`)
   - Notes: the last position a begin of a workgroup scope handled that has not ended, written with that event's consumers and deleted when the scope gets its cursor (ADR-538 §6a, `05-runner.md` §2.3).
 - Table: `golden`
-  - Columns: `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`)
+  - Columns: `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`),
+    `program_versions` jsonb default empty: the pinned version of every further agent program in the image, which its sessions report (runner migration `20261228220653_golden_program_versions`)
   - Notes: `guest_changes`: the names of the guest contract changes of the golden's guest (`src/agent_guest/contract_changes/`), which the gates after guest 0.32.0 ask for (ADR-491); empty for a golden of the former rule
 - Table: `vm`
   - Columns: `id` PK (`vm-<8 hex>`), `lima_name` UNIQUE, `golden_version`, `wg_id` NULL, `org_id` NULL, `state`, `control_token_hash`, `cpus`, `memory_mib`, `created_at`, `assigned_at`, `last_session_at`

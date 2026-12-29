@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/storage/bounds.py",
-  "why": "The reason of a storage bound speaks of the second program.",
-  "found": {
-    "text": 1
-  }
-}

@@ -9,6 +9,10 @@
       "$ref": "../common.json#/$defs/q_seq",
       "description": "next_before of the previous page: the task's older ci.check events (default: the newest)"
     },
+    "ref": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "a run of the platform's CI: only its ci.check events (the ref of the event's signed header)"
+    },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
     }

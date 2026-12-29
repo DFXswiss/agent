@@ -7,7 +7,7 @@
   "properties": {
     "own": {
       "type": "object",
-      "description": "the caller's own subscription (as GET /v1/me/quotas) and its latest observed limit",
+      "description": "the caller's own subscriptions (as GET /v1/me/quotas) and their latest limits",
       "properties": {
         "windows": {
           "type": "array",
@@ -116,6 +116,15 @@
               "type": "null"
             }
           ]
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/own_quota"
+          },
+          "minItems": 0,
+          "maxItems": 16,
+          "description": "one entry per registered kind of subscription (contracts/subscriptions/kinds.json), in its order, whole in every answer; the fields beside it are those of the one provider older clients know; absent from an older hub"
         },
         "windows_total": {
           "type": "integer",

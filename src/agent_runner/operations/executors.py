@@ -24,6 +24,9 @@ its close, and an idle session is woken by the close (`agent_runner.pings.wake`)
 (`register.task_capture`); the result is that answer, `{target}`, with `existing: true` when the target was open
 already, which the pipeline answers as `duplicate`. A subagent may ask as well: the operation asks nobody.
 
+`ci.rerun` (ADR-889): the hub stored the start of the named checks when it accepted the registration
+(`ci_rerun.fields`); the result is that start, or the error the hub refused it with.
+
 `pull.note` and `pull.note_list` (ADR-2925): the hub stored the note, or read the notes of the pull request, when it
 accepted the registration (`pull_note.fields`). The result is that answer; the list's with the text of each note, which
 this device fetches and opens itself (`agent_runner.queries.notes`).
@@ -44,7 +47,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.operations import pull_note
+from agent_runner.operations import ci_rerun, pull_note
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
 from agent_runner.profiles import check as profile_check
@@ -139,6 +142,18 @@ async def notes_answer(ctx: OperationContext) -> dict[str, Any]:
     return {**found, "notes": opened}
 
 
+async def rerun_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`ci.rerun` (ADR-889): the start as the hub stored it, or the operation fails with the answer's error. The
+    executor decides nothing (E-76)."""
+    found = (ctx.operation.checked or {}).get(ci_rerun.ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this rerun.")
+    error = found.get("error")
+    if isinstance(error, str):
+        raise OperationFailed(error, message=ci_rerun.MESSAGES.get(str(found.get("reason"))))
+    return found
+
+
 MILESTONE_MESSAGES = {
     "pr_not_linked": "The task has no link of this pull request: a session registers the pull requests it creates, a"
     " person links another one with `agent-platform pr link <owner>/<name>#<n> --task <task_id>`.",
@@ -217,6 +232,7 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.todo_done": todo_answer,
     "task.todo_drop": drop_todo,
     "task.capture": capture_answer,
+    "ci.rerun": rerun_answer,
     "pull.note": note_answer,
     "pull.note_list": notes_answer,
 }

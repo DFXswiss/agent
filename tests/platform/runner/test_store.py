@@ -96,6 +96,7 @@ TABLES = {
         "built_at",
         "state",
         "guest_changes",  # 0058 (ADR-491): the guest contract changes of the golden's guest
+        "program_versions",  # 20261228220653_golden_program_versions: the versions of the further programs
     ],
     "vm": [
         "id",

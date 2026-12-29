@@ -131,10 +131,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    the read of the action fails a new command waits unseen for the next poll. Before a command starts checks, and when a
    command of another head is read the first time, the controller reads the action afresh, at most once per poll
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
-   A member's **rerun** (the runner's list `reruns`, ADR-889, amendment of 2026-12-29) takes the same way with its
-   names marked (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light
-   one that failed or passed, one that never started starts, and an open one goes on. It counts only from the
-   workgroup that bears the head's run (`StartIntent.wg`, `_start_judged`), else the start ends `unknown_check`.
+   A **rerun** (ADR-889, amendment of 2026-12-29; a member's in the runner's list `reruns`, a session's in
+   `session_reruns`, which a controller from before `_known_run` does not read) takes the same way with its names marked
+   (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light one that failed
+   or passed, a light one that never started starts, and an open one goes on. It counts only from the workgroup that
+   bears the head's run (`StartIntent.wg`), and only when every heavy check it names ran on the head under its
+   definition before (`_known_run`), as the controller knows from its runs and its ledger, never from a status of the
+   head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check` (`_start_judged`).
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -775,6 +778,8 @@ class Head:
     orders: set[str] = field(default_factory=set)
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check; `AGAIN` in
     front of one that runs again whatever its end was)."""
+    unanswered: set[str] = field(default_factory=set)
+    """The names of `orders` a rerun asked of a running check whose state the runner did not answer (`_handled`)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
     release_heavy: bool = False
@@ -2583,8 +2588,9 @@ class Controller:
         listed, others = (automatic, False) if isinstance(automatic, list) else ([], None)
         own = [start for start in listed if isinstance(start, Mapping)]
         idents = [start.get("id") for start in own]
-        reruns = answer.get("reruns")  # an older runner relays none
-        again = [start for start in reruns if isinstance(start, Mapping)] if isinstance(reruns, list) else []
+        # an older runner relays no such list; a session's stand apart from a member's only for an older controller
+        reruns = [answer.get(name) for name in ("reruns", "session_reruns")]
+        again = [start for some in reruns if isinstance(some, list) for start in some if isinstance(start, Mapping)]
         return [
             *(
                 {**start, "automatic": others}
@@ -2657,16 +2663,42 @@ class Controller:
         refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun
         (`StartIntent.wg`) counts only from the workgroup that bears the head's run - of the repository for a release
         rule's head, else of the task the head is attributed to: the hub cannot tell whose a release is while it knows
-        no task of it, and may learn the task later than this controller."""
+        no task of it, and may learn the task later than this controller. It starts no heavy check for the first time
+        (`_known_run`): a session asks for it too, and a session never starts a heavy suite itself (ADR-889)."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
         bearer = head.attribution
         if intent.wg is not None and (bearer is None or bearer.owner.wg_id != intent.wg):
             return UNKNOWN_CHECK
+        again = [check for check in head.checks if check.heavy and runs_again(check, frozenset(intent.names))]
+        if not all(self._known_run(head, check.name) for check in again):
+            return UNKNOWN_CHECK
         if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
         return None if intent.unsure else UNKNOWN_CHECK
+
+    def _starts_by_order(self, head: Head, check: Check) -> bool:
+        """Whether a command starts the check the head has no run of: a rerun alone starts no heavy one that never ran
+        (`_known_run`), also when the definition changed after the start was judged (`_start_judged`)."""
+        reruns = {name for name in head.orders if name.startswith(AGAIN)}
+        if orders_check(check, head.orders - reruns):
+            return True
+        return runs_again(check, reruns) and (not check.heavy or self._known_run(head, check.name))
+
+    def _known_run(self, head: Head, name: str) -> bool:
+        """Whether the check has or had a run on the head under its definition: one of this start of the controller, or
+        one the ledger kept of an earlier start, ended (`ended_runs`, which keeps every end of a heavy check) or still
+        open (`orphans`)."""
+        key = (head.repository.key, head.number, head.sha, head.version)
+        return (
+            any(run.check.name == name for run in head.runs)
+            or (*key, name) in self.ended_runs
+            or any(
+                (orphan.repo.lower(), orphan.number, orphan.sha, orphan.version) == key and name in dict(orphan.checks)
+                for orphan in self.orphans
+            )
+        )
 
     async def _start_end(self, ident: str, intent: StartIntent, pulls: Sequence[Pull]) -> None:
         """Settle one intent (step 2b of the module docstring). While its head is not followed under the base's
@@ -2740,6 +2772,14 @@ class Controller:
         pending = self.pending.get(key)
         if pending is not None and pending[0] == head.sha:
             head.orders |= pending[1]
+
+    def _handled(self, key: tuple[str, int], head: Head) -> None:
+        """The pending command of the head is applied; what a rerun asked of a check whose state the runner did not
+        answer (`Head.unanswered`) stays pending, so the next poll asks again and no rerun is lost."""
+        self.pending.pop(key, None)
+        if head.unanswered:
+            self._add_pending(key, head.sha, tuple(sorted(head.unanswered)))
+            head.unanswered.clear()
 
     async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
@@ -2886,7 +2926,7 @@ class Controller:
             await self._pause(head)
             self._take_orders(key, head)
             if await self._grow(head):
-                self.pending.pop(key, None)
+                self._handled(key, head)
                 self._log_release(head)
             return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
@@ -2990,7 +3030,7 @@ class Controller:
             head.orders |= pending[1]
         if not await self._grow(head):
             return  # the archive failed: the head is accepted again on the next poll, its command still pending
-        self.pending.pop(key, None)
+        self._handled(key, head)
         self._store(head)
         self._log_release(head)
         if not head.runs:
@@ -3047,9 +3087,12 @@ class Controller:
         applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
         was (`runs_again`), and never joins an end the runner kept of the first key. Whether a running check it
         names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick did not see."""
+        head.unanswered.clear()
         for run in head.runs:
-            if run.state == "running" and runs_again(run.check, head.orders):
-                await self._follow(head, run)  # it may have ended since the last tick
+            asked = run.state == "running" and runs_again(run.check, head.orders)
+            # it may have ended since the last tick; without an answer the rerun is asked again on the next poll
+            if asked and not await self._follow(head, run):
+                head.unanswered.add(AGAIN + run.check.name)
             named = orders_check(run.check, head.orders)
             again = run.state in FINAL and (run.restored or runs_again(run.check, head.orders))
             if named and (run.state == "error" or again):
@@ -3074,7 +3117,7 @@ class Controller:
             if check.name not in known
             and (
                 (not check.heavy and head.light)
-                or orders_check(check, head.orders)
+                or self._starts_by_order(head, check)
                 # ADR-1929: the head of a release pull request `staging` -> `main`, once per check and head
                 or (check.heavy and head.release_heavy and head.light)
                 # an `error` end whose retry decision waited at a restart: restored and judged, also on such a draft
@@ -3498,19 +3541,21 @@ class Controller:
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
         return None
 
-    async def _follow(self, head: Head, run: Run) -> None:
+    async def _follow(self, head: Head, run: Run) -> bool:
+        """Take the state of a started check from the runner; False when it did not answer."""
         try:
             answer = await self._call("result", check_id=run.check_id)
         except LinkDown:
-            return
+            return False
         except LinkRefused as refused:
             reason = "runner_restarted" if refused.code == "not_found" else refused.code
             await self._ended(head, run, {"state": "error", "reason": reason})
-            return
+            return True
         if answer.get("state") == "running":
             run.ready = True  # its VM is ready and the command began: the page shows its start (`_report`)
         if answer.get("state") in FINAL:
             await self._ended(head, run, answer)
+        return True
 
     async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
         """A check ended: its end is audited and counted at once (`_take_end`), then the hub's schedule decides whether

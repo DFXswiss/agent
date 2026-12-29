@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-runner-hours.response.json",
   "title": "GET /v1/monitoring/runner-hours response",
-  "description": "the used device capacity of an organization per UTC hour (08-monitoring.md section 6.3a, ADR-1291, agent_hub.monitoring.runner_hours): per hour the measured CPU core-seconds of the sessions and work VMs of the workgroups the caller reads, split per person and per kind (session: a Claude session, workvm: an Ubuntu VM, ci: a CI VM), from the hours of hub.runner_usage_hour. The lines of each split add up to the hours and the hours to total; every figure is the hub's. Numbers and IDs only. Only while the feature start_device_capacity is on.",
+  "description": "the used device capacity of an organization per UTC hour (08-monitoring.md section 6.3a, ADR-1291, agent_hub.monitoring.runner_hours): per hour the measured CPU core-seconds of the sessions and work VMs of the workgroups the caller reads, split per person and per kind (session: an agent session, workvm: an Ubuntu VM, ci: a CI VM), from the hours of hub.runner_usage_hour. The lines of each split add up to the hours and the hours to total; every figure is the hub's. Numbers and IDs only. Only while the feature start_device_capacity is on.",
   "type": "object",
   "properties": {
     "since": {

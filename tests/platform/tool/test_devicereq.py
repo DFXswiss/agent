@@ -6,15 +6,20 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_hub.requests import purposes
 from agent_platform import devicereq
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.entries import entry_hash
+from agent_runner.subscription_kinds import BY_KIND
+from agent_runner.sync import ws
+from tests.platform.kind_cases import each_kind
 
 from .conftest import Tool, make_tool, pair_user, wait_for
 from .fakes.relay import opened, relay, respond
@@ -254,6 +259,43 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
 PROGRAM_AUTHORIZE = {"step": "authorize", "url": "https://auth.example.com/codex/device", "user_code": "ABCD-1234"}
 
 
+LOGIN_PURPOSES = {
+    "claude": (devicereq.SUBSCRIPTION_LOGIN, "subscription_parallel", "subscription_screen"),
+    "openai": (devicereq.PROGRAM_LOGIN_PURPOSE, devicereq.PROGRAM_PARALLEL, devicereq.PROGRAM_SCREEN),
+}
+
+
+@each_kind()
+def test_a_device_without_the_login_program_of_a_kind_names_that_cause(
+    subscription_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the runner itself announces (`agent_runner.sync.ws.features`) and the hub makes of it: a device that lacks
+    the login program of one kind alone serves none of its purposes and the refusal names the missing program, for every
+    kind; with the program it serves them, and an older device that announces nothing of it needs a newer release."""
+    from agent_runner import config  # noqa: PLC0415
+
+    programs = {"claude": tmp_path / "first", "openai": tmp_path / "second"}
+    for path in programs.values():
+        path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        path.chmod(0o755)
+    monkeypatch.setattr(config, "PROGRAM_LOGIN_ARGV", (str(programs["openai"]), "login"))
+    context = SimpleNamespace(config=SimpleNamespace(login_argv=(str(programs["claude"]), "setup-token")))
+    family = BY_KIND[subscription_kind].family
+
+    def reason(features: list[str], purpose: str) -> str:
+        served = purposes.can(features)
+        rows = [{"device_id": "a", "features": features, "can": served}]
+        return "" if purpose in served else devicereq.serving_reason(rows, purpose, None, None, serves=False)
+
+    whole = list(ws.features(context))
+    assert [reason(whole, purpose) for purpose in LOGIN_PURPOSES[family]] == ["", "", ""]
+    programs[family].unlink()
+    lacking = list(ws.features(context))
+    assert [reason(lacking, purpose) for purpose in LOGIN_PURPOSES[family]] == ["login_cli_missing"] * 3
+    older = [name for name in lacking if not name.startswith("login.") and name not in ws.LOGIN_FEATURES]
+    assert [reason(older, purpose) for purpose in LOGIN_PURPOSES[family]] == ["device_outdated"] * 3
+
+
 def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> None:
     """The second agent program's subscription login (`program.login`, the owner decision of 2026-12-14), only to a
     device that runs it (`program_login`: it announced `login.program`): the request names the kind of its
@@ -263,13 +305,22 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
     state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
     relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]]
-    # a device that runs only the first program's login is no choice - also when named, and not as missing its CLI
+    # an older device, which announces nothing of this login, is no choice - also when named, and needs a newer release
     for argv in ((), ("--device", device)):
         code, refused = tool.run("program", "login", "--wait", "5", *argv)
         assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
     state_of(hub).cli_missing.add(device)
-    assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "device_outdated"
+    assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "login_cli_missing"
     state_of(hub).cli_missing.clear()
+    # a device that knows this login and lacks its program alone: the same cause, also when named
+    state_of(hub).options.add(device)
+    for argv in ((), ("--device", device)):
+        refused = tool.run("program", "login", "--wait", "5", *argv)[1]
+        assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing"), argv
+        assert "no login and no mailbox check of this subscription" in refused["next"]
+        assert "§1" in refused["next"]
+        assert "never Codex (§4, `program_login_cli`)" in refused["next"]
+    state_of(hub).options.clear()
     state_of(hub).programs.add(device)
     # one without the options drops a mailbox of the stored login, also one this client never read
     assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "device_outdated"

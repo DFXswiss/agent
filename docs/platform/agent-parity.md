@@ -2676,6 +2676,15 @@ persons.
 - Step: next:claude_unreadable
   - Way without a person: `claude connect`
   - Kind: outside
+- Step: next:openai_missing
+  - Way without a person: `credentials set-subscription --family openai`, `credentials set-api-key --family openai`
+  - Kind: outside
+- Step: next:openai_expired
+  - Way without a person: `credentials set-subscription --family openai`, `credentials set-api-key --family openai`
+  - Kind: outside
+- Step: next:openai_unreadable
+  - Way without a person: `credentials set-subscription --family openai`
+  - Kind: outside
 - Step: next:mac_unsupported
   - Way without a person: `device assign` (a DFX execution device needs no Mac; fixing the Mac itself – macOS update, free space – is the Mac's, not the platform's)
   - Kind: outside

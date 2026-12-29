@@ -139,6 +139,8 @@ def _configure_registries(config: HubConfig) -> None:
     task_days.zone_names()
     # a task row carries the fields of work management only while this hub serves the feature (ADR-906 section 11)
     session_rows.bind(config.features)
+    # a session names its model by the label of the model catalog, of every provider alike
+    session_rows.name_models(config.model_catalog.labels())
     # the device of a workgroup's booked Mac is the scheduler's preference only while the switch is on (ADR-1106)
     scheduler_load.bind(config.features)
     # auto-merge's decision takes the reviews of the review columns only while `records_decide` is on (its report path

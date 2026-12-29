@@ -108,6 +108,7 @@ NOT_PROJECTED = frozenset(
         "session_figure_delta",
         "session_open_count",
         "session_open_delta",
+        "task_figure",
         *KEPT_COUNTS,
         *KEPT_COSTS,
         "report_cursor",
@@ -133,6 +134,8 @@ rebuild runs without changing their sums. The same holds for the figures of the 
 fold of the job `analysis.session_figures`, migrations `20261226123000_session_figures`,
 `20261226190500_session_figure_identity`, `20261227042814_session_figure_waiting` and
 `20261227073010_session_figure_locked`).
+Neither is `task_figure` a projection to compare: the job `consumption.task_figures` computes the figures of the tasks
+again all the time, those of a running session with the hub clock (migration `20261229023000_task_figures`).
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.
