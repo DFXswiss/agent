@@ -968,14 +968,16 @@ def startable(
 OWN_DEVICES = "SELECT dv.id FROM hub.device dv WHERE dv.id = ANY(%s::uuid[]) AND " + TAKES_OWN.format(dv="dv")
 """Those of some devices a session can run on a record of the own sessions on (`takes_own`)."""
 OWN_DEVICE_IN = (
-    "SELECT EXISTS (SELECT 1 FROM hub.org_member fd"
+    "SELECT o.id FROM unnest(%(orgs)s::uuid[]) o(id) CROSS JOIN LATERAL (SELECT 1 FROM hub.org_member fd"
     " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
-    " AND " + TAKES_OWN.format(dv="dv") + " WHERE fd.org_id = %(org)s AND fd.kind = 'device' AND fd.removed_seq IS NULL"
+    " AND " + TAKES_OWN.format(dv="dv") + " WHERE fd.org_id = o.id AND fd.kind = 'device' AND fd.removed_seq IS NULL"
     + RUNS_SESSIONS
     + ASSIGNED_IN.format(w="ow", g="og", org="fd.org_id")
-    + ")"
+    + " LIMIT 1) x"
 )
-"""Whether an organization has such a device that runs its sessions (as `TAKES_FURTHER`)."""
+"""Those of some organizations with such a device that runs their sessions (as `TAKES_FURTHER`): for each its device
+members, each by the primary key of `hub.device`, until the first one. The lateral join with its `LIMIT` keeps it so: as
+a plain `EXISTS` the planner read every device of the hub once for all of them."""
 
 
 def takes_own(connection: Connection, devices: Iterable[UUID | str]) -> set[str]:
@@ -984,11 +986,19 @@ def takes_own(connection: Connection, devices: Iterable[UUID | str]) -> set[str]
     return {str(row[0]) for row in rows}
 
 
+def taking_own(connection: Connection, orgs: Iterable[UUID | str]) -> set[str]:
+    """Those of `orgs` a device of which that runs their sessions takes the records of the own sessions
+    (`OWN_DEVICE_IN`): what the views that know no device count them by, as `taking_further` does for the others. One
+    statement, none without an organization."""
+    wanted = sorted({str(org) for org in orgs})
+    if not wanted:
+        return set()
+    return {str(row[0]) for row in connection.execute(OWN_DEVICE_IN, {"orgs": wanted}).fetchall()}
+
+
 def own_startable(connection: Connection, org: UUID | str) -> bool:
-    """A device of `org` that runs its sessions takes the records of the own sessions (`OWN_DEVICE_IN`): what the views
-    that know no device count them by, as `taking_further` does for the others."""
-    row = connection.execute(OWN_DEVICE_IN, {"org": org}).fetchone()
-    return bool(row is not None and row[0])
+    """`taking_own` of the one organization `org`."""
+    return bool(taking_own(connection, [org]))
 
 
 RECORDS_DEVICES = (
