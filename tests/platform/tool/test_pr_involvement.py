@@ -11,6 +11,7 @@ import pytest
 
 from agent_platform import involvement
 from agent_runner.crypto.ids import uuid7
+from tests.platform.kind_cases import each_kind
 
 from .conftest import Tool
 from .fakes.pulls import core_pull, device_involvement, device_link, index, keep_core
@@ -306,3 +307,20 @@ def test_a_reader_sees_only_the_workgroups_they_may_read(
     assert {t["task_id"] for t in mine["involved"]["tasks"]} == {shared, hidden}
     theirs = other.run("pr", "show", REF, "--no-status")[1]
     assert [t["task_id"] for t in theirs["involved"]["tasks"]] == [shared]
+
+
+@each_kind()
+def test_a_session_names_its_model_as_the_hub_does(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """`model_label` is the hub's name of the model, for a model of every kind; a hub that sends none gives null."""
+    _org, wg, _device = assign_device(tool, hub, account)
+    task, main, review = new_task(tool, wg), uuid7(), uuid7()
+    model = {"claude_subscription": "claude-opus-5-5", "openai_subscription": "gpt-6.3-astra"}[subscription_kind]
+    label = {"claude_subscription": "Claude Opus 5.5", "openai_subscription": "GPT-6.3 Astra"}[subscription_kind]
+    index(hub).sessions = {task: [{**session(main, None, model), "model_label": label}, session(review, main, model)]}
+    device_link(hub, account, task, *PULL, session=main)
+    code, shown = tool.run("pr", "show", REF, "--no-status")
+    assert code == 0, shown
+    [found] = shown["involved"]["tasks"]
+    assert [(row["model_id"], row["model_label"]) for row in found["sessions"]] == [(model, label), (model, None)]

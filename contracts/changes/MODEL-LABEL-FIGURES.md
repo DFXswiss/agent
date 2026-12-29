@@ -13,3 +13,4 @@ The hub holds the catalog in memory, so the field costs no statement.
 A client shows the name and falls back to the ID without one, also with an older hub, which sends no such field.
 Keys, orders and cursors stay the ID.
 An older client ignores the field.
+The agent tool names it as `model_label` in the sessions of `pr show`, null from an older hub.
