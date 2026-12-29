@@ -1618,7 +1618,9 @@ Four places on the hub still gave one program less than the other.
    A new name, a renewal, a new key and a move to another owner carry the mark, and a login ends it.
    The column is null for every record stored before, so every stored subscription counts as before; a logout from then, or one an older hub or an older client stored, stays unknown until the next one.
    While both versions of the hub run, a new name the older one stores after a logout lets the mark lapse.
-   The mark decides what continues a task and which records take part when the hub chooses the program of a task, at its creation and again before its next attempt; which accesses a session is offered does not change.
+   The mark decides what continues a task and which records take part when the hub chooses the program of a task, at its creation and again before its next attempt.
+   For the access of a session an own subscription its owner logged out of is one that needs a login (`agent_hub.models.access.own_refusal`, the amendment of 2026-12-16 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)): no session runs on it, it bars no free subscription, and paid DFX access stays barred without the owner's setting `fallback_own_to_dfx` or the task's consent.
+   A logged-out record of an organization is offered to a session as before.
 4. **A view without a device counts an access only where one device does everything.**
    The check before a canary asked for each condition whether some device meets it: one device could serve the organization and another one open the record.
    One and the same device now serves the organization that offers the record, announced the feature it needs, is a platform device where the operator's pool alone releases it, is of the kind the record verifies for, and opens the credentials of its owner (`agent_hub.scheduler.reach`).

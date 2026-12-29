@@ -13,7 +13,8 @@ hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next ses
 (`agent_hub.sessions.prompts.carry_over`).
 
 - It is the choice of a new task of the owner at that moment: the same rules, among the accesses there are now. A record
-  its owner logged out of is none, as at the creation (`agent_hub.credentials.records.LOGGED_IN`).
+  its owner logged out of is none, as at the creation (`agent_hub.credentials.records.LOGGED_IN`); an own one keeps the
+  task from paid access all the same without the owner's crossing (`choice.Facts.ended`), so a later login continues it.
 - It holds only for a task whose program the hub chose (`by_hub`), that never worked and that has a main session which
   failed for want of an access. The trigger `task_combination_fixed` refuses every other change of a combination. What a
   person, an admin or a named model decided stays, and so does the program of a task with a conversation.
@@ -26,7 +27,8 @@ hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next ses
 - A hosted orchestrator (ADR-320) is chosen again by its own rule (`agent_hub.agents.hosted_choice`): the subscriptions
   of its owner's organizations, whatever its owner prefers, and the owner's own accesses only while none of those has
   one. The hub gives it no combination for the first program (`agent_hub.agents.pinning`), so one without a combination
-  is open as well; it gets one once the second program wins, and one that has a combination keeps having one.
+  is open as well; it gets one once the second program wins or paid access has to stay barred (`Combination.gated`),
+  and one that has a combination keeps having one.
 - No choice here takes the lock of the choices of new tasks (`choice.CHOICE_LOCK`, so `choice.Asked.starts` stays
   false). Every caller holds the lock of the task and with it the global audit lock (`agent_hub.sessions.taskstate`),
   and a creation takes the audit lock while it holds the lock of the choices: taken here, the two could wait for each
@@ -121,8 +123,8 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> bool:
     else:
         found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
     chosen = (found.program, found.family, found.kind, found.access)
-    # a hosted orchestrator of the first program needs no combination (`pinning`)
-    changed = found.further if held[0] is None else chosen != tuple(held)
+    # a hosted orchestrator of the first program needs no combination unless one keeps it from paid access (`pinning`)
+    changed = (found.further or found.gated) if held[0] is None else chosen != tuple(held)
     if held[0] is None:
         if changed:
             pinning.store(connection, task.id, found, now)

@@ -19,7 +19,8 @@ task, the same for both:
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
 
 While no organization has one, the orchestrator walks its owner's own accesses like every session, so those decide by
-the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program.
+the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program. An
+own subscription they logged out of keeps it from paid access without the owner's crossing (`Combination.gated`).
 
 `combination` is asked at the creation (`agent_hub.agents.pinning`) and again before the next attempt of an orchestrator
 that failed for want of an access and never worked, unless a person, an admin or a named model decided its program

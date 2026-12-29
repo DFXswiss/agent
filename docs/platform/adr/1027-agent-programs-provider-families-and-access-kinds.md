@@ -920,7 +920,10 @@ Decided by the pull request, each with its reason:
    It holds as well for every other start of the hub after such a failure: a report on a pull request, auto-fix, the guard of open pull requests, the coordinator's wake, a monitor's run, the notices of a hosted orchestrator and the next session of one a move released (`rechoice.after_failure`).
    When the program changed, the scheduler places the next session of one a move released, the one a person's follow-up creates as well: the stored target and the room were found for the program before.
    When only its device kept the session from its access, the platform's own starts keep the program and try another device first.
-   A record its owner logged out of takes no part in the choice, at the creation as here: own, released and organization records of both programs alike (`agent_hub.credentials.records.with_login`).
+   A record its owner logged out of never decides the program, at the creation as here: own, released and organization records of both programs alike (`agent_hub.credentials.records.with_login`).
+   An own one still keeps the access kind: without the owner's setting `fallback_own_to_dfx` the task stays on a subscription and waits for a login of either program instead of taking DFX access.
+   An own API key does not take its place either, with or without the setting, while a device opens that record, as for every own subscription that needs a login.
+   With the setting DFX access is chosen as if there were no such record.
    Reason: a login that continues a task which then starts on the other program would end in the same failure.
 3. **What somebody decided stays.**
    A combination a person named, an admin-set default, a program a named model decided and a model a person chose are never chosen again.
@@ -941,6 +944,7 @@ Decided by the pull request, each with its reason:
 7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
    It walks those then as every session does, but it got the first program whatever its owner held.
    Now the choice of a new task (section 5) decides among them, at the creation and before the next attempt.
+   While its owner logged out of an own subscription of the second program and did not allow the crossing, the first program is pinned as well (`Combination.gated`): without a pin its walk would not see that record and would take DFX access.
 8. **The renewed choice takes no lock of its own.**
    It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
    The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.

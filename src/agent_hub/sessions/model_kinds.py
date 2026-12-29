@@ -37,7 +37,8 @@ The hosted orchestrator (ADR-320) runs on the subscriptions of the organization 
 owner's own access then: exactly those count for it (`pooled`), on every device its task may run on, not only on the one
 where it failed. On a device where no organization serves it, it walks as every session, so there its owner's own access
 counts as well, of a program that device runs. One whose program the hub chose and that never worked counts those of
-both programs, also without a pin (`CHOSEN_AGAIN`): a hosted orchestrator the hub gave the first program has none."""
+both programs, also without a pin (`CHOSEN_AGAIN`): a hosted orchestrator the hub gave the first program has none as a
+rule."""
 
 from __future__ import annotations
 
@@ -81,8 +82,8 @@ CHOSEN_AGAIN = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session w WHERE w.task_id = h.id AND w.first_working_at IS NOT NULL)"
 )
 """SQL over a task `h` and its combination `c`, left joined (`CHOICE_JOIN`): the hub chose the program, no person chose
-a model since and no session of the task ever worked. A hosted orchestrator the hub gave the first program has no
-combination (`agent_hub.agents.pinning`); any other task without one predates the choice and is never chosen again.
+a model since and no session of the task ever worked. A hosted orchestrator the hub gave the first program has as a rule
+no combination (`agent_hub.agents.pinning`); any other task without one predates the choice and is never chosen again.
 While such a task has no access its next attempt chooses the program again (`agent_hub.sessions.rechoice`), so a login
 of either program serves it."""
 CHOICE_JOIN = " FROM hub.task h LEFT JOIN hub.task_combination c ON c.task_id = h.id"

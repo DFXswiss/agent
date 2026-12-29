@@ -74,8 +74,9 @@ free access:
   (`recheck` after `limits.PROBE`, `Step.probe`) - never until a time that has passed, and never an order without a
   wait (what the runner does with a wait: below, "Nothing free is left");
 - an own subscription whose current version its provider refused (`401`/`403`, a block the hub keeps since ADR-818
-  section 6) or whose current version needs a login (its measuring device reported the token expired or refused or
-  its renewal refused since that version was stored, `NEEDS_LOGIN`) is no access for every session - a start, a
+  section 6) or whose current version needs a login (its owner logged out of it, or its measuring device reported the
+  token expired or refused or its renewal refused since that version was stored, `OWN_NEEDS_LOGIN`) is no access for
+  every session - a start, a
   child session, a session on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment
   of 2026-12-16): the
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
@@ -243,6 +244,7 @@ from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import eligible_owners_sent, is_eligible
+from agent_hub.credentials.records import LOGGED_IN
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
@@ -1947,11 +1949,13 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
 
 
 OWN_NEEDS_LOGIN = (
-    "SELECT 1 FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
-    " WHERE c.owner_id = %s AND c.kind = %s AND c.is_primary AND " + LOGIN_CAUSES
+    "SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s AND c.is_primary"
+    f" AND (NOT ({LOGGED_IN}) OR EXISTS (SELECT 1 FROM hub.subscription_need n WHERE n.credential_id = c.id"
+    f" AND {LOGIN_CAUSES}))"
 )
-"""The owner's own subscription record needs a login: `NEEDS_LOGIN` for the primary record - a report of its
-measuring device made since its newest version was stored. A renewal or a login stores a new version, which ends it."""
+"""The owner's own subscription record needs a login: its owner logged out of it (`records.LOGGED_IN`), which no device
+reports, or `NEEDS_LOGIN` holds for the primary record - a report of its measuring device made since its newest version
+was stored. A renewal or a login stores a new version, which ends the report; only a login ends the logout."""
 
 
 def own_refusal(connection: Connection, owner: UUID, held: Iterable[limits.Limit], kind: str) -> str | None:

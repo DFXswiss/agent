@@ -2181,28 +2181,169 @@ def test_a_logged_out_subscription_of_the_organization_never_wins_over_an_own_on
     assert _order(keys, session)[:2] == ("subscription", "own")
 
 
+CROSSES = pytest.mark.parametrize("crossing", [False, True])
+"""Whether the owner allows DFX access in the place of an own one (`fallback_own_to_dfx`)."""
+
+
 @both
-def test_a_logged_out_own_subscription_leaves_the_own_api_key_of_the_other_program(keys: Keys, kind: str) -> None:
-    """It sets the access kind no more than the program."""
+@CROSSES
+@pytest.mark.parametrize("key", KINDS)
+def test_a_logged_out_own_subscription_never_turns_into_an_own_api_key(
+    keys: Keys, kind: str, crossing: bool, key: str
+) -> None:
+    """It keeps the access kind as every own subscription that needs a login does; the crossing is about DFX access."""
+    _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
-    _record(keys, keys.bill.scene.writer.id, KEYS[OTHER[kind]])
+    _record(keys, keys.bill.scene.writer.id, KEYS[key])
     assert _decided(keys) == (PROGRAM[kind], "subscription")
     _logged_out(keys, ended)
-    assert _decided(keys) == (PROGRAM[OTHER[kind]], "api_key")
+    assert _decided(keys) == (PROGRAM[FIRST], "subscription")
 
 
 @both
+@CROSSES
 @LOGGED_OUT
 @pytest.mark.parametrize("dfx", [False, True])
-def test_a_logged_out_subscription_alone_is_as_none(keys: Keys, kind: str, path: str, dfx: bool) -> None:
-    """The first program, on DFX access where the organization has it."""
+def test_a_logged_out_subscription_alone_brings_no_program(
+    keys: Keys, kind: str, path: str, crossing: bool, dfx: bool
+) -> None:
+    """The first program, on DFX access where the organization has it - but never without the crossing in the place of
+    an own one. Red before: the choice gave DFX access while the owner had only to log in again."""
     if dfx:
         _dfx(keys)
+    _settings(keys, own_to_dfx=crossing)
     _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
     ended = _serves(keys, kind, path)
     assert _decided(keys) == (PROGRAM[kind], "subscription")
     _logged_out(keys, ended)
-    assert _decided(keys) == (PROGRAM[FIRST], "platform" if dfx else "subscription")
+    paid = dfx and (crossing or path != "own")
+    assert _decided(keys) == (PROGRAM[FIRST], "platform" if paid else "subscription")
+
+
+@both
+@CROSSES
+def test_a_task_of_one_program_keeps_the_gate_of_a_logged_out_own_subscription(
+    keys: Keys, kind: str, crossing: bool
+) -> None:
+    """The first program alone (`defaults.within`), and the second one a model named, which has no DFX access."""
+    _dfx(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _logged_out(keys, _own(keys, kind, 0))
+    wg, writer, root = UUID(keys.bill.scene.wg), UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
+    with keys.hub.pool.connection() as connection:
+        first = defaults.within(connection, wg, writer, root, frozenset({PROGRAM[FIRST]}))[0]
+        second = defaults.within(connection, wg, writer, root, None, model=MODEL[SECOND])[0]
+    assert (first.program, first.kind) == (PROGRAM[FIRST], "platform" if crossing else "subscription")
+    assert (second.program, second.kind) == (PROGRAM[SECOND], "subscription")
+
+
+def _dfx_key(keys: Keys, org: str) -> None:
+    """A live DFX key of `org` on the scene's device."""
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at, issuer_device_id, key_ref, envelope,"
+        " issued_at, booked_micro_usd) VALUES (%s, %s, %s, %s, %s, 'dfx-choice', 'AAAA', %s, 10)",
+        new_id(),
+        org,
+        keys.device.id,
+        now,
+        keys.issuer.id,
+        now,
+    )
+
+
+def _logs_in_again(keys: Keys, ended: str, kind: str, login: str) -> None:
+    """The writer logs in to their own subscription of `login`: to `ended`, which is one of `kind`, or to a new one."""
+    _told(keys, login, "own", ended if login == kind else _own(keys, login, 10))
+
+
+LOGIN = pytest.mark.parametrize("login", KINDS)
+
+
+@both
+@CROSSES
+@LOGIN
+def test_a_new_task_beside_a_logged_out_own_subscription_waits_for_a_login(
+    keys: Keys, kind: str, crossing: bool, login: str
+) -> None:
+    """Without the crossing no DFX access, and a login of either program continues the task on that program."""
+    _dfx_key(keys, keys.org)
+    _settings(keys, own_to_dfx=crossing)
+    ended = _own(keys, kind, 10)
+    _logged_out(keys, ended)
+    task, first = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "platform" if crossing else "subscription", True)
+    if crossing:
+        assert _order(keys, first)[0] == "platform"
+        return
+    assert (_order(keys, first)[0], _order(keys, first)[3]["detail"]) == (None, combinations.CREDENTIAL)
+    _fails(keys, first)
+    assert _mains(keys, task) == [first]
+    _logs_in_again(keys, ended, kind, login)
+    [_failed, second] = _mains(keys, task)
+    assert _pin(keys, task) == (PROGRAM[login], "subscription", True)
+    assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@CROSSES
+@LOGIN
+@pytest.mark.parametrize("hosted", [False, True])
+def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
+    keys: Keys, kind: str, crossing: bool, login: str, hosted: bool
+) -> None:
+    """The organization got its DFX key and the owner logged in and out since the start failed. A hosted orchestrator
+    of the first program is pinned while only the pin keeps it from DFX access."""
+    task, first = _waits(keys, hosted)
+    _finds_nothing(keys, first)
+    [(org,)] = keys.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
+    _dfx_key(keys, org)
+    _settings(keys, own_to_dfx=crossing)
+    ended = _own(keys, kind, 10)
+    _logged_out(keys, ended)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        rechoice.choose_again(connection, row, keys.hub.clock())
+    pinned = [(PROGRAM[FIRST], "platform" if crossing else "subscription", True)]
+    gated = kind == SECOND and not crossing
+    assert _combinations(keys, task) == (pinned if gated or not hosted else [])
+    _logs_in_again(keys, ended, kind, login)
+    if crossing and not hosted:  # it runs on DFX access, which no login replaces
+        assert _mains(keys, task) == [first]
+        return
+    [_failed, second] = _mains(keys, task)
+    chosen = [(PROGRAM[login], "subscription", True)]
+    assert _combinations(keys, task) == (chosen if gated or not hosted or login == SECOND else [])
+    assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@CROSSES
+def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_takes_no_paid_access(
+    keys: Keys, kind: str, crossing: bool
+) -> None:
+    """No organization serves it, so it walks its owner's accesses. Red before: beside a logged-out subscription of the
+    second program it had no pin, and its walk, which reads the first program's records, went on to DFX access."""
+    task, first = _orchestrator(keys)
+    [(org, wg)] = keys.rows(
+        "SELECT o.id::text, o.default_wg FROM hub.org o JOIN hub.task t ON t.org_id = o.id WHERE t.id = %s", task
+    )
+    _dfx_key(keys, org)
+    _settings(keys, own_to_dfx=crossing)
+    _logged_out(keys, _own(keys, kind, 10))
+    config, now = keys.hub.config, keys.hub.clock()
+    creator = pinning.Creator(UUID(keys.bill.scene.writer.id), config.platform_root_key, now=now)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        found, _model = pinning.for_new_task(
+            connection, wg, pinning.NONE, None, config.model_catalog, creator=creator, orchestrator=True
+        )
+        if found is not None:
+            pinning.store(connection, UUID(task), found, now)
+    gated = kind == SECOND and not crossing
+    assert _combinations(keys, task) == ([(PROGRAM[FIRST], "subscription", True)] if gated else [])
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] == ("platform" if crossing else None)
 
 
 @both
