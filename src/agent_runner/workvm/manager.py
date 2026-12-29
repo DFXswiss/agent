@@ -781,11 +781,12 @@ HUB_REFUSED = "refused"
 def _hub_held(waiter: Waiter, answer: str | Mapping[str, Any]) -> str:
     """The state of the hub's answer to a work start poll (`Deps.start_request`: the state alone, or the answer with
     its `held_back`, ML-16), with the hub's reason and sentence kept on `waiter`: the device passes on what the hub
-    says and judges nothing (rule E-76). An answer without `held_back` - a hub before ML-16, a poll before the
-    ticket's retry time - keeps what the hub said last. The hub's `refused` keeps the reason this device's own check
-    gave (`_held_back`): that check is what the hub names. Every other answer than a wait (a move, a grant, an end)
-    drops the sentence, which named the figures of a wait that is over; a poll the hub did not answer (`NO_ANSWER`)
-    keeps it. The reason stays: it is what held the start back last, which its `start_phases` line names."""
+    says and judges nothing (rule E-76). An answer without `held_back` - a hub before ML-16, a ticket the hub has not
+    judged yet (it judges after its answer, ML-19) - keeps what the hub said last. The hub's `refused` keeps the reason
+    this device's own check gave (`_held_back`): that check is what the hub names. Every other answer than a wait (a
+    move, a grant, an end) drops the sentence, which named the figures of a wait that is over; a poll the hub did not
+    answer (`NO_ANSWER`) keeps it. The reason stays: it is what held the start back last, which its `start_phases` line
+    names."""
     state = answer if isinstance(answer, str) else str(answer.get("state"))
     if state not in ("waiting", NO_ANSWER):
         waiter.hub_message = None

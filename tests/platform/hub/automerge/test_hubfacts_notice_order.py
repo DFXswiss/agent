@@ -38,9 +38,10 @@ CHECK_FACTS = (
     checks.RUNNING,
     checks.LIGHT_ALONE,
     checks.ROWS,
+    hubfacts.EVIDENCE_CHECK,
 )
 """The facts of the checks the real build gives, the state of the rows of the heavy runs among them, which every build
-names (ADR-3478)."""
+names (ADR-3478), and the version of the evidence it judged, which every build that judges the notice keeps."""
 REPO = "dfxswiss/agent"
 """The name of the scene's core repository: one of the organization's authorized scope (`test_executor_handover`)."""
 ORDERED = ("merging", None, None)
@@ -118,6 +119,10 @@ def test_a_head_held_by_its_light_checks_is_ordered_once_they_pass(
     ordering.again()
     assert len(ordering.noticing) == 2
     assert ordering.decided() == ORDERED
+    [(facts,)] = ordering.scene.desk.rows(
+        "SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", str(ordering.scene.repo.id)
+    )
+    assert facts[hubfacts.EVIDENCE_CHECK] == hubfacts.EVIDENCE_VERSION  # decided on facts of the current judgement
 
 
 @world.STATES

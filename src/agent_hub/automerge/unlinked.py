@@ -281,7 +281,7 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
      owned, attempts) = row[:_COLUMNS]  # fmt: skip
     records = review_columns.records()
     read = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
-    if owned is not True or linked or asked or not hubfacts.decidable(read, now, records=records):
+    if owned is not True or linked or asked or not hubfacts.decidable(read, now, records=records, repo=str(repo)):
         # a link decides it, the head needs no request, it is no owner's (any more), or the reader builds fresh facts of
         # the head first
         return False, None

@@ -276,7 +276,7 @@
     },
     {
       "type": "object",
-      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: a poll before the ticket's retry time and an older hub answer it without held_back. A placed start (ML-18) names the reason the hub judged over every eligible device of the workgroup, with the figures of the caller's device, each null where the judgement read none.",
+      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: the hub judges after an answer, so the polls after that judgement carry it, and a ticket not judged yet and an older hub answer without held_back. A placed start (ML-18) names the reason the hub judged over every eligible device of the workgroup, with the figures of the caller's device, each null where the judgement read none.",
       "properties": {
         "state": {
           "const": "waiting"
