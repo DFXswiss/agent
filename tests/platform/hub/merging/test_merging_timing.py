@@ -441,9 +441,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._WORKFLOWS_OUTSIDE,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40, "base": "develop"},
         ),
-        # a refusal that may hide a merge reads the hub's facts of its pull request and their read time, of a pull
-        # request of the core and of one outside it, and the time of the writer's answer (`executor._confirmed`,
-        # Review 1 of #4332 at 36cf67d7)
+        # a refusal that may hide a merge reads the hub's facts of its pull request, of a pull request of the core and
+        # of one outside it (`executor._unconfirmed_waits`, `executor._confirmed`; Review 1 of #4332 at 36cf67d7)
         "executor._MERGED_KNOWN": (
             executor._MERGED_KNOWN,
             {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
@@ -452,7 +451,6 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
         ),
-        "executor._ANSWERED": (executor._ANSWERED, (RUNNING_REQUEST,)),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
             executor._UPDATE.format(sets=executor.END_SETS),
@@ -509,14 +507,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     measured.update(_decided_reads(hub.pool, owner, org, scene_.admin.id))
     with hub.pool.connection() as connection:  # the measured read found the request it is measured on
         assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
-        # the reader's row (open in `VOLUME`) was found with the mirror's commit and its read time, outside the core
-        # the merged row
+        # the reader's row (open in `VOLUME`) was found with the mirror's commit, outside the core the merged row
         core = connection.execute(executor._MERGED_KNOWN, statements["executor._MERGED_KNOWN"][1]).fetchone()
         assert core is not None
         assert core[1] is not None, core
-        assert core[2] == now, core
         outside = connection.execute(executor._OUTSIDE_MERGED_KNOWN, statements["executor._OUTSIDE_MERGED_KNOWN"][1])
-        assert outside.fetchone() == (True, None, now)
+        assert outside.fetchone() == (True, None)
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
