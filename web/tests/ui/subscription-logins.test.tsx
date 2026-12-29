@@ -14,6 +14,7 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
+import { programBody } from '../core/credentials/manage-hub';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
 import { adminPrivateTexts, configured } from './admin-private';
@@ -391,12 +392,18 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
   });
 
-  it('shows the primary and an unverifiable subscription without actions', async () => {
+  it.each([
+    { kind: 'claude_subscription', login: body },
+    { kind: 'openai_subscription', login: programBody },
+  ])('offers for a primary $kind what a further one has, and only the removal of an unverifiable', async (one) => {
+    const { kind, login } = one;
     const other = '0190f000-0000-7000-8000-0000000000c7';
+    const further = '0190f000-0000-7000-8000-0000000000c8';
     await page({
       seed: async (hub) => {
-        await hub.add(A, body(), { primary: true });
-        await hub.add(other, body(), { owner: ORG });
+        await hub.add(A, login({ email: 'team@example.com' }), { kind, primary: true });
+        await hub.add(further, login({ email: 'further@example.com' }), { kind });
+        await hub.add(other, login({ email: 'team@example.com' }), { kind, owner: ORG });
       },
     });
     const primary = await screen.findByTestId(`subcard.${A}`);
@@ -404,10 +411,17 @@ describe('SubscriptionCard', () => {
     expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
-    // its use is the one change here, everything else is changed on "Model access", where the card leads
-    fireEvent.click(within(primary).getByTestId('subcard.actions.more'));
-    const offered = within(primary).getAllByRole('menuitem');
-    expect(offered.map((item) => item.textContent)).toEqual(['Use']);
+    const offered = (card: HTMLElement) => {
+      openMenu(card);
+      const found = within(card).getAllByRole('menuitem');
+      const names = found.map((item) => item.textContent);
+      openMenu(card);
+      return names;
+    };
+    const all = offered(await screen.findByTestId(`subcard.${further}`));
+    expect(all.length).toBeGreaterThan(5);
+    expect(offered(primary)).toEqual(all);
+    // beside them it leads to "Model access"
     expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
       'href',
       '/subscriptions/access#settings-credentials',

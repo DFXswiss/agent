@@ -14,7 +14,8 @@ that record:
   else the reason why it does not open - `invalid` also when the hub refuses a read or cannot be reached, so an order is
   refused `unreadable` and the hub decides again. Never another record.
 - `person(context, owner, record_id)`: the opened body of a person's further record another person's session may be
-  ordered on, from the cache or read once by its ID; the caller checks the release and the sealed use
+  ordered on, from the cache or read once by its ID, never a login this device knows a newer one of
+  (`subscriptions.present`); the caller checks the release and the sealed use
   (`model.ordered`, `relay.resolver`). Never a primary record, never one of another owner than `owner`.
 - `held(conn, owner, kind, record_id)`: this device caches that record for that owner - a local read only.
 - `sync(context, owner, desired)`: the owner's further records follow the hub's list (`subscriptions.sync_owner`) on its
@@ -29,18 +30,21 @@ that record:
   hub yet, notes the owner for the next round (`cache.unread`), since the read of the primary record clears the same
   notice.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
-  owner (`cache.unread`) until a round read everything.
+  owner (`cache.unread`) until a round read everything. The notice itself makes the lists read every record once
+  (`subscriptions.noticed`, which its two callers mark); a round for an owner of `cache.unread` reads only what is left.
 - `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
-  written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`).
+  written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`);
+  with `kind` a record of the first program is stored the same way, its primary one too.
   Every login is stored with its account's address (`addresses`, ADR-1892 section 6e), by which the hub tells the
   platform's own one from a renewal.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
-  request names neither the record nor its words, as an older client's.
+  request names neither the record nor its words, as an older client's. The first name or note of a primary record
+  seals its owner's permission for the own sessions with it (`subscriptions.own_permission`).
 """
 
 from __future__ import annotations
@@ -162,9 +166,16 @@ async def _known_elsewhere(conn: AsyncConnection[Any], org: str, kind: str, reco
 
 
 async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened | None:
-    """The organization's primary record when it is `record_id`, None when it is another one."""
-    async with cache.opened_header(context, org, kind) as (header, body):
-        return (header, dict(body)) if header.get("id") == record_id else None
+    """The organization's primary record when it is `record_id`, None when it is another one;
+    `CredentialUnavailable("invalid")` for a login this device knows a newer one of (`cache.superseded`), whose release
+    may be withdrawn."""
+    async with cache.opened_copy(context, org, kind) as (record, body):
+        if _id(record) != record_id:
+            return None
+        async with session(context.pool) as conn:
+            if await cache.superseded(conn, record):
+                raise CredentialUnavailable("invalid")
+        return cast(dict[str, Any], record["header"]), dict(body)
 
 
 async def _further(context: Any, found: subscriptions.Subscription) -> Opened:
@@ -176,13 +187,10 @@ async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[st
     """`(version, body)` of the further record `record_id` of the person `owner` (module docstring); else
     `CredentialUnavailable`: `missing` when the hub does not know it or it is no such record, `invalid` when it does not
     open or the hub gave none."""
-    async with session(context.pool) as conn:
-        found = await subscriptions.cached(conn, record_id, KIND)
-    if found is None:
-        try:
-            found = await subscriptions.fetch(context, record_id, KIND)
-        except (RecordRefused, HubRefusal, HubTransportError):
-            raise CredentialUnavailable("invalid") from None
+    try:
+        found = await subscriptions.present(context, record_id, KIND)
+    except (RecordRefused, HubRefusal, HubTransportError):
+        raise CredentialUnavailable("invalid") from None
     if found is None or found.owner != owner or found.primary:
         raise CredentialUnavailable("missing")
     async with subscriptions.opened(context, found) as body:
@@ -192,7 +200,9 @@ async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[st
 async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
     async with session(context.pool) as conn:
         cached = await subscriptions.cached(conn, record_id, kind)
-    if cached is not None and cached.owner == org:
+        # a copy the organization's own one or a login that left is newer than gives way to the reads below
+        behind = cached is not None and await cache.superseded(conn, cached.record)
+    if cached is not None and cached.owner == org and not behind:
         return await _further(context, cached)
     failed = CredentialUnavailable("invalid")
     try:
@@ -206,7 +216,7 @@ async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
             if await _known_elsewhere(conn, org, kind, record_id):
                 raise failed
         found = await subscriptions.fetch(context, record_id, kind)
-        if found is None or found.owner != org:
+        if found is None or found.owner != org or await subscriptions._behind(context, found):
             raise failed
     finally:  # no cycle with its traceback, also when a later read gives the record (`GitHubClient._ask`)
         del failed
@@ -234,55 +244,102 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
         body.clear()
 
 
+async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> Mapping[str, Any] | None:
+    """The newest login of the owner's record `record_id` this device holds, under the owner or by the ID
+    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.superseded`) is none:
+    only one of the two caches may have seen that one, and it may have left it again."""
+    own, copy = await cache.cached(conn, owner, kind), await subscriptions.cached(conn, record_id, kind)
+    if own is not None and (_id(own[1]) != record_id or await cache.superseded(conn, own[1])):
+        own = None
+    if copy is not None and (copy.owner != owner or await cache.superseded(conn, copy.record)):
+        copy = None
+    if own is None or (copy is not None and subscriptions.newer(copy, *own)):
+        return None if copy is None else copy.record
+    return own[1]
+
+
+async def _previous(
+    context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool, primary: bool
+) -> dict[str, Any]:
+    """The opened body whose words a login over the hub's `record` keeps. A `former` one (`cache.replaceable`) is no
+    word of the owner any more: a login that kept its words would sign a release its owner withdrew anew. So the words
+    come from the login of the same record this device holds (`_present`), and none are kept without one
+    (`CredentialUnavailable`). The former one may be the owner's last word all the same, signed by a slower clock, so
+    only the use both logins name is kept. Below the version of the login this device holds no release is kept at all,
+    only the permission for the owner's own sessions both name (`cache.own_use`). Where only one of the two names no
+    use, that one says what it allows without it as the owner's `primary` record or a further one (`cache.allowed`)."""
+    if not former:
+        return await cache.open_record(context, owner, kind, record)
+    async with session(context.pool) as conn:
+        present = await _present(conn, owner, kind, str(_id(record)))
+    if present is None:
+        raise CredentialUnavailable("missing")
+    refused = await cache.open_record(context, owner, kind, record)
+    named = "use" in refused  # a null use denies the own sessions, an absent one does not
+    use = cache.allowed(owner, kind, refused, primary=primary)
+    refused.clear()
+    previous = await cache.open_record(context, owner, kind, present)
+    if named or "use" in previous:
+        both = cache.common_use(cache.allowed(owner, kind, previous, primary=primary), use)
+        lower = record["header"]["version"] < present["header"]["version"]
+        previous["use"] = cache.own_use(owner, both) if lower else both
+    return previous
+
+
 async def _store_primary(
     context: Any,
     owner: str,
     record_id: str | None,
     fields: Mapping[str, object],
     *,
+    kind: str,
     request_id: str | None,
     same_account: bool,
     started: subscriptions.State | None,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an owner's primary record; with `record_id` only while the primary record is that one, with
-    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and with
-    `started` only over that record (`subscriptions.check_started`)."""
-    kind = KIND
+    """The login of an owner's primary record of `kind`; with `record_id` only while the primary record is that one,
+    with `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and
+    with `started` only over that record (`subscriptions.check_started`)."""
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         kept: dict[str, object] = {}
         other = False
-        try:
-            record = await cache.fetch(context, owner, kind)
-            if record is None:
-                version, current, sig = 0, uuid7(), None
+        record, former = await cache.replaceable(context, owner, kind)
+        if former and same_account:
+            raise CredentialUnavailable("invalid")  # whose login it is stays unknown
+        if record is None:
+            version, current, sig = 0, uuid7(), None
+        else:
+            version, current = int(record["header"]["version"]), str(record["header"]["id"])
+            sig = cache.signature(record)
+            try:
+                previous = await _previous(context, owner, kind, record, former=former, primary=True)
+            except CredentialUnavailable:
+                if same_account:
+                    raise CredentialUnavailable("invalid") from None
+                # it does not verify or open here: the login replaces exactly this one, as before. A record that took
+                # its place meanwhile has another signature, so the hub refuses the write and its words stay
             else:
-                version, current = int(record["header"]["version"]), str(record["header"]["id"])
-                sig = cache.signature(record)
-                previous = await cache.open_record(context, owner, kind, record)
                 try:
                     kept = subscriptions.kept_fields(kind, previous, fields)
                     other = same_account and program_account.other_account(previous, fields)
                 finally:
                     previous.clear()
-        except (CredentialUnavailable, RecordRefused):
-            if same_account:
-                raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
-            # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
-            version, current, sig = await cache.current_slot(context, owner, kind)
         subscriptions.check_started(started, (version, sig))
         if other:
             raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
         if record_id is not None and current != record_id:  # also a new one at the version of `started`
             raise CredentialUnavailable("refused", "not_found")
-        return version, current, sig, {**kept, **fields}
+        return version, current, sig, {**kept, **fields, **subscriptions.own_permission(owner, kept, fields)}
 
     if request_id is not None:
         return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    first = cache.ReadFirst()
     for _attempt in range(cache.PUT_ATTEMPTS):
         version, current, sig, body = await slot()
+        first.hold(version, current)
         body = await addresses.named(context, kind, body)
         record = await cache.seal(context, owner, kind, current, version=version, body=body)
         sealed = await addresses.sealed(context, record, str(body["email"]), body)
@@ -299,20 +356,22 @@ async def store_login(
     fields: Mapping[str, object],
     request_id: str | None,
     *,
+    kind: str = KIND,
     same_account: bool = False,
     started: subscriptions.State | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
-    """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
-    one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - the
-    address of the record stay unless `fields` names them. With `same_account` a login of another account than the
-    record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no longer
-    the one the login began with (`subscriptions.check_started`)."""
-    how: dict[str, Any] = {"same_account": same_account, "started": started, "delays": delays, "sleep": sleep}
+    """Store a login as the owner's record `record_id` of `kind`, a further one or the primary one; without an ID as
+    the primary one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same
+    account - the address of the record stay unless `fields` names them. With `same_account` a login of another account
+    than the record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no
+    longer the one the login began with (`subscriptions.check_started`)."""
+    how: dict[str, Any] = {"kind": kind, "same_account": same_account, "started": started}
+    how |= {"delays": delays, "sleep": sleep}
     if record_id is not None:
         try:
-            return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)
+            return await subscriptions.store_login(context, owner, record_id, fields, request_id, **how)
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise

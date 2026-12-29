@@ -21,13 +21,14 @@ record has its address when it is first listed:
   the provider's profile endpoint, where it has one, with its own token (`account.read_address`). The address the hub
   already holds for the owner under an older epoch is opened with that epoch's key and sealed again (`_stored`): a
   rotated key never makes a record nameless, whatever became of its login. When nothing names one, nothing is written
-  and the record is logged by its ID (`address_unknown id=…`), once per version, since the same login gets the same
+  and the record is logged by its ID (`address_unknown id=…`), once per login, since the same login gets the same
   answer: its owner logs it in again. While the hub holds no address of such a record, the readings report it with the
   need `address_unknown` (`need.unnamed`, `need.with_address`). An address the record names is stored
   whatever became of its login;
-- **before the reading**: the logins this round judged are kept (`need.judged`), and one it has not judged is read only
-  after the next round (`need.waits`). When the hub or the provider gives no answer about a new login of a record nobody
-  named before, that login stays unjudged and is asked about with the next round; every other record is read;
+- **before the reading**: the logins this round judged are kept (`need.judged`), and one of either program it has not
+  judged is read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new
+  login of a record nobody named before, that login stays unjudged and is asked about with the next round; every other
+  record is read;
 - **of one login**: everything kept here names the version and the signature of the record it was judged of
   (`subscriptions.State`). A record removed and stored again under its ID begins at version 1 again; it is another
   login, asked about at once, and nothing said of the one before it holds for it.
@@ -57,8 +58,7 @@ from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, outcome
 from agent_runner.quota.account import read_address
-from agent_runner.quota.reader import ClientFactory, default_client
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.reader import POLL_S, ClientFactory, default_client
 from agent_runner.reconcile import wire
 from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import BY_KIND
@@ -105,18 +105,14 @@ class AddressWriter:
                 self.line(f"addresses_failed owner={owner} error={type(exc).__name__}")
 
     async def _held(self, owner: str) -> dict[str, Subscription]:
-        """Every subscription record of the owner this device caches, by ID. One both caches hold at the same version is
-        taken from the primary one: the pollers read that login, and the other copy may be the one before it."""
+        """Every subscription record of the owner this device caches, by ID, each as the login the pollers measure
+        (`subscriptions.one_copy_each`): any other one would leave that login waiting for its judgment
+        (`need.waits`)."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
-                found |= {item.id: item for item in await subscriptions.cached_of(conn, owner, kind)}
-                primary = await cache.cached(conn, owner, kind)
-                if primary is not None:
-                    version, record = primary
-                    record_id = str(record["header"]["id"])
-                    if record_id not in found or found[record_id].version <= version:
-                        found[record_id] = Subscription(record_id, owner, True, int(version), record)
+                copies = await subscriptions.cached_of(conn, owner, kind)
+                found |= subscriptions.one_copy_each(owner, await cache.cached(conn, owner, kind), copies)
         return found
 
     async def _owner(self, owner: str, now: float) -> None:
@@ -187,7 +183,7 @@ class AddressWriter:
 
     async def _address(self, item: Subscription, kept: object) -> str | None:
         """The record's address (`kept`: the one the hub holds, `_stored`); None while the provider gives no answer, and
-        for a record that names none (logged once per version, module docstring)."""
+        for a record that names none (logged once per login, module docstring)."""
         async with subscriptions.opened(self.context, item) as body:
             token, email = body.get("token"), body.get("email")
         source = source_of(item.kind)

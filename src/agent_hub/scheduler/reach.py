@@ -137,7 +137,7 @@ _PREFERENCE = (
     "SELECT COALESCE(u.model_access, 'auto'), COALESCE(sc.agent_program, c.agent_program),"
     " COALESCE(sc.provider_family, c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(COALESCE(s.agent_profile, t.agent_profile)->>'name' = %(orchestrator)s, false)"
-    " AND t.handling IS DISTINCT FROM 'orchestrator' AND COALESCE(s.depth, 0) = 0, {bound}, {decided}"
+    " AND t.handling IS DISTINCT FROM 'orchestrator' AND COALESCE(s.depth, 0) = 0, {bound}, {decided}, {named}"
     " FROM hub.task t"
     " LEFT JOIN hub.task_combination c ON c.task_id = t.id"
     " LEFT JOIN hub.session s ON s.id = %(session)s::uuid"
@@ -148,8 +148,9 @@ _PREFERENCE = (
 decision reads them (`agent_hub.models.access.PINNED_JOIN`); and whether the session is a main session whose effective
 rights profile is the built-in `orchestrator` (`agent_hub.models.access.pool_org`: the innermost snapshot names it,
 `agent_hub.profiles.store.effective`; a session that is not stored yet is the task's main session); then the provider
-family the session is bound to, the model it is decided for and whether that one is required, by the statements of the
-decision (`agent_hub.models.access.BOUND_FAMILY`, `DECIDED_MODEL`, `BINDING_JOINS`; `_preference` puts them in).
+family the session is bound to, the model it is decided for, whether that one is required and the models named for it,
+by the statements of the decision (`agent_hub.models.access.BOUND_FAMILY`, `DECIDED_MODEL`, `PROGRAM_MODELS`,
+`BINDING_JOINS`; `_preference` puts them in).
 Probes of primary keys alone."""
 _OWNER_PREFERENCE = "SELECT COALESCE((SELECT model_access FROM hub.user_settings WHERE user_id = %s), 'auto')"
 _OWN = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s) AND is_primary"
@@ -268,7 +269,12 @@ def _preference() -> str:
     """`_PREFERENCE` with the decision's own statements of the session's family and model."""
     from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
 
-    return _PREFERENCE.format(bound=access.BOUND_FAMILY, decided=access.DECIDED_MODEL, joins=access.BINDING_JOINS)
+    return _PREFERENCE.format(
+        bound=access.BOUND_FAMILY,
+        decided=access.DECIDED_MODEL,
+        named=access.PROGRAM_MODELS,
+        joins=access.BINDING_JOINS,
+    )
 
 
 def _bound_kind(kind: str, family: str | None) -> str:
@@ -301,10 +307,12 @@ def walked(
     stored session that is placed, whose own combination holds before its task's (`_PREFERENCE`). The combination
     holds as the access decision holds it (`agent_hub.models.access.facts_of`: `pinning.effective` under the hub's
     switches - its access kind and family replace the owner's setting only while the pin is in effect), and so do the
-    family a session is bound to and a model somebody chose (`_bound_kind`, `_allowed`). One statement, two for a task
+    family a session is bound to and a model somebody chose (`_bound_kind`, `_allowed`), one its provider retired passed
+    over as there (`access.running`): it bars no access. One statement, two for a task
     the hub does not know (yet)."""
     from agent_hub.agents import combinations, pinning  # noqa: PLC0415 - the agents area reaches the scheduler
     from agent_hub.features import OFF  # noqa: PLC0415 - kept beside the other lazy imports
+    from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
     from agent_hub.profiles.model import ORCHESTRATOR  # noqa: PLC0415 - kept beside the other lazy imports
     from agent_hub.scheduler import settings  # noqa: PLC0415 - the settings module imports this area's core
 
@@ -321,7 +329,8 @@ def walked(
             family = row[5] if pinned is None else pinned.family
             kind = _bound_kind(str(row[0]), family) if pinned is None else pinned.kind
             catalog = None if known is None else known.catalog
-            return Walk(kind, pinned, bool(row[4]), _allowed(catalog, family, row[6], required=bool(row[7])))
+            model, required = access.running(catalog, (row[6], bool(row[7])), row[8], row[5])
+            return Walk(kind, pinned, bool(row[4]), _allowed(catalog, family, model, required=required))
     found = connection.execute(_OWNER_PREFERENCE, (owner,)).fetchone()
     return Walk("" if found is None else str(found[0]))
 
@@ -405,9 +414,11 @@ def _own_yields(
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
         return None
     if devices is None:
-        found = opening.yields_in(connection, person, family, asked.org, lambda: asked.platform)
+        found = opening.yields_in(connection, person, family, asked.org, lambda: asked.platform, private=asked.private)
         return None if found.everywhere else frozenset()
-    yields = opening.yields_on(connection, person, family, devices, lambda: asked.platform)
+    yields = opening.yields_on(
+        connection, person, family, devices, lambda: asked.platform, org=asked.org, private=asked.private
+    )
     return None if yields and yields.issuperset(devices) else yields
 
 
@@ -417,18 +428,21 @@ def paid_barred(
     walk: Walk,
     org: UUID | str,
     platform: Callable[[], PlatformState | None],
+    *,
+    private: bool,
 ) -> bool:
     """Whether an own subscription bars the paid DFX access for a session of `owner` that is not stored yet, by the
     rule of the access walk (`agent_hub.models.access.barred`): without the owner's setting to cross, also one its
     provider refused or that needs a login, which bars nothing else. One that gives way to an organization's
     subscription of its account wherever a session of `org` could run on it is none the owner has
-    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads)."""
+    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads and
+    the switch `admin_private_accesses`, `private`)."""
     from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
 
     if connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is None:
         return False
     family = None if walk.program is None else walk.program.family
-    if opening.yields_in(connection, UUID(str(owner)), family, org, platform).everywhere:
+    if opening.yields_in(connection, UUID(str(owner)), family, org, platform, private=private).everywhere:
         return False
     return not _crosses(connection, owner, task=None, session=None)
 
@@ -542,19 +556,27 @@ def _judged(
     """Those of `records` the decision would take on a device of `devices` by the hub's verdict: on a platform device by
     the verified platform state, whose excluded devices are no writers, on every other device without it
     (`agent_hub.models.access.Facts.platform`) - so a record only the operator's pool releases is asked for the platform
-    devices alone. Without `devices` (a view) a record of either verdict counts."""
+    devices alone (`agent_hub.subscriptions.verdict.where`). Without `devices` (a view) a record of either verdict
+    counts."""
+    from agent_hub.subscriptions import verdict  # noqa: PLC0415 - its imports reach the scheduler
+
     if not records:
         return _Judged([])
     on: frozenset[str] = frozenset()
     if platform is not None and devices is not None:
         on = frozenset(_on_platform(connection, devices))
-    named = [record for record in records if record.orgs]
-    there = _verified(connection, records, walk, platform) if platform is not None and (devices is None or on) else []
-    others = devices is None or any(device not in on for device in devices)
-    elsewhere = _verified(connection, named, walk, None) if others else []
-    first, second = (frozenset(record.id for record in found) for found in (there, elsewhere))
-    kept = [record for record in records if record.id in first or record.id in second]
-    return _Judged(kept, on, first, second, differ=bool(on) and others and first != second)
+
+    def verified(state: PlatformState | None) -> dict[str, _Record]:
+        asked = [record for record in records if record.orgs or state is not None]
+        return {record.id: record for record in _verified(connection, asked, walk, state)}
+
+    kinds = {True, False} if devices is None else {device in on for device in devices}
+    found = verdict.where(verified, platform, kinds)
+    there, elsewhere = (
+        frozenset(name for name, (_record, at) in found.items() if at.on(kind)) for kind in (True, False)
+    )
+    kept = [record for record in records if record.id in found]
+    return _Judged(kept, on, there, elsewhere, differ=len(kinds) > 1 and there != elsewhere)
 
 
 def _by_device(
@@ -688,11 +710,11 @@ def subscriptions(
     A hosted orchestrator (`Walk.hosted`) is judged by the organization that serves it on each device (`_hosted`), and
     as every other session on the devices where none does.
 
-    Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
-    device of `org` could open it: one that needs a feature while such a device announced it, one of the operator's
-    pool alone while one of them is a platform device (`_opened`). `private` is
-    then the switch of the view's configuration alone: the rule itself reads whether `org` is private,
-    and serves the organizations some device of it acts in (`shared.serving`)."""
+    Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when one
+    device of `org` could open it: the same device serves the organization that offers it, announced the feature it
+    needs and is a platform device where the operator's pool alone releases it (`_opened`). `private` is then the switch
+    of the view's configuration alone: the rule itself reads whether `org` is private, and serves the organizations some
+    device of it acts in (`shared.serving`)."""
     wanted = None if devices is None else [str(device) for device in devices]
     session_of = _Session(str(org), owner, private, task, session, platform)
     if wanted is None or not walk.hosted:
@@ -736,24 +758,24 @@ def _fetched(records: Iterable[_Record]) -> dict[str, str]:
     return {record.id: record.fetched for record in records if record.fetched is not None}
 
 
-def _opened(connection: Connection, org: str, records: Sequence[_Record]) -> list[_Record]:
-    """Those of `records` some device could open for a view that knows no device (`subscriptions`): a device of the
-    session's organization `org`, where its sessions run (as `shared.startable` judges them), that announced the
-    feature the record needs, and for one that only the operator's pool releases a platform device of it. One statement
-    at most for each feature and each of the two ways, none for a record every device opens."""
+def _opened(connection: Connection, asked: _Session, judged: _Judged, admin: Sequence[str]) -> list[_Record]:
+    """The records of `judged` one device could open for a view that knows no device (`subscriptions`). One that the
+    session's organization offers and every device opens counts without a device. For every other one the devices where
+    sessions of the organization run (`shared.session_devices`) are judged one by one, as the placement judges its
+    candidates (`_by_device`): the same device serves the organization that offers the record (`admin`: those besides
+    the session's own one that some device serves), announced the feature the record needs, is a platform device where
+    only the operator's pool releases it, and is of the kind the record verifies for. A fixed number of statements
+    however many records and devices there are, none when every record counts without a device."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
-    @cache
-    def opening(feature: str | None, platform: bool) -> bool:
-        if feature is None and not platform:
-            return True
-        return bool(shared.taking_further(connection, {org}, feature, platform=platform))
-
-    return [
-        record
-        for record in records
-        if (record.orgs and opening(record.needs, False)) or (record.pooled and opening(record.needs, True))
-    ]
+    counted = {record.id for record in judged.records if record.needs is None and asked.org in record.orgs}
+    if len(counted) < len(judged.records):
+        devices = shared.session_devices(connection, asked.org)
+        served = shared.admin_orgs_by_device(connection, asked.org, asked.owner, devices, on=True) if admin else {}
+        on = frozenset(_on_platform(connection, devices)) if asked.platform is not None else frozenset[str]()
+        each = _by_device(connection, asked.org, replace(judged, platform=on, differ=True), devices, served) or {}
+        counted.update(*each.values())
+    return [record for record in judged.records if record.id in counted]
 
 
 def _ordinary(
@@ -796,7 +818,7 @@ def _ordinary(
     judged = _judged(connection, offered, walk, asked.platform, devices)
     records = judged.records
     if devices is None:
-        records = _opened(connection, asked.org, records)
+        records = _opened(connection, asked, judged, union)
     if not serves and (not alone or devices is None or records or held):
         own = None
     by_device = None if devices is None else _by_device(connection, asked.org, judged, devices, served)

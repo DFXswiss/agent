@@ -781,6 +781,30 @@ def test_the_records_stand_in_for_the_guard_only_in_a_repository_without_it(
     assert (found.guard, found.guard_source) == ("missing", source)
 
 
+@pytest.mark.parametrize(
+    ("mark", "decided"),
+    [(None, True), (hubfacts.EVIDENCE_VERSION, True), ("unidentified-creator-moved-files", False)],
+    ids=["no mark", "the current version", "an older version"],
+)
+def test_a_build_with_another_version_of_the_judged_evidence_decides_nothing(
+    ops: Ops, mark: str | None, *, decided: bool
+) -> None:
+    """Review 2 of #4212: the merge outside the core repositories takes a build only with the evidence the current one
+    would judge (`hubfacts.evidenced`), as every deciding reader of the core repositories does. Such a repository owes
+    no mark (no rule of the notice, no light checks of the platform), so a build without one decides as before."""
+    ready(ops)
+    if mark is not None:
+        ops.desk.execute(
+            "UPDATE hub.pull_record_pull SET merge_facts = merge_facts || jsonb_build_object(%s::text, %s::text)",
+            hubfacts.EVIDENCE_CHECK,
+            mark,
+        )
+    with ops.hub.pool.connection() as connection:
+        row = connection.execute(outside_merge.ROW, (UUID(str(ops.desk.org)), REPO.lower(), NUMBER)).fetchone()
+    assert (outside_merge.facts_of(row, ops.hub.clock(), REPO.lower()) is not None) is decided
+    assert (outside_merge.facts_of(row, ops.hub.clock()) is not None) is decided
+
+
 def test_a_row_out_of_scope_is_kept_without_spending_the_builds_budget(ops: Ops, builder: list[Any]) -> None:
     kept(ops)
     read(ops, READ)

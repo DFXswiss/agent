@@ -13,6 +13,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
 import { setProfile } from '../../src/core/store/slices/me';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import { putTasks } from '../../src/core/store/slices/tasks';
 import { setLoad } from '../../src/core/store/slices/chat';
@@ -144,11 +145,13 @@ function device(t: CredWorld) {
 }
 
 /** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
-const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+const LOGIN_ONLY = ['subscriptions', 'subscriptions.addresses'];
+/** ... an older one, which takes its options, but would store it without the name and the note of the record it replaces. */
+const OLDER_LOGINS = [...LOGIN_ONLY, 'subscriptions.parallel'];
+/** ... and one that keeps the name, note, use and mailbox of that record. */
+const LOGINS = [...OLDER_LOGINS, 'subscriptions.own_words'];
 /** What a device that runs the second program's login alone announces. */
 const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
-/** ... and one that takes its options and keeps the mailbox of the record it replaces. */
-const PROGRAM_KEEPS = [...PROGRAM_ONLY, 'login.program_options'];
 
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
 function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
@@ -877,6 +880,8 @@ interface ProviderLogin {
   readonly foreign: readonly string[];
   /** What a device announces that lacks this login program alone. */
   readonly lacking: readonly string[];
+  /** What devices announce that run the login and store it without what the record it replaces holds. */
+  readonly forgetful: readonly (readonly string[])[];
   /** The person names the address first: the login by link and code names none. */
   readonly typed: string | null;
   /** The person confirms; answers the index of the request the device then ends. */
@@ -892,9 +897,15 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     open: 'claude.authorize.open',
     manual: 'Manual: confirm in your browser and paste the code shown there',
     intro: 'Open the login page and confirm the login there. Then paste the code shown there.',
-    automatic: { mode: 'automatic' },
+    automatic: { mode: 'automatic', extended: true },
     foreign: PROGRAM_ONLY,
     lacking: ['login.cli_missing', 'login.program_options'],
+    forgetful: [
+      LOGIN_ONLY,
+      [...LOGIN_ONLY, 'subscriptions.own_words'],
+      // the purpose alone does not leave it out: a runner from before the feature serves it too
+      OLDER_LOGINS,
+    ],
     typed: 'claude@example.com',
     confirm: async (d) => {
       const root = d.sent.at(-1)!;
@@ -917,6 +928,7 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     automatic: { kind: 'openai_subscription', mode: 'automatic', extended: true },
     foreign: LOGINS,
     lacking: [...LOGINS, 'login.program_options'],
+    forgetful: [PROGRAM_ONLY],
     typed: null,
     confirm: async (d) => {
       expect(await screen.findByTestId('openai-login.code')).toHaveTextContent('ABCD-1234');
@@ -938,6 +950,17 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('waiting'))).toBeVisible();
   };
   const open = async () => fireEvent.click(await screen.findByTestId(at('connect')));
+
+  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+    const t = await programWorld();
+    await seed(t, kind, { ...body, ...(own && { mailbox: MAILBOX }) });
+    credentialsPage(t);
+    await screen.findByTestId(`credentials.item.${kind}`);
+    await open();
+    const automatic = await screen.findByTestId(at('mode.automatic'));
+    if (own) expect(automatic).toBeEnabled();
+    else expect(automatic).toBeDisabled();
+  });
 
   it('offers no device that cannot run it, names the cause and starts once one can', async () => {
     const t = await programWorld();
@@ -974,6 +997,52 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     await start();
     expect(d.sent).toHaveLength(1);
     expect(d.sent[0]).toMatchObject({ kind: p.request, follows: '' });
+  });
+
+  // the rule of the agent tool (`devicereq.serving_device`), whether or not a login is stored: the record may get a
+  // name or a mailbox while the login runs
+  it.each([true, false])('goes only to a device that keeps what its record holds (stored: %s)', async (held) => {
+    const t = await programWorld();
+    const d = device(t);
+    if (held) await seed(t, kind, { ...body, mailbox: MAILBOX });
+    const only = (features: readonly string[]) =>
+      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+    const oldest = p.forgetful.at(-1)!;
+    only(oldest);
+    credentialsPage(t);
+    if (held) await screen.findByTestId(`credentials.item.${kind}`);
+    await open();
+    for (const features of p.forgetful) {
+      const reads = t.client.of('GET /v1/me/devices').length;
+      only(features);
+      fireEvent.click(await screen.findByTestId(at('devices.retry')));
+      await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(reads));
+      const failed = await screen.findByTestId(at('devices.failed'));
+      expect(failed).toHaveAttribute('data-code', 'device_outdated');
+      expect(failed).toHaveTextContent('needs a newer release of the device');
+      expect(screen.queryByTestId(at('start'))).toBeNull();
+    }
+    // beside a device that keeps it, also when the hub names the other one first
+    const other = await actor('cred-other-device');
+    await t.world.admitDevice(t.me, other, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const [first, second] = [t.device.id, other.id].sort() as [string, string];
+    const rows = (features: readonly string[]) => [
+      { ...deviceRow(t, oldest), device_id: first },
+      { ...deviceRow(t, features), device_id: second },
+    ];
+    t.client.on('GET /v1/me/devices', () => ({ devices: rows(BOTH_LOGINS) }));
+    fireEvent.click(screen.getByTestId(at('devices.retry')));
+    const select = await screen.findByTestId(at('devices.select'));
+    expect(select).toHaveValue(second);
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    // the chosen device runs an older release by now: nothing is sent to it
+    t.client.on('GET /v1/me/devices', () => ({ devices: rows(oldest) }));
+    fireEvent.click(screen.getByTestId(at('mode.manual')));
+    if (p.typed !== null) fireEvent.change(screen.getByTestId(at('email')), { target: { value: p.typed } });
+    fireEvent.click(screen.getByTestId(at('start')));
+    expect(await screen.findByTestId(at('failed'))).toHaveAttribute('data-code', 'no_device_available');
+    expect(d.sent).toEqual([]);
   });
 
   it('says the same words, and where the login is stored behind the (i)', async () => {
@@ -1051,6 +1120,104 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     },
   );
 
+  it.each(['a retry', 'the next background read'])('names the address after a failed read, by %s', async (way) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await programWorld();
+    const d = device(t);
+    let fail = false;
+    t.client.on('GET /v1/me/credentials', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return t.hub.list();
+    });
+    credentialsPage(t);
+    await open();
+    await start();
+    await seed(t, kind, body, { author: t.device });
+    fail = true;
+    await d.respond(0, { step: 'done' }, true);
+    expect(await screen.findByTestId('credentials.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    if (way === 'a retry') {
+      // a retry that fails as well loses nothing
+      const reads = t.client.of('GET /v1/me/credentials').length;
+      fireEvent.click(screen.getByTestId('credentials.reload'));
+      await waitFor(() => expect(t.client.of('GET /v1/me/credentials').length).toBe(reads + 1));
+      expect(await screen.findByTestId('credentials.load-failed')).toBeVisible();
+      fail = false;
+      fireEvent.click(screen.getByTestId('credentials.reload'));
+    } else {
+      fail = false;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    }
+    await waitFor(() =>
+      expect(screen.getByTestId(at('connected')).textContent).toBe(`The subscription ${email} is connected.`),
+    );
+  });
+
+  it('takes the address of a second login from a read after its own end, never from the one of the first', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    await open();
+    await start();
+    await seed(t, kind, body, { author: t.device });
+    // every read of the list from here on waits for its own answer
+    const answers: ((fail: boolean) => Promise<void>)[] = [];
+    t.client.on('GET /v1/me/credentials', async () => {
+      const failed = await new Promise<boolean>((resolve) =>
+        answers.push((value) => act(async () => resolve(value)) as Promise<void>),
+      );
+      if (failed) throw new HubError('unavailable', 503);
+      return t.hub.list();
+    });
+    await d.respond(0, { step: 'done' }, true);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await open();
+    await start();
+    await d.respond(1, { step: 'done' }, true);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    // the read of the first login brings the record of the first one
+    await answers[0]!(false);
+    expect(await screen.findByTestId(`credentials.item.${kind}`)).toBeVisible();
+    expect(screen.getByTestId(at('connected')).textContent).toBe('The subscription is connected.');
+    // the own read of the second fails, and the retry finds what it stored
+    const { next } = STORED[kind];
+    await seed(t, kind, next.body, { author: t.device });
+    await answers[1]!(true);
+    fireEvent.click(await screen.findByTestId('credentials.reload'));
+    await waitFor(() => expect(answers).toHaveLength(3));
+    await answers[2]!(false);
+    await waitFor(() =>
+      expect(screen.getByTestId(at('connected')).textContent).toBe(`The subscription ${next.email} is connected.`),
+    );
+  });
+
+  it.each([
+    { state: 'leaves the own sessions out', own: false, named: false },
+    { state: 'names the own sessions', own: true, named: false },
+    // a runner gives the own sessions no named login of the first provider without a use
+    { state: 'is missing beside a name', own: kind === 'openai_subscription', named: true },
+  ])('says that its use must be chosen again when the kept one $state', async ({ own, named }) => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    await open();
+    await start();
+    // the device keeps the use the record had
+    const kept = named ? { name: 'Mine' } : { use: { pool: false, orgs: own ? [t.me.id] : [] } };
+    await seed(t, kind, { ...body, ...kept }, { author: t.device });
+    await d.respond(0, { step: 'done', email }, true);
+    expect(await screen.findByTestId(at('connected'))).toBeVisible();
+    expect(await screen.findByTestId(`credentials.item.${kind}`)).toBeVisible();
+    if (own) expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+    else
+      expect(await screen.findByTestId(at('choose-use'))).toHaveTextContent(
+        'Your own sessions do not use this subscription yet',
+      );
+    // the next login ends what was said of this one
+    await open();
+    expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+  });
+
   it('says that it is connected without an address no one names', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -1090,17 +1257,48 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
   });
 
+  it.each([true, false])('waits for the person at a check for humans (with a screen: %s)', async (screened) => {
+    const t = await programWorld();
+    const features = [...BOTH_LOGINS, ...(screened ? ['vnc'] : [])];
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+    await seed(t, 'mailbox', MAILBOX);
+    const d = device(t);
+    credentialsPage(t);
+    await open();
+    expect(await screen.findByTestId(at('mode.automatic'))).toBeChecked();
+    fireEvent.click(await screen.findByTestId(at('start')));
+    await screen.findByTestId(at('waiting'));
+    // without `extended` the device gives the login up at the check at once
+    expect(await d.opened(0)).toEqual({ ...p.automatic, ...(screened && { vnc: true }) });
+    if (screened) await d.respond(0, { step: 'needs_human', vnc_available: true });
+    else await d.respond(0, { step: 'verify', frame: 1 });
+    expect(await screen.findByTestId('claude.verify.loading')).toBeVisible();
+    expect(screen.getByTestId('claude.verify.relay')).toBeEnabled();
+    expect(screen.queryByTestId('browser.takeover.start') !== null).toBe(screened);
+    await d.respond(0, { step: 'done', email }, true);
+    expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
+  });
+
+  // only an automatic login of a stored record is compared with the account it had
   it.each([
-    [true, 'own account'],
-    [false, 'the account you want to add'],
-  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
+    [true, 'automatic', 'own account'],
+    [true, 'manual', 'the account you want to add'],
+    [false, 'automatic', 'the account you want to add'],
+    [false, 'manual', 'the account you want to add'],
+  ] as const)('names the way after a login the device did not store (stored: %s, %s)', async (held, mode, words) => {
     const t = await programWorld();
     const d = device(t);
+    await seed(t, 'mailbox', MAILBOX);
     if (held) await seed(t, kind, body);
     credentialsPage(t);
+    await screen.findByTestId('credentials.item.mailbox');
     if (held) await screen.findByTestId(`credentials.item.${kind}`);
     await open();
-    await start();
+    fireEvent.click(await screen.findByTestId(at(`mode.${mode}`)));
+    const address = screen.queryByTestId(at('email'));
+    if (address !== null) fireEvent.change(address, { target: { value: 'seat@example.com' } });
+    fireEvent.click(await screen.findByTestId(at('start')));
+    await screen.findByTestId(at('waiting'));
     await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
     expect(await screen.findByTestId(at('failed'))).toHaveTextContent(words);
   });
@@ -1169,6 +1367,39 @@ describe('the code of a login', () => {
     expect(await screen.findByTestId('claude.failed')).toHaveTextContent('The code was not accepted.');
   });
 
+  it('offers only a device that keeps the record’s mailbox, name and note, also when the hub prefers another', async () => {
+    const t = await world();
+    const older = t.devices[0]!;
+    await t.world.batch(t.me, [
+      { type: 'device_assign', device: older.id, wg: t.wg, platform_seq: t.platform.seqs.get(older.id)! },
+    ]);
+    (await import('../../src/core/store/slices/orgs')).setLog(t.store, t.org, t.world.log!);
+    const d = device(t);
+    const old = { ...deviceRow(t, OLDER_LOGINS), device_id: older.id, kind: 'platform' };
+    // alone it cannot run this login, although it serves the purpose
+    t.client.on('GET /v1/me/devices', () => ({ devices: [old], preferred: older.id }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('claude.connect'));
+    expect(await screen.findByTestId('claude.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    t.client.on('GET /v1/me/devices', () => ({ devices: [old, deviceRow(t)], preferred: older.id }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    const select = await screen.findByTestId('claude.devices.select');
+    expect(select).toHaveValue(t.device.id);
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: 'claude@example.com' } });
+    fireEvent.click(screen.getByTestId('claude.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(await d.opened(0)).toEqual({ mode: 'manual', email: 'claude@example.com' });
+    // one that lost its runner's word since the choice is asked nothing
+    fireEvent.click(screen.getByTestId('claude.close'));
+    fireEvent.click(screen.getByTestId('claude.connect'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, OLDER_LOGINS)] }));
+    fireEvent.click(screen.getByTestId('claude.start'));
+    expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'no_device_available');
+    expect(d.sent).toHaveLength(1);
+  });
+
   it('is shown for ChatGPT, and the login page alone where the program shows none', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -1196,23 +1427,6 @@ describe('the code of a login', () => {
 });
 
 describe('the login of the ChatGPT subscription', () => {
-  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
-    const t = await programWorld();
-    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
-    // a device that would store the login without a mailbox the record holds, or gets meanwhile, is not offered
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
-    credentialsPage(t);
-    await screen.findByTestId('credentials.item.openai_subscription');
-    fireEvent.click(screen.getByTestId('openai-login.connect'));
-    const failed = await screen.findByTestId('openai-login.devices.failed');
-    expect(failed).toHaveAttribute('data-code', 'device_outdated');
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
-    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
-    const automatic = await screen.findByTestId('openai-login.mode.automatic');
-    if (own) expect(automatic).toBeEnabled();
-    else expect(automatic).toBeDisabled();
-  });
-
   it('is not shown while multi_agent is off', async () => {
     await programWorld(false).then(credentialsPage);
     await screen.findByTestId('credentials.section');

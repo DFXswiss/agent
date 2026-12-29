@@ -13,6 +13,7 @@ import pytest
 from agent_runner.credentials import cache
 from agent_runner.quota import program_quota, program_renewal, tasks
 from agent_runner.quota.openrouter import spend_metrics
+from agent_runner.quota.subscription import SubscriptionPoller
 from agent_runner.quota.tasks import TASKS, QuotaOptions
 
 from ..model.kit import ALICE, TOKEN, attach, model_env, model_kit, store_record, subscription_body
@@ -86,10 +87,17 @@ def test_a_failing_round_is_logged_and_the_task_goes_on(store_dsn: str, monkeypa
                 if len(calls) == 2:
                     env.context.stopping.set()
 
+            stopped: list[object] = []
+
+            async def stop(polls: object) -> None:
+                stopped.append(polls)
+
             env.clock.on_sleep = on_sleep
             monkeypatch.setattr(tasks, "tick", broken)
+            monkeypatch.setattr(SubscriptionPoller, "stop", stop)
             await TASKS[0].run(env.context)
             assert env.log().count("runner.quota tick_failed error=RuntimeError") == 2
+            assert len(stopped) == 1  # the platform's own logins of the primary records end with the task
 
     asyncio.run(main())
 

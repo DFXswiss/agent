@@ -28,8 +28,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
   costs none of them. The files of a pull request come from the comparison of its base's and its head's SHA, whose
   paths, states and counts stay without any code (`AppRead._pull_files`): GitHub's own list names no head in its path,
-  so a kept one could serve another head (three reviews of #2617), and it is read only where the comparison does not
-  give the figures GitHub names for the pull request.
+  so a kept one could serve another head (three reviews of #2617), and it is read, one counted read per 100 entries,
+  only where no comparison is asked for the files (a fork, or `COMPARE_FILES` counted files or more) or the comparison
+  does not read, names other figures than GitHub for the pull request, or has `COMPARE_FILES` entries or more, which
+  may be cut, also for fewer counted files (a type change is two entries and one file, `_file_facts`). The comparison
+  of the same pair asked only for its merge base (`declared.merge_base`) takes no file from its page and is asked
+  whatever the count.
 - **A file a repository does not have** (`AppRead._file`): GitHub's `404` carries no ETag, so it cost each rebuild one
   counted read per missing file; now it is kept, for good at a commit's SHA and confirmed by the free listing of its
   directory at a branch.
@@ -103,8 +107,13 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy `develop` starves none.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
-  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884).
-  The next pass builds again from what GitHub answers then.
+  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
+  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name or
+  with its own name as old name, or a path named twice other than as a removal and an entry that makes it anew)
+  proves no file and moves it as well; a build whose own list is out of form judges the notice as for a cut list and
+  compares nothing (`_formed`, `_formed_files`, `_judged_files`, Reviews 2 of #4212, #4245 and #4264). GitHub counts
+  the two entries of a type change as one file (`_file_count`, Review 1 of #4264). The next pass builds again from
+  what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
   decides it (`agent_hub.automerge.heavyrows`); elsewhere a commit status of that name counts as it stands.
@@ -175,7 +184,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   written after the build's read makes the facts stale until the next build), and while the reader reads the
   repository (not throttled, no read error, no failed read but GitHub's rate limit), and never while they name no state
   of the rows of the heavy runs (`checks.ROWS`), nor while their judged evidence is of another version or, for a
-  repository whose light checks the platform runs, of none (`EVIDENCE_CHECK`, `evidenced`), nor while GitHub had not
+  repository whose light checks the platform runs or that a rule of the notice selects now, of none
+  (`EVIDENCE_CHECK`, `evidenced`, `mergerules.NOTICE_OWED`), nor while GitHub had not
   computed the merge state (`decidable`, `MERGEABLE_UNREAD`). A Ready alone does not make the facts of its head old:
   they take the new draft and the merge state GitHub answers then (`agent_hub.automerge.readied`, `_carry`, ADR-3487);
   every other change does, also one beside the Ready. Else none - the decision then
@@ -440,8 +450,11 @@ def _bare(path: str, value: Any) -> Any:
 
 _PULL_FILES_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0-9]+)/files")
 COMPARE_FILES = 300
-"""The files GitHub names in a comparison at most, all on its first page; a pull request with more is listed page by
-page (`AppRead._pull_files`)."""
+"""The files GitHub names in a comparison at most, all on its first page. A page of this many entries or more may be
+cut and never stands in for a list (`_file_facts`, `_files_moved`), whatever it holds: a pull request with this many
+counted files or more asks no comparison for its files, and one with fewer whose comparison has this many entries or
+more (a type change is two entries and one file) falls back after it; both are listed page by page
+(`AppRead._pull_files`), as elsewhere in the repository (Review 1 of #4289)."""
 _CONTENTS_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/contents/(.+)")
 LISTING_MAX = 1000
 """GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
@@ -466,11 +479,12 @@ def _bare_files(files: object) -> Any:
 
 def _file_facts(files: object, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     """The files of a comparison without any code (`_bare_files`); None unless they are the files of `pull` by GitHub's
-    own figures of the same head: as many files, added and deleted lines."""
-    if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+    own figures of the same head: as many files, added and deleted lines; None for a page of `COMPARE_FILES` or more
+    entries, which may be cut, so the paginated list is read."""
+    if not isinstance(files, list) or len(files) >= COMPARE_FILES or not all(isinstance(item, dict) for item in files):
         return None
     counted = [sum(item[name] for item in files if type(item.get(name)) is int) for name in ("additions", "deletions")]
-    if [len(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
+    if [_file_count(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
         return None
     return cast(list[dict[str, Any]], _bare_files(files))
 
@@ -829,8 +843,9 @@ class AppRead:
 
     def _pair(self, path: str, max_pages: int) -> tuple[str, dict[str, Any]] | None:
         """The comparison of the base's and the head's SHA of the pull request whose file list `path` names, with the
-        build's newest answer of that pull request; None for another path, a fork, more files than a comparison or the
-        asked pages hold and a pull request not read yet."""
+        build's newest answer of that pull request; None for another path, a fork, more files than the asked pages hold
+        and a pull request not read yet. A pull request of `COMPARE_FILES` counted files or more asks no comparison for
+        its files: its page would have that many entries or more and could not be used (`_file_facts`)."""
         match = _PULL_FILES_RE.fullmatch(path)
         if match is None:
             return None
@@ -840,13 +855,15 @@ class AppRead:
         compare = f"{match.group(1)}/compare/{base.get('sha')}...{head.get('sha')}"
         if own is None or own != _obj(head.get("repo")).get("full_name") or _SETTLED_RE.fullmatch(compare) is None:
             return None
-        return (compare, pull) if type(count) is int and count <= min(COMPARE_FILES, max_pages * PAGE) else None
+        return (compare, pull) if type(count) is int and count < COMPARE_FILES and count <= max_pages * PAGE else None
 
     async def _pull_files(self, path: str, max_pages: int, ask: Callable[[], Any]) -> Any:
         """The files of a pull request (`GET /pulls/{n}/files`) as the comparison of its base's and its head's SHA names
         them, read once per pair and then given from `SETTLED` without a request. `ask`'s list, as before, where there
-        is no such pair (`_pair`), where GitHub's figures of the pull request differ (`_file_facts`) and where the
-        comparison does not read. A pair that did not fit is kept as such, so it costs no second comparison."""
+        is no such pair (`_pair`: a fork, `COMPARE_FILES` counted files or more), where GitHub's figures of the pull
+        request differ or the comparison has `COMPARE_FILES` entries or more, also for fewer counted files
+        (`_file_facts`), and where the comparison does not read. A pair that did not fit is kept as such, so it costs no
+        second comparison. The same comparison asked only for its merge base (`declared.merge_base`) takes no file."""
         cache, pair = self.settled_cache, self._pair(path, max_pages)
         if cache is None or pair is None:
             return await ask()
@@ -1347,7 +1364,8 @@ async def changed_files(read: Any, repo: str, number: int, changed: object) -> l
     except GitHubAppError as error:
         _swallow(error)
         return None
-    if len(files) >= MAX_FILES or not isinstance(changed, int) or len(files) < changed:
+    # a type change is one file of `changed_files` (`_file_count`), so its second entry never hides a missing file
+    if len(files) >= MAX_FILES or not isinstance(changed, int) or _file_count(files) < changed:
         return None
     return [_obj(raw) for raw in files]
 
@@ -1597,10 +1615,12 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
     no page after the first is ever asked ahead (`learn` keeps none for `warm`, `_ahead`), and no other answer of these
     pages outlives its build (`_COMMON_RE`, `_fixed`, `heldchecks.Head.answer` take none; `AppRead.again` asks only
     the pull request; a conditional request gives GitHub's current page). An entry of the context whose creator does
-    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text) above the first one of
-    `login` is unproven: it may be the controller's own newer failure, so the older status below it never counts and
-    the answer is None, never that older one (merge blocker of Review 2 of #3884). An entry readably of another account
-    is passed over as before and never counts. None where the order does not hold, such an unidentified entry stands
+    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text; or a text no GitHub account
+    can have, `reviews.LOGIN_RE`: empty, only whitespace, with a space, another sign or letter, or longer than 39
+    characters) above the first one of `login` is unproven: it may be the controller's own newer failure, so the older
+    status below it never counts and the answer is None, never that older one (merge blocker of Review 2 of #3884, the
+    forms of a login of Review 2 of #4212). An entry readably of another account is passed over as before and never
+    counts. None where the order does not hold, such an unidentified entry stands
     above the status of `login`, or that status is not found within `CHECK_PAGES` full pages; `(newest, None)` where
     the list ends without one."""
     path = f"/repos/{repo}/commits/{head}/statuses"
@@ -1619,7 +1639,7 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
             if status.context != platform_light.STATUS:
                 continue
             creator = status.creator
-            if not isinstance(creator, str) or not creator:
+            if not isinstance(creator, str) or reviews.LOGIN_RE.fullmatch(creator) is None:
                 return None  # whose it is does not read: an older status of `login` below it proves nothing
             newest = item if newest is None else newest
             if creator == login:
@@ -2138,25 +2158,39 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-EVIDENCE_VERSION = "unidentified-creator-moved-files"
+EVIDENCE_VERSION = "login-form-full-pages"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
-holds an entry of the aggregate's context whose creator does not read as unread (`_newest_own`) and moves a build whose
-moved base may have changed the files the notice was judged on (`_files_moved`). Facts of an older version, or of a hub
-before the version, may say green where this one holds the head, so no decision takes them (`fresh`) and they are due
-at once (`_UNNAMED`). A change of what that judgement accepts takes a new version."""
+holds an entry of the aggregate's context whose creator does not read, or reads as no login a GitHub account can have,
+as unread (`_newest_own`), moves a build whose moved base may have changed the files the notice was judged on
+(`_files_moved`), and judges a list of files out of form as cut (`_formed_files`: a renamed or copied file without its
+old name or with its own, an old name on another state, an unknown state, a path named twice other than as a removal
+and an entry that makes it anew). Facts of an
+older version, or of a hub before the version, may say green where this one holds the head, so no decision takes them
+(`fresh`) and they are due at once (`_UNNAMED`). A change of what that judgement accepts takes a new version: the forms
+of a login and of a file entry of Review 2 of #4212 took `login-form-formed-files` after
+`unidentified-creator-moved-files`, the states of a file of Review 2 of #4245 took `login-form-file-states`, and the
+type change of Review 1 of #4264 (`TYPE_CHANGED`, `_file_count`: a list one file short behind the second entry of a type
+change is now cut) took `login-form-type-changes`, together with the old name that is the file's own name of Review 2
+of #4264 (`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`); the
+comparison page of `COMPARE_FILES` or more entries, which proves no completeness whatever it holds, since such a page
+may be cut, even between the two entries of a pair (Reviews 2 of #4277 and 1 of #4289), took this one."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
-repository whose light checks the platform runs (`evidence_owed`), as the build of a hub before the version that
-judged its aggregate. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
+repository that owes the mark (`evidence_owed`), as the build of a hub before the version or before the rule of the
+notice. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 
-def evidence_owed(repo: str | None) -> bool:
-    """Whether the kept facts of a pull request of `repo` (its full name, None where the caller does not name it) must
+def evidence_owed(repo: str | None, facts: Mapping[str, Any] | None = None) -> bool:
+    """Whether the kept `facts` of a pull request of `repo` (its full name, None where the caller does not name it) must
     carry the current `EVIDENCE_CHECK` to be fresh: every build of a repository whose light checks the platform runs
-    judges the aggregate, so facts without the mark are of a hub before it (`light.platform_runs`)."""
-    return repo is not None and platform_light.platform_runs(repo)
+    judges the aggregate (`light.platform_runs`), and every build of a repository a rule of the notice selects judges
+    the notice (`mergerules.NOTICE_OWED`, which the deciding statement adds to the facts as the rule is now, Review 2 of
+    #4212), so facts without the mark are of a hub before it or of a build before the rule."""
+    if repo is not None and platform_light.platform_runs(repo):
+        return True
+    return facts is not None and facts.get(mergerules.NOTICE_OWED) is True
 
 
 def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
@@ -2165,7 +2199,7 @@ def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
     (`evidence_owed`)."""
     if EVIDENCE_CHECK in facts:
         return bool(facts[EVIDENCE_CHECK] == EVIDENCE_VERSION)
-    return not evidence_owed(repo)
+    return not evidence_owed(repo, facts)
 
 
 GITHUB_MERGE = "github_merge"
@@ -2338,6 +2372,93 @@ NOTICED_FILE = ("filename", "previous_filename", "status")
 """What the judgement of the notice reads of a changed file (`database_notice.evaluate`): its names and its state."""
 
 
+MOVED_STATES = frozenset({"renamed", "copied"})
+"""The states of a changed file GitHub documents with an old name (`previous_filename`, its diff entry): the file came
+from another path, which the notice reads as well (`database_notice.triggers_database_change`)."""
+PLACED_STATES = frozenset({"added", "removed", "modified", "changed", "unchanged"})
+"""The other states GitHub documents for a changed file: GitHub names no old name for them."""
+
+
+def _formed(item: object) -> bool:
+    """Whether a changed file reads as GitHub names one (`NOTICED_FILE`, GitHub's diff entry): an object with a name
+    that is text and not empty and a state GitHub documents; a renamed or copied file (`MOVED_STATES`) with its old name
+    as such a text, any other (`PLACED_STATES`) without the key of an old name, which GitHub sends only where there is
+    one and the hub keeps only where GitHub sent it (`_bare_files`). An entry out of form proves nothing of the files
+    (Review 2 of #4212 and of #4245): a renamed file without its old name may hide a migration renamed away, an old
+    name on any other state, an old name that is the file's own name (Review 2 of #4264: no rename or copy keeps its
+    path) or an unknown state says what GitHub does not, so the build judges its list as cut (`_judged_files`), and a
+    comparison that names one moves the build (`_files_moved`)."""
+    if not isinstance(item, Mapping):
+        return False
+    name, state = item.get("filename"), item.get("status")
+    if not isinstance(name, str) or not name or not isinstance(state, str):
+        return False
+    if state in MOVED_STATES:
+        old = item.get("previous_filename")
+        return isinstance(old, str) and bool(old) and old != name
+    return state in PLACED_STATES and "previous_filename" not in item
+
+
+TYPE_CHANGED: tuple[list[object], ...] = (["added", "removed"], ["removed", "added"])
+"""The states of the two entries GitHub lists for one path whose type changed (a regular file to a symbolic link or
+back): git splits the change into a removal and an addition of the same path, GitHub lists both and counts the path once
+in `changed_files`. GitHub's documentation does not say so; its public API showed it on 2026-12-29 for
+pingdotgg/t3code#7171 and yotamleo-org/Himmel#3867 (ADR-3826, third amendment, point 1). A removal with a rename or
+copy onto the same path (`_remade`) is in form too, but its count is not observed."""
+
+
+def _path_states(files: list[Any]) -> list[list[object]]:
+    """The states of each path `files` names, in the order of its entries, whatever the form of the entries."""
+    states: dict[str, list[object]] = {}
+    for item in files:
+        name = _obj(item).get("filename")
+        if isinstance(name, str):
+            states.setdefault(name, []).append(_obj(item).get("status"))
+    return list(states.values())
+
+
+def _remade(found: list[object]) -> bool:
+    """Whether the states of one path are a removal and a rename or copy onto it (Review 1 of #4277): a type change
+    combined with a rename, such as a symbolic link replaced by the content of a deleted file, which git lists as the
+    removal of the path and the rename of the deleted file onto it."""
+    moved = any(isinstance(state, str) and state in MOVED_STATES for state in found)
+    return len(found) == 2 and "removed" in found and moved
+
+
+def _file_count(files: list[Any]) -> int:
+    """The number of files GitHub counts in `changed_files` for its list `files` at most: one per entry, the two entries
+    of a type change (`TYPE_CHANGED`) as one, whatever the form of the other entries. How GitHub counts a removal and a
+    rename or copy onto the same path (`_remade`) is not observed: such a pair counts as two here and as one in
+    `_remade_count`, so neither answer makes a complete list look cut (`changed_files`)."""
+    return len(files) - sum(1 for found in _path_states(files) if found in TYPE_CHANGED)
+
+
+def _remade_count(files: list[Any]) -> int:
+    """The number of paths of `files` with a removal and a rename or copy onto them (`_remade`), which GitHub may count
+    as one file or as two (not observed): `_file_count` less this is the fewest files GitHub may count for the list."""
+    return sum(1 for found in _path_states(files) if _remade(found))
+
+
+def _formed_files(files: list[Any]) -> bool:
+    """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
+    path once, but twice exactly for a removal and an entry that makes the path anew, `added` (a type change,
+    `TYPE_CHANGED`), `renamed` or `copied` onto it (`_remade`); a list that names a path twice in any other way (the
+    same state twice, three entries, a pair with another state) proves no file (Reviews 2 of #4245, 1 of #4264 and 1 of
+    #4277). The entries are not judged against each other: both sides of a comparison are compared entry by entry,
+    and the notice reads every name."""
+    if not all(map(_formed, files)):
+        return False
+    return len({item["filename"] for item in files}) == _file_count(files) - _remade_count(files)
+
+
+def _judged_files(files: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """The files the notice is judged on: GitHub's list, or None, as a list that did not read, where the list is out of
+    form (`_formed_files`), so the judgement takes the worst case of a cut list (`database_notice.judge`) and the last
+    read compares nothing (`_files_moved`): the build ends there as it ends for an unread list, never in a new build
+    for the same answer."""
+    return files if files is not None and _formed_files(files) else None
+
+
 def _noticed(files: Iterable[object]) -> list[str]:
     """The changed files as the judgement of the notice reads them (`NOTICED_FILE`), in one order."""
     return sorted(json.dumps([_obj(item).get(name) for name in NOTICED_FILE]) for item in files)
@@ -2353,16 +2474,21 @@ async def _files_moved(
     stay the same. A base that did not move, and a list that did not read (judged as cut, the worst case of the notice,
     `database_notice.judge`), need nothing more. Else the comparison of the new base's SHA with the head
     (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
-    exactly the judged files; one that does not read, names another number of files or more than one page holds
-    (`COMPARE_FILES`) moves the build, and the next build judges the new list. Only a build whose base the notice's rule
-    selects asks this; any other repository asks nothing more."""
+    exactly the judged files, entry by entry; one that does not read, names another number of files than GitHub counts
+    (`_file_count`: a type change is one file; a removal with a rename or copy onto the same path one or two,
+    `_remade_count`) or as many entries as one page holds or more (`COMPARE_FILES`: such a page may be cut, whatever it
+    holds, Review 1 of #4289) moves the build, and the next build judges the new list; a count of that many files moves
+    it without a request, as its page could not be used. A list out of form (`_formed_files`) on either side moves it
+    as well, also where both sides name the same one: it proves no file (Review 2 of #4212). The build hands only a
+    list in form (`_judged_files`), so its own answer never moves it again and again.
+    Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
     moved = _obj(again.get("base")).get("sha")
     if files is None or moved == _obj(pull.get("base")).get("sha"):
         return False
     head, count = _obj(again.get("head")).get("sha"), again.get("changed_files")
     if not isinstance(moved, str) or SHA_RE.fullmatch(moved) is None or not isinstance(head, str):
         return True
-    if type(count) is not int or count > COMPARE_FILES:
+    if type(count) is not int or count >= COMPARE_FILES:
         return True
     try:
         answer = _obj(await read.get(f"/repos/{repo}/compare/{moved}...{head}"))
@@ -2370,7 +2496,18 @@ async def _files_moved(
         _swallow(error)
         return True
     found = answer.get("files")
-    return not isinstance(found, list) or len(found) != count or _noticed(found) != _noticed(files)
+    # a list out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212);
+    # GitHub counts the two entries of a type change as one file (`_file_count`, Review 1 of #4264), and a removal
+    # with a rename or copy onto the same path as one or two, not observed (`_remade_count`, Review 1 of #4277)
+    if (
+        not isinstance(found, list)
+        or len(found) >= COMPARE_FILES
+        or not _formed_files(found)
+        or not _formed_files(files)
+        or not _file_count(found) - _remade_count(found) <= count <= _file_count(found)
+    ):
+        return True
+    return _noticed(found) != _noticed(files)
 
 
 async def build(
@@ -2448,11 +2585,12 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     # the definition of the aggregate at the base's SHA of this very answer, never by the base's name (ADR-3826)
     definition = await _definition(read, repo, base.get("sha")) if platform_light.platform_runs(repo) else None
+    judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
         triage=triage, files=files, definition=definition, verified_rows=verified_rows,
         # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
-        notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=files),
+        notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
@@ -2490,8 +2628,9 @@ async def build(
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
     await _still(
-        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition, files=files
-    )
+        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition,
+        files=judged_files,
+    )  # fmt: skip
     return Built(head.lower(), base_ref, facts, checked)
 
 
@@ -2526,9 +2665,10 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK)
-"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), and the versions
-of the text check and of the judged evidence say nothing of the pull request."""
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, mergerules.NOTICE_OWED)
+"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
+of the text check and of the judged evidence say nothing of the pull request, and whether the repository owes the mark
+is the rule's, added as it reads (`mergerules.NOTICE_OWED`)."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -2662,12 +2802,20 @@ _AWAITED = (
 (`_RELEASE`), or clean reviews (`_CLEAN`) without a failed check or a conflict, also while the checks still run. The few
 pull requests `build_told` still builds while the budget is scarce."""
 _OWED = (
-    "lower(r.full_name) IN (" + ", ".join(f"'{name}'" for name in sorted(platform_light.PLATFORM)) + ")"
-    if platform_light.PLATFORM
-    else "false"
+    "("
+    + (
+        "lower(r.full_name) IN (" + ", ".join(f"'{name}'" for name in sorted(platform_light.PLATFORM)) + ")"
+        if platform_light.PLATFORM
+        else "false"
+    )
+    + " OR "
+    + mergerules.NOTICED
+    + ")"
 )
 """The repository `r` owes the mark of the judged evidence (`evidence_owed`): one of the constant names of
-`light.PLATFORM`, in lower case as `platform_runs` compares them."""
+`light.PLATFORM`, in lower case as `platform_runs` compares them, or one a rule of the notice selects now
+(`mergerules.NOTICED`, read once per statement; Review 2 of #4212). Asked only of kept facts without a mark
+(`_UNMARKED`), so the facts of every other repository stay as they are."""
 _UNMARKED = (
     f"(f.facts IS NOT NULL AND CASE WHEN jsonb_exists(f.facts, '{EVIDENCE_CHECK}')"
     f" THEN (f.facts ->> '{EVIDENCE_CHECK}') IS DISTINCT FROM '{EVIDENCE_VERSION}' ELSE {_OWED} END)"
@@ -4050,11 +4198,15 @@ _KEPT_MANY_RECORDED = (
 """`_KEPT_MANY` with the review columns of each pull request, the classes their records confirm and the time of the
 Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), read only while the switch
 `records_decide` is on."""
-KEPT_NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
-"""`kept_many` reads without JIT compilation, local to the caller's transaction (as
-`agent_hub.automerge.hubdecide.NO_JIT`): since the probes of `owners.HEAD_OWN` in `holds.FACTS` (ADR-695, addendum of
-2026-12-29) the estimate of a report of 100 links passes `jit_above_cost`, and compiling took 330 to 365 ms of each call
-that PostgreSQL planned with its values, the read itself 44 to 52 ms (the measuring run of #4172)."""
+_NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""`kept_many` runs without JIT compilation, local to the caller's transaction (one statement, so psycopg may prepare
+it; as `agent_hub.automerge.hubdecide.NO_JIT` and `agent_hub.contexts.store.NO_JIT` for theirs). With a plan of the
+values of the largest report (100 links) the estimate of `_KEPT_MANY_RECORDED`, with its subplans of the review
+columns per link, passed `jit_above_cost`, and compiling took about 310 ms on each of the first calls of a connection,
+until the generic plan with its smaller estimate took over (`test_holds_timing.py`, the measuring run of #4209, where
+every call is timed); the read itself takes about 10 ms. Since the probes of `owners.HEAD_OWN` in `holds.FACTS`
+(ADR-695, addendum of 2026-12-29) the estimate of `_KEPT_MANY` without the review columns passes it as well, and
+compiling took 330 to 365 ms of each call planned with its values (the measuring run of #4172)."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
@@ -4112,7 +4264,7 @@ def kept_many(
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
-    connection.execute(KEPT_NO_JIT)
+    connection.execute(_NO_JIT)
     rows = connection.execute(
         _KEPT_MANY_RECORDED if records else _KEPT_MANY,
         {

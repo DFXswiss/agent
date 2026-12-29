@@ -167,7 +167,7 @@ Every other period the grep below finds (merged develop 042e8bc), with whether i
 | `MEMORY_EVERY_S` | `metrics/loopwatch.py` | 5 s | no; `getrusage` |
 | `PERIOD_S`, `WAITING_EVERY_S` | `operations/pipeline.py` | 5 s, 60 s | no in the round; an operation it runs may |
 | `PERIOD_S` | `prompts/deliver.py` | 5 s | no; HTTP over the socket Lima forwards |
-| `POLL_S` | `quota/subscription.py` | 900 s | no |
+| `POLL_S` | `quota/reader.py` | 900 s | no |
 | `PERIOD_S` | `reconcile/engine.py` | 30 s | no in the engine; a step may call `limactl` through its area |
 | `REFRESH_INTERVAL_S` | `requests/service.py` | 2 s | no in the refresh; a request's handler may |
 | `INTERVAL_S` | `retention/tasks.py` | 600 s | no |
@@ -499,12 +499,12 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - The hub's filter of a child placed later takes the parent's device like every other one once that runner announced it (`agent_hub/sessions/child_retry.py` `taking`, under `fitting`)
     - For the next attempt of a refused or withdrawn child this works whatever the hub switch `child_anywhere` says: the sweep reads its candidates through `waiting_candidates` while the switch is on and through `candidates` while it is off, both with `fitting`
     - A first child that waits since its registration exists only while `child_anywhere` is on: only `placement._by_order`, which `device_for` takes while the switch is on (`_beside_parent` while it is off, never `Waits`), makes one (`agent_hub/sessions/child_retry.py` module docstring, "Such a child is created only while the hub switch `child_anywhere` is on")
-    - While the switch is on, such a first child of its task's program also waits, instead of being denied, where only the parent's device of such a runner could ever take it (`_by_order`, beside `other_mover`), and the sweep places it there by the same `taking`
+    - While the switch is on, such a first child, since #4288 also one of its own program, waits too, instead of being denied, where only the parent's device of such a runner could ever take it (`_by_order`, beside `other_mover`), and the sweep places it there by the same `taking`
     - The hub lists such a child in the parent's device's own `sessions` with `child_prompts` and without `parent_elsewhere`; that runner starts it like a child of a parent elsewhere, from its own request, and follows it as a local child from its session row on (`agent_runner/subagents/remote.py`, "Beside its parent")
     - Not run: the acceptance on two devices; the hub places no child on its parent's device until that device's runner release announces the feature
     - #3402 built the same point with a feature of its own and, after #2965 merged, keeps none of that code
-  - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device at its registration (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882)
-    - Since #2965 (d) holds only at the registration: one that waited, or the next attempt, goes to its parent's device by (a) (ADR-1774 gap V5 (d), ADR-1882 as amended by ADR-2928)
+  - Left, second part: (c) a parent whose runner lacks `capacity.move`
+  - Point (d), a review subagent of its own program never started on its parent's device at its registration (#1988): closed by #4288 for either program where the parent's runner announced `child.program` (ADR-1774 gap V5 (d), ADR-1882, second amendment of 2026-12-29)
   - Depends on: none; a child needs no workspace of its parent
   - Release first: no for the hub part; yes for point (a), a runner release; until it, no device announces `subagent.beside` and the hub places as before
   - Owner: no

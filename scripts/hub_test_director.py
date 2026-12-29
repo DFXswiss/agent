@@ -184,6 +184,7 @@ FEATURES = (
     "subscriptions",
     "subscriptions.addresses",
     "subscriptions.parallel",
+    "subscriptions.own_words",
     "task.model",
 )
 

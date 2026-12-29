@@ -24,14 +24,16 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    the write the new token goes to the sessions of this device on the record (`model.gateways.hand_over`: the pool's
    entry `sub-<id>` and the gateways of the sessions bound to it), so they lose as little as possible; sessions on
    other devices get it with the record (hint, next refresh of the pool) and a request refused meanwhile is carried
-   on by `model.revocation`. A failure of the hand-over is logged and changes nothing else.
+   on by `model.revocation`. It is bound to the login it was made of, by its time and signature: once another login took
+   its place on this device, nothing is handed over. A failure of the hand-over is logged and changes nothing else.
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
    /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
    → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
    the row goes; is it the login the renewal was made of (`follows`: it still holds the refresh token the renewal
    replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
-   exactly the renewed one, by a device that lost the race), the new tokens are merged into it (its other fields win)
+   exactly the renewed one, by a device that lost the race - no proof once the record was stored again after the renewed
+   login, `cache.generation_ended`), the new tokens are merged into it (its other fields win)
    and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. The mark alone
    proves nothing: a login stored in between may be the one that was refused, and its mark is no word about this
    renewal. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
@@ -69,14 +71,13 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    `/v1/device/credentials/{owner}/claude_subscription`, written with `renewal: true` (`cache.put_renewal`). Its
    pending row stands in `runner.credential_renewal` (one per owner and kind) and is not handed over, as the second
    program's primary one; the sessions of this device take the new version from the cache, so step 3a does not concern
-   it. As its write names no ID, another record in its place shows in three ways: the hub refuses the write
-   (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
-   older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
-   old record its row goes (one it names without the mark is step 8), and in both cases the new record takes the place
-   of the old one in the cache whatever its version, so it is measured and renewed. Without a row the read of step 1
-   shows it as `OLDER`, with the same proof (`_recreated`); a login this device does not renew is replaced with the next
-   list of its owner (`subscriptions.sync_owner`). A row whose owner the hub no longer names this device for is
-   written as well (`pending_primaries`), as the second program's.
+   it. As its write names no ID, another record in its place shows in two ways: the hub refuses the write
+   (`REPLACED`), or the record read after a `version_conflict` has another ID. Each asks the owner's list as in step 4;
+   only when it no longer names the old record its row goes (one it names without the mark is step 8). The new record
+   takes the place of the old one in the cache with its first read, whatever its version (`cache.fetch`), so it is
+   measured and renewed; without a row that is the read of step 1, and for a login this device does not renew the next
+   change notice or list of its owner (`subscriptions.sync_owner`). A row whose owner the hub no longer names this
+   device for is written as well (`pending_primaries`), as the second program's.
 8. **The primary record becomes a further one** when its owner chooses its use (ADR-1882), also while a renewal of it
    waits or is under way. Its write by the owner finds no such record then, and the list names the ID without the mark
    (`subscriptions.FURTHER`): the row moves to the table of the further records (`_further`) and is written by its ID
@@ -152,8 +153,6 @@ REPLACED = "request_invalid"
 """The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
 UNFILE_PRIMARY = "DELETE FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s"
 """The pending row of the owner's primary record of a program goes."""
-OLDER = "version_conflict"
-"""The code of `RecordRefused` for a fetched record that is older than the cached one (`credentials.cache.fetch`)."""
 
 
 @dataclass(frozen=True)
@@ -205,6 +204,24 @@ async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
     return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4]) for row in rows]
 
 
+FURTHER_TABLES = ("runner.subscription_renewal", "runner.program_renewal")
+"""Where the rows of further records stand, by the kind of the record (`further_table`)."""
+
+
+def further_table(record: Mapping[str, Any]) -> str:
+    """The table that keeps the row of a further record of the kind `record` names."""
+    first, second = FURTHER_TABLES
+    return first if record["header"]["kind"] == subscriptions.KIND else second
+
+
+async def waits(context: Any, record_id: str) -> bool:
+    """A renewal of the further record, of any kind, is not confirmed yet."""
+    queries = " UNION ALL ".join(f"SELECT 1 FROM {table} WHERE id = %s" for table in FURTHER_TABLES)
+    async with store_session(context.pool) as conn:
+        rows = await (await conn.execute(queries, (record_id,) * len(FURTHER_TABLES))).fetchall()
+    return bool(rows)
+
+
 async def pending_primary(context: Any, owner: str) -> Pending | None:
     """The not yet confirmed renewal of the owner's primary record."""
     return next(iter(await pending_primaries(context, owner)), None)
@@ -254,8 +271,9 @@ async def _unfile(conn: Any, owner: str) -> None:
 
 
 async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False) -> None:
-    """Store the row. `instead_of`: the version it was to write before it was merged into a newer one (`refusals`).
-    `moved`: it stood as the one of the owner's primary record until now (`_further`)."""
+    """Store the row, one of a further record in the table of its kind. `instead_of`: the version it was to write before
+    it was merged into a newer one (`refusals`). `moved`: it stood as the one of the owner's primary record until now
+    (`_further`)."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.primary:
@@ -263,11 +281,11 @@ async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, m
                 "INSERT INTO runner.credential_renewal (owner_id, kind, base_version, base_record, record)"
                 " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (owner_id, kind) DO UPDATE SET base_version ="
                 " EXCLUDED.base_version, base_record = EXCLUDED.base_record, record = EXCLUDED.record",
-                (item.owner, subscriptions.KIND, *values),
+                (item.owner, item.record["header"]["kind"], *values),
             )
         else:
             await conn.execute(
-                "INSERT INTO runner.subscription_renewal (id, owner_id, base_version, base_record, record)"
+                f"INSERT INTO {further_table(item.record)} (id, owner_id, base_version, base_record, record)"
                 " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET base_version = EXCLUDED.base_version,"
                 " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
                 (item.id, item.owner, *values),
@@ -301,12 +319,18 @@ def watched(context: Any) -> dict[str, str | None]:
     return made
 
 
+def went(context: Any, record_id: str, reason: str) -> None:
+    """Note why the pending row of a further record went, while somebody watches it (`watched`): the first reason stays,
+    since a later row of the record is a renewal of its own."""
+    seen = watched(context)
+    if record_id in seen and seen[record_id] is None:
+        seen[record_id] = reason
+
+
 async def _drop(context: Any, record_id: str, reason: str) -> None:
     async with store_session(context.pool) as conn:
         await conn.execute("DELETE FROM runner.subscription_renewal WHERE id = %s", (record_id,))
-    seen = watched(context)
-    if record_id in seen:
-        seen[record_id] = reason
+    went(context, record_id, reason)
     _line(context, f"pending_dropped id={record_id} reason={reason}")
 
 
@@ -343,12 +367,15 @@ async def _current(context: Any, record_id: str, owner: str, *, primary: bool) -
     return Subscription(str(header["id"]), owner, True, int(header["version"]), record)
 
 
-async def _write(context: Any, item: Subscription, body: Mapping[str, object]) -> int | None:
-    """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`."""
+async def _write(context: Any, item: Subscription, body: Mapping[str, object], *, renewed: bool = False) -> int | None:
+    """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`. `renewed`:
+    it holds the login the provider gave for the refresh token of `item` (`cache.send_expecting`), no mark."""
+    owner, (version, sig) = item.owner, item.state
     if not item.primary:
-        return await subscriptions._put(context, item.owner, item.id, item.state, body, request_id=None)
-    sealed = await subscriptions.seal(context, item.owner, item.id, item.version, body)
-    return await cache.put_renewal(context, item.owner, subscriptions.KIND, sealed, item.version, sig=item.state[1])
+        return await subscriptions._put(context, owner, item.id, item.state, body, request_id=None, renewed=renewed)
+    sealed = await subscriptions.seal(context, owner, item.id, version, body)
+    kind = str(item.record["header"]["kind"])
+    return await cache.put_renewal(context, owner, kind, sealed, version, sig=sig, renewed=renewed)
 
 
 async def _body(context: Any, found: Subscription) -> dict[str, Any]:
@@ -362,13 +389,22 @@ def _merge(current: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]
     return merged
 
 
+async def ended(context: Any, record: Mapping[str, Any]) -> bool:
+    """The record was stored again after the login `record` was signed, for the renewals of both programs: a hub that
+    serves that login once more would take the renewal, with a release its owner withdrew since."""
+    async with store_session(context.pool) as conn:
+        return await cache.generation_ended(conn, record)
+
+
 async def flush(context: Any, item: Pending) -> bool:
     """Write the pending renewal (module docstring, step 4); True when no row remains."""
     for _attempt in range(PUT_ATTEMPTS):
         body: dict[str, Any] = {}
         try:
             body = await _body(context, _record(item, base=False))
-            stored = await _write(context, _record(item, base=True), body)
+            stored = None  # a base from before the record was stored again is never written over: rebased or kept
+            if not await ended(context, item.base_record):
+                stored = await _write(context, _record(item, base=True), body, renewed=True)
             if stored is not None:
                 await _end(context, item, WRITTEN)
                 _line(context, f"renewed id={item.id} version={stored}")
@@ -394,7 +430,6 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
         asks = exc.code in subscriptions.NOT_HELD or (item.primary and exc.code == REPLACED)
     elif isinstance(exc, RecordRefused):
         detail = f" code={exc.code}"
-        asks = item.primary and exc.code == OLDER
     if asks:
         held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=item.primary)
         if held == subscriptions.FURTHER:
@@ -411,27 +446,23 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     return False
 
 
-async def _recreated(context: Any, item: Subscription, exc: Exception) -> bool:
-    """The read of a primary record failed because another one stands in its place at a lower version, and the new
-    one is cached now: this device missed the `404` between them, and no pending row asks for the proof. The former one
-    is gone or a further record of its owner now."""
-    if not (item.primary and isinstance(exc, RecordRefused) and exc.code == OLDER):
-        return False
-    held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=True)
-    if held not in (None, subscriptions.FURTHER):
-        return False
-    return await subscriptions.read_primary(context, item.owner, item.record)
-
-
-def follows(base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int) -> bool:
+def follows(
+    base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int, *, reset: bool = False
+) -> bool:
     """`current`, the record at `version`, is still the login of `base`, the record at `base_version` a renewal was made
     of (module docstring, step 4), for the logins of both programs. Two proofs: it holds the same refresh token, or it
     is the mark `relogin` that directly replaced `base_version` - a device marks a version only while it holds the
     refused refresh token, and a mark that was edited stays one. Two records without a refresh token prove nothing: one
-    of them may be a logout."""
+    of them may be a logout.
+
+    `reset`: this device knows that the record was stored again after `base` was signed. Its versions count from anew
+    then, so the mark is one of another login, whatever its version. The same refresh token still proves the login: it
+    is the login itself, and the renewal is the only copy of the token that replaced it."""
     replaced = base.get("refresh_token")
     if replaced is not None and current.get("refresh_token") == replaced:
         return True
+    if reset:
+        return False
     return version == base_version + 1 and current.get("relogin") == RELOGIN and "refresh_token" not in current
 
 
@@ -454,7 +485,8 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
-        if not follows(base, item.base_version, now, current.version):
+        reset = await ended(context, item.base_record)
+        if not follows(base, item.base_version, now, current.version, reset=reset):
             await _end(context, item, "newer_login")
             return None
         merged = _merge(now, body)
@@ -533,8 +565,7 @@ class Renewer:
             body = await _body(self.context, current)
         except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError) as exc:
             _line(self.context, f"renew_failed id={item.id} stage=record error={type(exc).__name__}")
-            if not await _recreated(self.context, item, exc):
-                self._hold(item.id, now)
+            self._hold(item.id, now)
             return False
         try:
             expiry = expires(body)
@@ -636,7 +667,8 @@ class Renewer:
         (`expires_at`), so the pool hands out no token within its margin (`model.operator.renewed`); a failure only
         logs: the pool takes the record once the hub has it."""
         try:
-            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at)
+            version = current.version + 1
+            await gateways.hand_over(self.context, current.id, version, token, expires_at, replaced=current.record)
         except Exception as exc:
             _line(self.context, f"hand_over_failed id={current.id} error={type(exc).__name__}")
 
@@ -651,8 +683,16 @@ class Renewer:
                     return False
                 marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
                 marked["relogin"] = RELOGIN
-                stored = await _write(self.context, current, marked)
-                marked.clear()
+                try:
+                    stored = None  # never over a login from before the record was stored again: read once more
+                    if not await ended(self.context, current.record):
+                        stored = await _write(self.context, current, marked)
+                except CredentialUnavailable as exc:
+                    if not (current.primary and exc.code == REPLACED):
+                        raise
+                    stored = None  # another record in its place: the read below caches it
+                finally:
+                    marked.clear()
                 if stored is not None:
                     _line(self.context, f"relogin id={current.id} version={stored}")
                     return True

@@ -116,7 +116,40 @@ def test_a_handed_over_renewal_of_another_form_is_refused() -> None:
         crypto.verify_renewal(ed25519_public_raw(sender), fields, sealed="not base64url!", sig="x")
 
 
+def test_the_generation_of_a_renewal_names_the_record_it_replaces() -> None:
+    """04-crypto.md section 4.15c: the vector of a fixed signature, and a signature beside the one of the copy."""
+    sender, kem = ed25519_private(bytes(range(1, 33))), x25519_private(bytes(range(2, 34)))
+    base = {"sig": b64u_encode(bytes(range(64)))}
+    generation = crypto.renewal_generation(base)
+    assert generation == VECTOR
+    assert crypto.renewal_generation({**base, "header": {"version": 9}}) == generation
+    assert crypto.renewal_generation({"sig": b64u_encode(bytes(64))}) != generation
+    for broken in ("text", {}, {"sig": 7}, {"sig": "AAAA"}, {"sig": ["list"]}):
+        with pytest.raises(CryptoError):
+            crypto.renewal_generation(broken)
+    fields = renewal_fields()
+    made = crypto.seal_renewal(x25519_public_raw(kem), sender, fields, base_record=base, record={})
+    sealed, public = made["sealed"], ed25519_public_raw(sender)
+    sig = crypto.sign_generation(sender, fields, generation, sealed=sealed)
+    crypto.verify_generation(public, fields, generation, sealed=sealed, sig=sig)
+    # it stands for no other generation, field or copy, and neither signature stands for the other
+    for named, other, copy, signature in (
+        (fields, DIGEST, sealed, sig),
+        (renewal_fields(base_version=4), generation, sealed, sig),
+        (fields, generation, made["sig"], sig),
+        (fields, generation, sealed, made["sig"]),
+    ):
+        with pytest.raises(CryptoError, match="signature_invalid"):
+            crypto.verify_generation(public, named, other, sealed=copy, sig=signature)
+    with pytest.raises(CryptoError, match="signature_invalid"):
+        crypto.verify_renewal(public, fields, sealed=sealed, sig=sig)
+    with pytest.raises(CryptoError, match="header_invalid"):
+        crypto.sign_generation(sender, fields, "no-digest", sealed=sealed)
+
+
 DIGEST = "ab" * 32
+VECTOR = "93a6e4f15dc234822d12e7cfbfd5f6360c51a658eea961bbecbfcb19c0c2b8a5"
+"""The generation of the signature `00 01 … 3f` (04-crypto.md section 4.15c)."""
 
 
 def minted_fields(**changes: object) -> dict[str, object]:

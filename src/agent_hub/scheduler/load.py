@@ -136,7 +136,7 @@ from agent_hub.features import (
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.orgs.logs import platform_state
-from agent_hub.platformjoin.sql import self_joined
+from agent_hub.platformjoin.sql import not_excluded
 from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, sessionvms, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
@@ -445,8 +445,7 @@ def structural_sql(*, run: bool = False) -> str:
     return (
         # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
         # verifier excludes it then, `PlatformState.excluded`)
-        " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
-        f" AND {self_joined('w.org_id', 'd.id')})"
+        f" AND {not_excluded('w.org_id', 'd.id')}"
         # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
         " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
         # the device classes (ADR-1085 D15, switch `vm_classes`): an M5 device serves only its own organization, the
@@ -980,11 +979,14 @@ def inputs(
     read: list[Candidate] | None = None,
     reserved_now: bool = True,
     own: bool = False,
+    child: bool = False,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet), or
-    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`);
-    `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
+    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`).
+    `child`: a subagent of the task, which is of no session type, so it needs no more of a device than the program's
+    runtime, whatever its task's main sessions need (`with_type`).
+    `switches`: the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
     `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
     absent: read here. `reserved_now` as `candidates` takes it."""
@@ -995,7 +997,7 @@ def inputs(
     )
     found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None or own else runtime_of(connection, task)
-    kept, missing = with_type(connection, found, needed, None if own else task)
+    kept, missing = with_type(connection, found, needed, None if own or child else task)
     if missing is not None:
         return Inputs([], None, missing)
     if task is not None:

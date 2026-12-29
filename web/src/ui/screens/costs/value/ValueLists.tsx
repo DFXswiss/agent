@@ -199,7 +199,7 @@ export function ValueModelsScreen() {
       getKey={modelKey}
       Row={ModelRow}
       rowAttributes={modelAttributes}
-      text={(item) => modelName(item.row)}
+      text={(item) => `${modelName(item.row)} ${item.row.modelId ?? ''}`}
       searchLabel={t('value.models.search')}
       sorts={list.order.sorts}
       {...paging(list.read)}

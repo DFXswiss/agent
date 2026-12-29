@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LoginInput,
   loginDevices,
+  loginMode,
   type NoDeviceCause,
   orgLoginDevices,
   type Program,
@@ -81,7 +82,10 @@ function AccountCheck({
     return (
       <>
         <p role="alert" data-testid="sublogin.unchecked" data-code={check.code}>
-          {t('subscription-login.org.unchecked', { reason: refusal(check.code) })}
+          {/* an older hub refuses the way back alone: the check did find the account at another subscription */}
+          {check.code === 'signature_hub_outdated'
+            ? t('subscription-login.org.duplicate-kept')
+            : t('subscription-login.org.unchecked', { reason: refusal(check.code) })}
         </p>
         <button type="button" className={BUTTON} onClick={onCheck} data-testid="sublogin.check">
           {t('subscription-login.retry')}
@@ -250,7 +254,8 @@ export function SubscriptionLogin({
         <LoginRequest
           program={input.program}
           prepared={phase.prepared}
-          stored={input.stored === true}
+          // only an automatic login of a stored record is compared with the account it had
+          stored={input.stored === true && loginMode(input) === 'automatic'}
           onDone={done}
           onRetry={retry}
         />

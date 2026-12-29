@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_owner_address, seal_owner_address
@@ -22,11 +22,13 @@ from agent_runner.encoding import b64u_encode
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.quota import addresses, need, outcome
+from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota.program_quota import ProgramQuotaPoller
 from agent_runner.quota.subscription import POLL_S
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, ck, kit_env
-from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
+from ..credentials.kit import ALICE, WALL, Env, ck, kit_env
+from ..credentials.subscription_kit import EVERY_KIND, KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 NOW = 1_795_000_000.0
 DESIRED = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 10, "outcomes": True}}
@@ -334,11 +336,13 @@ def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answe
     run(store_dsn, body, answers)
 
 
-def test_a_primary_login_stored_again_at_the_same_version_is_judged_as_the_one_the_poller_reads(store_dsn: str) -> None:
-    """The notice read it as the owner's primary record; the copy kept by its ID is still the login before it."""
+@pytest.mark.parametrize("former", [1, 3])
+def test_a_primary_login_stored_again_is_judged_as_the_one_the_poller_reads(store_dsn: str, former: int) -> None:
+    """The notice read it at version 1 as the owner's primary record; the copy kept by its ID is still the login before
+    it, at version `former`."""
 
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
-        record = hub.add(subscription_body(), owner=ALICE, primary=True)
+        record = hub.add(subscription_body(), owner=ALICE, primary=True, version=former)
         await synced(env)
         hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
         await cache.fetch(env.context, ALICE, KIND)
@@ -346,6 +350,53 @@ def test_a_primary_login_stored_again_at_the_same_version_is_judged_as_the_one_t
         await writer.tick(takes, [ALICE], NOW)
         assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
         assert routes.named() == [(record, "team@example.com")]  # over the stored record, by its signature
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(("former", "present"), [(1, 2), (1, 1), (3, 1)])
+@EVERY_KIND
+def test_a_newer_login_that_is_no_longer_the_primary_one_is_judged(
+    store_dsn: str, kind: str, former: int, present: int
+) -> None:
+    """The owner chose the use of the primary record: the copy by its ID is the newer login of a further record, the
+    one under the owner is the login before it. The quota round measures the login the address round judged, while both
+    copies are cached."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        before, login = subscription_body("double-subscription-token-former"), subscription_body()
+        if kind == PROGRAM_KIND:
+            before, login = (
+                {"token": access_token(email), "refresh_token": "r", "account_id": "a"}
+                for email in ("former@example.com", "team@example.com")
+            )
+        record = hub.add(before, owner=ALICE, kind=kind, primary=True, version=former)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(login, owner=ALICE, kind=kind, version=present, record_id=record, ts=WALL + 1)
+        await subscriptions.fetch(env.context, record, kind)
+        section = {"api": program_records.PERSONAL_API, "outcomes": True, "addresses": True}
+        takes = {**DESIRED, "subscriptions": section}
+        await writer.tick(takes, [ALICE], NOW)
+        assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
+        assert routes.named() == [(record, "team@example.com")]
+        async with session(env.pool) as conn:
+            assert await cache.cached(conn, ALICE, kind) is not None
+            assert await subscriptions.cached(conn, record, kind) is not None
+        measured: list[str] = []
+
+        def usage(request: httpx.Request) -> httpx.Response:
+            measured.append(request.headers["authorization"])
+            return httpx.Response(403)
+
+        def client() -> httpx.AsyncClient:
+            return httpx.AsyncClient(transport=httpx.MockTransport(usage))
+
+        if kind == PROGRAM_KIND:
+            await ProgramQuotaPoller(context=env.context, client=client, central=lambda *_args: True).tick(takes, NOW)
+        else:
+            url = "https://provider.example/api/oauth/usage"
+            await FurtherPoller(context=env.context, url=url, client=client).tick(takes, NOW)
+        assert set(measured) == {f"Bearer {login['token']}"}
 
     run(store_dsn, body)
 

@@ -345,8 +345,8 @@ the command is refused before the page opens (`email_required`).
 is already an organization's subscription).
 `subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
-`subscriptions list` marks an older copy `duplicate`;
-remove it with `subscriptions remove --id <id>`.
+`subscriptions list` marks an older copy `duplicate`.
+It still serves your user's sessions on a device that cannot open the organization's subscription, so remove it with `subscriptions remove --id <id>` only when every device their sessions run on opens that one.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 `login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
 Claude Code in again, then repeat the command.
@@ -501,6 +501,7 @@ agent-platform task ci-rerun --task <task_id> --run <run> # its failed or aborte
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+A session gets the whole output of a check that is no whole suite by running it again with `test.run` and `files`, and printing that file in a later run with `files_from`; its topic `ci` (`get_reference`) names the command and the variables it needs.
 The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
@@ -1435,6 +1436,8 @@ It exists only while the hub has the switch `ci_start_action` on; otherwise the 
 The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
 The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
+A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
+Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
@@ -1928,6 +1931,9 @@ agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family claude --email me@example.com  # the long-lived token of `claude setup-token`; it names no address, so --email is required
+                                             # `own_sessions` false in the answer of either: the use kept in it leaves your
+                                             # user's own sessions out; `next` says what your user does
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1947,6 +1953,8 @@ agent-platform program login           # your ChatGPT subscription on a device (
 agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
+                                             # `own_sessions` false after a login of either (`done`): the use kept in it
+                                             # leaves your user's own sessions out; `next` says what your user does
 agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
                                              # an account the organization has already is taken back (`same_account_login`)
 agent-platform github status
@@ -2686,7 +2694,7 @@ agent-platform subscriptions note --id <subscription_id> --note "..."   # or --c
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
-agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
+agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, update it first
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
 agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either provider
 agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
@@ -2846,7 +2854,11 @@ One whose login completed and has ended since is never removed: the next login b
 `address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
 of an organization is not here yet, so its members could not read the address.
 `subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses
-again.
+again, or after `addresses_incomplete`: the change is stored and the answer names its result as a successful one does.
+Its list `addresses_incomplete` names for each `cause` the subscription (`id`) and the organizations its address did not
+reach (`orgs`; `no_key`: their member key is not here yet, so run it once it is).
+A move back also names in `moved` the subscriptions it moved and in `failed` the ones that did not move.
+`claude watch` counts such a login as stored and says that only addresses are due.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
 operator's pool last; each carries `title`, its e-mail address, and `owner_id`: the user
@@ -2861,8 +2873,8 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
+`use` takes any of them the same way; a primary one is one like any other after it.
+`mailbox` takes a subscription of either provider by its `--id` as well, your user's primary ones included.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2878,9 +2890,10 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one only a missing address gives a login command as `next`: log it in with
-`claude login --email <address>`, the one of ChatGPT with `program login`.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A primary one gets the same login command as `next` as every other one, whichever its provider.
+A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
+So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2911,11 +2924,22 @@ starts: one of an account that is there already stays yours (`same_account_as`),
 (`renewal_due`, move it after `retry_after`); the others move.
 The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
-either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
+either agent program, the one of your own sessions too, and `--back --id <subscription>` brings one back that you moved
+there, also from the web; it is the one of your own sessions again while you hold no other and it has no use of its own
+(one set to `use --measure` stays a further one), else a further one.
+A Claude subscription with a name or a note also stays a further one while a device of yours runs an older runner.
+`own_sessions` false in an entry of `moved`: your own sessions have no login of that program now; log in with
+`claude login` or `program login`, or, once your devices are updated, move it there and back again.
+It waits for a due renewal (`renewal_due`) as below, and `hub_refused` with `in_use` means that a login of it still runs
+or that a device may still store a renewal of it: finish the login or wait until it ended, then go on with
+`--job <transfer_id>`.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
-`signature_hub_outdated` on a change or a move of a subscription: this hub is older and could not tell a subscription
-that was created again under the same ID, so that write changed nothing; run the command again once the hub is updated.
+`signature_hub_outdated` on a change (`rename`, `note`, `use`, `mailbox`, `logout`, a new login) or a move of any stored
+subscription, your own logins of either provider included: this hub is older and could not tell a subscription that was
+created again under the same ID, so nothing was written; run the command again once the hub is updated.
+`subscription_replaced` on such a change or a new login, or as the `reason` of a failed item of a move: another login has the ID by
+now, so nothing was written to it; look at it before you run the command again.
 `subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
@@ -3046,6 +3070,7 @@ and matches every subscription without an own mailbox by its address, exactly an
 mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
 (`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
 its webmail autologin switch (`autologin_unknown`).
+So does a subscription with a field a later version of the tool added that this one cannot write (`shown_only`): update the tool first.
 While a subscription or mailbox record does not open, nothing
 changes (`records_unverifiable`; `unverifiable` names the records to repair or remove, `unverifiable_subscriptions` the subscriptions among them with their `provider`).
 **Warning: without

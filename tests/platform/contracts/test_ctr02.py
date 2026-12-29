@@ -350,8 +350,8 @@ SPEC_TOOLS = {
         "rows next_before groups truncated",
     ),
     "list_workgroup_operations": (
-        "workgroup_id since until type state group_by before limit",
-        "operations next_before groups truncated",
+        "workgroup_id since until type state group_by view before limit",
+        "operations next_before groups truncated refused_starts own_device_only devices",
     ),
     "get_metrics": (
         "workgroup_id entity_kind entity_id metric since until step",

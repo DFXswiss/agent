@@ -185,8 +185,8 @@ a waiting session, whose order may stay as it is (`agent_hub.models.occasions.ou
 session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
 its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
 verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
-reported the record's token expired or refused, or its renewal refused, `LOGIN_CAUSES`, `hub.subscription_need`; or the
-session ran on a token file), `blocked` and `deferred` (a central limit), `used_up`
+reported the record's token expired or refused, its renewal refused, or a login that never completed, `LOGIN_CAUSES`,
+`hub.subscription_need`; or the session ran on a token file), `blocked` and `deferred` (a central limit), `used_up`
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
@@ -919,12 +919,13 @@ NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
     " WHERE n.credential_id = ANY(%b) AND " + LOGIN_CAUSES
 )
-"""The records whose measuring device reported that their token expired or was refused, or that their renewal failed
-(`quota.need`, 05-runner.md section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed
-in the record. Only a report made since the record's newest version was stored counts: a new login or a renewal stores
-a new version, and a report from before it is about the token it replaced. The causes are the same for both agent
-programs: `renewal_failed` says that the provider refused the renewal, or that the usage endpoint still answers `401`
-for the renewed login - never that a renewal failed for a passing reason, nor a `403` of that endpoint."""
+"""The records whose measuring device reported that their token expired or was refused, that their renewal failed or
+that their login never completed (`quota.need`, 05-runner.md section 10.6a): the hub's only knowledge of a record's
+token - its `expires_at` is sealed in the record. Only a report made since the record's newest version was stored
+counts: a new login or a renewal stores a new version, and a report from before it is about the token it replaced. The
+causes are the same for both agent programs: `renewal_failed` says that the provider refused the renewal, or that the
+usage endpoint still answers `401` for the renewed login - never that a renewal failed for a passing reason, nor a
+`403` of that endpoint."""
 
 
 def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:
@@ -2892,7 +2893,8 @@ def _walked(
 ) -> Order:
     """The order the walk of the session's steps gives (module docstring), the same for both agent programs, the
     rule of a duplicate account included: an own login gives way only where the session's device opens a verified
-    record of the same account that serves in its place (`agent_hub.subscriptions.opening`). A
+    record of the same account that serves the session's organization in its place
+    (`agent_hub.subscriptions.opening`). A
     hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
     (`Outcome.logs`)."""
     program = _program(facts)
@@ -2911,8 +2913,17 @@ def _walked(
         )
         duplicate = bool(others) and _kept(
             kept,
-            ("duplicate", facts.device, others),
-            lambda: bool(opening.opened_on(connection, [facts.device], others)),
+            ("duplicate", facts.device, facts.org, facts.owner, others),
+            lambda: bool(
+                opening.opened_on(
+                    connection,
+                    [facts.device],
+                    others,
+                    owner=facts.owner,
+                    org=facts.org,
+                    private=facts.admin_on,
+                )
+            ),
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

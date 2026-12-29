@@ -49,9 +49,9 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     WOKEN[0] = woken
     monkeypatch.setattr(hubdecide, "wake", woken.append)
     monkeypatch.setattr(verify_jobs, "_PENDING", {})
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     yield woken
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     told.TOLD.clear()
     policy.set_hand_over(False)
     policy.configure()
@@ -117,18 +117,18 @@ def refused(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
     ended(checkpoints, reason, when)
     assert hub_pass(checkpoints) == 0
     assert state_of(checkpoints)[:3] == ("waiting", "refused", False)
-    hubdecide.TRIED.clear()  # even without the memory of the hub: the same facts order nothing
+    hubdecide.WAITING.clear()  # even without the memory of the hub: the same facts order nothing
     assert hub_pass(checkpoints) == 0
 
 
 def ordered_again(checkpoints: Checkpoints) -> None:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 1
     assert state_of(checkpoints)[:4] == ("merging", None, True, True)
 
 
 def nothing_again(checkpoints: Checkpoints) -> None:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 0
 
 

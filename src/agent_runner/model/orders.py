@@ -198,7 +198,8 @@ class ChildModel:
     `subagent.request`, next to `child_access`): `model_id` - the model the request named or the one the hub put in its
     place (the base's model of Review 2, ADR-1882 amendment of 2026-12-23; the child starts on this one, not on the
     request's), else the one of the task owner's setting for subagents (ADR-1032 section 2), else the task's, else
-    the owner's default; None when none of them names one - and whether it is a required model (the request's, the
+    the owner's default; None when none of them names one that still runs (the child then starts on its program's
+    default, also when its request named a model) - and whether it is a required model (the request's, the
     setting's and the task's are, ADR-641 section 2). `from_setting`: the hub named the model as the one of the task
     owner's setting for subagents (`source` `subagent_setting`, ADR-1032 section 3) - a required model like the
     others, and what the failure of the child's request says when no access serves it (`setting_failure`)."""
@@ -265,10 +266,12 @@ def model_pref(decided: ChildModel | None, fallback: str | None) -> tuple[str | 
     """`(model_id_pref, model_required)` of a child the device state does not list (yet): the model the hub decided
     its access for and whether it is required (`decided`), so the child runs the model of its task owner's setting
     for subagents (ADR-1032 section 2), else the task's model, as a required model also when its request named none
-    (ADR-641 section 2); without a decided model `fallback` as a preference."""
-    if decided is None or decided.model_id is None:
+    (ADR-641 section 2). An answer that names no model counts as it is: the default of the child's program, never
+    required (rule E-76, ADR-1027 amendment of 2026-12-29). Only without an answer (`decided` None: an older hub, a
+    forgotten one) `fallback` as a preference."""
+    if decided is None:
         return fallback, False
-    return decided.model_id, decided.required
+    return decided.model_id, decided.required and decided.model_id is not None
 
 
 @dataclass(frozen=True)

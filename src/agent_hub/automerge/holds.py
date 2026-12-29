@@ -112,14 +112,20 @@ FACTS: LiteralString = (
     + owners.CORE
     + ", 'review2_after', "
     + mergerules.FACT
+    + ", '"
+    + mergerules.NOTICE_OWED
+    + "', "
+    + mergerules.owes_notice("p.repo_id")
     + ") AS facts"
 )
 """The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the three holds, whether
 it comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests the hub merges at once
-(`agent_hub.automerge.owners`) and the setting of the merge (`mergerules.KEY`, no hold) as they are now, for every
-statement that decides Ready or a merge; null without kept facts. The wait is one probe of a primary key, each number
-one probe of the unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the count of changed files two columns of `p`,
-the owner's fact the probes of `owners.CORE`, and the setting two probes of primary keys."""
+(`agent_hub.automerge.owners`), the setting of the merge (`mergerules.KEY`, no hold) and whether a rule has the hub
+judge the repository's database change notice (`mergerules.NOTICE_OWED`) as they are now, for every statement that
+decides Ready or a merge; null without kept facts. The wait is one probe of a primary key, each number one probe of the
+unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the count of changed files two columns of `p`, the owner's fact
+the probes of `owners.CORE`, the setting two probes of primary keys, and the notice one probe of the few rules of the
+notice and their repositories, read once per statement (`mergerules.owes_notice`)."""
 OUTSIDE: LiteralString = (
     "(CASE WHEN jsonb_typeof(p.facts -> 'after_pulls') = 'array' THEN EXISTS (SELECT 1 FROM"
     " jsonb_array_elements_text(p.facts -> 'after_pulls') n JOIN hub.pull_record_pull e ON e.org_id = p.org_id"

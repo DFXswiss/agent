@@ -213,7 +213,7 @@ release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids w
   state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
-  confirmed_by:uuid outcome:code
+  confirmed_by:uuid outcome:code kind:code generation:code generation_sig:bytes
 minted_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number owner_id:uuid ref:code
   sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid outcome:code
 central_route: operations | id:number operation_id:uuid session_id:uuid device_id:uuid type:code executor_id:uuid
@@ -392,7 +392,7 @@ principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
   fetched_at:time device_id:uuid
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
-  device_id:uuid
+  device_id:uuid unreadable_since:time
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
@@ -1072,6 +1072,7 @@ session_figure_delta: metrics | id:number session_id:uuid requests:number input_
   operations:number failed_operations:number
 task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
+model_name: tasks | model_id:word label:clear
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
@@ -1151,7 +1152,8 @@ work_placement: operations | id:uuid work_start:number session_id:uuid task_id:u
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
-  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
+  operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids held:json wg_id:uuid
+  task_id:uuid page_key:uuid
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
 workflow_run_outside: corepulls | id:uuid org_id:uuid repo:code workflow:code branch:clear head_sha:code run_id:number

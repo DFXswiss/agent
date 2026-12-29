@@ -133,9 +133,11 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   **A claim is for one login, not for the record** (corrected after #3714, where it allowed any write of the record for 7 days).
   Its version is the login's: a write that keeps the login takes it along (`claims.carry`) - the rotation of a credential key, an edit with `same_login` of any record of either program, and for the claims of the other devices what a device wrote without a request (a re-seal, a renewal, a mark).
   A login the platform makes itself comes without a request too, but names the account's address, and ends them.
+  A renewal the provider gave ends the older claims of the other devices (added 2026-12-29): their requests with the replaced refresh token were made before and got none.
+  The device says so (`renewed`), because the hub cannot tell that write from the mark of a refused renewal, after which an older claimant may hold the only valid login.
   Every other write ends it: the first write of its own device, a login or a logout of a person, a login on a device, a new owner, and any edit of which the hub cannot tell that the login stayed, a changed release among them.
   The hub cannot open a record, so in doubt the claim ends: at worst a renewal is lost that waited while the election moved, and the owner logs in again.
-  The right of the device on the owner is asked at every write, so a device that lost it writes nothing.
+  The right of the device on the owner is asked at every write, so a device that lost it writes nothing, and its claim holds no move of the record either (`claims.outstanding`, added 2026-12-29).
   **A refresh token is not sent a second time while its answer may exist elsewhere** (decided after #3714).
   A claim whose login is still stored means that its device may hold a renewal it could not write yet, after a crash or without a connection.
   So no other device gets a claim for 24 hours (`claims.UNANSWERED`), also not after a re-seal; before, the elected device took over after 15 minutes and its refusal marked a login whose new tokens were waiting.
@@ -143,6 +145,7 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   The same device may ask again at once: it wrote no answer into its store, so nobody holds one.
   A device whose request ended without a new login - a refusal, another answer, a broken connection - or was not made gives its claim back (`returned: true`), and the next elected device may ask at once.
   The return names the claim (`claim_id`, a new one with every claim, which a write that moves the claim on leaves as it is): a return that arrives after the same device claimed again would otherwise end the newer claim while its request is under way.
+  The ID carries the time of its claim, and the return counts only while the row has that time, so a claim that a hub of an earlier release granted again, after a set-back, does not end with the former ID that release leaves in the row.
   Bounds considered: no takeover at all leaves a login dead with its device; 15 minutes loses the renewal of every device that is offline for longer; 24 hours is the wait this decision uses after a refused renewal as well (`renewal.REFUSED_AGAIN_S`).
   Without a claim the provider is not asked, and nothing is reported of the login.
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.

@@ -3,6 +3,6 @@
   "why": "A command and its help texts exist for one kind only, and an option offers or presets one provider.",
   "found": {
     "kind": 1,
-    "value": 3
+    "value": 2
   }
 }

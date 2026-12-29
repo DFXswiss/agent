@@ -9,6 +9,7 @@ import { putKnown } from '../../../src/core/subscriptions/newer';
 import {
   asked,
   asOne,
+  LOGOUT,
   NEED_LOADING,
   needIn,
   type Only,
@@ -18,9 +19,10 @@ import {
   ownSources,
   readById,
   removeById,
+  SAME_LOGIN,
   sealedRecords,
   writeById,
-  writeSecond,
+  writePrimary,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -339,18 +341,37 @@ describe('a write at a hub of any age', () => {
   });
 
   it.each([
-    [[], 1, ['compared', 'expected_sig', 'same_login']],
-    [['same_login'], 2, ['compared', 'expected_sig']],
-    [['same_login', 'compared'], 3, ['expected_sig']],
-  ] as const)('by the ID still compares what the hub knows, without the fields %j', async (unknown, asks, known) => {
+    [SAME_LOGIN, [], 1, ['compared', 'expected_sig', 'same_login']],
+    [SAME_LOGIN, ['same_login'], 2, ['compared', 'expected_sig']],
+    [SAME_LOGIN, ['same_login', 'compared'], 3, ['expected_sig']],
+    [LOGOUT, [], 1, ['compared', 'expected_sig', 'logout']],
+    [LOGOUT, ['logout'], 2, ['compared', 'expected_sig']],
+    [LOGOUT, ['logout', 'same_login', 'compared'], 3, ['expected_sig']],
+  ] as const)('by the ID says %j and compares what the hub knows, without %j', async (said, unknown, asks, known) => {
     const client = new FakeClient();
     client.on('PUT /v1/subscriptions/p', (body) => {
+      if ((unknown as readonly string[]).some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await writeById(context, 'p', { record: 'r' }, { version: 1, sig: 's', compared }, said);
+    expect(client.calls).toHaveLength(asks);
+    expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
+  });
+
+  it.each([
+    [[], 1, ['expected_sig', 'logout']],
+    [['logout'], 2, ['expected_sig']],
+  ] as const)('is told that the own login ended, where it knows the word (%j)', async (unknown, asks, known) => {
+    const client = new FakeClient();
+    client.on('PUT /v1/me/credentials/claude_subscription', (body) => {
       if (unknown.some((field) => field in (body as object)))
         throw new HubError('request_invalid', 400, { pointers: [''] });
       return {};
     });
     const context = { client } as unknown as RequestsContext;
-    await writeById(context, 'p', { record: 'r' }, true, { version: 1, sig: 's', compared });
+    await writePrimary(context, 'claude_subscription', { record: 'r' }, 's', LOGOUT);
     expect(client.calls).toHaveLength(asks);
     expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
   });
@@ -359,10 +380,11 @@ describe('a write at a hub of any age', () => {
   const written = { record: 'r', expected_version: 1 };
   type Write = (context: RequestsContext) => Promise<void>;
   const guarded: [string, string, Write, number][] = [
-    ['the ID with every field', ID, (at) => writeById(at, 'p', written, true, { ...seen, compared }), 3],
-    ['the ID with the signature alone', ID, (at) => writeById(at, 'p', written, false, seen), 1],
-    ['the kind for the words', KIND, (at) => writeSecond(at, 'k', written, 's', true), 2],
-    ['the kind for a logout', KIND, (at) => writeSecond(at, 'k', written, 's', false), 1],
+    ['the ID with every field', ID, (at) => writeById(at, 'p', written, { ...seen, compared }, SAME_LOGIN), 3],
+    ['the ID with the signature alone', ID, (at) => writeById(at, 'p', written, seen), 1],
+    ['the ID for a logout', ID, (at) => writeById(at, 'p', written, seen, LOGOUT), 2],
+    ['the kind for the words', KIND, (at) => writePrimary(at, 'k', written, 's', SAME_LOGIN), 2],
+    ['the kind for a logout', KIND, (at) => writePrimary(at, 'k', written, 's', LOGOUT), 2],
   ];
   it.each(guarded)('never replaces a record created again meanwhile: by %s', async (_what, path, write, asks) => {
     // the hub knows none of the fields; after its first refusal the record is another login of the same version
@@ -370,7 +392,7 @@ describe('a write at a hub of any age', () => {
     const client = new FakeClient();
     client.on(`PUT ${path}`, (body) => {
       const sent = body as { record: string; expected_version: number };
-      if (['expected_sig', 'compared', 'same_login'].some((field) => field in sent)) {
+      if (['expected_sig', 'compared', 'same_login', 'logout'].some((field) => field in sent)) {
         held = { version: 1, record: 'created again' };
         throw new HubError('request_invalid', 400, { pointers: [''] });
       }

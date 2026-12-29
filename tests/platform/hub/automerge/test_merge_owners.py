@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -129,8 +129,7 @@ def proof(checkpoints: Checkpoints, person: str, *, number: int = NUMBER) -> str
 
 def again() -> None:
     """A new process, as after the release: the sweep's memory is empty."""
-    hubdecide.TRIED.clear()
-    hubdecide.TRIED_PULLS.clear()
+    hubdecide.WAITING.clear()
     unlinked.TOLD.clear()
     unlinked.LEFT.clear()
 
@@ -799,7 +798,7 @@ def test_why_a_head_without_a_link_waits_is_audited_once(checkpoints: Checkpoint
     unlink(checkpoints)
     assert hub_pass(checkpoints) == 0
     assert held_rows(checkpoints) == [("checks", "hub", "pull")]
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 0
     assert held_rows(checkpoints) == [("checks", "hub", "pull")]
     assert requests(checkpoints) == 0
@@ -867,10 +866,12 @@ def test_a_change_of_the_owners_decides_what_waited_again_at_once(
     woken: list[str] = []
     monkeypatch.setattr(hubdecide, "wake", woken.append)
     now = checkpoints.outbox.desk.hub.clock()
-    hubdecide._remember(("wg", 9, "left-alone"), now, now, (UUID(int=2), 9))
+    later = now + timedelta(seconds=hubdecide.TRIED_SECONDS)
+    hubdecide.WAITING[(UUID(int=2), 9)] = hubdecide.Waiting(now, 1, again=True, until=later, wgs=frozenset({"wg"}))
     unlinked._leave((UUID(int=2), 9), now, now)
     assert put(checkpoints, checkpoints.scene.admin.id, True)[0] == 200
-    assert (hubdecide.TRIED, unlinked.LEFT, woken) == ({}, {}, [hubdecide.JOB])
+    entry = hubdecide.WAITING[(UUID(int=2), 9)]
+    assert ((entry.again, entry.until), unlinked.LEFT, woken) == ((False, None), {}, [hubdecide.JOB])
     unlinked._leave((UUID(int=2), 9), now, now)
     woken.clear()
     assert put(checkpoints, checkpoints.scene.admin.id, True)[0] == 200  # unchanged: nothing written

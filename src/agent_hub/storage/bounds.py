@@ -462,6 +462,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per session: the usage counters, charge, runtime and operation counts"
             " (V54, 20261226123000_session_figures)",
         ),
+        "model_name": (
+            "latest",
+            "one row per model the catalog ever named: its name (20261229060700_model_name)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",

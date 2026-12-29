@@ -11,10 +11,11 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
    `expected_version + 1` (`request_invalid`, pointer `/record/header/version`);
 3. under a lock of the owner (writes of one owner are serialised), the epoch: the owner's current `CK` epoch
    (`epoch_stale`);
-4. `expected_version` against the stored version (0 = no record): `409 version_conflict` with `detail.expected`. A
-   repeated write of the stored bytes is answered with the stored version (an idempotent retry). An update keeps the
-   record ID of the stored record (`request_invalid`, pointer `/record/header/id`); a new record whose ID is used by
-   another record is `409 id_conflict`. So is a new record of the mission of a user's orchestrators
+4. the record ID against the stored record's (`request_invalid`, pointer `/record/header/id`, which no client repeats:
+   `check_record_id`), then `expected_version` against the stored version (0 = no record): `409 version_conflict` with
+   `detail.expected`. A repeated write of the stored bytes is answered with the stored version (an idempotent retry).
+   A new record whose ID is used by another record is `409 id_conflict`. So is a new record of the mission of a user's
+   orchestrators
    (`ORCHESTRATOR_KINDS`) whose ID the user ever wrote a credential record under, also a deleted one (`written_before`):
    both count from version 1, so a write based on the deleted document would else replace the one created after it.
 
@@ -662,6 +663,14 @@ def another(expected_sig: bytes | None, stored: bytes | None) -> bool:
     return expected_sig is not None and stored != expected_sig
 
 
+def check_record_id(header: Mapping[str, object], stored: UUID) -> None:
+    """`400 request_invalid` (pointer `/record/header/id`) for a write addressed by its kind whose record is not the
+    stored one. Compared before the version and the signature: `version_conflict` tells a client to read again and
+    write once more, which would put a write made for one record over another one that took its place."""
+    if header["id"] != str(stored):
+        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+
+
 def _check_compared(connection: Connection, owner: Owner, compared: Compared | None) -> None:
     """`409 version_conflict` (`detail.compared`: its ID) when the record `compared` is no longer the owner's in that
     state. The caller holds the owner's lock, which every write of the owner's records takes."""
@@ -709,6 +718,8 @@ def put_record(
             raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
         unchanged()
         return Change(version=stored.version, devices=(), stored=False)
+    if stored is not None:
+        check_record_id(header, stored.id)
     current = 0 if stored is None else stored.version
     if expected_version != current or another(expected_sig, None if stored is None else stored.sig):
         raise HubError("version_conflict", detail={"expected": current})
@@ -720,8 +731,6 @@ def put_record(
         )
         _created_under(connection, kind, record_id, now)
         _first_of(connection, owner, kind)
-    elif str(stored.id) != header["id"]:
-        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
         record_id = stored.id
         _update(connection, record_id, header, content, now, address=address)
@@ -1129,9 +1138,13 @@ def rotate(
     now: datetime,
     root_key: bytes,
     author: Author | None = None,
+    replaced: Mapping[str, bytes] | None = None,
 ) -> Rotation:
     """Rotate the owner's `CK` and re-encrypt every record atomically (module docstring); `author` signs the records
-    and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5)."""
+    and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5). `replaced`: the
+    signature of each stored record the caller opened, by the record's ID: a record deleted and created again
+    meanwhile has the same ID and may have the same version, and is `version_conflict`, as is one stored again under
+    another ID. A record it does not name is compared by its version alone (a client from before the field)."""
     from agent_hub.subscriptions import accounts  # noqa: PLC0415 - the subscriptions area imports this module
 
     writer = author or owner
@@ -1140,15 +1153,16 @@ def rotate(
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
     _check_rotation_wraps(wraps, owner.id, epoch)
-    stored: dict[str, tuple[UUID, int]] = {}
-    optional: dict[str, tuple[UUID, int]] = {}
-    for kind, record_id, version, primary in connection.execute(
-        "SELECT kind, id, version, is_primary FROM hub.credential WHERE owner_id = %s FOR UPDATE", (owner.id,)
+    opened = replaced or {}
+    stored: dict[str, tuple[UUID, int, bytes]] = {}
+    optional: dict[str, tuple[UUID, int, bytes]] = {}
+    for kind, record_id, version, primary, sig in connection.execute(
+        "SELECT kind, id, version, is_primary, sig FROM hub.credential WHERE owner_id = %s FOR UPDATE", (owner.id,)
     ):
         if kind in MULTI_KINDS and not primary:
-            optional[str(record_id)] = (record_id, version)
+            optional[str(record_id)] = (record_id, version, bytes(sig))
         else:
-            stored[kind] = (record_id, version)
+            stored[kind] = (record_id, version, bytes(sig))
     updates: list[tuple[Any, ...]] = []
     rotated_kinds: list[str] = []
     for record in records:
@@ -1162,7 +1176,11 @@ def rotate(
         if previous is None or checked["version"] != previous[1] + 1:
             raise HubError("version_conflict")
         if checked["id"] != str(previous[0]):
+            if checked["id"] in opened:  # it was opened, and stored again under another ID since
+                raise HubError("version_conflict")
             raise HubError("request_invalid", detail={"pointers": ["/records"]})
+        if another(opened.get(str(previous[0])), previous[2]):
+            raise HubError("version_conflict")
         updates.append(
             (
                 checked["version"],

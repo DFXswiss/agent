@@ -453,12 +453,14 @@ def test_an_older_hub_serves_the_own_login_of_the_second_provider_by_its_kind() 
         assert sublist.fetch(account, RECORD) is None
 
 
-def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind() -> None:
+@pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
+def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind(kind: str) -> None:
     put = {"record": login(), "expected_version": 3}
-    account = at({("PUT", BY_ID): {"version": 4}, ("PUT", sublist.SECOND_PATH): {"version": 5}})
+    path = ("PUT", f"/v1/me/credentials/{kind}")
+    account = at({("PUT", BY_ID): {"version": 4}, path: {"version": 5}})
     assert sublist.store(account, RECORD, put) == {"version": 4}
-    assert sublist.store(account, RECORD, put, own_second=True) == {"version": 5}
-    assert (account.calls, account.bodies) == ([("PUT", BY_ID), ("PUT", sublist.SECOND_PATH)], [put, put])
+    assert sublist.store(account, RECORD, put, own_kind=kind) == {"version": 5}
+    assert (account.calls, account.bodies) == ([("PUT", BY_ID), path], [put, put])
 
 
 class Older(Account):
@@ -476,10 +478,10 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     said = {**put, "same_login": True}
     path = ("PUT", sublist.SECOND_PATH)
     account = at({path: {"version": 4}})
-    assert sublist.store(account, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert sublist.store(account, RECORD, put, own_kind=PROGRAM_KIND, same_login=True) == {"version": 4}
     assert account.bodies == [said]
     older = cast(Any, Older({path: {"version": 4}}))
-    assert sublist.store(older, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert sublist.store(older, RECORD, put, own_kind=PROGRAM_KIND, same_login=True) == {"version": 4}
     assert older.bodies == [said, put]
     # by its ID the same, for either provider; an older hub loses the newest field first, never the signature with it
     signed = {**put, "expected_sig": "a-b_c"}
@@ -497,18 +499,72 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     for error in (refused("version_conflict"), refused("request_invalid", {"pointers": ["/record/header/id"]})):
         account = at({path: error})
         with pytest.raises(PlatformError):
-            sublist.store(account, RECORD, put, own_second=True, same_login=True)
+            sublist.store(account, RECORD, put, own_kind=PROGRAM_KIND, same_login=True)
         assert account.bodies == [said]
 
 
+@pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("by_id", [False, True], ids=["by its kind", "by its ID"])
+def test_a_logout_says_so_where_the_hub_knows_it(kind: str, by_id: bool) -> None:
+    """The hub takes every other new version for a login; one from before `logout` refuses the word and is asked once
+    more without it, never without the signature."""
+    put = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c", "address": {"epoch": 1, "sealed": "x"}}
+    path, own_kind = (("PUT", BY_ID), None) if by_id else (("PUT", f"/v1/me/credentials/{kind}"), kind)
+
+    class Before(Account):
+        def call(self, method: str, path: str, body: Any = None) -> Json:
+            answer = super().call(method, path, body)
+            if "logout" in body:
+                raise refused("request_invalid", {"pointers": [""]})
+            return answer
+
+    account = at({path: {"version": 4}})
+    assert sublist.store(account, RECORD, put, own_kind=own_kind, logout=True) == {"version": 4}
+    assert account.bodies == [{**put, "logout": True}]
+    before = cast(Any, Before({path: {"version": 4}}))
+    assert sublist.store(before, RECORD, put, own_kind=own_kind, logout=True) == {"version": 4}
+    assert before.bodies == [{**put, "logout": True}, put]
+    # one that was logged out already keeps what it is
+    kept = {"record": login(), "expected_version": 3}
+    account = at({path: {"version": 4}})
+    sublist.store(account, RECORD, kept, own_kind=own_kind, same_login=True, logout=True)
+    assert account.bodies == [{**kept, "same_login": True}]
+
+
+def test_a_logout_over_two_records_loses_the_newest_word_first() -> None:
+    """The hub knows `compared` but not `logout`: the write by the ID goes on comparing both records."""
+    put = {
+        "record": login(),
+        "expected_version": 3,
+        "expected_sig": "a-b_c",
+        "compared": {"id": RECORD, "version": 1, "sig": "d"},
+    }
+
+    class Before(Account):
+        def call(self, method: str, path: str, body: Any = None) -> Json:
+            answer = super().call(method, path, body)
+            if "logout" in body:
+                raise refused("request_invalid", {"pointers": [""]})
+            return answer
+
+    before = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
+    assert sublist.store(before, RECORD, put, logout=True) == {"version": 4}
+    assert before.bodies == [{**put, "logout": True}, put]
+
+
+@pytest.mark.parametrize("own_kind", [None, CLAUDE_KIND, PROGRAM_KIND])
 @pytest.mark.parametrize("unknown", [("compared", "expected_sig"), ("compared",)])
-def test_a_write_over_one_state_alone_never_goes_without_the_signature(unknown: tuple[str, ...]) -> None:
+def test_a_write_over_one_state_alone_never_goes_without_the_signature(
+    unknown: tuple[str, ...], own_kind: str | None
+) -> None:
     """A hub that compares the signature but no other record still compares it; one that does not compare the signature
-    either could replace another record of the same ID and version, so nothing is asked of it without."""
+    either could replace another record of the same ID and version, so nothing is asked of it without, by the record's
+    ID as by its kind."""
     signed = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c"}
     put = {**signed, "compared": {"id": RECORD, "version": 1, "sig": "d"}}
-    account = at({("PUT", BY_ID): {"version": 4}})
-    assert sublist.store(account, RECORD, put) == {"version": 4}
+    path = ("PUT", BY_ID if own_kind is None else f"/v1/me/credentials/{own_kind}")
+    account = at({path: {"version": 4}})
+    assert sublist.store(account, RECORD, put, own_kind=own_kind) == {"version": 4}
     assert account.bodies == [put]
 
     class Before(Account):
@@ -518,14 +574,14 @@ def test_a_write_over_one_state_alone_never_goes_without_the_signature(unknown: 
                 raise refused("request_invalid", {"pointers": [""]})
             return answer
 
-    older = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
+    older = cast(Any, Before({path: {"version": 4}}))
     if "expected_sig" in unknown:
         with pytest.raises(PlatformError) as outdated:
-            sublist.store(older, RECORD, put)
+            sublist.store(older, RECORD, put, own_kind=own_kind)
         assert outdated.value.fields == {"reason": sublist.SIGNATURE_OUTDATED}
         assert ("hub_refused", sublist.SIGNATURE_OUTDATED) in NEXT_FOR_REASON
     else:
-        assert sublist.store(older, RECORD, put) == {"version": 4}
+        assert sublist.store(older, RECORD, put, own_kind=own_kind) == {"version": 4}
     assert older.bodies == [put, signed]
 
 

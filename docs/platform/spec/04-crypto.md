@@ -529,7 +529,8 @@ The rotation of `CK` (§5.10) seals them again like every primary record.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
-the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
+the user's local Claude Code login by the agent tool, ADR-056; also `oauth_login` and the further fields of its
+contract, for the primary record like every other one, ADR-1882 as amended on 2026-12-29), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
@@ -559,7 +560,15 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+The web client signs a new version of a subscription record at the later of its own time and the verified `ts` of the version it replaces, and a new record and every record of another kind at its own time.
 Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
+For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
+Once it took a record as stored again, it refuses every version of the ID signed before that login, however high its number, also after a restart.
+Of two logins at the same version it keeps the one signed later, whichever the hub served first; refusing the earlier one alone sets no such limit for other versions.
+A former version signed by a clock that was ahead can still take the place of a newer login when the hub serves it, and a device that holds nothing of the record takes what the hub serves first.
+The device forgets the start once, for 90 days, neither of its caches held the record and the hub served no former version of it; from then on it is a device that holds nothing of the record.
+Where the hub hides from the device that a record was stored again, the device keeps the former login.
+In each case it is a record a permitted author of the owner signed.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the
@@ -1418,6 +1427,17 @@ item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
   that does not verify under the key its copy holds, is refused only once that copy reached the hub's platform-log
   head (`central.platform_head`); before, the executor waits, because the sender may be certified again with new keys
   in the entries it does not have yet (ADR-471).
+- **Generation (since `central.api` 4).**
+  A subscription ID and a version do not name one login: a record deleted and stored again under the same ID reaches the same versions.
+  `generation = hex(SHA-256(P‖"central-renewal-generation\0"‖base_record.sig))` with the 64 raw bytes of the signature of the record the renewal replaces does: it is stable for this renewal and differs between two logins.
+  It tells the hub nothing it does not hold, because the hub stores the signed record itself.
+- **Signature of the generation.**
+  `generation_sig = Ed25519_sender(P‖"central-renewal-generation-sig\0"‖canonical(fields + {"generation","sealed"}))`, beside the unchanged signature above, so an executor of a release before opens every copy.
+  The hub stores the two together or neither, and checks this signature like the other one.
+  The executor checks it too and refuses a hand-over whose opened `base_record` does not yield the generation; a signature that fails waits for the platform log as above.
+- **Test vector.**
+  A signature of the 64 bytes `00 01 … 3f` yields the generation
+  `93a6e4f15dc234822d12e7cfbfd5f6360c51a658eea961bbecbfcb19c0c2b8a5`.
 - **Recipients.**
   The sender seals only for devices whose central certificate (§4.15a) it verified itself: the root's
   signature, and its own verified platform log certifying the device at the certificate's `seq`.

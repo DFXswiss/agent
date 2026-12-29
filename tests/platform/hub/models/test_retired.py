@@ -6,6 +6,7 @@ The access decision, a child's registration answer, the device state and the run
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 
 from agent_hub.agents import combinations, programs, retirement
 from agent_hub.agents.pinning import of_task
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.models import access, allowed
 from agent_runner.model import ordered, orders, selection
@@ -47,9 +49,10 @@ def day(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(retirement, "today", lambda: DAY)
 
 
-def _runs(keys: Keys, session: str) -> str | None:
+def _runs(keys: Keys, session: str, *, required: bool = False) -> str | None:
     """The model `session` runs, as every reader of it names it: the decision, the answer to its registration (of the
-    first program; the other's is its device entry's), the device state and the runner's choice under the order."""
+    first program; the other's is its device entry's), the device state and the runner's choice under the order.
+    `required`: a person chose it and it still runs."""
     order = _decide(keys, session, T0)
     assert order is not None
     assert order.kind == "subscription", order
@@ -63,16 +66,29 @@ def _runs(keys: Keys, session: str) -> str | None:
     if facts.pinned is None or not facts.pinned.further:
         assert child["model_id"] == model
         assert "source" not in child  # the setting for subagents is not where the model came from
-        assert entry.get("model_required", False) is False
-    # a session of a further program has none: its task's pin is its binding (`access.bind`)
-    assert ("binding" in entry) is ("program" not in entry)
-    assert entry.get("binding", {}).get("model_id") in (None, model)
+        assert entry.get("model_required", False) is required
+    # every field an older runner may read the model from names the same one
+    assert entry.get("binding", {"model_id": model})["model_id"] == model
+    if "program" in entry:
+        assert entry["program"]["model_id"] == model
     found = runner_desired.parse(entry)
     env = SimpleNamespace(
         catalog=selection.load_catalog(None), device_kind="org", strategies=dict(selection.BUILTIN), context=None
     )
     assert ordered._served(env, found, orders.parse(entry["access"])).model_id == model
     return model
+
+
+def _reports(keys: Keys, session: str, model: str) -> None:
+    """The first transition of `session` that reports its access: it runs on a subscription and on `model`."""
+    keys.execute("UPDATE hub.session SET state = 'vm_assigning' WHERE id = %s", session)
+    at = format_time(keys.hub.clock())
+    body = {"session_id": session, "state": "vm_ready", "reason": None, "at": at}
+    body |= {"model_access": "subscription", "model_id": model}
+    assert keys.status("session_transition", body, keys.device) == ("ok", None)
+    assert keys.rows("SELECT bound_family, bound_model_id FROM hub.session WHERE id = %s", session) == [
+        ("claude", model)
+    ]
 
 
 STORED = ("request", "setting", "task", "role", "owner", "binding")
@@ -87,8 +103,9 @@ def _store(keys: Keys, program: Program, session: str, where: str, model: str) -
         keys.execute(
             "UPDATE hub.session SET bound_family = 'claude', bound_model_id = %s WHERE id = %s", model, session
         )
-    elif where == "binding":  # the task's pin binds a session of the second program, its task names the model
+    elif where == "binding":  # a session of the second program is bound by its first report of a model access
         _task(keys, session, model_id=model)
+        _reports(keys, session, model)
     else:
         column = "requested_model" if where == "request" else "subagent_setting_model"
         keys.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", model, session)
@@ -117,22 +134,52 @@ def test_the_next_model_named_for_the_session_takes_the_place_of_one_that_ended(
     assert _runs(keys, session) == program.model
 
 
+def _served(program: Program, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A model a subscription of `program` runs until the day before `DAY`, on which its provider retires it."""
+    if program.family is None:
+        return _gone(program)
+    models = programs.FAMILY_MODELS[program.family]
+    ending = tuple(replace(item, retires=DAY) if item.model_id == program.model else item for item in models)
+    monkeypatch.setitem(programs.FAMILY_MODELS, program.family, ending)
+    return program.model
+
+
 @both
-def test_a_running_session_keeps_its_access_over_the_end_day(
+def test_a_session_suspended_over_the_end_day_resumes_on_its_programs_default(
     keys: Keys, program: Program, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Decided before the day and again after it: the same subscription, and no failure in between."""
+    """The model ran on the subscription before its day; the session was suspended when the day came. It keeps its
+    access and resumes on the replacement, which the hub keeps from the report: null for the first program, whose own
+    default runs, the family's default for the second. What its conversation began on stays."""
     program.own(keys, 10, 10)
-    session = program.session(keys)
-    _store(keys, program, session, "task", _gone(program))
+    session, model = program.session(keys), _served(program, monkeypatch)
+    _task(keys, session, model_id=model)
     monkeypatch.setattr(retirement, "today", lambda: "2026-01-01")
     before = _decide(keys, session, T0)
+    assert _runs(keys, session, required=program.family is None) == model
+    _reports(keys, session, model)
+    stored = "SELECT model_id, agent_version, bound_model_id, state FROM hub.session WHERE id = %s"
+
+    def report(state: str, **fields: Any) -> tuple[Any, ...]:
+        body = {"session_id": session, "state": state, "reason": None, "at": format_time(keys.hub.clock()), **fields}
+        assert keys.status("session_transition", body, keys.device) == ("ok", None)
+        return keys.rows(stored, session)[0]
+
+    assert report("working", agent_version="2.1.330") == (model, "2.1.330", model, "working")
+    assert report("suspended") == (model, "2.1.330", model, "suspended")
     monkeypatch.setattr(retirement, "today", lambda: DAY)
     after = _decide(keys, session, T0)
     assert before is not None
     assert after is not None
     assert (before.kind, before.source) == (after.kind, after.source) == ("subscription", "own")
-    assert _runs(keys, session) == _default(program)
+    replacement = _runs(keys, session)
+    assert replacement == _default(program)
+    assert replacement != model
+    assert report("resuming") == (model, "2.1.330", model, "resuming")  # nothing named: unchanged
+    resumed = report("working", model_access="subscription", model_id=replacement)
+    assert resumed == (replacement, "2.1.330", model, "working")
+    # the binding the device reads follows the decision, not the first report
+    assert _runs(keys, session) == replacement
 
 
 @both

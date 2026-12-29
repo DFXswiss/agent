@@ -20,7 +20,7 @@ from agent_runner.model import gateways
 from agent_runner.quota import after_limit, after_login, program_quota
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, kit_env
+from ..credentials.kit import ALICE, WALL, Env, kit_env
 from ..credentials.subscription_kit import SubscriptionHub
 from .test_program_quota import NOW, USAGE, central, desired, login, quota_items
 
@@ -229,7 +229,8 @@ def test_a_further_subscription_is_measured_by_the_notice_of_its_login(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, way: str
 ) -> None:
     """The measured defect of 2026-12-27: a further subscription of an organization that had one already kept
-    `reading: null`. The notice of its login alone reads and reports it, without another tick."""
+    `reading: null`. The notice of its login alone reads and reports it, without another tick - also when the record was
+    removed and stored again at the version this device holds, which the list of the hub does not tell."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         asked: list[str] = []
@@ -256,15 +257,23 @@ def test_a_further_subscription_is_measured_by_the_notice_of_its_login(
         first = hub.add(login(token="access-a"), owner=ORG_A, kind=KIND, primary=True)
         await program_records.reread(env.context, ORG_A, STATE)
         await read()
+
+        async def noticed() -> None:
+            if way == "hint":
+                await HANDLERS["credentials"](env.context, {"owner_id": ORG_A})
+            else:
+                changed: Any = SimpleNamespace(context=env.context, desired={**STATE, "credentials_changed": [ORG_A]})
+                await step(changed)
+            await after_limit.settle(env.context)
+
         further = hub.add(login(token="access-b"), owner=ORG_A, kind=KIND)
-        if way == "hint":
-            await HANDLERS["credentials"](env.context, {"owner_id": ORG_A})
-        else:
-            changed: Any = SimpleNamespace(context=env.context, desired={**STATE, "credentials_changed": [ORG_A]})
-            await step(changed)
-        await after_limit.settle(env.context)
+        await noticed()
         assert asked == ["Bearer access-a", "Bearer access-b"]
         assert [item["subscription_id"] for item in await quota_items(env)] == [first, further]
+        hub.add(login(token="access-c"), owner=ORG_A, kind=KIND, record_id=further, ts=WALL + 1)
+        await noticed()
+        assert asked == ["Bearer access-a", "Bearer access-b", "Bearer access-c"]
+        assert [item["subscription_id"] for item in await quota_items(env)] == [first, further, further]
 
     async def main() -> None:
         async with kit_env(store_dsn) as env:

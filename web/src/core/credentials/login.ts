@@ -7,7 +7,9 @@
 //   the link; the user authorizes in a new tab and pastes the code, which goes out as a follow-up request
 //   (`sendCode`: same kind, header `follows` = the original). The device stores the `claude_subscription` record
 //   itself (CK-encrypted) and answers `done` (with the subscription e-mail when the login program reports it) – the
-//   token never reaches the browser. In the automatic mode (mailbox automation) the device reports `progress` stages;
+//   token never reaches the browser. It names no record, so it goes only to a device that keeps the mailbox, the name
+//   and the note of the one it replaces (`keepsPrimary`; `no_device_available` for another one, and nothing is sent).
+//   In the automatic mode (mailbox automation) the device reports `progress` stages;
 //   when the automation fails it answers `authorize` with `automation: "failed"`, which the UI shows as
 //   `login_automation_failed` and continues as the relay.
 // - KOR-73 (ADR-100 section 4): when the automation meets a check for humans the device answers `verify {frame}`; the
@@ -41,6 +43,7 @@ import {
   type VerifyImage,
 } from '../requests/bodies';
 import {
+  type EligibleDevice,
   eligibleDevices,
   type OpenedResponse,
   type PreparedRequest,
@@ -57,15 +60,29 @@ export type LoginMode = 'manual' | 'automatic';
 /** Client code of a failed mailbox automation (03-api.md section 11). */
 export const AUTOMATION_FAILED = 'login_automation_failed';
 
-/** Seals and posts the login of the user's primary subscription of the first program to `device`; `email`: the
- *  account's address, sent in the relay alone. */
+/** The runner takes a named primary record of the first program for the login of the own sessions, and keeps its name,
+ *  note, use and mailbox at a login (`agent_runner.sync.ws.FEATURES`). */
+export const OWN_WORDS = 'subscriptions.own_words';
+
+/** Whether a login of the user's primary subscription of the first program, which names no record, keeps on this device
+ *  what the record holds: it runs logins with their options and knows `OWN_WORDS`. The purpose alone does not keep an
+ *  older runner out, which announces it as well (the twin of `claude login` of the agent tool). */
+export const keepsPrimary = ({ can, features }: Pick<EligibleDevice, 'can' | 'features'>): boolean =>
+  can.includes('subscription_parallel') && features?.includes(OWN_WORDS) === true;
+
+/** Seals and posts the login of the user's primary subscription of the first program to `device`, only to one that
+ *  `keepsPrimary` (`no_device_available`); `email`: the account's address, sent in the relay alone. A check for humans
+ *  of the automatic one waits for the person, with the login's screen where the device can offer it. */
 export async function startLogin(
   context: RequestsContext,
   device: string,
   mode: LoginMode,
   email: string,
 ): Promise<PreparedRequest> {
-  const body = mode === 'manual' ? { mode, email } : { mode };
+  const able = (await eligibleDevices(context)).find((item) => item.device_id === device && keepsPrimary(item));
+  if (able === undefined) throw new RequestError('no_device_available');
+  const vnc = able.can.includes('subscription_screen');
+  const body = mode === 'manual' ? { mode, email } : { mode, extended: true, ...(vnc && { vnc }) };
   const prepared = await prepareRequest(context, { device, kind: 'claude.login', body });
   await submitRequest(context, prepared);
   return prepared;

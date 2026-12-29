@@ -17,8 +17,12 @@ keep the task's pin.
   gate work does not take the decision (ADR-1932 section 2 as amended on 2026-12-22,
   `agent_hub.automerge.rules.policy.in_effect`; then the hub
   decides the base's `review2_model` for Review 2, `policy.decide`, and the request takes the ordinary path, which
-  refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task runs the preferred model's
-  program itself and its access is usable: the reviewer is then an ordinary subagent of the task on the model it names;
+  refuses a model outside the task's pin) - or the switch `multi_agent` is off;
+- a `Kept` - the task runs the preferred model's program itself and its access is usable: the reviewer is an ordinary
+  subagent of the task on the model it names, without a stored combination of its own, but it goes only to the devices
+  that open one of its usable accesses, at its first placement and at every next attempt
+  (`agent_hub.sessions.child_retry`), as a reviewer with a combination of its own does. Where a child may run and
+  whether it needs a stored combination are two questions;
 - a `Fallback` (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`) - such a request whose
   preferred model cannot be used for the task: neither the task's organization holds
   a subscription of the family nor the task owner an own record of it (`openai_subscription`, else `openai_api_key`),
@@ -31,7 +35,8 @@ keep the task's pin.
   alike): the reviewer of the second program runs for it as for any task, and the reason `logs_read` is no longer
   decided - the rows that name it stay, read as before (`review2_fallback.LOGS`). A task that runs the preferred
   model's program itself falls back for the same reasons, judged for the access kind the task keeps; its pin does not
-  allow the base's model, so the `Fallback` carries the reviewer's own combination of the first program (`_first`);
+  allow the base's model, so the `Fallback` carries the reviewer's own combination of the first program (`on_first`),
+  with the devices that open a subscription of it;
 - that combination of the first program for a reviewer of such a task that asks for a base's `review2_model` itself, as
   the hub tells it to where nobody holds a record of the family or no program is accepted (`base_models`);
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the owner holds
@@ -46,8 +51,8 @@ The child is otherwise an ordinary subagent of the task (`agent_hub.operations.c
 session reads it before the task's pin (`SESSION_PIN`): the access decision and the quota keys
 (`agent_hub.models.access`, `agent_hub.models.limits`), the device state (`agent_hub.sessions.device_state`), the relay
 (`agent_hub.central.relay`), the outside claims of production logs (`agent_hub.loki.service`), and the placement of the
-child, which goes only to another device than its parent's that announces the program's runtime and `capacity.move`
-(`agent_hub.operations.placement.device_for`, ADR-1882 amendment of 2026-12-21).
+child, which goes only to a device that announces the program's runtime, its parent's like any other
+(`agent_hub.operations.placement.device_for`, ADR-1882, second amendment of 2026-12-29).
 The child sees only what its parent hands it in the prompt and what its `review` profile reads: its operations are
 bounded by that profile exactly like those of a first-program review subagent, with no scope of its own (ADR-1882 as
 amended on 2026-12-23: the first and the second agent program's provider families are treated alike; the
@@ -59,10 +64,10 @@ the parent's family and copies no credential: its access is the one the walk of 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import cache
+from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -72,12 +77,13 @@ from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS, SUBAGENT_RETRY
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
 
 if TYPE_CHECKING:  # its imports reach this package
-    from agent_hub.subscriptions.opening import Opening
+    from agent_hub.subscriptions.opening import Machine, Opening, Reach
+    from agent_hub.subscriptions.verdict import Where
 
 Connection = psycopg.Connection[Any]
 PROFILE = "review"
@@ -92,11 +98,23 @@ SESSION_PIN = " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
 """The own combination of a session `s` as `sc` (module docstring): read before the task's pin."""
 
 
+NO_DEVICE = UUID(int=0)
+"""The ID of no device: `load.other_structural` then asks about every device of the workgroup."""
+
+
 @dataclass(frozen=True)
 class Refused:
     """A review request the hub refuses (module docstring): `combination_unavailable` with its `detail`."""
 
     detail: str
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A reviewer that runs its task's own combination (module docstring): nothing is stored for it, and `access` says
+    where it may go (`Combination.devices`, `Combination.needs`)."""
+
+    access: Combination
 
 
 CREDENTIAL = combinations.CREDENTIAL
@@ -149,25 +167,65 @@ def base_models() -> frozenset[str]:
     return frozenset(model for _program, model in _preferred_map().values())
 
 
-def _named(connection: Connection, owner: UUID, held: Combination | None, model: str) -> Combination | None:
-    """The own combination of a reviewer that asks for a base's `review2_model` itself beside a task of another program
-    (`_first`); None for every other model and for a first-program task, whose pin allows it."""
-    if held is None or not held.further or held.relayed or model not in base_models():
-        return None
-    return _first(connection, owner, held)
-
-
-def _first(connection: Connection, owner: UUID, held: Combination) -> Combination | None:
-    """The own combination of a reviewer on a base's `review2_model` for a task pinned to `held` of another program: the
-    first program with the access kind of the task - an own API key only while the owner holds one, else a subscription,
-    whose access decision applies its crossing rule. Never DFX access: a task on a subscription or an own key does not
-    turn into a paid one."""
+def on_first(
+    connection: Connection,
+    held: Combination,
+    *,
+    task: UUID,
+    owner: UUID,
+    org: UUID | None,
+    wg: UUID | None,
+    model: str,
+    now: datetime | None,
+    admin_on: bool,
+) -> Combination | None:
+    """The own combination of a reviewer on a base's `review2_model` (`model`) for a task pinned to `held` of another
+    program: the first program with the access kind of the task - an own API key only while the owner holds one, else a
+    subscription, whose access decision applies its crossing rule. Never DFX access: a task on a subscription or an own
+    key does not turn into a paid one. A subscription names the devices that open a usable one (`opened`)."""
     from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
 
     key = subscription_kinds.BY_PROGRAM[combinations.CLAUDE_CODE].api_key_kind
     own_key = held.kind == combinations.API_KEY and access.has_record(connection, owner, key)
-    kind = combinations.API_KEY if own_key else combinations.SUBSCRIPTION
-    return combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, kind)
+    if own_key:
+        return combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.API_KEY)
+    return opened(connection, task=task, owner=owner, org=org, wg=wg, model=model, now=now, admin_on=admin_on)
+
+
+def opened(
+    connection: Connection,
+    *,
+    task: UUID,
+    owner: UUID,
+    org: UUID | None,
+    wg: UUID | None,
+    model: str,
+    now: datetime | None,
+    admin_on: bool,
+    features: tuple[str, ...] = (),
+) -> Combination | None:
+    """The first program on a subscription with the devices that open one a reviewer on `model` can use now
+    (`_access`), so it goes to one of them as a reviewer of the second program does. While none is usable, or none of
+    these devices could ever start a child of the workgroup `wg` (`load.other_structural`, with the `features` it
+    needs), it names no device: the base's model is the last one a review has, so the reviewer starts and its access
+    decision says what it waits for."""
+    from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports this package
+
+    found, _reason = _access(
+        connection,
+        combinations.CLAUDE_CODE,
+        task=task,
+        owner=owner,
+        org=org,
+        model=model,
+        now=now,
+        admin_on=admin_on,
+        only=combinations.SUBSCRIPTION,
+    )
+    devices = None if found is None else found.devices
+    if devices is None or wg is None or load.other_structural(connection, wg, NO_DEVICE, features, devices):
+        return found or combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
+    return combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
 
 
 def preferred_program(model: str) -> str | None:
@@ -187,30 +245,39 @@ def decide(
     model: str | None,
     features: Switches,
     org: UUID | None = None,
+    wg: UUID | None = None,
     now: datetime | None = None,
-) -> Combination | Fallback | None:
+) -> Combination | Kept | Fallback | None:
     """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin, `org` the task's
-    organization, whose subscriptions of the family serve besides the owner's own. Whenever the preferred model
+    organization, whose subscriptions of the family serve besides the owner's own, `wg` its workgroup, whose devices a
+    reviewer of the first program is restricted to (`opened`). Whenever the preferred model
     cannot be used for the task, the `Fallback` to the base's `review2_model` with its reason (ADR-1882 amendment of
     2026-12-23, `agent_hub.agents.review2_fallback`): nobody holds a record of the family, the reviewer's subscription
     is used up, or a reviewer of the program for the task failed before it worked within
-    `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
-    (`agent_hub.operations.register`). Production logs the task read are no reason (module docstring). A task that runs
-    the preferred model's program itself is judged for its own access kind, and only its fallback, or a request of a
-    base's `review2_model` (`_named`), gives the reviewer a combination of its own."""
+    `review2_fallback.start_window` (`now`; None reads no failed reviewer), or a free subscription no device can run it
+    on. The placement adds `no_device` for the workgroup (`agent_hub.operations.register`). Production logs the task
+    read are no reason (module docstring). A task that runs
+    the preferred model's program itself is judged for its own access kind: usable, its reviewer is a `Kept`, and only
+    its fallback, or a request of a base's `review2_model`, gives the reviewer a combination of its own
+    (`on_first`)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     found_preferred = None if model is None else preferred_of(model)
     if profile != PROFILE or model is None or not features.enabled(MULTI_AGENT):
         return None
+    admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
     if found_preferred is None:
-        return _named(connection, owner, held, model)
+        # a base's `review2_model` itself: a first-program task's pin allows it, no other one's does
+        if held is None or not held.further or held.relayed or model not in base_models():
+            return None
+        return on_first(
+            connection, held, task=task_id, owner=owner, org=org, wg=wg, model=model, now=now, admin_on=admin_on
+        )
     program, base_model = found_preferred
     other = held is not None and held.program not in (combinations.CLAUDE_CODE, program)
     if other or not policy.in_effect(program) or program not in FAMILY_OF:
         return None
     own = held if held is not None and held.program == program else None  # the task runs the program itself
-    admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
     only = None if own is None else own.kind
     found, reason = _access(
         connection, program, task=task_id, owner=owner, org=org, model=model, now=now, admin_on=admin_on, only=only
@@ -224,9 +291,21 @@ def decide(
             preferred=model,
             program=program,
             reason=reason or review2_fallback.CREDENTIAL,
-            combination=None if own is None else _first(connection, owner, own),
+            combination=None
+            if own is None
+            else on_first(
+                connection,
+                own,
+                task=task_id,
+                owner=owner,
+                org=org,
+                wg=wg,
+                model=base_model,
+                now=now,
+                admin_on=admin_on,
+            ),
         )
-    return found if own is None else None
+    return found if own is None else Kept(found)
 
 
 def usable(
@@ -239,15 +318,37 @@ def usable(
     model: str | None,
     now: datetime,
     admin_on: bool,
+    only: str | None = None,
+    wg: UUID | None = None,
+    stored: str = combinations.SUBSCRIPTION,
 ) -> tuple[Combination | None, str | None]:
     """The access of a reviewer of `program` now, as its request decides it (`_access`; `model` None: a subagent whose
     program the hub chose, which a refusal of one model does not touch): the combination with the device
-    feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`). The next
+    feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`,
+    `no_device`). The next
     attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
-    used up since its request. `(None, None)` for a program without a family here, without a statement."""
-    if program not in FAMILY_OF:
+    used up since its request. `only` as in `_access`: the access kind of a reviewer that runs its task's combination
+    (`Kept`). A reviewer of the first program on a base's `review2_model` (`on_first`) has the devices of `opened` and
+    never a reason: there is no other model to fall back to. One whose stored access kind `stored` is an API key keeps
+    it: `(None, None)` without a statement, as for every other program without a family here."""
+    if program in FAMILY_OF:
+        return _access(
+            connection, program, task=task, owner=owner, org=org, model=model, now=now, admin_on=admin_on, only=only
+        )
+    if program not in subscription_kinds.BY_PROGRAM or model is None or stored != combinations.SUBSCRIPTION:
         return None, None
-    return _access(connection, program, task=task, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
+    found = opened(
+        connection,
+        task=task,
+        owner=owner,
+        org=org,
+        wg=wg,
+        model=model,
+        now=now,
+        admin_on=admin_on,
+        features=(SUBAGENT_RETRY,),
+    )
+    return found, None
 
 
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
@@ -279,139 +380,308 @@ def _access(
     the family, else the organization's where the crossing rules allow it, else the owner's API key of the family, which
     is never used up. An own subscription its provider refused or that needs a login bars nothing
     (`access.own_refusal`), and one whose account an organization of the owner holds is skipped where every device of
-    the organization that opens it opens that record as well (`opening.yields_in`); one that is only used up leaves the
+    the organization that opens it opens that record as well (`opening.yields_in`). A free one serves on the devices
+    that open it and leaves the others to the subscriptions below; one that is only used up leaves the
     organization's to an owner with the setting `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as
     a session of the owner would wait for it otherwise - without them only on the devices where it gives way. Which
     subscription serves, by the selection figure, the access decision says when the reviewer starts.
     `credential` when neither the organization nor the owner holds a record of the family that works, `quota` when one
-    is there and none can be used now. A record the session's device cannot open is the access decision's to judge: a
-    reviewer that gets no access before it works fails (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point
-    7), and the parent's next request falls back with `start_failed`. For an admin's private organization the records of
-    the organizations it is served for count as well (ADR-1907: `shared.admin_orgs` without a device, the reading of the
-    views, one `shared.admin_records`, which judges the volume bound again with the records and fails closed); they are
-    read only when the organization's own are missing or not usable, and only while `admin_on` - the switch
+    is there and none can be used now. `no_device` when one is free and no device of the organization can run the
+    reviewer on it, also because the only kind of device it verifies on does not run the program. A record the
+    session's device cannot open is the access decision's to judge: a reviewer that gets no access before it works
+    fails (`model_quota_exhausted`, ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls
+    back with `start_failed`. For an admin's private organization the records of the organizations it is served for
+    count as well (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
+    `shared.admin_records`, which judges the volume bound again with the records and fails closed); they are read only
+    while a device opens nothing the organization itself holds, and only while `admin_on` - the switch
     `admin_private_accesses` of the request's configuration - is on.
 
     A further record counts while a device of the organization can run a session on it (`shared.takes_further`,
     ADR-1882), which is read once, and only when `org` holds a further record or is served for another organization.
     The records of one organization are judged at once (`review2_fallback.judged`): one that is used up or needs a login
     is passed over for another. So is one the hub's verdict does not verify, by the rule of the walk (`_verified`): its
-    writer left the organization or is no admin any more. The combination names the device feature (`needs`) when the
-    one every runner opens is not usable, and the devices that open one of the usable records (`devices`,
-    `opening.serving`: by the key of its owner, its feature and, for one of the pool alone, a platform device), so the
-    reviewer goes only to a device whose access decision can give it one.
+    writer left the organization or is no admin any more. The walk judges a platform device with the verified platform
+    state and every other one without it, so a record counts for the kinds of the organization's devices it verifies on
+    (`verdict.where`), and the reviewer goes to one of those. The combination names the device feature (`needs`) when
+    the one every runner opens is not usable, and the devices that open one of the usable records (`devices`,
+    `_Placed`: by the key of its owner, its feature and, for one of the pool alone, a platform device), so the reviewer
+    goes only to a device whose access decision can give it one. The devices are those of every usable subscription
+    together, the own login's too: the next holder is asked until every device of the organization that runs the program
+    opens one. A record no device takes serves nobody and is passed over.
 
     Last count the records persons released for these organizations, by name or through the operator's pool, as the walk
     reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
-    a platform device (`shared.startable`): read only when none an organization holds is usable.
+    a platform device (`shared.startable`): read only while a device opens nothing an organization holds.
 
-    `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both."""
+    `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both.
+
+    A reviewer of the first program is judged by the same rule for its devices (`opened`); no record of that program
+    needs a feature of its device (`shared.Release.needs`)."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
-    from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - their imports reach this package
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
-    family = FAMILY_OF[program]
-    subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
-    api_key = combinations.find(program, family, combinations.API_KEY)
-    assert subscription is not None  # every program of `FAMILY_OF` runs on both kinds
+    entry = subscription_kinds.BY_PROGRAM[program]
+    subscription = combinations.find(program, entry.family, combinations.SUBSCRIPTION)
+    api_key = combinations.find(program, entry.family, combinations.API_KEY)
+    assert subscription is not None  # every program with a subscription runs on both kinds
     assert api_key is not None
-    kind = subscription.credential_kind
-    quota = barred = False
+    kind = entry.kind
+    family = None if kind in shared.walk_kinds() else entry.family  # None names the first program's own keys
     subscribed = only in (None, combinations.SUBSCRIPTION)
+    placed, own = _Placed(connection, org, family, owner=owner, admin_on=admin_on), _Own()
+    if subscribed and access.has_record(connection, owner, kind):
+        own = _own_login(connection, placed, task=task, owner=owner, kind=kind, model=model, now=now, admin_on=admin_on)
+    quota = own.quota
 
     @cache
     def takes(feature: str) -> bool:
         return org is not None and shared.takes_further(connection, org, feature)
 
-    @cache
-    def machines() -> list[opening.Machine]:
-        return [] if org is None else opening.of_org(connection, org, family)
-
-    own_held = subscribed and access.has_record(connection, owner, kind)
-    yields = opening.Yields()
-    if own_held and org is not None:
-        yields = opening.yields_in(connection, owner, family, org, lambda: _platform(connection))
-    within: frozenset[str] | None = None  # the only devices an organization's records may serve on, None: every one
-    if own_held and not yields.everywhere:
-        if now is None:
-            return subscription, None
-        own = limits.own_key(owner, family)
-        held = limits.active(connection, [own], now).get(own, [])
-        refusal = access.own_refusal(connection, owner, held, kind)
-        if refusal is None and not review2_fallback.quota_used_up(
-            connection, owner=owner, held=held, family=family, model=model, now=now
-        ):
-            return subscription, None
-        quota = refusal != access.TOKEN
-        barred = refusal is None and not access.crosses(connection, owner, task)
-        if barred and yields.devices:
-            barred, within = False, yields.devices
-
-    holders: Iterable[tuple[UUID, UUID | None, dict[UUID, Opening], str]] = ()
-    if org is not None and subscribed and not barred:
-        holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes)
+    holders: Iterable[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str | None]] = ()
+    if org is not None and subscribed and not own.barred and not placed.everywhere():
+        holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes, kinds=placed.kinds)
     for holder, primary, found, needs in holders:
-        if not found:
-            continue
         free = set(found)
-        if now is not None:
+        if found and now is not None:
             free, used_up = review2_fallback.judged(
                 connection, list(found), primary, limits.own_key(holder, family), model=model, now=now
             )
             quota = quota or used_up
-        if within is not None:
-            # the own login bars the others: no other device's session takes one of these
-            on = opening.places(connection, machines(), {found[record] for record in free})
-            free = {record for record in free if not within.isdisjoint(on[found[record]])}
         if free:
-            devices = opening.serving(connection, machines(), {found[record] for record in free})
-            devices = devices if within is None or devices is None else devices & within
-            needed = None if primary in free else needs
-            return replace(subscription, needs=needed, devices=devices), None
-    if only in (None, combinations.API_KEY) and access.has_record(connection, owner, api_key.credential_kind):
-        return api_key, None
-    return None, review2_fallback.QUOTA if quota else review2_fallback.CREDENTIAL
+            opened = {item for record in free for item in found[record]}
+            placed.add(opened, None if primary in free else needs, within=own.within)
+        if placed.everywhere():
+            break  # no other holder adds a device
+    serves = placed.combination(subscription)
+    if serves is None and only in (None, combinations.API_KEY):
+        serves = api_key if access.has_record(connection, owner, entry.api_key_kind) else None
+    if serves is not None:
+        return serves, None
+    if quota:
+        return None, review2_fallback.QUOTA
+    return None, review2_fallback.NO_DEVICE if placed.nowhere else review2_fallback.CREDENTIAL
+
+
+class _Placed:
+    """The devices a reviewer in `org` can go to on its usable accesses, put together over all of them (`_access`): the
+    records of one holder may open on other devices than those of the next, and the placement leaves some out - the
+    parent's while its runner takes no child beside it -, so no holder's devices stand for all."""
+
+    def __init__(
+        self, connection: Connection, org: UUID | None, family: str | None, *, owner: UUID, admin_on: bool
+    ) -> None:
+        self.connection, self.org, self.family = connection, org, family
+        self.owner, self.admin_on = owner, admin_on
+        self._serving: dict[bool, list[Machine]] = {}
+        self.nowhere = False
+        """A usable access has no device that takes it."""
+        self._anywhere = False
+        self._asks: set[str | None] = set()
+
+    @cached_property
+    def machines(self) -> list[Machine]:
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        return [] if self.org is None else opening.of_org(self.connection, self.org, self.family)
+
+    def kinds(self) -> set[bool]:
+        """The kinds of the organization's devices a record is judged for (`_verified`): a platform device or another
+        one. A device that lacks the reviewer's program counts as well: a login that verifies there alone works and has
+        no device (`nowhere`), which is another reason than no login (`_access`)."""
+        return self._kinds
+
+    @cached_property
+    def _kinds(self) -> set[bool]:
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        found = {machine.platform for machine in self.machines}
+        if self.org is not None and self.family is not None and len(found) < 2:  # every device runs the first program
+            found |= {machine.platform for machine in opening.of_org(self.connection, self.org, None)}
+        return found or {False}
+
+    def _judging(self, org: UUID, accesses: Collection[Opening]) -> list[Machine]:
+        """`machines` with the organizations whose subscriptions serve the reviewer on each: those an admin's private
+        organization is served for differ between the devices, and are read once, with the first record `org` itself
+        does not have."""
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        foreign = opening.foreign(accesses, org)
+        if foreign not in self._serving:
+            self._serving[foreign] = opening.served(
+                self.connection, self.machines, accesses, owner=self.owner, org=org, private=self.admin_on
+            )
+        return self._serving[foreign]
+
+    @cached_property
+    def _every(self) -> frozenset[str]:
+        return frozenset(machine.id for machine in self.machines)
+
+    @cached_property
+    def _reach(self) -> Reach:
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        return opening.Reach()
+
+    def add(
+        self,
+        accesses: Collection[Opening],
+        needs: str | None,
+        *,
+        within: frozenset[str] | None = None,
+        without: frozenset[str] = frozenset(),
+    ) -> None:
+        """One usable access through `accesses`, whose device needs `needs`. `within`: the only devices it may serve on,
+        each of which has to open it; `without`: those it does not serve on. Without an organization no device is
+        judged."""
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        if self.org is None:
+            self._anywhere = True
+            return
+        found = opening.reach(self.connection, self._judging(self.org, accesses), accesses)
+        found = found.on(self._every - without) if within is None else opening.Reach(found.opening & within)
+        if not found.devices():
+            self.nowhere = True
+            return
+        self._reach |= found
+        self._asks.add(needs)
+
+    def everywhere(self) -> bool:
+        """Every device of the organization that runs the program opens one of the accesses."""
+        return self._anywhere or (bool(self._reach.opening) and self._reach.opening == self._every)
+
+    def combination(self, subscription: Combination) -> Combination | None:
+        """`subscription` with the devices it serves on, None where it serves on none. Each device has what its own
+        access needs, so `needs` names a feature only when all of the accesses need the same one."""
+        if self._anywhere:
+            return subscription
+        devices = self._reach.devices()
+        if not devices:
+            return None
+        return replace(subscription, needs=next(iter(self._asks)) if len(self._asks) == 1 else None, devices=devices)
+
+
+@dataclass(frozen=True)
+class _Own:
+    """What the own login of the reviewer's owner leaves to the other subscriptions (`_own_login`)."""
+
+    quota: bool = False
+    """It works and is used up."""
+    barred: bool = False
+    """It keeps the organization's away on every device."""
+    within: frozenset[str] | None = None
+    """The only devices an organization's records may serve on, those where it gives way; None: every one."""
+
+
+def _own_login(
+    connection: Connection,
+    placed: _Placed,
+    *,
+    task: UUID,
+    owner: UUID,
+    kind: str,
+    model: str | None,
+    now: datetime | None,
+    admin_on: bool,
+) -> _Own:
+    """The own login of `owner` in the reviewer's request (`_access`): a free one serves on the devices that open it,
+    but where it gives way (`opening.yields_in`), and is added to `placed`; one that gives way on
+    every device is none."""
+    from agent_hub.models import access, limits  # noqa: PLC0415 - as in `_access`
+    from agent_hub.subscriptions import opening  # noqa: PLC0415 - the same
+
+    yields, family = opening.Yields(), placed.family
+    if placed.org is not None:
+        yields = opening.yields_in(
+            connection, owner, family, placed.org, lambda: _platform(connection), private=admin_on
+        )
+    if yields.everywhere:
+        return _Own()
+    refusal, used_up = None, False
+    if now is not None:
+        key = limits.own_key(owner, family)
+        held = limits.active(connection, [key], now).get(key, [])
+        refusal = access.own_refusal(connection, owner, held, kind)
+        used_up = refusal is None and review2_fallback.quota_used_up(
+            connection, owner=owner, held=held, family=family, model=model, now=now
+        )
+    if refusal is not None:
+        return _Own(quota=refusal != access.TOKEN)
+    if not used_up:
+        placed.add({opening.Opening(str(owner))}, None, without=yields.devices)
+        if placed.everywhere():
+            return _Own(barred=True)  # nothing else is asked
+    if access.crosses(connection, owner, task):
+        return _Own(quota=used_up)
+    return _Own(quota=used_up, barred=not yields.devices, within=yields.devices or None)
 
 
 def _holders(
-    connection: Connection, org: UUID, *, owner: UUID, kind: str, admin_on: bool, takes: Callable[[str], bool]
-) -> Iterator[tuple[UUID, UUID | None, dict[UUID, Opening], str]]:
+    connection: Connection,
+    org: UUID,
+    *,
+    owner: UUID,
+    kind: str,
+    admin_on: bool,
+    takes: Callable[[str], bool],
+    kinds: Callable[[], Collection[bool]],
+) -> Iterator[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str | None]]:
     """The organizations whose subscriptions of the kind `kind` serve a reviewer in `org`, lazily, each with the record
-    every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, and
-    the feature a device needs for the further ones: the task's own, then - for an admin's private organization, while
-    `admin_on` - each it is served for, then what persons released for any of these; each read only when the ones before
-    are missing or not usable."""
+    every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, the
+    organizations whose sessions it serves included (`Opening.orgs`), and the feature a device needs for the further
+    ones: the task's own, then - for an admin's private organization, while `admin_on` - each it is served for, then
+    what persons released for any of these; each read only when the ones before do not serve every device. Every
+    device opens the records of the first program, so none of them names a feature.
+    `kinds`: the kinds of devices a record is judged for (`_verified`), read with the first record."""
     from agent_hub.models import access  # noqa: PLC0415 - as in `_access`
     from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
 
-    def of_holder(holder: UUID, primary: UUID | None, records: Iterable[UUID]) -> dict[UUID, Opening]:
-        needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
-        return {record: opening.Opening(str(holder), feature) for record, feature in needs.items()}
+    everywhere = kind in shared.walk_kinds()
+    of_org, of_person = (None, None) if everywhere else (PROGRAM_RECORDS, PROGRAM_PERSONAL)
+
+    def of_holder(holder: UUID, primary: UUID | None, records: Mapping[UUID, Where]) -> dict[UUID, frozenset[Opening]]:
+        needs = {record: None if record == primary else of_org for record in records}
+        orgs = frozenset({str(holder)})
+        return {
+            record: frozenset({opening.Opening(str(holder), needs[record], where=on, orgs=orgs)})
+            for record, on in records.items()
+        }
 
     primary = access.org_record(connection, org, kind)
     further = shared.org_further(connection, org, kind)
-    held = {org: _records(primary, further if further and takes(PROGRAM_RECORDS) else ())}
-    yield org, primary, of_holder(org, primary, _verified(connection, held, kind)[org]), PROGRAM_RECORDS
+    held = {org: _records(primary, further if further and (of_org is None or takes(of_org)) else ())}
+    yield org, primary, of_holder(org, primary, _verified(connection, held, kind, kinds)[org]), of_org
     admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
     if admin:
         # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
         records = shared.admin_records(connection, org, admin, kind)
-        others = shared.admin_further(connection, org, admin, kind) if takes(PROGRAM_RECORDS) else {}
+        others = shared.admin_further(connection, org, admin, kind) if of_org is None or takes(of_org) else {}
         held = {UUID(served): _records(records.get(served), others.get(served, ())) for served in admin}
-        verified = _verified(connection, held, kind)
+        verified = _verified(connection, held, kind, kinds)
         for served in admin:
             holder, named = UUID(served), records.get(served)
-            yield holder, named, of_holder(holder, named, verified[holder]), PROGRAM_RECORDS
-    if takes(PROGRAM_PERSONAL):
+            yield holder, named, of_holder(holder, named, verified[holder]), of_org
+    if of_person is None or takes(of_person):
         # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
         released: dict[UUID, list[UUID]] = {}
-        opens: dict[UUID, Opening] = {}
-        lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
+        opens: dict[UUID, frozenset[Opening]] = {}
+        asked, platform = [str(org), *admin], _platform(connection)
+        if everywhere:  # `shared.lent` tells the records of a further program apart alone
+            bounded = str(org) if admin else None
+            offered = shared.released_in(connection, asked, platform, kinds=(kind,), private=bounded)
+            lent = [item for item in offered if str(item.owner) not in asked]
+        else:
+            lent = shared.lent(connection, asked, platform, kind, private=org)
         for item in shared.startable(connection, org, lent):
             released.setdefault(item.owner, []).append(item.id)
             opens[item.id] = opening.Opening.of(item)
-        verified = _verified(connection, released, kind)
-        usable = [record for records in verified.values() for record in records]
-        yield org, None, {record: opens[record] for record in usable}, PROGRAM_PERSONAL
+        pooled = {record for record, ways in opens.items() if all(way.pooled for way in ways)}
+        # one of the pool alone counts also where no platform device runs the program: then no device takes it
+        # (`no_device`), which is another answer than that nobody holds a record (`credential`)
+        verified = _verified(connection, released, kind, (lambda: {*kinds(), True}) if pooled else kinds, pooled)
+        usable = {record: on for records in verified.values() for record, on in records.items()}
+        found = {record: frozenset(replace(way, where=on) for way in opens[record]) for record, on in usable.items()}
+        yield org, None, found, of_person
 
 
 def _records(primary: UUID | None, further: Iterable[UUID]) -> list[UUID]:
@@ -428,19 +698,32 @@ def _platform(connection: Connection) -> PlatformState | None:
     return None if known is None else platform_state(connection, known.root_key)
 
 
-def _verified(connection: Connection, held: Mapping[UUID, list[UUID]], kind: str) -> dict[UUID, list[UUID]]:
-    """The records of `held` (by owner, of the credential kind `kind`) the hub's verdict verifies, each owner's in
-    their order: the verdict of the walk (`access._program_reads`), so the request counts no record the reviewer's
-    access decision would refuse. It is asked once for the records of all of them; without a record no statement
-    runs."""
+def _verified(
+    connection: Connection,
+    held: Mapping[UUID, list[UUID]],
+    kind: str,
+    kinds: Callable[[], Collection[bool]],
+    pooled: Collection[UUID] = (),
+) -> dict[UUID, dict[UUID, Where]]:
+    """The records of `held` (by owner, of the credential kind `kind`) the hub's verdict verifies on a device of `kinds`
+    (`verdict.where`), each owner's in their order and with where: the verdict of the walk (`access._program_reads`), so
+    the request counts no record the reviewer's access decision would refuse, and none is passed over that it would
+    take. Those of `pooled` come from the operator's pool alone, which only the platform state gives. It is asked once
+    per kind for the records of all of them; without a record no statement runs."""
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - as in `_access`
 
     owners = [(record, owner) for owner, records in held.items() for record in records]
     if not owners:
-        return dict(held)
-    found = verdict.of_records(connection, owners, _platform(connection), kinds=(kind,))
+        return {owner: {} for owner in held}
+
+    def verified(state: PlatformState | None) -> dict[UUID, UUID]:
+        asked = [(record, owner) for record, owner in owners if state is not None or record not in pooled]
+        judged = verdict.of_records(connection, asked, state, kinds=(kind,))
+        return {record: owner for record, owner in asked if judged[record] == verdict.VERIFIED}
+
+    found = verdict.where(verified, _platform(connection), kinds())
     return {
-        owner: [record for record in records if found[record] == verdict.VERIFIED] for owner, records in held.items()
+        owner: {record: found[record][1] for record in records if record in found} for owner, records in held.items()
     }
 
 

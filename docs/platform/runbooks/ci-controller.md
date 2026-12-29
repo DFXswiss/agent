@@ -429,8 +429,11 @@ Who may read the task reads the page; nobody else.
   `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
   the task reads it with `get_task` and `ci` (or `ci_check`).
   The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
-  To see more than the tail, run the command of the check again as a `test.run`, whose tail the
-  result keeps.
+  To see more than the tail of a check that is no whole suite, a session runs its command again as a `test.run` on the same commit, with the output in a file that `files` names ([ADR-2488](../adr/2488-a-test-run-hands-over-result-files.md)).
+  The command is the one `.agent/ci.json` of the base branch names, with the `AGENT_CI_*` variables of the head set as the platform sets them (`images/harness/topics/ci.md`).
+  The platform keeps the file for a day on the device of that session, and a later `test.run` of the session reads it with `files_from`, part by part.
+  A whole suite is not run again for its output (`images/harness/topics/tests.md`).
+  No log of the check itself is kept anywhere: not at the hub (ADR-080) and not on a runner device ([KONZEPT E-96](../KONZEPT.md#e-96)).
 - **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
   `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
   each accepted head an `accepted` row and each refused one a `refused` row.
@@ -765,9 +768,11 @@ so the checks start within `poll_seconds`; a heavy check then waits for the defe
 by this command (a member's rerun does that on the same head, `agent-platform task ci-rerun`) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
 number=<n> check=<name>`).
+A check whose status reads `error` "cancelled (...)", such as after used-up credit, runs again the same way.
+A heavy check that ended `failure` runs again the same way, by the command or by `agent-platform pr ci-start --check <name>`.
 A light check that ended `failure` or `success` is never run again by a command, also after
-a restart of the controller; a heavy one neither within one run of the controller, but after a restart a new command
-runs a heavy check again whatever its end (below).
+a restart of the controller; a heavy one that ended `success` neither within one run of the controller, but after a
+restart a new command runs a heavy check again whatever its end (below).
 Nothing runs again by itself except by the hub's retry schedule.
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the

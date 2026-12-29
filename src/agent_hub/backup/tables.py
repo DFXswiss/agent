@@ -1206,6 +1206,10 @@ EXCLUDED: Mapping[str, str] = {
         "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
         " the same tables: a restore's triggers write them again, and its step counts folds and empties them"
     ),
+    "model_name": (
+        "the name of each model of the catalog (migration 20261229060700_model_name), derived from the configuration:"
+        " the job models.names fills it before a restored hub serves"
+    ),
     "task_figure": (
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"

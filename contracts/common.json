@@ -4904,6 +4904,300 @@
       "pattern": "^[1-9][0-9]{0,9}$",
       "description": "query parameter text"
     },
+    "refused_vm_start": {
+      "type": "object",
+      "description": "a start of a work VM or test VM that has no VM (agent_hub.analysis.starts); a start on its session's own device without a grant time that ended without a reason is not listed, since the hub cannot tell whether it had a grant",
+      "properties": {
+        "operation_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the test.run operation of a start the hub places on any device; null for a start on its session's own device, whose runner names no operation"
+        },
+        "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "work",
+            "run"
+          ],
+          "description": "work: a work VM or a test VM on the session's own device, or a placed work VM (the hub is not told which); run: a test.run the hub places"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "closed",
+            "lapsed"
+          ],
+          "description": "closed: ended without a VM; lapsed: its runner stopped asking; waiting: still asks"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "device_id": {
+          "$ref": "#/$defs/uuid",
+          "description": "the device that asked; judged_at, disk, memory and cores are the figures of this device alone, also for a start the hub may place on another one"
+        },
+        "device_name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/device_name_hint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of the device while it serves the workgroup now; null once it does not (it left, or the organization lost the platform access it joined by), or without a name"
+        },
+        "created_at": {
+          "$ref": "#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "what held the start at its last judgement (hub.work_start.reason): turn, busy, disk, moving, refused or ineligible today; of a start the hub places it covers every device that may take it, not only the one that asked; null for a start never judged, or whose grant ended without a new judgement"
+        },
+        "room_elsewhere": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "another eligible device had room at some judgement; null where the hub did not judge it"
+        },
+        "judged_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the figures were read; they stay while the reason stays and are cleared with it, so null where the reason came from no judgement (a grant, a placement or a refusal by a device cleared them)"
+        },
+        "disk": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "need_mib": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "free_mib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "need_mib",
+                "free_mib"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null without kept figures of this reason; free_mib null where the device reported none"
+        },
+        "memory": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "need_mib": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "free_mib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "need_mib",
+                "free_mib"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "as disk"
+        },
+        "cores": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "need": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "device": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "need",
+                "device"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the cores asked and all cores of the device, never its free ones; null without kept figures of this reason"
+        }
+      },
+      "required": [
+        "operation_id",
+        "task_id",
+        "session_id",
+        "kind",
+        "state",
+        "cpus",
+        "device_id",
+        "device_name",
+        "created_at",
+        "ended_at",
+        "reason",
+        "room_elsewhere",
+        "judged_at",
+        "disk",
+        "memory",
+        "cores"
+      ],
+      "additionalProperties": false
+    },
+    "test_vm_device": {
+      "type": "object",
+      "description": "a device of a workgroup as a target of its test VMs (agent_hub.analysis.starts)",
+      "properties": {
+        "device_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "device_name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/device_name_hint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vm_class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vm_class"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "test_vm_cpus": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "description": "the test VM sizes the device's class offers, in cores; empty without a class"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "session_device": {
+          "type": "boolean",
+          "description": "the device of the asking session"
+        },
+        "takes_test_vms": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the device may take a test VM now, whatever room it has; with own_device_only only of its own sessions; null in a truncated list for a device with repeated start failures that takes one only while no other device can, which the cut leaves unknown"
+        }
+      },
+      "required": [
+        "device_id",
+        "device_name",
+        "vm_class",
+        "test_vm_cpus",
+        "online",
+        "session_device",
+        "takes_test_vms"
+      ],
+      "additionalProperties": false
+    },
     "next_before": {
       "anyOf": [
         {

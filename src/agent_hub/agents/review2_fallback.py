@@ -23,20 +23,22 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
   (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
   (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
-- `no_device`: no other device of the workgroup could ever start the reviewer - no active one the scheduler could take
-  announces the program's runtime and takes a remote child (`agent_hub.operations.placement.startable`), decided before
-  the registration's checks judge the request; the next attempt of a refused reviewer falls back by the same rule
-  (`agent_hub.sessions.child_retry.startable`).
+- `no_device`: no device of the workgroup could ever start the reviewer - no active one the scheduler could take
+  announces the program's runtime and takes a remote child, and the parent's own one does not start it either
+  (`agent_hub.operations.placement.startable`), decided before the registration's checks judge the request -, or no
+  device of the organization takes the records that are free, such as one of the operator's pool alone while no platform
+  device runs the program (`agent_hub.agents.review_child`); the next attempt of a refused reviewer falls back by the
+  same rule (`agent_hub.sessions.child_retry.startable`).
 
 **Devices that cannot take the reviewer now are no reason** (ADR-1882 amendment of 2026-12-26): while the devices that
 announce the program's runtime are closed for new sessions (a runner rollout pauses each for minutes), offline or full,
 the reviewer keeps the preferred model and waits like every other child, until the sweep places it on one of them, also
-where the parent's own device, which never starts it, had room for the base's model. The wait has no bound of its own: a
+where a device without that program had room for the base's model. The wait has no bound of its own: a
 first child ends once it waited `agent_hub.sessions.child_retry.OVERDUE`, and an attempt waits as every attempt does.
 
 The next attempt of a reviewer a device refused for lack of capacity is judged again by the same access rule before a
-device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
-`credential`, as a request at that moment would.
+device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota`,
+`credential` or `no_device`, as a request at that moment would.
 
 **A task of the preferred model's own program** falls back for the same reasons: its reviewer is an ordinary child of
 the task on the preferred model while its access is usable, and on a fallback a child of the first program with its own
@@ -78,6 +80,7 @@ import psycopg
 
 from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
+from agent_hub.log.platform import PlatformState
 
 Connection = psycopg.Connection[Any]
 
@@ -148,17 +151,21 @@ def start_failed(connection: Connection, task: UUID, program: str, model: str, n
 
 
 def quota_used_up(
-    connection: Connection, *, owner: UUID, held: Iterable[Any], family: str, model: str | None, now: datetime
+    connection: Connection, *, owner: UUID, held: Iterable[Any], family: str | None, model: str | None, now: datetime
 ) -> bool:
-    """Whether the own subscription of `family` that `owner` holds is used up for `model` by the access decision's rule
+    """Whether the own subscription of `family` (None: of the first program) that `owner` holds is used up for `model`
+    by the access decision's rule
     (`agent_hub.models.access.own_step`): by one of the limits `held` the hub keeps of it that hold now (`_limited`), or
     by its newest reading with a used-up window (`quotas.subscription_state`)."""
     from agent_hub.models import quotas  # noqa: PLC0415 - the models package imports the agents package
-    from agent_hub.subscriptions.store import family_reading  # noqa: PLC0415 - the same
+    from agent_hub.subscriptions.store import family_reading, reading_of  # noqa: PLC0415 - the same
 
     if _limited(held, model):
         return True
-    reading = family_reading(connection, owner, family)
+    if family is None:
+        reading = reading_of(connection, owner, owner, primary=True)  # kept with its owner, not with the record
+    else:
+        reading = family_reading(connection, owner, family)
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
 
 
@@ -334,9 +341,10 @@ def _unstartable(
 
 def _released_to(connection: Connection, orgs: set[str], program: str, *, jit_off: bool) -> set[str]:
     """Those of `orgs` a reviewer of `program` can start in on a subscription a person released for them, by name or
-    through the operator's pool, as `review_child._access` counts it: the hub's verdict verifies it and a device of the
-    organization opens it, of the pool alone a platform device (`shared.Release.only_pooled`). One statement while no
-    device of `orgs` opens such a record, none without an organization. `jit_off` as in `shared.released_in`."""
+    through the operator's pool, as `review_child._access` counts it: a device of the organization opens it, of the pool
+    alone a platform device (`shared.Release.only_pooled`), and the hub's verdict verifies it for that kind of device
+    (`verdict.where`). One statement while no device of `orgs` opens such a record, none without an organization.
+    `jit_off` as in `shared.released_in`."""
     from agent_hub.agents import review_child  # noqa: PLC0415 - the review child imports this module
     from agent_hub.device.features import PROGRAM_PERSONAL  # noqa: PLC0415 - as `shared` in `_unstartable`
     from agent_hub.subscriptions import shared, verdict  # noqa: PLC0415 - the same
@@ -349,11 +357,21 @@ def _released_to(connection: Connection, orgs: set[str], program: str, *, jit_of
     lent = shared.lent(connection, sorted(opening), platform, kind, jit_off=jit_off)
     if not lent:
         return set()
-    judged = verdict.of_records(connection, [(item.id, item.owner) for item in lent], platform, kinds=(kind,))
-    verified = [item for item in lent if judged[item.id] == verdict.VERIFIED]
-    named = {org for item in verified for org in item.named}
-    pooled = {org for item in verified for org in item.pooled} - named
-    return named | shared.taking_further(connection, pooled, PROGRAM_PERSONAL, platform=True)
+
+    def verified(state: PlatformState | None) -> dict[UUID, shared.Release]:
+        asked = [item for item in lent if item.named or state is not None]
+        judged = verdict.of_records(connection, [(item.id, item.owner) for item in asked], state, kinds=(kind,))
+        return {item.id: item for item in asked if judged[item.id] == verdict.VERIFIED}
+
+    found = verdict.where(verified, platform, (True, False)).values()
+    there = {org for item, on in found if on.there for org in (*item.named, *item.pooled)}
+    elsewhere = {org for item, on in found if on.elsewhere for org in item.named}
+    both = there & elsewhere  # whatever kind the device of the organization is that opens released records
+    return (
+        both
+        | shared.taking_further(connection, there - both, PROGRAM_PERSONAL, platform=True)
+        | shared.taking_further(connection, elsewhere - both, PROGRAM_PERSONAL, elsewhere=True)
+    )
 
 
 def _in_effect() -> list[tuple[str, str, str]]:

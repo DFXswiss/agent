@@ -18,6 +18,9 @@ import type { OpenedResponse, RequestView } from '../../../src/core/requests/cli
 import { orgWorld } from './org-hub';
 import { credWorld, type CredWorld } from './world';
 
+/** What a device announces that keeps the primary record's mailbox, name and note at a login of the first program. */
+const KEEPING = ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel', 'subscriptions.own_words'];
+
 function accept(t: CredWorld) {
   t.client.on('POST /v1/device-requests', (body) => {
     const id = (body as { envelope: { header: { id: string } } }).envelope.header.id;
@@ -61,6 +64,7 @@ describe('requests', () => {
   it('sends the login in both modes and the code as a follow-up of the original', async () => {
     const t = await credWorld();
     accept(t);
+    announce(t, KEEPING);
     const original = await startLogin(t.context, t.device.id, 'manual', 'claude@example.com');
     expect(await opened(t, 0)).toMatchObject({
       header: { kind: 'claude.login', follows: '', device: t.device.id },
@@ -73,7 +77,26 @@ describe('requests', () => {
       body: { code: 'abc-123#state' },
     });
     await startLogin(t.context, t.device.id, 'automatic', '');
-    expect((await opened(t, 2)).body).toEqual({ mode: 'automatic' });
+    // `extended`: a check for humans waits for the person, with its screen where the device can offer it
+    expect((await opened(t, 2)).body).toEqual({ mode: 'automatic', extended: true });
+    announce(t, [...KEEPING, 'vnc']);
+    await startLogin(t.context, t.device.id, 'automatic', '');
+    expect((await opened(t, 3)).body).toEqual({ mode: 'automatic', extended: true, vnc: true });
+  });
+
+  it.each([
+    ['the options of a login', KEEPING.filter((feature) => feature !== 'subscriptions.parallel')],
+    ['the own words of the record', KEEPING.filter((feature) => feature !== 'subscriptions.own_words')],
+  ])('sends the login to no device whose runner does not know %s', async (_what, features) => {
+    // it would store the login without the mailbox, the name or the note of the record it replaces
+    const t = await credWorld();
+    accept(t);
+    announce(t, features);
+    for (const mode of ['manual', 'automatic'] as const)
+      await expect(startLogin(t.context, t.device.id, mode, 'claude@example.com')).rejects.toMatchObject({
+        code: 'no_device_available',
+      });
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
   });
 
   it.each(['anthropic_api_key', 'claude_subscription', 'openai_subscription', 'mailbox'] as const)(
@@ -194,29 +217,74 @@ describe('the second agent program’s login', () => {
     ]);
   });
 
-  it('runs the primary login by hand and by itself only on a device that takes the options', async () => {
-    const t = await credWorld();
-    accept(t);
-    // its runner would store the login without the mailbox the record holds or gets meanwhile
-    announce(t, ['login.program', 'subscriptions.addresses']);
-    for (const mode of ['manual', 'automatic'] as const)
-      await expect(startPrimaryProgramLogin(t.context, t.device.id, mode)).rejects.toMatchObject({
-        code: 'no_device_available',
-      });
-    const options = ['login.program', 'subscriptions.addresses', 'login.program_options'];
-    announce(t, options);
-    await startPrimaryProgramLogin(t.context, t.device.id, 'manual');
-    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
-    announce(t, [...options, 'vnc']);
-    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
-    // `extended`: a check for humans waits for the person, with its screen where the device can offer it
-    const automatic = { kind: 'openai_subscription', mode: 'automatic', extended: true };
-    expect([(await opened(t, 0)).body, (await opened(t, 1)).body, (await opened(t, 2)).body]).toEqual([
-      { kind: 'openai_subscription' },
-      automatic,
-      { ...automatic, vnc: true },
-    ]);
-  });
+  it.each([
+    {
+      program: 'claude',
+      start: startLogin,
+      older: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
+      feature: 'subscriptions.own_words',
+      manual: { mode: 'manual', email: 'claude@example.com' },
+    },
+    {
+      program: 'openai',
+      start: startPrimaryProgramLogin,
+      older: ['login.program', 'subscriptions.addresses'],
+      feature: 'login.program_options',
+      manual: { kind: 'openai_subscription' },
+    },
+  ])(
+    'sends the primary login of $program only to a device that keeps what its record holds',
+    async ({ start, older, feature, manual }) => {
+      const t = await credWorld();
+      accept(t);
+      const send = (mode: 'manual' | 'automatic') => start(t.context, t.device.id, mode, 'claude@example.com');
+      const refused = { code: 'no_device_available' };
+      // its runner would store the login without what the record holds or gets meanwhile
+      announce(t, older);
+      for (const mode of ['manual', 'automatic'] as const) await expect(send(mode)).rejects.toMatchObject(refused);
+      t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+      await expect(send('manual')).rejects.toMatchObject(refused);
+      expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+      announce(t, [...older, feature]);
+      await send('manual');
+      expect((await opened(t, 0)).body).toEqual(manual);
+    },
+  );
+
+  it.each([
+    {
+      program: 'claude',
+      start: startLogin,
+      options: KEEPING,
+      manual: { mode: 'manual', email: 'claude@example.com' },
+      named: {},
+    },
+    {
+      program: 'openai',
+      start: startPrimaryProgramLogin,
+      options: ['login.program', 'subscriptions.addresses', 'login.program_options'],
+      manual: { kind: 'openai_subscription' },
+      named: { kind: 'openai_subscription' },
+    },
+  ])(
+    'runs the primary login of $program by hand and by itself, with the options of its device',
+    async ({ start, options, manual, named }) => {
+      const t = await credWorld();
+      accept(t);
+      const send = (mode: 'manual' | 'automatic') => start(t.context, t.device.id, mode, 'claude@example.com');
+      announce(t, options);
+      await send('manual');
+      await send('automatic');
+      announce(t, [...options, 'vnc']);
+      await send('manual');
+      await send('automatic');
+      // `extended`: a check for humans waits for the person, with its screen where the device can offer it
+      const automatic = { ...named, mode: 'automatic', extended: true };
+      const bodies = [];
+      for (const index of [0, 1, 2, 3]) bodies.push((await opened(t, index)).body);
+      expect(bodies).toEqual([manual, automatic, manual, { ...automatic, vnc: true }]);
+    },
+  );
 
   it.each(['claude', 'openai'] as const)(
     'logs a stored subscription of %s in only on a device that keeps its mailbox, a new one on every device',

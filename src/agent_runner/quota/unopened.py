@@ -20,6 +20,12 @@ could store such a record at the hub reaches no more with it than a longer wait 
 the hub's last answer for a record stands refused, that answer is what the hub holds: what is cached under its ID is
 the login before it, and neither its failures nor its opening say anything about the refused one.
 
+A refused fetch counts with the time it began, not with the later time of counting: the hub compares a report with the
+time the record was stored, and a login stored in between has not failed. A report goes only while what it says stands
+(`_count`): the refusal was not superseded by a later fetch of the record, under its owner or by its ID
+(`cache.answered`), and the login that did not open is still the one in the copy that was read, with no newer one in the
+other copy of the record (`subscriptions.stands`).
+
 The cause `unopened` of `quota.outcome` is another word: it tells the hub at the first failure why a reading is missing,
 and the hub shows it with the record. It names no version and moves no duty.
 """
@@ -30,7 +36,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Login, State
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import claims
@@ -83,33 +89,65 @@ def forget(context: Any, record_id: str) -> None:
 async def refused(context: Any, desired: Mapping[str, Any] | None, owners: Collection[str], now: float) -> None:
     """Count the fetches since the last round whose record this device refused (`cache.refused`), of the `owners` the
     hub names it for (module docstring); only subscription logins, as the hub elects nobody for another kind."""
-    for (_, kind), found in list(cache.refused(context).items()):
-        if kind in SUBSCRIPTION_KINDS and found.owner in owners and not found.counted:
-            found.counted = True
-            await _count(context, desired, found.owner, (found.id, found.version, found.sig), now)
+    for key, found in list(cache.refused(context).items()):
+        if key[1] not in SUBSCRIPTION_KINDS or found.owner not in owners or found.counted:
+            continue
+        login = (found.id, found.version, found.sig)
+        if not _refused(context, login):
+            continue  # superseded while the ones before it were reported
+        found.counted = True
+        await _count(context, desired, found.owner, login, at=_began(context, found, now), primary=None)
 
 
-async def failed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, login: Login, now: float) -> None:
-    """The cached record did not open as `login`; reported when it is due (module docstring). Nothing of one the hub
-    answered another login after, which is refused here."""
+def _began(context: Any, found: cache.Refusal, now: float) -> float:
+    """The time the refused fetch began, on the clock of the round (`now`)."""
+    sync = runtime(context)
+    return now if sync is None or found.at is None else now - max(0.0, sync.wall() - found.at)
+
+
+def _refused(context: Any, login: Login) -> bool:
+    """`login` still stands refused, under its owner or by its ID."""
+    return any((found.id, found.version, found.sig) == login for found in cache.refused(context).values())
+
+
+async def failed(
+    context: Any, desired: Mapping[str, Any] | None, *, owner: str, login: Login, primary: bool, now: float
+) -> None:
+    """The cached record did not open as `login`, read under its owner (`primary`) or by its ID; reported when it is due
+    (module docstring). Nothing of one the hub answered another login after, which is refused here."""
     if not _former(context, login):
-        await _count(context, desired, owner, login, now)
+        await _count(context, desired, owner, login, at=now, primary=primary)
 
 
-async def _count(context: Any, desired: Mapping[str, Any] | None, owner: str, login: Login, now: float) -> None:
-    """One failure of `login`, the one the hub holds; another one than before has its own first failure."""
+async def _count(
+    context: Any, desired: Mapping[str, Any] | None, owner: str, login: Login, *, at: float, primary: bool | None
+) -> None:
+    """One failure of `login`, the one the hub holds, at the time `at`: of the opening of the copy under its owner
+    (`primary`) or by its ID, None: of its fetch. Another login than before has its own first failure. Nothing is
+    reported, and the failure is forgotten, once it does not stand any more when its report is stored (module
+    docstring)."""
     record_id, version, sig = login
     failing = _failing(context)
     known = failing.get(record_id)
     if known is None or known.state != (version, sig):
-        known = failing[record_id] = Failing((version, sig), now)
+        known = failing[record_id] = Failing((version, sig), at)
     sync = runtime(context)
-    if sync is None or not claims.announced(desired) or now - known.since < AFTER_S or now - known.sent < AGAIN_S:
+    if sync is None or not claims.announced(desired) or at - known.since < AFTER_S or at - known.sent < AGAIN_S:
         return
-    item = {"owner_id": owner, "subscription_id": record_id, "unopened": version, "fetched_at": time_text(now)}
+    item = {"owner_id": owner, "subscription_id": record_id, "unopened": version, "fetched_at": time_text(at)}
     async with store_session(context.pool) as conn, conn.transaction():
-        await sync.enqueue(conn, "quota", item)
-    known.sent = now
+        if primary is None:
+            stands = _refused(context, login)
+        else:  # the cached rows stay as they are until the end of the transaction (`subscriptions.stands`)
+            cached = await subscriptions.stands(conn, owner, login, primary=primary)
+            stands = cached and not _former(context, login)
+        if stands:
+            await sync.enqueue(conn, "quota", item)
+    if not stands:
+        if failing.get(record_id) is known:
+            del failing[record_id]
+        return
+    known.sent = at
     sync.pusher.notify()
     context.log.write(f"runner.quota record_unopened id={record_id} version={version}\n")
     context.log.flush()

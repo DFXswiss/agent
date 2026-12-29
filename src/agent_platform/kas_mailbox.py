@@ -26,7 +26,9 @@ next call to the hub failed (point 3 there). Everything else of its path with th
 1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
    A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
    no own mailbox yet; any other is `unchanged` with its reason (`primary`, `unverifiable`, `no_email`,
-   `mailbox_present`).
+   `mailbox_present`). It opens by the rule of `subscriptions list`, so one with a field a later version added has a
+   known mailbox and stops no other one; when this version cannot write such a record (`subscriptions.writable`), it is
+   `unchanged` (`shown_only`), since its new password could not be stored.
 2. The mail accounts: `get_mailaccounts` of the KAS account. A candidate's address is matched exactly, ignoring case,
    against every address of every mail account; no match is `unchanged` (`no_match`), more than one mail account with
    that address is `unchanged` (`ambiguous`). A mail account that already carries the address of a stored own mailbox
@@ -262,8 +264,8 @@ def _credential(account: Account, org: str | None) -> Kas:
 
 def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
     """The organization's subscriptions of both providers as the candidates of point 1 (module docstring): each opened
-    with the organization's key (`subscriptions.open_own`), with its address and own mailbox; one that does not open is
-    `unverifiable`."""
+    with the organization's key (`subscriptions.open_shown`), with its address and own mailbox; one that does not open
+    is `unverifiable`, one this version cannot write `shown_only`."""
     keys = account.org_cred_keys(org)
     entries = []
     for row in rows_of(sublist.of_org(account, org), "subscriptions"):
@@ -275,12 +277,13 @@ def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
             continue
         try:
             kind = sublist.kind_of(found)
-            _header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=kind)
+            _header, body = subscriptions.open_shown(account, record_id, found, keys, org=org, kind=kind)
         except subscriptions.Unverifiable:
             entries.append(entry)
             continue
         entry.update(status="verified", name=body.get("name"), email=subaddresses.program_address(body))
         entry["mailbox"] = body["mailbox"]["email"] if "mailbox" in body else None
+        entry["shown_only"] = not subscriptions.writable(kind, body)
         body.pop("mailbox", {}).clear()
         body.clear()
         entries.append(entry)
@@ -293,7 +296,10 @@ def _selected(
     """The subscriptions every mailbox in use is read from, the candidates of the command (module docstring point 1)
     and the ones it names: the user's own (`subscriptions list`), or with `org` the organization's - beside the
     user's own, whose mailboxes are in use as well."""
-    own = subscriptions.overview(account, named=False)["subscriptions"]
+    closed: set[str] = set()
+    own = subscriptions.overview(account, named=False, shown_only=closed)["subscriptions"]
+    for entry in own:
+        entry["shown_only"] = entry["id"] in closed
     entries = own if org is None else _org_entries(account, org)
     every = own if org is None else [*entries, *own]
     if args.id is None:
@@ -343,7 +349,7 @@ def _skip(entry: dict[str, Any]) -> str | None:
         return "no_email"
     if entry["mailbox"] is not None:
         return "mailbox_present"
-    return None
+    return "shown_only" if entry["shown_only"] else None
 
 
 def _row(entry: dict[str, Any]) -> dict[str, Any]:
@@ -404,7 +410,7 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
         answer = subscriptions.fetch(account, record_id)
     except PlatformError as error:
         return {"result": "failed", "reason": "reread_failed", "error": error.code, "password_replaced": False}
-    if answer is None or not subscriptions.managed(answer):
+    if answer is None:
         return changed
     if answer.get("owner_id") != (account.user_id if org is None else org):
         return changed  # compared before any key of the record's owner is read

@@ -41,6 +41,7 @@ from agent_hub.audit.chain import (
     without_audit_lock,
 )
 from agent_hub.capacity import disk, later, starts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
@@ -267,9 +268,10 @@ def test_two_starts_of_one_task_are_both_answered_while_the_first_is_left(scene:
 def test_a_refused_grant_is_given_back_at_once_and_the_refusal_is_judged(scene: Moves) -> None:
     found = start(scene, "work")
     assert found.post().json() == {"state": "grant"}
+    scene.desk.execute("UPDATE hub.work_start SET held = '{}'")  # figures of an earlier judgement
     with held(scene):
         assert found.post("refuse").json() == LEFT | USUAL
-        assert found.row("target, granted_at, reason") == (None, None, starts.REFUSED)
+        assert found.row("target, granted_at, reason, held") == (None, None, starts.REFUSED, None)
         # a poll of the refused ticket before its retry time judges nothing, so it needs no lock
         assert found.post().json() == {"state": "waiting"}
     later.wait()
@@ -1259,6 +1261,8 @@ def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_b
         judged,
         began if before == starts.DISK else judged,
     )
+    [kept] = found.row("held")  # the figures of the answer the worker took back stay with its reason
+    assert (kept["at"], kept["reason"]) == (format_time(judged), starts.DISK)
     later._found.clear()  # the hub restarted
     scene.desk.online(scene.short, MINI_FULL)
     answer = found.post().json()

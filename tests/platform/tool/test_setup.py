@@ -15,7 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import claude, orgs
+from agent_platform import claude, orgs, subscriptions
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -29,8 +29,10 @@ from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.state import ORG, WG
 from agent_runner.crypto.log.wraps import WrapSlot
+from agent_runner.crypto.subaddress import seal_owner_address
+from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
-from tests.platform.kind_cases import ROOT, body_of, each_kind
+from tests.platform.kind_cases import ROOT, body_of, each_kind, own_mailboxes
 
 from .conftest import Tool, browser_confirms, make_tool, pair_user, post_form, start_pair
 from .fakes.subscriptions import add, state_of
@@ -771,7 +773,9 @@ def test_diagnose(tool: Tool, hub: HubFake, account: User) -> None:
             {"token": "t", "email": None, "kind": "login_token", "expires_at": "2000-01-01T00:00:00.000Z"},
             "claude_expired",
         ),
-        ({"token": "t", "email": None, "kind": "login_token", "expires_at": "garbage"}, "claude_expired"),
+        ({"token": "t", "email": None, "kind": "login_token"}, "claude_expired"),
+        # no time of the contract: the body is none of its kind
+        ({"token": "t", "email": None, "kind": "login_token", "expires_at": "garbage"}, "claude_unreadable"),
         ({"token": "t", "email": None, "kind": "login_token", "expires_at": "2999-01-01T00:00:00.000Z"}, None),
     ],
 )
@@ -831,11 +835,72 @@ def test_diagnose_judges_an_own_record_that_is_not_the_primary_one(
     user's access."""
     hub.devices[account.id] = [{"device_id": "d", "online": True}]
     tool.run("settings", "set", "--model-access", "subscription")
-    _own(hub, account, {**OWN, **changed})
+    held = _own(hub, account, {**OWN, **changed})
     findings = tool.run("diagnose")[1]["findings"]
     assert [item["reason"] for item in findings] == ([] if reason is None else [reason])
+    assert [item.get("subscription_ids") for item in findings] == [
+        [held] if found == "claude_unused" else None for found in ([] if reason is None else [reason])
+    ]
     if reason == "claude_unused":
         assert "agent-platform subscriptions use --id <id> --org <org_id>" in findings[0]["next"]
+
+
+def test_diagnose_names_an_unused_login_the_list_leaves_out(tool: Tool, hub: HubFake, account: User) -> None:
+    """Review 2 of #4243, finding 6: `subscriptions list` may not show the record, so the finding names its ID; an
+    expired one beside it is none of them."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    _own(hub, account, {**OWN, "expires_at": OVER})
+    held = _own(hub, account, {**OWN, "use": None})
+    entry = {"id": held, "kind": "claude_subscription", "version": 1, "address": None, "owner_due": True}
+    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": []}]
+    state_of(hub).unlisted.add(held)
+    [finding] = tool.run("diagnose")[1]["findings"]
+    assert (finding["reason"], finding["subscription_ids"]) == ("claude_unused", [held])
+    assert "`subscription_ids`" in finding["next"]
+
+
+@each_kind()
+@pytest.mark.parametrize("replaced", [0, 1, 2])
+def test_a_release_the_hub_mirrors_counts_only_for_the_opened_record(  # noqa: PLR0917
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    subscription_kind: str,
+    replaced: int,
+) -> None:
+    """Review 2 of #4243, finding 4: the use of a record deleted and created again after the list was read, before it is
+    opened (1) or right after it (2), is not the one of the new record; `status` and `diagnose` name nobody then."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    content = {**body_of(subscription_kind), "use": None}
+    held, found = _own(hub, account, content, subscription_kind), state_of(hub)
+    first = found.records[held]["record"]
+    unsealed = {name: value for name, value in content.items() if value is not None}
+    again = sealed(hub, account, unsealed, kind=subscription_kind, record_id=held)
+    fetches: list[int] = []
+    fetch = subscriptions.fetch
+
+    def fetched(*args: Any) -> Any:
+        fetches.append(len(fetches) + 1)
+        if len(fetches) == replaced:
+            found.records[held]["record"] = again
+            found.uses.clear()
+        return fetch(*args)
+
+    monkeypatch.setattr(subscriptions, "fetch", fetched)
+
+    def asked(command: str) -> dict[str, Any]:
+        fetches.clear()
+        found.records[held]["record"] = first
+        found.uses[held] = dict(SERVING)
+        return tool.run(command)[1]
+
+    [row] = [item for item in asked("status")["credentials"] if item["kind"] == subscription_kind]
+    assert row["use"] == ({"pool": False, "orgs": []} if replaced else SERVING)
+    reasons = [item["reason"] for item in asked("diagnose")["findings"]]
+    assert reasons == ([f"{BY_KIND[subscription_kind].family}_unused"] if replaced else [])
 
 
 def test_diagnose_takes_any_own_record_that_serves(tool: Tool, hub: HubFake, account: User) -> None:
@@ -1475,6 +1540,286 @@ def test_a_login_a_device_stored_is_read_by_status_and_diagnose(
 
     assert shown(device) == ("oauth_login", body["expires_at"], [])
     assert shown(stranger) == (None, None, [f"{BY_KIND[subscription_kind].family}_unreadable"])
+
+
+def _rows(tool: Tool) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The one credential as `status` and as `credentials list` show it."""
+    [row] = tool.run("status")[1]["credentials"]
+    [listed] = tool.run("credentials", "list")[1]["credentials"]
+    return row, listed
+
+
+def _login_reasons(tool: Tool, hub: HubFake, account: User) -> list[str]:
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    return [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+
+
+def _bodies(kind: str) -> dict[str, dict[str, Any]]:
+    """Every body the contract of `kind` names as valid, by its fixture: the older shapes too."""
+    folder = ROOT / "contracts/fixtures/credentials" / kind / "valid"
+    return {path.stem: body_of(kind, path.stem) for path in sorted(folder.glob("*.json"))}
+
+
+def _contract_fields(kind: str) -> set[str]:
+    """Every field the contract of `kind` names, in any of its forms."""
+    schema = json.loads((ROOT / "contracts/credentials" / f"{kind}.json").read_text(encoding="utf-8"))
+    return {name for form in schema.get("anyOf", [schema]) for name in form["properties"]}
+
+
+def _token_naming(email: str) -> str:
+    """A JWT, never signed, whose payload names the address."""
+    parts = [b'{"alg":"none"}', json.dumps({"email": email}).encode(), b"sig"]
+    return ".".join(b64u_encode(part) for part in parts)
+
+
+@each_kind()
+def test_a_body_of_another_kind_is_unreadable_everywhere(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Each body is checked against the contract of the kind its record is signed as, never of another one."""
+    family = BY_KIND[subscription_kind].family
+    [other] = [entry.kind for entry in SUBSCRIPTIONS if entry.kind != subscription_kind]
+    own = body_of(subscription_kind)
+    others = {name: value for body in _bodies(other).values() for name, value in body.items()}
+    foreign = _contract_fields(other) - _contract_fields(subscription_kind)
+    assert foreign
+    assert foreign <= set(others)
+    assert _contract_fields(other) | _contract_fields(subscription_kind) == subscriptions.NAMED_FIELDS
+    mixed = [{**own, name: others[name]} for name in sorted(foreign)]
+    grown = [{**body, "added_later": 1} for body in (*_bodies(other).values(), *mixed)]
+    for body in (*_bodies(other).values(), *mixed, *grown, {**own, "token": 5}):
+        _stored(hub, account, subscription_kind, body)
+        row, listed = _rows(tool)
+        assert (row["token_kind"], row["expires_at"], row["email"]) == (None, None, None), sorted(body)
+        assert (listed["status"], listed["code"]) == ("unverifiable", "params_invalid"), sorted(body)
+        assert _login_reasons(tool, hub, account) == [f"{family}_unreadable"], sorted(body)
+
+
+@each_kind()
+def test_every_shape_of_the_contract_stays_readable(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Also with a field a later version added, which no contract names yet."""
+    family = BY_KIND[subscription_kind].family
+    shapes = _bodies(subscription_kind)
+    grown = {f"{name} grown": {**body, "added_later": {"any": ["value"]}} for name, body in shapes.items()}
+    for name, body in (shapes | grown).items():
+        # a token no device renews counts until its expiry: the fixtures' days pass
+        content = {**body, "expires_at": "2999-01-01T00:00:00.000Z"} if "expires_at" in body else body
+        _stored(hub, account, subscription_kind, content)
+        row, listed = _rows(tool)
+        ended = "pasted_token" if "relogin" not in body else None
+        assert listed["status"] == "verified", name
+        assert row["token_kind"] == listed["origin"] == body.get("kind", ended), name
+        assert row["expires_at"] == listed["expires_at"] == content.get("expires_at"), name
+        assert _login_reasons(tool, hub, account) == ([] if "token" in body else [f"{family}_expired"]), name
+
+
+def _held(hub: HubFake, account: User, body: dict[str, Any], kind: str) -> str:
+    """A further own record with exactly this `body`, a field that is None too."""
+    return add(hub, account.id, sealed(hub, account, body, kind=kind))
+
+
+@each_kind()
+def test_the_list_reads_a_login_by_the_same_rule(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """`subscriptions list` passes over a field a later version added and refuses one of another kind's contract and a
+    value the own contract does not allow; the added field is in no answer."""
+    [other] = [entry.kind for entry in SUBSCRIPTIONS if entry.kind != subscription_kind]
+    others = {name: value for body in _bodies(other).values() for name, value in body.items()}
+    own = body_of(subscription_kind)
+    foreign = sorted(_contract_fields(other) - _contract_fields(subscription_kind))
+    grown = [{**body, "added_later": "a-later-value"} for body in _bodies(subscription_kind).values()]
+    refused = [{**own, name: others[name]} for name in foreign] + [{**own, "token": 5}, {**own, "expires_at": "soon"}]
+    read = {_held(hub, account, body, subscription_kind) for body in (*_bodies(subscription_kind).values(), *grown)}
+    closed = {_held(hub, account, body, subscription_kind) for body in (*refused, {**refused[0], "added_later": 1})}
+    code, listing = tool.run("subscriptions", "list")
+    assert code == 0, listing
+    rows = {row["id"]: row for row in listing["subscriptions"]}
+    assert {held for held, row in rows.items() if row["status"] != "unverifiable"} == read
+    assert {held for held, row in rows.items() if row.get("code") == "params_invalid"} == closed
+    assert "a-later-value" not in json.dumps(listing)
+
+
+@each_kind()
+def test_an_added_field_costs_the_list_no_stored_address_and_admits_no_address_writer(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    exact = _held(hub, account, _nameless(subscription_kind), subscription_kind)
+    grown = _held(hub, account, {**_nameless(subscription_kind), "added_later": 1}, subscription_kind)
+    state_of(hub).own_addresses = [_kept_address(account, subscription_kind, held) for held in (exact, grown)]
+    rows = {row["id"]: row["email"] for row in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    assert rows == dict.fromkeys((exact, grown), "hub@example.com")
+    opened = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    try:
+        subscriptions.overview(opened, named=False, versions=versions)
+    finally:
+        opened.close()
+    assert set(versions) == {exact}
+
+
+@each_kind()
+def test_a_field_added_inside_the_use_or_the_mailbox_is_passed_over(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """The login stays readable and is shown with whom it serves, never with the added field; a value the contract does
+    not allow there is refused all the same, and the address writers do not take the grown one."""
+    added = {"added_later": "a-later-value"}
+    body = {**body_of(subscription_kind), **body_of(subscription_kind, "own-mailbox"), "use": SERVING}
+    grown = {**body, "use": {**SERVING, **added}, "mailbox": {**body["mailbox"], **added}}
+    held = _held(hub, account, grown, subscription_kind)
+    [row] = tool.run("status")[1]["credentials"]
+    assert (row["token_kind"], row["use"]) == (body.get("kind", "pasted_token"), SERVING)
+    assert _login_reasons(tool, hub, account) == []
+    closed = {
+        _held(hub, account, {**body, **changed}, subscription_kind)
+        for changed in ({"use": {"pool": False, **added}}, {"mailbox": {**body["mailbox"], **added, "imap_port": 0}})
+    }
+    listing = tool.run("subscriptions", "list")[1]
+    rows = {entry["id"]: entry for entry in listing["subscriptions"]}
+    assert (rows[held]["use"], rows[held]["mailbox"]) == (SERVING, body["mailbox"]["email"])
+    assert {entry for entry, found in rows.items() if found.get("code") == "params_invalid"} == closed
+    assert "a-later-value" not in json.dumps([row, listing])
+    opened = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    try:
+        subscriptions.overview(opened, named=False, versions=versions)
+    finally:
+        opened.close()
+    assert versions == {}
+
+
+@each_kind()
+def test_a_login_with_any_stored_mailbox_is_read(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Every mailbox `mailbox.json` allows, also one with the provider's own sign-in and no password, keeps its login
+    readable in every command that shows it; one that contract does not allow does not."""
+    own, boxes = body_of(subscription_kind), own_mailboxes()
+    held = {_held(hub, account, {**own, "mailbox": box}, subscription_kind): box["email"] for box in boxes.values()}
+    basic = boxes["basic"]
+    unsigned = {name: value for name, value in basic.items() if name != "imap_password"}
+    doubled = {**basic, "oauth": boxes["provider-sign-in"]["oauth"]}
+    refused = (unsigned, doubled, {**basic, "smtp_port": 0}, {**basic, "name": "No Such Name"}, None)
+    closed = {_held(hub, account, {**own, "mailbox": box}, subscription_kind) for box in refused}
+    listing = tool.run("subscriptions", "list")[1]
+    rows = {row["id"]: row for row in listing["subscriptions"]}
+    assert {entry for entry, row in rows.items() if row.get("code") == "params_invalid"} == closed
+    assert {entry: rows[entry]["mailbox"] for entry in held} == held
+    for entry in (*held, *closed):
+        del state_of(hub).records[entry]
+    for name, box in boxes.items():
+        _stored(hub, account, subscription_kind, {**own, "mailbox": box})
+        row, listed = _rows(tool)
+        assert (row["token_kind"], listed["status"], listed["origin"]) == (own["kind"], "verified", own["kind"]), name
+        assert _login_reasons(tool, hub, account) == [], name
+        assert not any(text in json.dumps([listing, row, listed]) for text in ("a-later-value", "-placeholder")), name
+
+
+@each_kind()
+@pytest.mark.parametrize(
+    ("expiry", "refresh", "usable"),
+    [
+        ("2000-01-01T00:00:00.000Z", True, True),
+        ("2000-01-01T00:00:00.000Z", False, False),
+        ("2999-01-01T00:00:00.000Z", False, True),
+        (None, True, True),
+        (None, False, True),
+    ],
+)
+def test_diagnose_asks_whether_a_login_can_be_renewed(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, *, expiry: str | None, refresh: bool, usable: bool
+) -> None:
+    """A device renews a login only with its refresh token: without one it ends with its access token."""
+    dropped = {"expires_at", *(() if refresh else ("refresh_token",))}
+    body = {name: value for name, value in body_of(subscription_kind).items() if name not in dropped}
+    _stored(hub, account, subscription_kind, body if expiry is None else {**body, "expires_at": expiry})
+    expected = [] if usable else [f"{BY_KIND[subscription_kind].family}_expired"]
+    assert _login_reasons(tool, hub, account) == expected
+
+
+@each_kind()
+def test_the_address_a_token_names_is_shown(tool: Tool, hub: HubFake, account: User, subscription_kind: str) -> None:
+    """A pasted token may name its account without the record doing so, where the provider's token names one."""
+    name = "basic" if "email" not in body_of(subscription_kind, "basic") else "variant-1"
+    token = _token_naming("named@example.com")
+    _stored(hub, account, subscription_kind, {**body_of(subscription_kind, name), "token": token})
+    shown = "named@example.com" if source_of(subscription_kind).token else None
+    row, listed = _rows(tool)
+    assert (row["email"], listed["email"]) == (shown, shown)
+    assert token not in json.dumps([row, listed])
+
+
+@each_kind()
+def test_a_stored_address_that_stands_in_for_an_unreadable_token_says_so(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    body = {**body_of(subscription_kind), "token": "opaque-token", "email": "kept@example.com"}
+    _stored(hub, account, subscription_kind, body)
+    fallback = "token_unreadable" if source_of(subscription_kind).token else None
+    for row in _rows(tool):
+        assert (row["email"], row.get("address_fallback")) == ("kept@example.com", fallback)
+
+
+def _nameless(kind: str) -> dict[str, Any]:
+    """A valid body of `kind` that names no address."""
+    return body_of(kind, "basic" if "email" not in body_of(kind, "basic") else "variant-1")
+
+
+def _kept_address(account: User, kind: str, held: str, *, version: int = 1, key: bytes | None = None) -> dict[str, Any]:
+    """The hub's entry of the address it stores for the owner of a record."""
+    text = seal_owner_address(
+        key or account.cred_keys[1], owner_id=account.id, epoch=1, record_id=held, email="hub@example.com"
+    )
+    address = {"address": {"epoch": 1, "sealed": text}, "owner_due": False}
+    return {"id": held, "kind": kind, "version": version, "sealed": [], "due": [], **address}
+
+
+@each_kind()
+@pytest.mark.parametrize("case", ["stored", "of another version", "not opened"])
+def test_the_address_the_hub_keeps_names_a_login_that_names_none(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, case: str
+) -> None:
+    """The address the hub stores is opened and counts only for the version that was opened."""
+    _stored(hub, account, subscription_kind, _nameless(subscription_kind))
+    held = hub.credentials[(account.id, subscription_kind)]["record"]["header"]["id"]
+    version, key = 1 + (case == "of another version"), b"x" * 32 if case == "not opened" else None
+    state_of(hub).own_addresses = [_kept_address(account, subscription_kind, held, version=version, key=key)]
+    shown = "hub@example.com" if case == "stored" else None
+    row, listed = _rows(tool)
+    assert (row["email"], listed["email"], listed["status"]) == (shown, shown, "verified")
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_stored_addresses_are_read_once_for_a_whole_command(
+    tool: Tool, hub: HubFake, account: User, *, refused: bool
+) -> None:
+    """However many logins of whichever kind name no address. A hub that refuses the list costs `credentials list` the
+    addresses alone, and is not asked again either."""
+    held = []
+    for entry in SUBSCRIPTIONS:
+        _stored(hub, account, entry.kind, _nameless(entry.kind))
+        held.append((entry.kind, hub.credentials[(account.id, entry.kind)]["record"]["header"]["id"]))
+        for _ in range(2):
+            record = sealed(hub, account, _nameless(entry.kind), kind=entry.kind)
+            held.append((entry.kind, add(hub, account.id, record)))
+    state_of(hub).own_addresses = [_kept_address(account, kind, record_id) for kind, record_id in held]
+
+    def reads(*command: str) -> tuple[int, list[Any]]:
+        before = len(hub.requests)
+        rows = tool.run(*command)[1]["credentials"]
+        asked = [item for item in hub.requests[before:] if (item.method, item.path) == ("GET", "/v1/me/subscriptions")]
+        return len(asked), [row["email"] for row in rows]
+
+    if refused:
+        hub.hooks[("GET", "/v1/me/subscriptions")] = lambda body, request: (403, {"error": "forbidden"})
+    else:
+        assert reads("status") == (1, ["hub@example.com"] * len(held))
+    shown = None if refused else "hub@example.com"
+    assert reads("credentials", "list") == (1, [shown] * len(SUBSCRIPTIONS))
 
 
 @each_kind()

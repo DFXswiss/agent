@@ -5,8 +5,10 @@ workgroups; and the index and the number of entries of every statement."""
 
 from __future__ import annotations
 
+import functools
 import json
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from random import Random
 from typing import Any
@@ -16,7 +18,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from agent_hub.audit import query, walk
+from agent_hub.audit import bound, query, walk
 from agent_hub.audit.query import (
     COLUMNS,
     HIDDEN,
@@ -25,12 +27,16 @@ from agent_hub.audit.query import (
     Window,
     decode_before,
     decode_place,
-    list_audit,
 )
-from agent_hub.events import ahead
+from agent_hub.audit.search import LARGEST, Search, digest
+from agent_hub.crypto.encoding import b64u_encode, canonical
+from agent_hub.events import ahead, paging
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import new_id
 
+KEY = bytes(range(32))
+"""The key of the bounds of a search (`agent_hub.audit.bound`)."""
+list_audit = functools.partial(query.list_audit, key=KEY)
 BASE = 1_000_000
 """The `seq` before the first seeded row: far above the rows the scene writes itself."""
 ROWS = 900
@@ -143,8 +149,8 @@ def walked(
     searches: list[int] | None = None,
 ) -> tuple[list[int], list[int]]:
     """The rows of all pages and the cursors between them; with `totals` the first page is a task's with its `total`,
-    which is added there; `searches` gets the newest place each cursor within a search of many workgroups names."""
-    found, cursors, before, last = list[int](), list[int](), None, (SEQ_MAX + 1, "")
+    which is added there; `searches` gets the places each cursor of a search of many workgroups names."""
+    found, cursors, before, last = list[int](), list[int](), None, (SEQ_MAX + 1, 0)
     with scene.watch.hub.pool.connection() as connection:
         while True:
             counted_task = totals is not None and before is None
@@ -168,11 +174,11 @@ def walked(
                 return found, cursors
             reached, searched = decode_place(before)
             cursors.append(reached)
-            place = (reached, "" if searched is None else str(searched[0]))
+            place = (reached, 0 if searched is None else searched.searched)
             assert reached < last[0] or (reached == last[0] and place[1] > last[1])  # every page gets further
             last = place
             if searches is not None and searched is not None:
-                searches.append(searched[1])
+                searches += [searched.floor, *(newest for _number, newest in searched.best)]
 
 
 @pytest.fixture
@@ -572,7 +578,7 @@ def test_a_window_is_probed_only_between_the_rows_of_the_organization(
         nothing = walk.Asked(org, asked, whole.since, whole.before, ["org_id = %s", "action = %s"], [org, "task.close"])
         probed.clear()
         with watch.hub.pool.connection() as connection:
-            page = walk.page(connection, nothing, at=SEQ_MAX, limit=10, columns=COLUMNS)
+            page = walk.page(connection, nothing, at=SEQ_MAX, limit=10, columns=COLUMNS, key=KEY)
         assert page.reached is None
         return [record[0] for record in page.records]
 
@@ -967,17 +973,133 @@ def test_a_member_of_many_workgroups_gets_what_the_whole_table_holds(
         found, cursors = walked(scene, member, asked, window, scene.random.choice((3, 7, 30)), searches=searches)
         assert found == scene.expected(table, member, asked, window), (asked, window)
         assert all(cursor in named or cursor - 1 in named or cursor == SEQ_MAX for cursor in cursors), (asked, window)
-    assert set(searches) <= {0, *named}
+    assert all(place in named or place + 1 in named or place == 0 for place in searches)
     assert (len(searches) > 50) == hurried, len(searches)
 
 
+SPREAD = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, detail, prev_hash, hash)
+SELECT 1000000 + n, %(now)s - (%(count)s - n) * interval '75 days' / %(count)s, %(actor)s, 'user',
+  (%(actions)s::text[])[1 + (hashint4(n) & 1073741823) %% cardinality(%(actions)s::text[])], 'ok', %(org)s,
+  (%(wgs)s::uuid[])[1 + (hashint4(n * 7) & 1073741823) %% cardinality(%(wgs)s::uuid[])], '{}'::jsonb, repeat('a', 64),
+  repeat('b', 64)
+FROM generate_series(1, %(count)s) n
+"""
+
+
+def spread(watch: Watch, owner: psycopg.Connection[Any], workgroups: int, count: int) -> list[UUID]:
+    """`count` rows of 75 days, spread over `workgroups` the member reads and as if at random over the `ACTIONS`."""
+    wgs = [UUID(new_id()) for _ in range(workgroups)]
+    admit(watch, owner, wgs, wgs)
+    values = {"now": watch.now(), "count": count, "actor": watch.admin.id, "org": watch.mine.id, "wgs": wgs}
+    owner.execute(SPREAD, {**values, "actions": list(ACTIONS)})
+    owner.execute(FOLD)
+    owner.execute("ANALYZE hub.audit")
+    return wgs
+
+
+@pytest.mark.parametrize(
+    "case", [(2500, 100_000, {}, 30), (1700, 60_000, {"action": "task"}, 0)], ids=["an old window", "a group"]
+)
+def test_a_search_through_several_pages_gets_the_list_as_far_as_it_read(
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[int, int, dict[str, Any], int],
+) -> None:
+    """Every page ends after one part of the search or one step behind it: 50 rows of a list that is full of them take
+    at most two searches, also where the newest entries of every workgroup are newer than the window. Before, a search
+    answered the row at its newest place alone, if it matched: 0 and 8 rows after 400 pages."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    workgroups, count, asked, days = case
+    spread(watch, owner, workgroups, count)
+    window, found, before, pages = Window(before=watch.now() - timedelta(days=days)), list[int](), None, 0
+    with watch.hub.pool.connection() as connection:
+        while len(found) < 50:
+            with connection.transaction():
+                page = list_audit(
+                    connection,
+                    UUID(watch.mine.id),
+                    UUID(watch.member.id),
+                    filters=asked,
+                    before=before,
+                    limit=50,
+                    window=window if days else Window(),
+                )
+            found += [row["seq"] for row in page["rows"]]
+            before, pages = page["next_before"], pages + 1
+            assert before is not None
+            assert len(before) <= paging.CURSOR_MAX
+            assert pages <= 2 * (2 * workgroups // walk.RANGES + 4), (pages, len(found))
+    names = [name for name in ACTIONS if not asked or name.startswith("task.")]
+    plain = owner.execute(
+        f"SELECT seq FROM hub.audit WHERE org_id = %s AND wg_id IS NOT NULL AND action = ANY(%s) AND {HIDDEN}"
+        " AND seq > 1000000 AND at < %s ORDER BY seq DESC LIMIT %s",
+        (watch.mine.id, names, window.before if days else datetime.max.replace(tzinfo=UTC), len(found)),
+    ).fetchall()
+    assert found == [row[0] for row in plain]
+
+
+@pytest.mark.parametrize(("asked", "days"), [({}, 0), ({}, 30), ({"action": "task"}, 0)])
+def test_each_page_of_1700_workgroups_is_what_the_table_holds_while_rights_change(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any], days: int
+) -> None:
+    """The rows of every page are all the member may read, at the time of that page, between its cursor and the one
+    before, and no others: also after a right was withdrawn or given between two pages, in a search or behind it."""
+    random, searching = Random(4162), {True: 0, False: 0}
+    wgs = spread(watch, owner, 1700, 4000)
+    uneven(monkeypatch, random)
+    until = watch.now() - timedelta(days=days)
+    table = [
+        (seq, wg)
+        for seq, at, _actor, action, org, wg, *_more, cause, _target in owner.execute(READ).fetchall()
+        if org == UUID(watch.mine.id) and seq > BASE and (not days or at < until)
+        if (not asked or action.startswith("task.")) and (action, cause) != ("task.rank", "spread")
+    ]
+    withdrawn, place, before = set[UUID](), SEQ_MAX + 1, None
+    with watch.hub.pool.connection() as connection:
+        while True:
+            # 0: also a page that ends with a search
+            monkeypatch.setattr(walk, "PAGE_SECONDS", random.choice((0, 0.03)))
+            with connection.transaction():
+                page = list_audit(
+                    connection,
+                    UUID(watch.mine.id),
+                    UUID(watch.member.id),
+                    filters=asked,
+                    before=before,
+                    limit=50,
+                    window=Window(before=until) if days else Window(),
+                )
+            following = page["next_before"]
+            reached, searched = (BASE, None) if following is None else decode_place(following)
+            rows = [row["seq"] for row in page["rows"] if row["seq"] > BASE]
+            assert rows == [seq for seq, wg in table if reached <= seq < place and wg not in withdrawn]
+            if following is None:
+                break
+            assert following != before
+            place, before = reached, following
+            within = searched is not None and searched.searched < len(wgs)
+            if random.random() < (0.1 if within else 0.7):
+                searching[within] += 1
+                wg = random.choice([*withdrawn, *random.sample(wgs, 2)])
+                withdrawn ^= {wg}
+                owner.execute(
+                    "UPDATE hub.wg_access SET revoked_seq = %s WHERE wg_id = %s AND user_id = %s",
+                    (99 if wg in withdrawn else None, wg, watch.member.id),
+                )
+    assert min(searching.values()) > 0, searching
+
+
 @pytest.mark.usefixtures("crowded")
+@pytest.mark.parametrize("seconds", [0, 60])
 def test_rows_a_member_of_many_workgroups_may_not_read_change_no_page(
-    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int
 ) -> None:
     """Rows of other workgroups, of none and of another organization, newer than all others, with the same tasks,
-    targets, actions and times: every page and cursor stays the same."""
-    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    targets, actions and times: every page and cursor stays the same, also those of a search through several pages
+    (`seconds` 0)."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
     scene = Crowd(watch, owner)
     owner.execute(FOLD)
     windows = scene.windows()
@@ -1004,6 +1126,394 @@ def test_rows_a_member_of_many_workgroups_may_not_read_change_no_page(
         cursor.executemany(SEED, rows)
     owner.execute(FOLD)
     assert pages() == before
+
+
+def older(cursor: str, readable: list[UUID]) -> str:
+    """The cursor of an unfinished search in the form of #4162."""
+    seq, searched = decode_place(cursor)
+    assert searched is not None
+    return b64u_encode(canonical({"newest": 1, "seq": seq, "wg": str(readable[searched.searched - 1])}))
+
+
+WRITTEN = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, detail, prev_hash, hash)
+VALUES (%s, %s, %s, 'user', 'task.close', 'ok', %s, %s, '{}'::jsonb, repeat('a', 64), repeat('b', 64))
+"""
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["the cursor", "a cursor of #4162"])
+@pytest.mark.parametrize("asked", [{}, {"action": "task"}, {"before": 30}], ids=["every row", "a group", "a window"])
+@pytest.mark.parametrize("seconds", [0, 0.03])
+def test_rows_written_between_the_pages_of_a_search_leave_no_gap(
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    asked: dict[str, Any],
+    old: bool,
+    seconds: float,
+) -> None:
+    """After every page rows are written, the older of them in a workgroup searched and not kept, then in a kept one,
+    one not searched yet and an own action, some with an old `at` as a row that waited has. The list shows every row
+    that existed when its search began, and between two rows it shows it leaves out none."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
+    if seconds:
+        uneven(monkeypatch, Random(4207))
+    wgs, filters = spread(watch, owner, 1700, 6000), dict(asked)
+    until = watch.now() - timedelta(days=filters.pop("before", 0))
+    window = Window(before=until) if asked.get("before") else Window()
+    readable = sorted([*wgs, UUID(watch.mine.default_wg)])
+    member, last, late = watch.member.id, BASE + 6000, until - timedelta(days=1)
+    found, before, begun, pages, written = list[int](), None, last, 0, {"left": 0, "kept": 0, "ahead": 0}
+
+    def write(wg: UUID | None, actor: str = watch.admin.id) -> None:
+        nonlocal last
+        last += 1
+        at = late if window.before or last % 2 else watch.now()
+        owner.execute(WRITTEN, (last, at, actor, watch.mine.id, wg))
+
+    while len(found) < 120:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            org = UUID(watch.mine.id)
+            page = list_audit(connection, org, UUID(member), filters=filters, before=before, limit=50, window=window)
+        found += [row["seq"] for row in page["rows"]]
+        before, pages = page["next_before"], pages + 1
+        assert before is not None
+        assert len(before) <= paging.CURSOR_MAX
+        assert pages < 300
+        searched = decode_place(before)[1]
+        if searched is None or searched.searched == 0:
+            write(readable[0])
+            continue
+        kept = {number for number, _place in searched.best}
+        left = [number for number in range(searched.searched) if number not in kept]
+        ahead = range(searched.searched, len(readable))
+        for name, numbers in (("left", left), ("kept", sorted(kept)), ("ahead", ahead)):
+            if numbers:
+                write(readable[numbers[pages % len(numbers)]])
+                written[name] += 1
+        write(None, member)
+        if old and pages == 1:
+            before, begun = older(before, readable), last
+    table = owner.execute(READ).fetchall()
+    expected = [
+        row[0]
+        for row in table
+        if row[4] == org and (row[5] in readable or row[2] == UUID(member))
+        if (row[3], row[9]) != ("task.rank", "spread")
+        if (not filters or row[3].startswith("task.")) and (window.before is None or row[1] < window.before)
+    ]
+    assert found == expected[expected.index(found[0]) :][: len(found)]  # no gap and nothing twice
+    assert found[0] == next(seq for seq in expected if seq <= begun)
+    assert min(written.values()) > 2, written
+
+
+def forged(random: Random, readable: set[UUID], places: list[int], bounds: list[bytes]) -> list[str]:
+    """Cursors nobody was given, in both forms the list accepts, with `places` in every field that holds one, for all
+    workgroups searched or a part of them, with the digest of the reader's own list or another one, and where a cursor
+    has a bound with each of `bounds`."""
+    wgs, found = sorted(readable), list[str]()
+    for seq in places:
+        for place in places:
+            if place >= seq:
+                continue
+            found.append(b64u_encode(canonical({"newest": place, "seq": seq, "wg": str(wgs[-1])})))
+            if place + 700 > LARGEST:
+                continue
+            for searched in (len(wgs) // 2, len(wgs)):
+                kept = random.sample(range(searched), 2)
+                best = tuple(zip(kept, (place + 700, place + 1), strict=True))
+                forms = [(digest(wgs), ()), (digest(wgs), best), (bytes(6), best)]
+                sealed = bounds if seq == SEQ_MAX else [b""]
+                found += [
+                    b64u_encode(Search(of, searched, place, held, blob).packed(seq))
+                    for of, held in forms
+                    for blob in sealed
+                ]
+    return found
+
+
+@pytest.mark.usefixtures("crowded")
+@pytest.mark.parametrize("seconds", [0, 60])
+@pytest.mark.parametrize("ranges", [4, 100], ids=["many workgroups", "few workgroups"])
+def test_a_forged_cursor_tells_nothing_of_rows_its_reader_may_not_read(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int, ranges: int
+) -> None:
+    """Every answer to a cursor with any value in any field is the same, byte for byte, before and after rows of others
+    are written: the newest `seq` of the audit shows in none, also when a cursor names it or a place next to it, has the
+    bound of an own search, that of another member or one made up. The bound of a new search alone differs, as it does
+    without any row written, and is equally long. The same holds for a reader whom changed rights left with few enough
+    workgroups for one statement."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
+    monkeypatch.setattr(walk, "RANGES", ranges)
+    scene, random = Crowd(watch, owner), Random(4207)
+    owner.execute(FOLD)
+    head, further = BASE + ROWS - 1, 3
+    near = [head - 1, head, head + 1, head + further, head + further + 1]
+    others_bound = bound.sealed(KEY, UUID(watch.mine.id), UUID(watch.admin.id), head)
+    bounds = [bound.sealed(KEY, UUID(watch.mine.id), UUID(watch.member.id), seq) for seq in (head, head + 1, 0)]
+    bounds += [others_bound, bytes(bound.SEALED), random.randbytes(bound.SEALED)]
+    cursors = forged(random, scene.readable, [1, BASE + ROWS // 2, *near, SEQ_MAX], bounds)
+    asks: list[tuple[dict[str, Any], Window]] = [({}, Window()), ({"action": "nope"}, Window())]
+    asks.append(({"action": "task"}, scene.windows()[2]))
+
+    def answers() -> list[str]:
+        found, org = list[str](), UUID(watch.mine.id)
+        with watch.hub.pool.connection() as connection:
+            for asked, window in asks:
+                for before in cursors:
+                    with connection.transaction():
+                        page = list_audit(
+                            connection,
+                            org,
+                            UUID(watch.member.id),
+                            filters=asked,
+                            before=before,
+                            limit=5,
+                            window=window,
+                        )
+                    following = page["next_before"]
+                    if following is not None and (searched := decode_place(following)[1]) is not None:
+                        reached = decode_place(following)[0]
+                        assert len(searched.bound) == (bound.SEALED if reached == SEQ_MAX else 0)
+                        page["next_before"] = (len(following), reached, replace(searched, bound=b""))
+                    found.append(json.dumps(page, default=str))
+        return found
+
+    before = answers()
+    place = (scene.tasks[0][0], None, None, scene.targets[0], "{}")
+    others = [(watch.mine.id, watch.hidden), (watch.mine.id, None), (watch.other.id, None)]
+    with owner.cursor() as cursor:
+        for n, (org, wg) in enumerate(others, start=1):
+            cursor.execute(SEED, (head + n, scene.now, scene.people[2], "user", "task.close", org, wg, *place))
+    assert len(others) == further
+    assert answers() == before
+    assert len(cursors) > 200
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["the cursor", "a cursor of #4162"])
+@pytest.mark.parametrize("given", [True, False], ids=["given", "withdrawn"])
+def test_a_right_changed_within_an_empty_search_leaves_no_row_out(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, given: bool, old: bool
+) -> None:
+    """101 workgroups, of which a page searches a part and finds no row. Then a right is given for one that sorts before
+    all of them and holds the only row, or one is withdrawn so that the only row's workgroup takes the number of one
+    searched: the pages after it find the row."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    wgs = sorted([UUID(new_id()) for _ in range(101)])
+    admit(watch, owner, wgs, wgs[1:] if given else wgs)
+    change = "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s AND user_id = %s"
+    if given:
+        change = "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 99)"
+    found, before, member = list[int](), None, UUID(watch.member.id)
+
+    def page() -> dict[str, Any]:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            asked, org = {"action": "task.close"}, UUID(watch.mine.id)
+            return list_audit(connection, org, member, filters=asked, before=before, limit=5, window=Window())
+
+    readable = sorted([*wgs[given:], UUID(watch.mine.default_wg)])
+    searched = decode_place(page()["next_before"])[1]
+    assert searched is not None
+    assert 0 < searched.searched < 101
+    holder = wgs[0] if given else readable[searched.searched]
+    row = (BASE, watch.now(), watch.admin.id, "user", "task.close", watch.mine.id, holder)
+    with owner.cursor() as cursor:
+        cursor.execute(SEED, (*row, None, None, None, None, "{}"))
+    first = page()
+    before = first["next_before"]
+    assert first["rows"] == []
+    again = decode_place(before)[1]
+    assert again is not None
+    assert replace(again, bound=b"") == replace(searched, bound=b"")
+    assert again.bound != searched.bound  # tells nothing of what was written between the two
+    if old:
+        before = older(before, readable)
+    owner.execute(change, (wgs[0], member))
+    while before is not None:
+        following = page()
+        found += [row["seq"] for row in following["rows"]]
+        assert following["next_before"] != before
+        before = following["next_before"]
+    assert found == [BASE]
+
+
+CHANGES = {
+    "102 to 101": (102, "withdrawn"),
+    "101 to 100": (101, "withdrawn"),
+    "101 to 102": (101, "given"),
+    "101 to another 101": (101, "given and withdrawn"),
+    "101 to an admin": (101, "admin"),
+    "100 to 101": (100, "given"),
+}
+"""How many workgroups the member reads when a list begins, and which right changes behind its first page."""
+RIGHTS = {
+    "given": "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)"
+    " VALUES (%(given)s, %(member)s, 'read', 99)",
+    "withdrawn": "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %(withdrawn)s AND user_id = %(member)s",
+    "admin": "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %(org)s AND principal_id = %(member)s",
+}
+"""The statement of each change of `CHANGES`."""
+
+
+@pytest.mark.parametrize("written", ["searched", "not searched", "given", "own"])
+@pytest.mark.parametrize("asked", [{}, {"target": "a target"}], ids=["every row", "a target"])
+@pytest.mark.parametrize(("workgroups", "change"), CHANGES.values(), ids=CHANGES)
+def test_a_right_changed_within_a_search_shows_no_row_written_after_its_start(
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    workgroups: int,
+    change: str,
+    asked: dict[str, Any],
+    written: str,
+) -> None:
+    """Behind the first page of a list the rights of its reader change, and from then on rows are written before every
+    page, in a workgroup searched already, one not searched yet, the one given or as an own action. The pages hold the
+    rows there were when the list began that the reader may read, each once; a list loaded again begins with the last
+    row written. Their cursors name nothing of the newest row of the audit at the start, which the member may not read.
+
+    The list of 100 workgroups needs no bound, since its first page ends below its newest row: it holds on the old
+    state as well."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    wgs = sorted(UUID(new_id()) for _ in range(workgroups))  # all but the first one and the default one are readable
+    given, withdrawn, last = wgs[0], wgs[1], BASE + workgroups + 9
+    admit(watch, owner, wgs, wgs[1:])
+    org, member, admin = UUID(watch.mine.id), UUID(watch.member.id), change == "admin"
+
+    def write(seq: int, wg: UUID | str | None, actor: str) -> None:
+        with owner.cursor() as cursor:
+            row = (seq, watch.now(), actor, "user", "task.close", org, wg, None, None, None, "a target", "{}")
+            cursor.execute(SEED, row)
+
+    def listed(before: str | None) -> dict[str, Any]:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            return list_audit(connection, org, member, filters=asked, before=before, limit=20, window=Window())
+
+    for number, wg in enumerate(wgs):  # the row of the one given is the oldest
+        write(BASE + number, wg, watch.admin.id)
+    write(last, watch.hidden, watch.admin.id)
+    begun, first = last, listed(None)
+    found, before, readable = [row["seq"] for row in first["rows"]], first["next_before"], {*wgs[1:]}
+    if workgroups > walk.RANGES:
+        assert found == []
+        searched = decode_place(before)[1]
+        assert searched is not None
+        assert 3 < searched.searched < workgroups
+    for name, statement in RIGHTS.items():
+        if name in change:
+            owner.execute(statement, {"org": org, "member": member, "given": given, "withdrawn": withdrawn})
+    readable |= {given} if "given" in change else set()
+    readable -= {withdrawn} if "withdrawn" in change else set()
+    place = {"searched": wgs[2], "not searched": wgs[-1], "given": given, "own": None}[written]
+    pages = 1
+    while before is not None:
+        last, pages = last + 1, pages + 1
+        write(last, place, watch.member.id if written == "own" else watch.admin.id)
+        page = listed(before)
+        found += [row["seq"] for row in page["rows"]]
+        assert page["next_before"] != before
+        before = page["next_before"]
+        if before is not None and not admin:
+            reached = decode_place(before)[0]
+            assert reached == SEQ_MAX or reached <= BASE + workgroups
+        assert pages < 100
+    readable.add(UUID(watch.mine.default_wg))
+    table = [row for row in owner.execute(READ).fetchall() if row[4] == org]
+    assert not any(row[3] == "task.rank" for row in table)  # none the list hides
+    mine = [
+        row[0]
+        for row in table
+        if (admin or row[5] in readable or row[2] == member) and (not asked or row[10] == asked["target"])
+    ]
+    assert found == [seq for seq in mine if seq <= begun]
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    assert listed(None)["rows"][0]["seq"] == mine[0]
+    assert mine[0] == last or (written == "given" and "given" not in change)
+
+
+def test_a_task_in_one_of_many_workgroups_gets_its_total_from_one_step(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member of 101 workgroups asks for the rows of a task in one of them, or for the own ones, whose only one is
+    older than `TARGET_SCAN` others. Once the time of the page has passed before the newest rows of the task are found,
+    the request goes down the rows asked for: they lie in one range, so it reaches their end and names their number,
+    which those newest rows would not settle. Without a filter it does not get through the workgroups and names none."""
+    wgs = [UUID(new_id()) for _ in range(walk.RANGES)]
+    admit(watch, owner, wgs, wgs)
+    task, member = new_id(), UUID(watch.member.id)
+    with owner.cursor() as cursor:
+        for n in range(TARGET_SCAN + 1):
+            who, wg = (watch.admin.id, wgs[1]) if n else (watch.member.id, wgs[0])
+            row = (BASE + n, watch.now(), who, "user", "task.close", watch.mine.id, wg)
+            cursor.execute(SEED, (*row, task, None, None, None, "{}"))
+
+    def answered(**more: Any) -> tuple[list[int], int | None, str | None]:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            page = list_audit(
+                connection,
+                UUID(watch.mine.id),
+                UUID(watch.member.id),
+                filters={"task": UUID(task), **more},
+                before=None,
+                limit=50,
+                window=Window(),
+                counted_task=True,
+            )
+        return [row["seq"] for row in page["rows"]], page.get("total"), page["next_before"]
+
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    assert answered(wg=wgs[0]) == answered(actor=member) == ([], None, query.encode_before(BASE + 1))
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    assert answered(wg=wgs[0]) == answered(actor=member) == ([BASE], 1, None)
+    rows, total, following = answered()
+    assert (rows, total) == ([], None)
+    assert following is not None
+
+
+def test_an_admin_gets_the_total_of_a_task_in_many_workgroups_from_the_rows_asked_for(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The oldest row of a task lies in one workgroup, `TARGET_SCAN` newer ones in others. While the rows name at most
+    `RANGES` workgroups the newest ones decide, and they do not settle how many lie in the first one. With one more the
+    request goes down the rows asked for, however much time is left, and names their number when it reaches their end or
+    finds more than `TASK_MAX`. When its time ends before that, `total` is absent, also behind a full page."""
+    wgs, first = [UUID(new_id()) for _ in range(walk.RANGES + 1)], BASE + 1000
+    admit(watch, owner, wgs, [])
+    few, many = new_id(), new_id()
+    with owner.cursor() as cursor:
+        for task, base, others in ((few, BASE, wgs[1:-1]), (many, first, wgs[1:])):
+            for n in range(TARGET_SCAN + 1):
+                wg = others[n % len(others)] if n else wgs[0]
+                row = (base + n, watch.now(), watch.admin.id, "user", "task.close", watch.mine.id, wg, task)
+                cursor.execute(SEED, (*row, None, None, None, "{}"))
+    newest = [first + TARGET_SCAN - n for n in range(50)]
+
+    def answered(task: str, **more: Any) -> tuple[list[int], int | None, str | None]:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            page = list_audit(
+                connection,
+                UUID(watch.mine.id),
+                UUID(watch.admin.id),
+                filters={"task": UUID(task), **more},
+                before=None,
+                limit=50,
+                window=Window(),
+                counted_task=True,
+            )
+        return [row["seq"] for row in page["rows"]], page.get("total"), page["next_before"]
+
+    for seconds in (60, 0):
+        monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
+        assert answered(few, wg=wgs[0]) == ([], None, query.encode_before(BASE + 1))
+        assert answered(few, action="wg.archive") == ([], None, query.encode_before(BASE + 1))
+        assert answered(many, wg=wgs[0]) == ([first], 1, None)
+        assert answered(many, action="wg.archive") == ([], 0, None)
+        assert answered(many) == (newest, query.TASK_MAX + 1, query.encode_before(newest[-1]))
+    monkeypatch.setattr(walk, "PLACE", 1)
+    monkeypatch.setattr(walk, "PLACES", 60)  # the one step reads 60 rows: more than the page, fewer than a total says
+    assert answered(many) == (newest, None, query.encode_before(newest[-1]))
 
 
 @pytest.mark.usefixtures("crowded")
@@ -1035,7 +1545,7 @@ def test_the_totals_of_a_member_of_many_workgroups_are_never_wrong(
         entries = sum((row[5] in scene.readable) + (row[2] == UUID(member)) for row in rows)
         for window in scene.windows():
             asked = {"action": query.HISTORY, "target": target}
-            total = total_of(scene, member, asked, window)
+            total = total_of(watch, member, asked, window)
             right = min(len(scene.expected(table, member, asked, window)), query.HISTORY_MAX + 1)
             assert total in ({right} if entries <= query.HISTORY_SCAN else {right, None}), (asked, window)
             history[total is not None] += 1
@@ -1044,13 +1554,13 @@ def test_the_totals_of_a_member_of_many_workgroups_are_never_wrong(
     asked, totals = {"task": filters["task"][0]}, list[int | None]()
     assert walked(scene, member, asked, Window(), 7, totals=totals)[0] == scene.expected(table, member, asked, Window())
     assert totals == [None]
-    assert total_of(scene, member, {"action": query.HISTORY, "target": scene.targets[1]}, Window()) is None
+    assert total_of(watch, member, {"action": query.HISTORY, "target": scene.targets[1]}, Window()) is None
 
 
-def total_of(scene: Scene, user: str, asked: dict[str, Any], window: Window) -> int | None:
+def total_of(watch: Watch, user: str, asked: dict[str, Any], window: Window) -> int | None:
     """The `total` of the first page of a history."""
-    org = UUID(scene.watch.mine.id)
-    with scene.watch.hub.pool.connection() as connection, connection.transaction():
+    org = UUID(watch.mine.id)
+    with watch.hub.pool.connection() as connection, connection.transaction():
         page = list_audit(connection, org, UUID(user), filters=asked, before=None, limit=5, window=window, paged=True)
     total: int | None = page.get("total")
     return total
@@ -1260,6 +1770,46 @@ def test_a_history_over_too_many_workgroups_for_one_statement_is_counted_from_it
     assert all(found[hours] in (None, hours) for hours in (5, 12, 15)), found  # the newest 25 of 60 do not settle these
 
 
+@pytest.mark.parametrize("reader", ["admin", "member", "member of 150 workgroups"])
+@pytest.mark.parametrize("rows", [query.HISTORY_SCAN - 1, query.HISTORY_SCAN, query.HISTORY_SCAN + 1])
+def test_only_the_newest_rows_of_a_history_count_for_its_total(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, rows: int, reader: str
+) -> None:
+    """A history of 4,999, 5,000 and 5,001 rows, with `from`, with `to` and with both: up to 5,000 rows every total is
+    named, behind them only 1001 when the newest 5,000 alone hold that many, whatever the row after them is."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
+    wgs, now = [UUID(watch.mine.default_wg)], watch.now().replace(microsecond=0)
+    if reader == "member of 150 workgroups":
+        wgs = [UUID(new_id()) for _ in range(150)]
+        admit(watch, owner, wgs, wgs)
+    owner.execute(
+        "INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, target_id, detail,"
+        "  prev_hash, hash) SELECT 1000000 + n, %(now)s - (%(rows)s - n) * interval '1 minute', %(admin)s, 'user',"
+        f"  '{query.HISTORY}', 'ok', %(org)s, (%(wgs)s::uuid[])[1 + n %% cardinality(%(wgs)s::uuid[])], 'T', '{{}}',"
+        "  repeat('a', 64), repeat('b', 64) FROM generate_series(1, %(rows)s) n",
+        {"now": now, "rows": rows, "admin": watch.admin.id, "org": watch.mine.id, "wgs": wgs},
+    )
+    owner.execute("ANALYZE hub.audit")
+
+    def at(number: int) -> datetime:
+        """When the row `number` was written, from 1 on for the oldest."""
+        return now - timedelta(minutes=rows - number)
+
+    kept = [(1, last) for last in (1, 2, 1000, 1001, 1002)]
+    kept += [(rows - count + 1, rows) for count in (1, 1000, 1001, 1002)]
+    kept += [(2, 2), (2, 1001), (2, 1002), (3, 1002)]
+    user = watch.admin.id if reader == "admin" else watch.member.id
+    for first, last in kept:
+        window = Window(
+            since=None if first == 1 else at(first), before=None if last == rows else at(last) + timedelta(seconds=1)
+        )
+        newest = last - max(first, rows - query.HISTORY_SCAN + 1) + 1
+        total: int | None = min(last - first + 1, query.HISTORY_MAX + 1)
+        if rows > query.HISTORY_SCAN and newest <= query.HISTORY_MAX:
+            total = None
+        assert total_of(watch, user, {"action": query.HISTORY, "target": "T"}, window) == total, (first, last)
+
+
 def test_a_row_found_in_a_cut_day_is_not_looked_for_again(
     watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1285,7 +1835,7 @@ def test_a_row_found_in_a_cut_day_is_not_looked_for_again(
     monkeypatch.setattr(walk, "jump_statement", jumped)
     asked = walk.Asked(org, {}, noon, noon + timedelta(days=1), ["org_id = %s"], [org])
     with watch.hub.pool.connection() as connection:
-        page = walk.page(connection, asked, at=SEQ_MAX, limit=10, columns=COLUMNS)
+        page = walk.page(connection, asked, at=SEQ_MAX, limit=10, columns=COLUMNS, key=KEY)
     assert [record[0] for record in page.records] == [BASE]
     days = [noon.date(), noon.date() + timedelta(days=1)]
     assert searched == [days, days[1:]]
