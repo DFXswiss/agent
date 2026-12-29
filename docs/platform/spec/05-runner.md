@@ -4174,6 +4174,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
 - A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
   Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
   No item judged of the former login is sent once the next one is cached, also in only one of the two places a primary record is kept in (`credentials/subscriptions.py`, `stands`).
+  This holds as well once the next one has left that place again (`cache.outlived`).
+  The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
   A device that missed the removal holds the former login at a higher version.
   It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
   The time that login was signed is the start of the record's present generation (`cache.former`, `runner.subscription_generation`): any version signed before it is refused as a rollback, also a higher one, for example version 4 of the former login after a reset from version 5 to 1.
@@ -4184,7 +4186,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   This device signs no version of a record earlier than a login of it that it knows or the start of its generation (`cache.sealer`, `signed_last`), so none it replaced looks like one stored again.
   When its version is not above every version of the present generation it knows, it stores a deleted record again: it signs at least one millisecond after the latest login it knows, because an equal time begins no generation at any reader.
   A login a person asks for over a version of a primary record this device refused as a rollback keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
-  The login it holds is the newer one of the copy under the owner and the copy by the ID, never one signed before the present generation began (`_present`); a use that is missing or out of form on either side releases nothing.
+  The login it holds is the newer one of the copy under the owner and the copy by the ID, never one this device knows a newer login of, also when that one has left its cache (`_present`); a use that is missing or out of form on either side releases nothing.
   The write names the signature of the refused version, so the hub refuses it when another login was stored since, and the next attempt reads that login and keeps its words.
   A login over a refused version of a further record fails instead.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.

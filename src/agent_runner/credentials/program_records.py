@@ -238,13 +238,12 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
 
 async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> Mapping[str, Any] | None:
     """The newest login of the owner's record `record_id` this device holds, under the owner or by the ID
-    (`subscriptions.newer`); None without one. One signed before the present generation began (`cache.present_since`)
-    is none: only one of the two caches may have seen the record stored again."""
-    start = await cache.present_since(conn, record_id)
+    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.outlived`) is none: only
+    one of the two caches may have seen that one, and it may have left it again."""
     own, copy = await cache.cached(conn, owner, kind), await subscriptions.cached(conn, record_id, kind)
-    if own is not None and (_id(own[1]) != record_id or (start is not None and own[1]["header"]["ts"] < start)):
+    if own is not None and (_id(own[1]) != record_id or await cache.outlived(conn, own[1])):
         own = None
-    if copy is not None and (copy.owner != owner or (start is not None and copy.record["header"]["ts"] < start)):
+    if copy is not None and (copy.owner != owner or await cache.outlived(conn, copy.record)):
         copy = None
     if own is None or (copy is not None and subscriptions.newer(copy, *own)):
         return None if copy is None else copy.record

@@ -346,17 +346,32 @@ async def lock_generation(conn: AsyncConnection[Any], record: Mapping[str, Any])
     both are stored again could wait for each other then; the store ends one of the two, which is read again."""
     record_id = _generation_id(record)
     if record_id is not None:
-        await conn.execute(
-            "SELECT pg_advisory_xact_lock(hashtext('runner.subscription.generation'), hashtext(%s))", (record_id,)
-        )
+        await lock_record(conn, record_id)
 
 
-async def present_since(conn: AsyncConnection[Any], record_id: str) -> str | None:
-    """The signed time the present generation of the subscription record began with; None when this device knows of no
-    login stored again."""
-    cur = await conn.execute("SELECT began FROM runner.subscription_generation WHERE id = %s", (record_id,))
-    row = await cur.fetchone()
-    return None if row is None else cast(str | None, row[0])
+async def lock_record(conn: AsyncConnection[Any], record_id: str) -> None:
+    """`lock_generation` of the subscription record `record_id`. The order of every transaction is this lock, the rows
+    of the caches, the outbox: a report about a login is stored under it as well (`subscriptions.stands`)."""
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtext('runner.subscription.generation'), hashtext(%s))", (record_id,)
+    )
+
+
+async def outlived(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
+    """This device knows of a newer login of the subscription than the cached `record`, whichever cache held it: the
+    present generation began after `record` was signed, or a login that left a cache (`note_gone`) has a higher version
+    and was signed no earlier, or the same version and was signed later. A lower version that left says nothing: the
+    author of `record` may have a clock that is behind."""
+    header = record["header"]
+    cur = await conn.execute(
+        "SELECT began, gone_version, gone_ts FROM runner.subscription_generation WHERE id = %s", (header["id"],)
+    )
+    began, gone_version, gone_ts = await cur.fetchone() or (None, None, None)
+    if began is not None and header["ts"] < began:
+        return True
+    return gone_ts is not None and (header["ts"], header["version"]) < (gone_ts, gone_version) and (
+        header["version"] <= gone_version
+    )
 
 
 async def signed_last(conn: AsyncConnection[Any], record_id: str, kind: str) -> tuple[str, int] | None:

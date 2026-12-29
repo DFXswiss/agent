@@ -263,6 +263,21 @@ async def _read(env: Env, record: str, kind: str, *, primary: bool) -> int | Non
         return None if copy is None else copy.version
 
 
+async def _stands(env: Env, login: subscriptions.Login, *, primary: bool) -> bool:
+    async with env.pool.connection() as conn, conn.transaction():
+        return await subscriptions.stands(conn, ALICE, login, primary=primary)
+
+
+async def _held_twice(env: Env, hub: SubscriptionHub, record: str, kind: str) -> subscriptions.Login:
+    """The login the hub holds, which both caches hold then, also of the second program: a further record on its way to
+    the primary one."""
+    assert await _read(env, record, kind, primary=True) is not None
+    hub.served[record].primary = False
+    assert await _read(env, record, kind, primary=False) is not None
+    login = hub.served[record].record
+    return record, int(login["header"]["version"]), login["sig"]
+
+
 EITHER_CACHE = pytest.mark.parametrize("primary", [True, False], ids=["owner", "id"])
 EITHER_KIND = pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
 
@@ -347,6 +362,7 @@ def test_the_clocks_of_a_record_never_stored_again_are_not_compared(store_dsn: s
         for version, at in ((5, 0.0), (6, -10.0), (7, -20.0)):
             _offer(hub, record, kind, version, at=at, primary=primary)
             assert await _read(env, record, kind, primary=primary) == version
+            assert await _stands(env, (record, version, hub.served[record].record["sig"]), primary=primary)
         assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
 
     run(store_dsn, body)
@@ -426,6 +442,71 @@ def test_a_write_over_a_login_a_faster_clock_signed_begins_no_generation(
         _offer(hub, record, kind, 5, at=60, primary=primary)
         assert await _read(env, record, kind, primary=primary) == 6
         assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("version", [6, 5, 1], ids=["next-version", "same-version", "lower-version"])
+def test_a_login_never_stands_again_once_the_newer_one_left_its_cache(
+    store_dsn: str, kind: str, primary: bool, version: int
+) -> None:
+    """Both caches hold the login, and only the other one than `primary` takes the login that replaces it. That one is
+    removed there again: the copy that stayed behind is still a former login, whichever copy was read."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+
+        async def stand() -> set[bool]:
+            return {await _stands(env, former, primary=read) for read in (True, False)}
+
+        async def leaves() -> bool:
+            if primary:
+                return await subscriptions.purge(env.context, record, kind)
+            return await cache.purge(env.context, ALICE, kind)
+
+        _offer(hub, record, kind, 5, at=0, primary=True)
+        former = await _held_twice(env, hub, record, kind)
+        assert await stand() == {True}
+        assert await leaves()
+        assert await stand() == {True}  # what left is the same login
+        _offer(hub, record, kind, version, at=10, primary=True)
+        hub.served[record].primary = not primary
+        assert await _read(env, record, kind, primary=not primary) == version
+        assert await stand() == {False}
+        assert await leaves()
+        assert await stand() == {False}
+
+    run(store_dsn, body)
+
+
+WAITING = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+
+
+@EITHER_KIND
+@EITHER_CACHE
+def test_no_login_enters_an_empty_cache_while_a_report_is_stored(store_dsn: str, kind: str, primary: bool) -> None:
+    """Only one cache holds the login a report is about. The next one reaches the other cache, which has no row to lock,
+    after the transaction that compared the login and stores its report."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 5, at=0, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 5
+        login = (record, 5, hub.served[record].record["sig"])
+        _offer(hub, record, kind, 6, at=10, primary=not primary)
+        async with env.pool.connection() as conn, conn.transaction():
+            assert await subscriptions.stands(conn, ALICE, login, primary=primary)
+            caching = asyncio.create_task(_read(env, record, kind, primary=not primary))
+            while not caching.done() and not await env.rows(WAITING):
+                await asyncio.sleep(0.01)
+            early = caching.done()
+        assert await asyncio.wait_for(caching, 30) == 6
+        assert not early
+        assert not await _stands(env, login, primary=primary)
 
     run(store_dsn, body)
 

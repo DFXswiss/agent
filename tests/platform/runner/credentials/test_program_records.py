@@ -687,6 +687,27 @@ def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(stor
     run(store_dsn, body)
 
 
+def test_a_login_keeps_no_words_of_one_whose_successor_left_the_cache(store_dsn: str) -> None:
+    """The owner withdrew the release with version 6, which only the copy by ID saw before it was removed. The hub
+    serves version 4: neither that one nor the owner's copy, version 5, still says what the owner wants."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        released = login("former", name="Former", use={"pool": True, "orgs": [ORG_A, ALICE]})
+        record = hub.add(released, owner=ALICE, kind=KIND, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, KIND)
+        withdrawn = login("present", use={"pool": False, "orgs": []})
+        hub.add(withdrawn, owner=ALICE, kind=KIND, primary=True, record_id=record, version=6, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, KIND) is not None
+        assert await subscriptions.purge(env.context, record, KIND)
+        hub.add(released, owner=ALICE, kind=KIND, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=KIND) == 5
+        assert hub.opened(record) == fresh
+
+    run(store_dsn, body)
+
+
 NO_USE: dict[str, Any] = {}
 IN_FORM = {"use": {"pool": True, "orgs": [ALICE]}}
 NOTHING = {"use": {"pool": False, "orgs": []}}
