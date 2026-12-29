@@ -93,8 +93,7 @@ const readsEnd = (status: PullStatus | null): boolean =>
   (status?.status === 'ready' && (status.state.merged || status.state.state === 'closed'));
 
 /** A kept merge state of an open pull request. */
-const isLive = (kept: PullWatch | null): boolean =>
-  kept !== null && kept.state !== 'merged' && kept.state !== 'closed';
+const isLive = (kept: PullWatch | null): boolean => kept !== null && kept.state !== 'merged' && kept.state !== 'closed';
 
 /** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
  *  request with that conflict state. */
@@ -175,9 +174,7 @@ export const stateOf = (display: PullDisplay): string =>
  *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. Never for one of an unknown
  *  state either: the hub has no row of it to answer with. */
 export const readsByItself = (ended: Ended | null, kept: PullWatch | null, stored: Stored | null = null): boolean =>
-  ended === null &&
-  stored?.state !== 'unknown' &&
-  (kept === null || !kept.current || kept.state === 'conflict');
+  ended === null && stored?.state !== 'unknown' && (kept === null || !kept.current || kept.state === 'conflict');
 
 /** The outcome of a link as `displayOf` takes it, null while the hub knows none (`outcomeAt` is set with it). */
 export const endedOf = (link: {
