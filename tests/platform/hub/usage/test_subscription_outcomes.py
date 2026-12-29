@@ -243,7 +243,7 @@ def test_a_late_reading_of_the_record_before_never_replaces_the_one_of_the_new_l
 @pytest.mark.parametrize("holder", ["person", "organization"])
 @pytest.mark.parametrize(("kind", "family"), PROGRAMS)
 def test_an_account_only_a_measurement_named_holds_back_no_newer_reading(
-    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str, family: str | None, holder: str, first: str
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str, family: str | None, *, holder: str, first: str
 ) -> None:
     """An older runner, and a login whose upload named no account. The clock of the device that read the former login
     runs fast, so its reading looks newer than the new login and names its account at it: the next reading of the new

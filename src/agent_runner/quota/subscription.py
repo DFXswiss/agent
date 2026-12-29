@@ -621,10 +621,14 @@ class SubscriptionPoller:
             item = {**item, **reading.copy_of(self.desired, copied[1])}
         state = self.owners.get(owner)
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if version is not None and state is not None and state.record_id is not None:
-                if not self._same(await cache.login_of(conn, owner, KIND, hold=True), state, version):
-                    self.line(f"item_dropped owner={owner}")
-                    return False
+            if (
+                version is not None
+                and state is not None
+                and state.record_id is not None
+                and not self._same(await cache.login_of(conn, owner, KIND, hold=True), state, version)
+            ):
+                self.line(f"item_dropped owner={owner}")
+                return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
         return True
