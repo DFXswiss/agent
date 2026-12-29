@@ -353,7 +353,9 @@ Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md),
 Since [ADR-1276](platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) the hub merges by itself only a pull request whose head is in a class that changes nothing in production.
 Since the owner decision of 2026-12-26 it merges by itself only the pull requests of an admin ([The hub merges by itself](#the-hub-merges-by-itself)).
 Every other finished pull request into `develop` is merged on request ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), the owner's decision of 2026-12-21).
-An authorized agent - the authoring session with `github.merge`, a local agent or the hosted orchestrator with `agent-platform pr merge` - or a person asks the hub under the merge grant of the person it acts for (an admin's own request into a base that is no release branch needs none, `github.merge` always does), and the hub's executor merges exactly the pinned head once every condition below holds.
+An authorized agent - the authoring session with `github.merge`, a local agent or the hosted orchestrator with `agent-platform pr merge` - or a person asks the hub under the merge grant of the person it acts for.
+An admin's own request into a base that is no release branch needs none, `github.merge` always does.
+The hub's executor merges exactly the pinned head once every condition below holds.
 No person's click and no separate approval is needed because the requester is an agent; without a grant the hub answers `no_grant` and names who provides it.
 An agent asks only when its instructions ask for the merge: the task's instructions stay binding, and an order that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge.
 The classes are tests only, a bug fix with its test, and a feature behind a feature switch that stays off on staging and production (ADR-1276, correction of 2026-12-16).
