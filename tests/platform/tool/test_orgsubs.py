@@ -27,6 +27,7 @@ from agent_runner.crypto.log.state import ORG
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.subaddress import open_address, open_owner_address
 from agent_runner.quota.program_account import AUTH_CLAIM
+from tests.platform.kind_cases import body_of, each_kind, own_mailboxes
 
 from .fakes import onelist
 
@@ -1310,6 +1311,43 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     assert found == expected
     # never a secret of the record
     assert "pasted-token" not in json.dumps(found)
+
+
+@each_kind()
+def test_the_organizations_list_reads_a_login_by_the_same_rule(account: Account, subscription_kind: str) -> None:
+    """A field a later version added is passed over and any mailbox of `mailbox.json` is taken; one of another kind's
+    contract and a value the own contract does not allow are refused, for both kinds."""
+    _with_key(account)
+    own = body_of(subscription_kind)
+    foreign: Json = {KIND: {"account_id": "account-1"}, PROGRAM: {"rate_limit_tier": "tier-1"}}[subscription_kind]
+    cases: dict[str, Json] = {
+        "exact": {},
+        "grown": {"added_later": "a-later-value"},
+        "grown inside": {"use": {"pool": False, "orgs": [], "added_later": "a-later-value"}},
+        "foreign": foreign,
+        "forbidden": {"token": 5},
+        "no mailbox": {"mailbox": {**own_mailboxes()["basic"], "imap_port": 0}},
+    }
+    boxed: dict[str, Json] = {f"mailbox {name}": {"mailbox": box} for name, box in own_mailboxes().items()}
+    cases.update(boxed)
+
+    def shown(changed: Json) -> Json:
+        record = _program(account, kind=subscription_kind, plain=body_json({**own, **changed}))
+        if subscription_kind == PROGRAM:
+            account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
+        else:
+            rid = record["header"]["id"]
+            account.hub.records, account.hub.owners = {rid: record}, {rid: account.org}
+        listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+        [row] = listed["subscriptions"]
+        return dict(row)
+
+    found = {case: shown(changed) for case, changed in cases.items()}
+    refused = {case for case in cases if found[case].get("unverifiable") == "params_invalid"}
+    assert refused == {"foreign", "forbidden", "no mailbox"}
+    assert {found[case]["status"] for case in cases if case not in refused} == {found["exact"]["status"]}
+    assert {case for case in cases if found[case].get("own_mailbox")} == set(boxed)
+    assert "a-later-value" not in json.dumps(found)
 
 
 def _with_key(account: Account) -> None:

@@ -392,7 +392,7 @@ principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
   fetched_at:time device_id:uuid
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
-  device_id:uuid
+  device_id:uuid unreadable_since:time
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
@@ -1069,6 +1069,7 @@ session_figure_delta: metrics | id:number session_id:uuid requests:number input_
   operations:number failed_operations:number
 task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
+model_name: tasks | model_id:word label:clear
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

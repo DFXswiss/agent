@@ -64,6 +64,7 @@ from agent_hub.consumption.totals import STRIP, usage_totals
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events import paging
 from agent_hub.events.totals import TOTAL_MAX
+from agent_hub.models.names import label_sql
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
     FIGURE_NAMES,
@@ -91,7 +92,8 @@ _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
 _SESSIONS = (
     "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.model_access,"
     f" {', '.join(f'coalesce(u.{name}, 0)' for name in AI)}, coalesce(u.cost_micro_usd, 0), u.cost_basis,"
-    " (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id)"
+    " (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id),"
+    f" {label_sql('s.model_id')}"
     " FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = %(task)s"
 )
 _NEWEST_FIRST = " ORDER BY s.created_at DESC, s.id DESC"
@@ -104,8 +106,9 @@ _SUMMARY = (
 """The number of sessions of the task, their counters, their charges and their runtime in milliseconds: what the
 summary adds up from the rows of `_SESSIONS`, for an answer that lists only the first of them."""
 _MODELS = (
-    f"SELECT m.model_id, {', '.join(f'sum(m.{name})' for name in AI)}, sum(m.cost_micro_usd)"
-    " FROM hub.usage_model_counter m JOIN hub.session s ON s.id = m.session_id WHERE s.task_id = %s GROUP BY m.model_id"
+    f"SELECT m.model_id, {', '.join(f'sum(m.{name})' for name in AI)}, sum(m.cost_micro_usd),"
+    f" {label_sql('m.model_id')} FROM hub.usage_model_counter m JOIN hub.session s ON s.id = m.session_id"
+    " WHERE s.task_id = %s GROUP BY m.model_id"
 )
 _WORKVMS = (
     "SELECT u.entity_id, w.session_id FROM (SELECT DISTINCT m.entity_id FROM hub.metric_sample m"
@@ -324,14 +327,15 @@ def _models(connection: Connection, task: UUID, total: Mapping[str, int], value:
     rows = []
     rest = {name: total[name] for name in AI}
     rest_value = value
-    for model, *values in connection.execute(_MODELS, (task,)).fetchall():
+    for model, *values, label in connection.execute(_MODELS, (task,)).fetchall():
         ai = _ai(values[: len(AI)])
         for name in AI:
             rest[name] -= ai[name]
         rest_value -= int(values[-1])
-        rows.append({"model_id": model, **ai, "value_micro_usd": int(values[-1])})
+        rows.append({"model_id": model, "model_label": label, **ai, "value_micro_usd": int(values[-1])})
     if any(rest.values()) or rest_value:
-        rows.append({"model_id": None, **_ai(rest[name] for name in AI), "value_micro_usd": rest_value})
+        nameless = {"model_id": None, "model_label": None}
+        rows.append({**nameless, **_ai(rest[name] for name in AI), "value_micro_usd": rest_value})
     return sorted(rows, key=lambda row: (-row["tokens"], row["model_id"] is None, row["model_id"] or ""))
 
 
@@ -402,7 +406,7 @@ def _session_json(row: tuple[Any, ...], now: datetime, figures: Mapping[str, Any
     (`_with_subscriptions`)."""
     session_id, parent, depth, state, model, created, ended, access = row[:8]
     ai = _ai(row[8 : 8 + len(AI)])
-    cost = int(row[-3])
+    cost = int(row[-4])
     return _Row(
         session_id,
         (access, ai["tokens"], ended is not None),
@@ -413,13 +417,14 @@ def _session_json(row: tuple[Any, ...], now: datetime, figures: Mapping[str, Any
             "role": "main" if depth == 0 else "subagent",
             "state": state,
             "model_id": model,
+            "model_label": row[-1],
             "created_at": format_time(created),
             "ended_at": None if ended is None else format_time(ended),
             "runtime_ms": _runtime_ms(row, now),
             **ai,
             "value_micro_usd": cost,
-            "cost_basis": row[-2],
-            "charged_micro_usd": int(row[-1]),
+            "cost_basis": row[-3],
+            "charged_micro_usd": int(row[-2]),
             "cpu": cpu_json(figures),
             "memory": memory_json(figures),
             "equivalent": held.json(cost),
@@ -520,7 +525,7 @@ def _every_session(
     for row in connection.execute(f"{_SESSIONS}{_NEWEST_FIRST}", of).fetchall():
         for name, value in zip(AI, row[8 : 8 + len(AI)], strict=True):
             ai[name] += int(value)
-        charged, runtime, count = charged + int(row[-1]), runtime + _runtime_ms(row, now), count + 1
+        charged, runtime, count = charged + int(row[-2]), runtime + _runtime_ms(row, now), count + 1
         if count <= ROWS_MAX:
             listed.append(_session_json(row, now, own.get(row[0]), held.get(row[0], Reserved())))
     return _Breakdown(listed, count, ai, charged, runtime, total)

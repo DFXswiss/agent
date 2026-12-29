@@ -69,3 +69,20 @@ def body_of(kind: str, name: str = "oauth-login", root: Path = ROOT) -> dict[str
     path = root / "contracts/fixtures/credentials" / kind / "valid" / f"{name}.json"
     body: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return body
+
+
+def own_mailboxes(root: Path = ROOT) -> dict[str, dict[str, Any]]:
+    """Every own mailbox a stored login of any kind may hold, by a name for it: each valid fixture of
+    `contracts/credentials/mailbox.json`, one with a name and an SMTP server, and ones with a field a later version
+    added, also inside their parts."""
+    folder = root / "contracts/fixtures/credentials/mailbox/valid"
+    found = {path.stem: body_of("mailbox", path.stem, root) for path in sorted(folder.glob("*.json"))}
+    added = {"added_later": "a-later-value"}
+    released, signed = found["released"], found["provider-sign-in"]
+    return {
+        **found,
+        "named-smtp": {**found["smtp"], "name": "office"},
+        "grown": {**found["basic"], **added},
+        "grown-release": {**released, "use": {**released["use"], **added}},
+        "grown-sign-in": {**signed, "oauth": {**signed["oauth"], **added}},
+    }

@@ -63,12 +63,12 @@ from agent_hub.capacity import later as work_starts
 from agent_hub.capacity import starts
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
-from agent_hub.db.pool import open_pool
+from agent_hub.db.pool import open_pool, transaction
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
-from agent_hub.models import access
+from agent_hub.models import access, names
 from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
@@ -1148,6 +1148,8 @@ def start_hub(
 ) -> Iterator[HubHarness]:
     """Build and run an app (lifespan entered) with contract checks on its test client."""
     keys = KeyRing(pool, clock)
+    with transaction(pool) as connection:  # as the job `models.names` does before the hub serves
+        names.fill(connection, config.model_catalog.labels())
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)

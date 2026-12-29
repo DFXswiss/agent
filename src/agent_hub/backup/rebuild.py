@@ -102,6 +102,7 @@ NOT_PROJECTED = frozenset(
         "gh_delivery_gap",
         "github_held_total",
         "github_quota_identity",
+        "model_name",
         "operation_count",
         "operation_count_delta",
         "session_figure",
@@ -136,6 +137,7 @@ fold of the job `analysis.session_figures`, migrations `20261226123000_session_f
 `20261227073010_session_figure_locked`).
 Neither is `task_figure` a projection to compare: the job `consumption.task_figures` computes the figures of the tasks
 again all the time, those of a running session with the hub clock (migration `20261229023000_task_figures`).
+Nor is `model_name`: the job `models.names` writes it from the configuration (migration `20261229060700_model_name`).
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.

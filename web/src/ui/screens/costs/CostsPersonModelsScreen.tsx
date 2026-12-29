@@ -5,6 +5,7 @@
 // amount and the tokens; a search by the model's name in the rows the page holds; the period kept in the address.
 import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
+import { rowModel } from '../../../core/chat/claude';
 import { MODEL_SORTS, type ModelRow, partTarget, readModels } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
@@ -37,7 +38,7 @@ export function CostsPersonModelsScreen() {
       getKey={modelKey}
       Row={ModelLine}
       rowAttributes={modelAttributes}
-      text={(row) => row.modelId ?? unknown}
+      text={(row) => `${rowModel(row, unknown)} ${row.modelId ?? ''}`}
       searchLabel={t('costs.models.search')}
       ready={read.answer !== null}
       tableHead={<ModelHead />}

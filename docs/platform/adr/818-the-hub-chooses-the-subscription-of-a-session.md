@@ -359,6 +359,10 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   order of its gateway take that one (`agent_runner.prompts.resume.child_model`); a child placed on another device
   takes the required model its entry lists.
   Only an answer without a model (an older hub, a forgotten answer) leaves the request's model to count.*
+
+  *Amended 2026-12-29 with the retired models of [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (pull request #4241):
+  a `child_model` with `model_id` null is the hub's decision as well - the runner starts the child on its program's default, also against the request's `model_id`, and the start keeps that.
+  Only an answer without `child_model` (an older hub) leaves the request's model to count; when the answer of a hub that decides the model is forgotten, the model of the child's own entry counts before it.*
 - **The runner checks, and never chooses** (ADR-090 §3).
   For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the

@@ -57,13 +57,27 @@
               "$ref": "../common.json#/$defs/time"
             },
             "agent_version": {
-              "$ref": "../common.json#/$defs/version_text"
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/version_text"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "model_access": {
               "$ref": "../common.json#/$defs/model_access"
             },
             "model_id": {
-              "$ref": "../common.json#/$defs/model_id"
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "claude_session_id_present": {
               "type": "boolean"
@@ -121,13 +135,27 @@
               "$ref": "../common.json#/$defs/time"
             },
             "agent_version": {
-              "$ref": "../common.json#/$defs/version_text"
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/version_text"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "model_access": {
               "$ref": "../common.json#/$defs/model_access"
             },
             "model_id": {
-              "$ref": "../common.json#/$defs/model_id"
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "claude_session_id_present": {
               "type": "boolean"
@@ -174,13 +202,27 @@
               "$ref": "../common.json#/$defs/time"
             },
             "agent_version": {
-              "$ref": "../common.json#/$defs/version_text"
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/version_text"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "model_access": {
               "$ref": "../common.json#/$defs/model_access"
             },
             "model_id": {
-              "$ref": "../common.json#/$defs/model_id"
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "claude_session_id_present": {
               "type": "boolean"

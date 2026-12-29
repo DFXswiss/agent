@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import credentials, credkey
+from agent_platform import credentials, credkey, subscriptions
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -21,8 +21,8 @@ from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
 from agent_runner.model import operator
 from agent_runner.quota import program_account
-from agent_runner.subscription_kinds import BY_KIND
-from tests.platform.kind_cases import body_of, each_kind
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
+from tests.platform.kind_cases import ROOT, body_of, each_kind, own_mailboxes
 
 from .conftest import Tool, pair_user
 from .hubfake import HubFake, User, now_ms_text
@@ -81,6 +81,15 @@ def primary_body(kind: str) -> dict[str, Any]:
     body = {**body_of(kind), **body_of(kind, "own-mailbox"), "name": "Mine", "note": "for my sessions"}
     assert credentials.valid_body(kind, body)
     return body
+
+
+def _fields(kind: str) -> set[str]:
+    schema = json.loads((ROOT / "contracts/credentials" / f"{kind}.json").read_text(encoding="utf-8"))
+    return {name for form in schema.get("anyOf", [schema]) for name in form["properties"]}
+
+
+FIELDS = {entry.kind: _fields(entry.kind) for entry in SUBSCRIPTIONS}
+"""Every field the contract of a kind of subscription names."""
 
 
 def key_of(hub: HubFake, user: User, epoch: int) -> bytes:
@@ -204,7 +213,8 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert address == "gpt@example.com"
     row = hub.credentials[(account.id, "openai_subscription")]
     assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
-    # `credentials list` shows of the login its address, its kind and its expiry, never the token
+    # `credentials list` shows of the login its address, why that is not one of the token (which names none that can be
+    # read here), where it comes from and its expiry, never the token
     code, listing = tool.run("credentials", "list")
     assert code == 0, listing
     listed = {row["kind"]: row for row in listing["credentials"]}
@@ -212,7 +222,12 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     login = listed["openai_subscription"]
     assert login["status"] == "verified"
     shown = {name: login[name] for name in set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"}}
-    assert shown == {"email": "gpt@example.com", "origin": "pasted_token", "expires_at": "2026-12-31T12:00:00.000Z"}
+    assert shown == {
+        "email": "gpt@example.com",
+        "address_fallback": "token_unreadable",
+        "origin": "pasted_token",
+        "expires_at": "2026-12-31T12:00:00.000Z",
+    }
     assert STORED_TOKEN not in json.dumps(listing)
 
     def stored() -> dict[str, str]:
@@ -504,6 +519,42 @@ def test_unreadable_records_block_the_rotation(tool: Tool, hub: HubFake, account
     assert blocked["kinds"] == ["github", "anthropic_api_key", "mailbox"]
     assert account.cred_epoch == 1
     assert len([key for key in hub.credentials if key[0] == account.id]) == 4
+
+
+@each_kind()
+def test_a_login_with_an_added_field_is_rotated_unchanged(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """A field a later version added blocks no rotation and is sealed again with the rest; a login with a field of
+    another kind's contract, or a value its own does not allow, still blocks it."""
+    login = primary_body(subscription_kind)
+    [other] = [entry.kind for entry in SUBSCRIPTIONS if entry.kind != subscription_kind]
+    named = {name for item in SUBSCRIPTIONS for name in FIELDS[item.kind]}
+    assert named == subscriptions.NAMED_FIELDS
+    foreign = min(FIELDS[other] - FIELDS[subscription_kind])
+    for body in ({**login, foreign: "x"}, {**login, "token": 5}):
+        seal(hub, account, subscription_kind, body)
+        blocked = tool.run("credentials", "rotate", "--force")[1]
+        assert (blocked["error"], blocked["kinds"]) == ("credentials_blocked", [subscription_kind])
+    grown = {**login, "mailbox": {**login["mailbox"], "added_later": 1}, "added_later": {"any": ["value"]}}
+    seal(hub, account, subscription_kind, grown)
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert (code, rotated["status"], rotated["records"]) == (0, "rotated", 1)
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    assert parse_json(open_credential(key_of(hub, account, 2), record, account.identity.sig_public())) == grown
+
+
+@each_kind()
+@pytest.mark.parametrize("name", sorted(own_mailboxes()))
+def test_a_login_with_any_stored_mailbox_is_rotated_unchanged(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, name: str
+) -> None:
+    login = {**primary_body(subscription_kind), "mailbox": own_mailboxes()[name]}
+    seal(hub, account, subscription_kind, login)
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert (code, rotated.get("status"), rotated.get("records")) == (0, "rotated", 1)
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    assert parse_json(open_credential(key_of(hub, account, 2), record, account.identity.sig_public())) == login
 
 
 def test_holder_losses(tool: Tool, hub: HubFake, account: User) -> None:
