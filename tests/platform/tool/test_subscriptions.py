@@ -966,13 +966,16 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     left = {"kind": "setup_token"} if kind == KIND else {"relogin": "logged_out"}
     assert held(hub, account, kind) == {"name": "Seat", "email": "gpt@example.com", **left}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
-    # the owner's words are no new login, the logout is none of them; an older hub knows neither the field nor the
-    # signature, and the newer one is left out first
+    # the owner's words are no new login, the logout is none of them; an older hub knows neither the fields nor the
+    # signature, and the newest one is left out first
     older = form == "older-hub"
-    changed, ended = ([True, True, False], [False, False]) if older else ([True], [False])
+    changed, ended = ([True, True, False], [False] * 3) if older else ([True], [False])
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
     assert said == [*changed * 3, *ended]
-    # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
+    # the hub is told that the login ended; one that does not know the word takes it for a new login, so it brings the
+    # account's address all the same (ADR-1892 section 6e)
+    ends = [True, False, False] if older else [True]
+    assert [put.get("logout", False) for put in state_of(hub).kind_puts] == [*[False] * len(changed) * 3, *ends]
     assert ["address" in put for put in state_of(hub).kind_puts] == [*[False] * len(changed) * 3, *[True] * len(ended)]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     if form == "older-hub" and kind == PROGRAM_KIND:

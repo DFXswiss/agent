@@ -142,8 +142,11 @@ function device(t: CredWorld) {
   };
 }
 
-/** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
-const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+/** What an older device announces that runs the first program's login with its options, but would store it without the
+ *  name and the note of the record it replaces; every login needs the address (ADR-1892 section 6e). */
+const OLDER_LOGINS = ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'];
+/** ... and one that keeps them. */
+const LOGINS = [...OLDER_LOGINS, 'subscriptions.own_words'];
 /** What a device that runs the second program's login alone announces. */
 const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
 /** ... and one that takes its options and keeps the mailbox of the record it replaces. */
@@ -878,6 +881,39 @@ describe('Claude subscription', () => {
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
+  });
+
+  it('offers only a device that keeps the record’s mailbox, name and note, also when the hub prefers another', async () => {
+    const t = await world();
+    const older = t.devices[0]!;
+    await t.world.batch(t.me, [
+      { type: 'device_assign', device: older.id, wg: t.wg, platform_seq: t.platform.seqs.get(older.id)! },
+    ]);
+    (await import('../../src/core/store/slices/orgs')).setLog(t.store, t.org, t.world.log!);
+    const d = device(t);
+    const old = { ...deviceRow(t, OLDER_LOGINS), device_id: older.id, kind: 'platform' };
+    // alone it cannot run this login, although it serves the purpose
+    t.client.on('GET /v1/me/devices', () => ({ devices: [old], preferred: older.id }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('claude.connect'));
+    expect(await screen.findByTestId('claude.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    t.client.on('GET /v1/me/devices', () => ({ devices: [old, deviceRow(t)], preferred: older.id }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    const select = await screen.findByTestId('claude.devices.select');
+    expect(select).toHaveValue(t.device.id);
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: 'claude@example.com' } });
+    fireEvent.click(screen.getByTestId('claude.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(await d.opened(0)).toEqual({ mode: 'manual', email: 'claude@example.com' });
+    // one that lost its runner's word since the choice is asked nothing
+    fireEvent.click(screen.getByTestId('claude.close'));
+    fireEvent.click(screen.getByTestId('claude.connect'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, OLDER_LOGINS)] }));
+    fireEvent.click(screen.getByTestId('claude.start'));
+    expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'no_device_available');
+    expect(d.sent).toHaveLength(1);
   });
 
   it('connects through the relay: link, pasted code as follow-up, e-mail; the token never shows', async () => {

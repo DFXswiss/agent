@@ -4,8 +4,8 @@
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
-// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
-// what that one needs (`needs`) it names in the figures alone.
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`
+// and no `logout`; what that one needs (`needs`) it names in the figures alone.
 // Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -279,7 +279,8 @@ export async function manageWorld(options: ManageOptions = {}) {
     t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn(kind)[1].record }));
     t.client.on(`PUT ${byKind}`, (sent) => {
       // a field an older hub does not know: it points at the body
-      if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      if (older && ['same_login', 'logout'].some((field) => field in (sent as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
       // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
       const { same_login: words } = sent as { same_login?: boolean };
       checkAddresses(sent as AddressedWrite, !older && words !== true, []);

@@ -86,6 +86,13 @@ record's sealed use may have changed; a primary login lends nobody anything. A f
 the account's naming of the writer's own subscription. A kind that is no subscription with it, and a write without a
 stored version to keep (`expected_version` 0), is `400 params_invalid`.
 
+**A write that ends the login** (`logout: true`, ADR-1882 as amended on 2026-12-29). A logout seals the record without a
+token, which the hub cannot see either, and it brings the `address` of its account, because a hub from before takes it
+for a login. With the word it has the effects of a logout by ID (`PUT /v1/subscriptions/{id}` without `address`): no
+task continues, no used-up mark, block or stored address ends, a renewal the device still makes for the former login
+ends, and the access of the owner's live sessions is decided again. It is refused where `same_login` is, with it, and
+with an `account_ref`, which names the account of a login (`400 params_invalid`).
+
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
 transaction (`agent_hub.telegram.store`): another user's bot is `409 id_conflict` with reason `bot_in_use`. A device
@@ -220,6 +227,8 @@ class PutBody(RecordBody):
     other kind."""
     addresses: Addresses | None = None
     same_login: Literal[True] | None = None
+    logout: Literal[True] | None = None
+    """The new version of a subscription holds no login any more (module docstring)."""
     expected_sig: Signature | None = None
 
 
@@ -346,15 +355,23 @@ def bind_scheduler(context: HubContext) -> None:
     scheduler_settings.bind(context.config)
 
 
+def _said(body: PutBody, subscription: bool) -> tuple[bool, bool]:
+    """What the write says of its login: it is the stored one, it ended (module docstring); at most one of the two."""
+    words_only, logout = body.same_login is True, body.logout is True
+    if (words_only or logout) and (not subscription or body.expected_version == 0):
+        raise HubError("params_invalid")
+    if logout and (words_only or body.account_ref is not None):
+        raise HubError("params_invalid")
+    return words_only, logout
+
+
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
     subscription = found_kind in records.SUBSCRIPTION_KINDS
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
-    words_only = body.same_login is True
-    if words_only and (not subscription or body.expected_version == 0):
-        raise HubError("params_invalid")
+    words_only, logout = _said(body, subscription)
     if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
@@ -373,8 +390,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # the owner, the record, then its naming: the order of every write of a record and of a measurement
             accounts.hold(connection, user, found_kind)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
-            # own subscription (`occasions.new_version`); read before this upload names its account
-            same = words_only or accounts.same(connection, user, body.account_ref, found_kind)
+            # own subscription (`occasions.new_version`), as a logout does; read before this upload names its account
+            same = words_only or logout or accounts.same(connection, user, body.account_ref, found_kind)
         # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
         # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
         # login's (`limits._STREAK`, `limits.GRACE`)
@@ -399,9 +416,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             given=given(body.address, body.addresses, needed=not words_only),
             expected_sig=sig_bytes(body.expected_sig),
         )
-        if subscription and change.stored and not (words_only and body.account_ref is None):
+        if subscription and change.stored and not logout and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
-            # account since the write keeps its naming, and so does a write that leaves the login alone
+            # account since the write keeps its naming, and so does a write that leaves the login alone; the naming of a
+            # login that ended stays that of the former version, as after a logout by ID
             accounts.uploaded(connection, user, body.account_ref, now, found_kind)
         if change.stored and found_kind in ADDRESSED:
             # ADR-1892 section 6e: the upload brings the account's address for the owner's organizations. One of
@@ -418,14 +436,15 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             if change.stored:
                 claims.carry(connection, [UUID(str(body.record["header"]["id"]))])
             return change, account, effects  # the login is the one the last decisions were made on
-        if change.stored:
+        if change.stored and not logout:
             # E-05 (ADR-079): tasks that failed for want of model access continue by themselves; a repeat of the stored
             # bytes is no new login (each login seals a version of its own), so it starts no further attempt
             model_retry.after_credential(connection, user, found_kind, now, effects)
         # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
         # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
         # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none
-        pending.credential(connection, effects, user, found_kind, now)
+        # (a logout ends no block, as a removal does not)
+        pending.credential(connection, effects, user, found_kind, now, removed=logout)
         return change, account, effects
 
     change, account, effects = await _in_transaction(context, work, once_more=True)

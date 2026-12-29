@@ -332,7 +332,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
 
     def kind_put(request: Request, body: Json, kind: str) -> tuple[int, Any]:
         found.kind_puts.append(body)
-        if found.older and body.keys() & {"same_login", "expected_sig"}:
+        if found.older and body.keys() & {"same_login", "logout", "expected_sig"}:
             return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
         hub.address_rule = not found.older
         return original_kind_put(request, body, kind)

@@ -3666,7 +3666,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
   - Request → Response: → record (`04-crypto.md` §4.4)
 - Endpoint: `PUT /v1/me/credentials/{kind}`
   - Right: user
-  - Request → Response: `{record,expected_version,expected_sig?,account_ref?,bot_id?,same_login?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` (0 = create) → `{version}`; `409 version_conflict`.
+  - Request → Response: `{record,expected_version,expected_sig?,account_ref?,bot_id?,same_login?,logout?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` (0 = create) → `{version}`; `409 version_conflict`.
     `expected_sig` as in `PUT /v1/subscriptions/{id}`.
     `bot_id` (ADR-706) is required for `telegram_bot` and refused for every other kind (`400 request_invalid`, pointer `/bot_id`, also when it is missing).
     It is the bot's numeric ID in plaintext, kept in `hub.telegram_bot_use`;
@@ -3677,7 +3677,8 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     `address` and `addresses` only for the two subscription kinds (ADR-1892 §6e, as for `PUT /v1/subscriptions/{id}`): `address` is required (not with `same_login`), else `400 request_invalid` at `/address` with `detail.reason` `address_required`, and `addresses` for the owning organization of an organization's record;
     `same_login` (PR-3381, only `true`) only for a new version of a `claude_subscription` or `openai_subscription` (else `400 params_invalid`): only the owner's words changed, says the owner's client, so the write ends no used-up mark and no block, keeps the stored addresses, names none itself and decides no access again;
     such a write without `account_ref` leaves the account the last upload named;
-    without it every new version is a new login, except an upload that names the account of the stored one;
+    `logout` (ADR-1882 as amended on 2026-12-29, only `true`) only for a new version of the same two kinds, never with `same_login` or `account_ref` (else `400 params_invalid`): the record holds no login any more, says the owner's client, so the write continues no task and ends no used-up mark, no block and no stored address, and the hub decides the access of the live sessions again;
+    without either every new version is a new login, except an upload that names the account of the stored one;
     kind `kas` while both switches `org_kas` and `org_subscriptions` are on: `403 forbidden` with `detail.reason` `org_owned` (the KAS login is the organization's, `PUT /v1/orgs/{org}/kas`; a stored own record stays readable, deletable and rotated, ADR-418 as amended on 2026-12-23)
 - Endpoint: `DELETE /v1/me/credentials/{kind}`
   - Right: user
@@ -4169,7 +4170,7 @@ A login of a person's further subscription, of either agent program (`PUT /v1/su
 A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}`, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
 A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a browser's write by ID is one when it names the `address`.
 A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
-A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout by ID continue nothing.
+A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout (by ID without `address`, by kind with `logout`) continue nothing.
 The task row of such an orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);

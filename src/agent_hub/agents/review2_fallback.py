@@ -78,6 +78,7 @@ import psycopg
 
 from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
+from agent_hub.log.platform import PlatformState
 
 Connection = psycopg.Connection[Any]
 
@@ -334,9 +335,10 @@ def _unstartable(
 
 def _released_to(connection: Connection, orgs: set[str], program: str, *, jit_off: bool) -> set[str]:
     """Those of `orgs` a reviewer of `program` can start in on a subscription a person released for them, by name or
-    through the operator's pool, as `review_child._access` counts it: the hub's verdict verifies it and a device of the
-    organization opens it, of the pool alone a platform device (`shared.Release.only_pooled`). One statement while no
-    device of `orgs` opens such a record, none without an organization. `jit_off` as in `shared.released_in`."""
+    through the operator's pool, as `review_child._access` counts it: a device of the organization opens it, of the pool
+    alone a platform device (`shared.Release.only_pooled`), and the hub's verdict verifies it for that kind of device
+    (`verdict.where`). One statement while no device of `orgs` opens such a record, none without an organization.
+    `jit_off` as in `shared.released_in`."""
     from agent_hub.agents import review_child  # noqa: PLC0415 - the review child imports this module
     from agent_hub.device.features import PROGRAM_PERSONAL  # noqa: PLC0415 - as `shared` in `_unstartable`
     from agent_hub.subscriptions import shared, verdict  # noqa: PLC0415 - the same
@@ -349,11 +351,21 @@ def _released_to(connection: Connection, orgs: set[str], program: str, *, jit_of
     lent = shared.lent(connection, sorted(opening), platform, kind, jit_off=jit_off)
     if not lent:
         return set()
-    judged = verdict.of_records(connection, [(item.id, item.owner) for item in lent], platform, kinds=(kind,))
-    verified = [item for item in lent if judged[item.id] == verdict.VERIFIED]
-    named = {org for item in verified for org in item.named}
-    pooled = {org for item in verified for org in item.pooled} - named
-    return named | shared.taking_further(connection, pooled, PROGRAM_PERSONAL, platform=True)
+
+    def verified(state: PlatformState | None) -> dict[UUID, shared.Release]:
+        asked = [item for item in lent if item.named or state is not None]
+        judged = verdict.of_records(connection, [(item.id, item.owner) for item in asked], state, kinds=(kind,))
+        return {item.id: item for item in asked if judged[item.id] == verdict.VERIFIED}
+
+    found = verdict.where(verified, platform, (True, False)).values()
+    there = {org for item, on in found if on.there for org in (*item.named, *item.pooled)}
+    elsewhere = {org for item, on in found if on.elsewhere for org in item.named}
+    both = there & elsewhere  # whatever kind the device of the organization is that opens released records
+    return (
+        both
+        | shared.taking_further(connection, there - both, PROGRAM_PERSONAL, platform=True)
+        | shared.taking_further(connection, elsewhere - both, PROGRAM_PERSONAL, elsewhere=True)
+    )
 
 
 def _in_effect() -> list[tuple[str, str, str]]:

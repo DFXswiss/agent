@@ -1343,11 +1343,21 @@ The owner ordered that no difference between the kinds remains.
    A record can be verified for platform devices and not for the devices of an organization, because the organizations whose log a device reads differ (`verdict.where`).
    The placement judged that per kind of device already; the choice of a program, the hosted orchestrator and the attempts after a login (`agents.choice.Access.where`, `agents.hosted_choice`, `sessions.model_kinds`) now ask the same question, for both programs.
    So an access that only a device of another kind could open starts no attempt, and one that is valid on a device that is there is not passed over.
+   The request of a Review 2 reviewer asks it as well (`review_child._verified`, `review2_fallback._released_to`): only the second program's subscriptions are judged before their reviewer exists, so one that verifies on the organization's own devices alone led to the fallback, while a first-program reviewer reached such a record.
+   The model picker, the figures of the shared subscriptions and the substitutes of an own login judge both programs once with the verified platform state, in the same way, and stay as they are.
+6. **A logout is no login.**
+   The write by kind took every new version that did not say `same_login` for a login, so a logout of the primary record continued the owner's waiting tasks and ended the used-up marks, which the logout of a further record by its ID never did.
+   The clients now say `logout`, and the hub treats it like the one by ID, for both programs.
+   A hub from before does not know the word and is asked again without it, so the logout still brings the account's address.
+7. **"Model access" logs in only where the record keeps its own.**
+   Its login names no record, so for either program it is offered on, and sent to, only a device that keeps the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`, `keepsPrimary`: for the first program `subscription_parallel` with `subscriptions.own_words`, as `claude login` of the agent tool).
+   When the hub prefers an older device, the first online one in the hub's order that qualifies is preselected.
+   The automatic login of the first program waits for the person at a check for humans, as the second one's.
 
 What stays different: `--program` is the short form for the second program's own login, `--id` names a subscription of either one.
 A hub from before answers the move of the first program's primary record with `400 request_invalid`, and nothing moves.
 
-No table, contract or feature token changes.
+No table or feature token changes; the one new field is `logout` (`contracts/changes/SUBSCRIPTION-LOGOUT-SAID.md`).
 
 ## What remains before the preferred model applies
 

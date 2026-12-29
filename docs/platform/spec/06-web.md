@@ -5339,16 +5339,17 @@ German addresses the person as "du" and says "Session".
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
-  The device choice offers only
-  devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
-  new subscription and of the agent tool's login), never one whose login program is missing (it announced
+  The login names no record, so the device choice offers only
+  devices that keep the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`: `GET /v1/me/devices?purpose=subscription_parallel`, of these the ones that announced `subscriptions.own_words`, the choice
+  of `claude login` of the agent tool), never one whose login program is missing (it announced
   `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
-  when a device of the user announced it.
+  when a device of the user announced it, or that a newer release of the device is needed.
+  When the device the hub prefers is an older one, the first online one in the hub's order is preselected; the start checks the device once more (`no_device_available`, nothing is sent).
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
-  `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
+  `claude.login` with "automatic" mode (a check for humans waits for the person, `extended`); progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
-  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
+  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`primaryLoginDevices`:
   `GET /v1/me/devices?purpose=program_parallel`, a device that announced `login.program`, `login.program_options` and
   `subscriptions.addresses`; when the user's devices can't,
   the section says that a newer release of the device is needed) and sends the device request

@@ -8,14 +8,18 @@
 // (ADR-100 section 4): a check for humans in the device's login sandbox is shown as its picture (`HumanCheck`); the
 // owner's click goes to the device, "sign in myself" gives the automation up; the reason why the automation gave up is
 // named with the link. Where the device offers the sandbox's screen, the button that takes it over stands below
-// (ADR-106 section 3a). Only devices that can run the login are offered (`loginDevices`, never one whose login program
+// (ADR-106 section 3a). Only devices that can run the login are offered (never one whose login program
 // is missing; 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
 // of 2026-12-27: both log in alike) runs through the same flow; it differs only in how a person confirms: at the
-// address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself; a
-// device takes it only when it keeps the mailbox a stored record holds (`loginDevices` with `parallel`).
+// address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself.
+// Neither names a record, so only devices that keep what the stored one holds are offered (`primaryLoginDevices`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
-import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
+import {
+  primaryLoginDevices,
+  type Program,
+  startPrimaryProgramLogin,
+} from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -58,8 +62,6 @@ interface Flow {
   readonly done: string;
   /** Its login of the relay names no account: the person names the address first (ADR-1892 section 6e). */
   readonly asksEmail: boolean;
-  /** The devices it may run on, the preselected one among them. */
-  readonly devices: (context: TasksContext, program: Program) => ReturnType<typeof loginDevices>;
   readonly send: typeof startLogin;
 }
 
@@ -72,7 +74,6 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     manual: 'credentials.claude.mode.manual',
     done: 'credentials.claude.done',
     asksEmail: true,
-    devices: (context, program) => loginDevices(context, program),
     send: startLogin,
   },
   openai: {
@@ -83,7 +84,6 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     manual: 'credentials.program-login.mode.manual',
     done: 'credentials.program-login.done',
     asksEmail: false,
-    devices: (context, program) => loginDevices(context, program, true),
     send: startPrimaryProgramLogin,
   },
 };
@@ -341,7 +341,7 @@ export function LoginFlow({
   const id = testIdOf(program);
   const flow = FLOWS[program];
   // the picker reads the devices again when this changes
-  const load = useCallback((context: TasksContext) => FLOWS[program].devices(context, program), [program]);
+  const load = useCallback((context: TasksContext) => primaryLoginDevices(context, program), [program]);
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
   const [email, setEmail] = useState('');

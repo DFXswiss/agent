@@ -14,7 +14,7 @@ export const unknownField = (error: unknown): boolean =>
   error.detail.pointers[0] === '';
 
 /** The fields of a write an older hub may not know, the newest one first (`NEWER` of `agent_platform.sublist`). */
-const NEWER: readonly string[] = ['compared', 'expected_sig', 'same_login'];
+const NEWER: readonly string[] = ['logout', 'compared', 'expected_sig', 'same_login'];
 
 /** `PUT` with every field of `newer` the hub knows: one that does not know a field refuses the write and is asked once
  *  more without it, the newest field first. `expected_version` holds in every case. */

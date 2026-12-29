@@ -1114,13 +1114,15 @@ def _seal_put(
     named: dict[str, Any] | None = None,
     primary: bool = False,
     same_login: bool = False,
+    logout: bool = False,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
-    so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
+    so there is a stored version. The write says whether its login is the stored one or ended (`same_login`, `logout`,
+    `sublist.store`).
     The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use."""
     latest = max(keys)
     fields = new_header(
@@ -1137,7 +1139,7 @@ def _seal_put(
     own_kind = kind if primary and org is None else None
     if own_kind is None and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    return sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login)
+    return sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login, logout=logout)
 
 
 def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, dict[int, bytes]]:
@@ -1679,9 +1681,9 @@ def _released(
 
 def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> dict[str, Any]:
     """`address` and `addresses` of a write that changes the login of the user's own primary record of either
-    provider - a logout: the hub takes it for a new login (`sublist.store`), which it stores only with its account's
-    address (ADR-1892 section 6e). `email` is the one the record named before the change, else the stored one is read; a
-    record whose account nobody names is refused (`address_unknown`)."""
+    provider - a logout: a hub from before the word `logout` takes it for a new login (`sublist.store`), and none stores
+    it without its account's address (ADR-1892 section 6e). `email` is the one the record named before the change, else
+    the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
@@ -1718,6 +1720,7 @@ def change(
     released: bool = False,
     only: sublist.Seen | None = None,
     compared: sublist.Compared | None = None,
+    ends: bool = False,
 ) -> dict[str, Any]:
     """Open the own subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1728,7 +1731,8 @@ def change(
     chooses for every record: the primary one of either provider is written by its ID with that use, and the hub ends
     its mark. Every write names the signature of the record it opened, so one deleted and created again meanwhile is
     `version_conflict` like a newer version. `only`: the change is made to the record in this state alone, in every
-    attempt; `compared`: and only while that other record is in its state (`sublist.Compared`)."""
+    attempt; `compared`: and only while that other record is in its state (`sublist.Compared`). `ends`: the edit ends
+    the login (`logout`), which the hub is told."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1770,6 +1774,7 @@ def change(
                 named=named,
                 primary=primary,
                 same_login=same,
+                logout=ends,
             )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
@@ -1828,7 +1833,7 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body["email"] = email
         revoke_at[0] = PROGRAM_REVOKE_AT
 
-    result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+    result = change(account, uuid_argument(args.id), edit, program_edit=program_edit, ends=True)
     return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0], **fallback}
 
 

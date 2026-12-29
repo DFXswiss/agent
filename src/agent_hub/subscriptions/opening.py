@@ -3,7 +3,8 @@
 
 - **What opens an access** (`Opening`): the credential key of its owner (`credentials.eligibility.owners_by_device`, the
   rule of the access decision, `eligible_owners`), the feature its record needs of the runner (`shared.Release.needs`)
-  and, for a record the operator's pool alone releases, a platform device (`shared.Release.only_pooled`). `places` says
+  and, for a record the operator's pool alone releases, a platform device (`shared.Release.only_pooled`). A caller that
+  judged the record per kind of device names the kinds it verifies on (`verdict.where`). `places` says
   which of some devices open which access, and `serving` which of them a new child on some accesses may go to
   (`agent_hub.agents.combinations.Combination.devices`).
 - **A duplicate own login** (`agent_hub.subscriptions.accounts`) is skipped only for another record of its account that
@@ -48,6 +49,8 @@ class Opening:
     owner: str
     needs: str | None = None
     pooled: bool = False
+    where: verdict.Where = verdict.ANYWHERE
+    """The kinds of devices its record verifies on, everywhere for a caller that judged it once."""
 
     @classmethod
     def of(cls, release: shared.Release) -> Opening:
@@ -65,7 +68,8 @@ class Machine:
 
     def takes(self, access: Opening) -> bool:
         """Its runner takes the kind of record; whether it holds the owner's key is `places`' to ask."""
-        return (access.needs is None or access.needs in self.opens) and (self.platform or not access.pooled)
+        opens = access.needs is None or access.needs in self.opens
+        return opens and (self.platform or not access.pooled) and access.where.on(self.platform)
 
 
 _MACHINE = (
