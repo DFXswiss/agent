@@ -5429,6 +5429,7 @@ judges only the newest of each device, the one with the highest `seq`.
     The header `Agent-Renewal-Features` names what the asking runner does with handed renewals (`central.program_renewal`, `central.renewal_freshness`; every runner of this release sends it with every request of its hub client, a hub of before ignores it).
     The features of the live channel do not tell that: after a rollback the older runner of the same certificate asks before its channel is back.
     A renewal that ended (`written`, `gone`, `superseded`) gets no further copy, also for an executor certified or joined since: the answer is `handed: true` with `confirmed: true` and its `outcome`, also while no executor would get it.
+    This holds as well for a hand-over at the same time as the confirmation: its copy ends with the renewal or is not stored (02-data-model.md §2.7).
     Only a request without a generation after a deletion of the ID is still stored, because the hub cannot tell which login it means.
     The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
     `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused` and every executor that may get the renewal has one sealed to its valid certification (a request names at most 8, so a device with more sends several): the device deletes its row.

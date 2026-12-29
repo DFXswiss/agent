@@ -344,6 +344,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # a new copy of a renewal opened again is marked (migration 20261229123000_renewal_reopened), and none
             # of one that ended is stored (migration 20261229133000_renewal_reopened_at)
             ("renewal_handover_reopened",),
+            # the end of a renewal ends the copies stored beside it (migration 20261229170000_renewal_settled)
+            ("renewal_handover_settled",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
             # migration 20261222193551_pr_link_auto_merge_pull)
@@ -786,6 +788,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
+        "renewal_handover_settled",  # migration 20261229170000_renewal_settled
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

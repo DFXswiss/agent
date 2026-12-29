@@ -724,6 +724,38 @@ def test_an_address_nobody_proves_finds_no_record(  # noqa: PLR0917 - the cases
 
 
 @each_kind()
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("proof", [None, "verified", "typed"])
+def test_an_address_nobody_proves_is_never_written_into_an_own_record(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, proof: str | None, use: str, subscription_kind: str
+) -> None:
+    """Review 2 of #4375: the rule of every provider and of every caller. The record holds the same token and names no
+    address; with the one of another account the next login of that account would take its place."""
+    login = {**pasted(subscription_kind), "token": "opaque-held", "email": "seat@example.com"}
+    named = "email" in body_of(subscription_kind)  # else the form of the provider leaves a missing address out
+    nameless = {**{key: value for key, value in login.items() if key != "email"}, **({"email": None} if named else {})}
+    before = {**nameless, **KEPT_WORDS[use]}
+    held = further(hub, account, subscription_kind, before)
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        [record], closed = ownlogins.own_logins(opened, subscription_kind)
+        proofs = {} if proof is None else {proof: True}
+        answer = ownlogins.into(opened, subscription_kind, record, login, **{"verified": False, **proofs})
+    finally:
+        opened.close()
+    assert (closed, answer is not None and answer["stored"]) == ([], proof is not None)
+    if proof is not None:
+        assert further_body(hub, account, held) == {**login, **KEPT_WORDS[use]}
+        return
+    said = {"stored": False, "reason": "unchanged", "email": None, **credentials.whom(held, record.use)}
+    assert (answer, state_of(hub).puts, state_of(hub).address_puts) == (said, [], [])
+    # a login of that address, by the word of its token or of the person, finds no record there
+    code, stored = paste(tool, subscription_kind, pasted(subscription_kind)["token"])
+    assert (code, stored["stored"], stored["subscription_id"] != held) == (0, True, True), stored
+    assert further_body(hub, account, held) == before
+
+
+@each_kind()
 @pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
 @pytest.mark.parametrize("own", [True, False])
 def test_a_full_login_alone_of_its_account_takes_the_token(  # noqa: PLR0917 - the cases

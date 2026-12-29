@@ -51,7 +51,7 @@ holds a key; it checks the signature with the sender's public key.
   Without either it is the present record's as well, unless a removed record of the same ID was of another kind: then
   the renewal may be of that one and the kind is unknown (null). Such a copy goes only to an executor that takes every
   kind. A copy stored without a kind gets it with the next hand-over that knows it; a copy that has one is not
-  locked, and those that change are locked in the order of `confirm` (`_LOCKED`).
+  locked, and one that another transaction holds is left to the hand-over after that (`_name_kind`).
 - **Confirm** (`confirm`, `POST /v1/device/renewal-handovers/confirm`, the executor that holds the copy - addressed to
   it and sealed to its valid certification, else `404 not_found`):
   `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists),
@@ -68,9 +68,13 @@ holds a key; it checks the signature with the sender's public key.
   after a rollback its late confirmation of one login would end the renewal of the next.
 - **A renewal that ended** (`written`, `gone`, `superseded`) gets no further copy, whoever asks: an executor that was
   certified or joined since would write a renewal that is settled. `hand_over` answers with its end, also while nobody
-  would get it, and the trigger `renewal_handover_reopened` stores no copy with a generation of it, whichever hub code
+  would get it, and the trigger `renewal_handover_reopened` stores no copy of it, whichever hub code
   asks. A request without a generation after a removal of the ID is the one exception: nobody knows which login it
   means, so its copy is stored as before. `refused` ends no renewal: another executor may still open its copy.
+- **A new copy and the end of its renewal never miss each other** (migration `20261229170000_renewal_settled`): the
+  database serialises them by a lock of the transaction on sender, record and replaced version, whichever hub code
+  asks. The trigger of a new copy takes it before it looks for the end; the trigger `renewal_handover_settled` takes it
+  after a confirmation that ends a renewal and then ends every open copy that confirmation did not see.
 - **A renewal opened again** (`reopened`, migration `20261229123000_renewal_reopened`): its confirmation may have meant
   another login, so it is open although it holds one, for every function here (`_OPEN`). Its record may hold a later
   renewal of the same refresh token by now, so only an executor that announced `central.renewal_freshness` is listed it
@@ -89,9 +93,10 @@ holds a key; it checks the signature with the sender's public key.
   request names (header `Agent-Renewal-Features`), never the last announcement of its live channel alone: after a
   rollback the older runner of the same certificate asks before its channel is back. The announcement decides only for
   whom a copy is stored; a copy is of no use to a runner that is not listed it.
-- **One order of the locks**: a new copy with a generation and a confirmation that ends a renewal first lock its copy
-  with the lowest ID (`_FIRST`, the trigger), then the others by their ID (`_LOCKED`). So a copy is either there for the
-  confirmation or not stored after it, and none of them waits for the other in a circle.
+- **One order of the locks**: the confirmations that end one renewal run one after the other (`_SETTLING`), lock its
+  copies by their ID (`_LOCKED`) and then take the lock of the triggers. A hand-over takes that lock with its first new
+  copy and waits for no row after it. So none of them waits for the other in a circle, and the hub code of before,
+  which locks its rows and then meets the trigger, keeps the same order.
 
 Nothing is ever deleted (E-66): a confirmed hand-over keeps its row; the hub inserts a row, sets its confirmation once
 (once more for a renewal opened again) and gives a row without a kind its kind once, nothing else, and the writer has
@@ -140,16 +145,14 @@ _OTHER_KIND = (
 credential records (`records.removed`)."""
 _LOCKED = (
     "WITH own AS (SELECT id FROM hub.renewal_handover"
-    " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND {rows} ORDER BY id FOR UPDATE) "
+    " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND {rows} ORDER BY id FOR UPDATE{free}) "
 )
-"""The copies of one hand-over a statement changes, locked by their ID: the one order of every statement that changes
-several of them, so a hand-over and a confirmation at the same time wait for each other and never deadlock."""
-_FIRST = (
-    "SELECT 1 FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
-    " AND generation IS NOT DISTINCT FROM %s ORDER BY id LIMIT 1 FOR UPDATE"
-)
-"""The copy of a renewal a confirmation locks first, as the trigger `renewal_handover_reopened` does before a new copy:
-a statement of its own, so the one after it sees the copy it waited for."""
+"""The copies of one hand-over a statement changes, locked by their ID; `free` ` SKIP LOCKED` leaves out those another
+transaction holds."""
+_SETTLING = "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 1))"
+"""The confirmations that end one renewal, one after the other: two of them, each with a copy the other did not see,
+would wait for each other's rows. It is no lock of the triggers (`20261229170000_renewal_settled`, seed 0), which a
+confirmation takes only after its rows."""
 
 
 def _kind(
@@ -229,12 +232,14 @@ def _name_kind(
     kind: str | None,
 ) -> int:
     """Give `kind` to the copies of `renewal` (sender, record, replaced version, generation) that were stored before
-    without one, of the executors and certifications `there`; how many got it."""
+    without one, of the executors and certifications `there`; how many got it. The hand-over holds the lock of the
+    triggers by now, for which a confirmation waits with its rows: a copy it holds is left out, never waited for."""
     if not there or kind is None:
         return 0
     own = _LOCKED.format(
         rows="generation IS NOT DISTINCT FROM %s AND kind IS NULL"
-        " AND (executor_id, executor_seq) IN (SELECT * FROM unnest(%s::uuid[], %s::bigint[]))"
+        " AND (executor_id, executor_seq) IN (SELECT * FROM unnest(%s::uuid[], %s::bigint[]))",
+        free=" SKIP LOCKED",
     )
     return connection.execute(
         own + "UPDATE hub.renewal_handover h SET kind = %s FROM own WHERE h.id = own.id",
@@ -460,9 +465,9 @@ def confirm(
             (now, executor, outcome, generation, handover),
         ).rowcount
     else:
-        connection.execute(_FIRST, (sender, subscription, base_version, generation))
+        connection.execute(_SETTLING, (f"renewal_handover:{sender}:{subscription}:{base_version}",))
         changed = connection.execute(
-            _LOCKED.format(rows=f"generation IS NOT DISTINCT FROM %s AND {_OPEN}")
+            _LOCKED.format(rows=f"generation IS NOT DISTINCT FROM %s AND {_OPEN}", free="")
             + "UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
             " confirmed_generation = %s, reopened = false FROM own WHERE h.id = own.id",
             (sender, subscription, base_version, generation, now, executor, outcome, generation),

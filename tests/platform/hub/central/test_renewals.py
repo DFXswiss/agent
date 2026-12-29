@@ -11,6 +11,7 @@ agent program, primary and further."""
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -35,7 +36,7 @@ from agent_hub.usage import polling
 from tests.platform.hub.central.test_central import central_state, certificate, features, join, post, root_public
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.lock_waits import until_waiting, waiting
 from tests.platform.hub.orgs.support import Actor
 
 Json = dict[str, Any]
@@ -1121,8 +1122,9 @@ def test_a_hand_over_and_a_confirmation_lock_the_copies_in_one_order(
     desk: Desk, pair: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch, kind: str, lower_first: bool
 ) -> None:
     """Two executors hold a copy without a kind, stored in either order of their IDs. While another transaction holds
-    the lower one, a hand-over that names their kind and a confirmation both wait for it without holding the higher
-    one, so neither can wait for the other in a circle."""
+    the lower one, a hand-over that names their kind leaves it out and waits for nothing, because it holds the lock a
+    confirmation takes after its rows; a confirmation waits for it without holding the higher one. So neither can wait
+    for the other in a circle."""
     runner, executor = pair
     pool = desk.hub.pool
     record = further(desk, desk.scene.writer, kind)
@@ -1140,26 +1142,21 @@ def test_a_hand_over_and_a_confirmation_lock_the_copies_in_one_order(
     of_executor = "SELECT id::text FROM hub.renewal_handover WHERE executor_id = %s"
     [(mine,)] = desk.world.rows(of_executor, executor.id)
     confirmation = {"handover_id": mine, "outcome": "written"}
-    works: list[Callable[[], Any]] = [
-        lambda: hand(desk, runner, record, items),
-        lambda: desk.client(executor).post(f"{HANDOVERS}/confirm", json=confirmation),
-    ]
-    with ThreadPoolExecutor(len(works)) as threads:
+    kinds = "SELECT id::text, kind FROM hub.renewal_handover"
+    with ThreadPoolExecutor(1) as threads:
         with pool.connection() as holder, holder.transaction():
             holder.execute("SELECT 1 FROM hub.renewal_handover WHERE id = %s FOR UPDATE", (lower,))
-            running = []
-            for count, work in enumerate(works, 1):
-                running.append(threads.submit(work))
-                until_waiting(pool, count, what="the hand-over or the confirmation")
-                with pool.connection() as probe:
-                    free = "SELECT 1 FROM hub.renewal_handover WHERE id = %s FOR UPDATE SKIP LOCKED"
-                    assert probe.execute(free, (higher,)).fetchone() == (1,)
-        handed, confirmed = (found.result(timeout=30) for found in running)
-    assert (handed.status_code, handed.json()["handed"], confirmed.status_code) == (200, True, 200)
-    assert kinds_stored(desk) == [kind, kind]
+            assert threads.submit(hand, desk, runner, record, items).result(timeout=30).json() == WAITING
+            assert dict(desk.world.rows(kinds)) == {str(lower): None, str(higher): kind}
+            confirmed = threads.submit(desk.client(executor).post, f"{HANDOVERS}/confirm", json=confirmation)
+            until_waiting(pool, what="the confirmation")
+            with pool.connection() as probe:
+                free = "SELECT 1 FROM hub.renewal_handover WHERE id = %s FOR UPDATE SKIP LOCKED"
+                assert probe.execute(free, (higher,)).fetchone() == (1,)
+        assert confirmed.result(timeout=30).status_code == 200
     assert [row[4] for row in stored(desk)] == ["written", "written"]
     puts = desk.world.rows("SELECT detail ->> 'executors' FROM hub.audit WHERE action = 'renewal_handover.put'")
-    assert puts == [("2",), ("2",)]  # the copies stored, then the copies that got their kind
+    assert puts == [("2",), ("1",)]  # the copies stored, then the copy that got its kind
     assert len(desk.audit("renewal_handover.confirm")) == 1
 
 
@@ -1302,9 +1299,16 @@ PROOF = (
 ).read_text(encoding="utf-8")
 
 
+def without_the_settlement(owner: psycopg.Connection[Any]) -> None:
+    """Without the trigger of `20261229170000_renewal_settled`, inside the caller's transaction."""
+    owner.execute("DROP TRIGGER IF EXISTS renewal_handover_settled ON hub.renewal_handover")
+    owner.execute("DROP FUNCTION IF EXISTS hub.renewal_handover_settled()")
+
+
 def without_the_proof(owner: psycopg.Connection[Any]) -> None:
     """The schema before `20261229090300_renewal_proof`."""
     with owner.transaction():
+        without_the_settlement(owner)
         owner.execute("DROP TRIGGER renewal_handover_proof ON hub.renewal_handover")
         owner.execute("DROP FUNCTION hub.renewal_handover_proof()")
         owner.execute("ALTER TABLE hub.renewal_handover DROP COLUMN confirmed_generation")
@@ -1540,6 +1544,9 @@ REOPENED = (
 REOPENED_AT = (
     Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261229133000_renewal_reopened_at.sql"
 ).read_text(encoding="utf-8")
+SETTLED = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261229170000_renewal_settled.sql"
+).read_text(encoding="utf-8")
 FORMER_OPEN = (
     "SELECT h.id::text FROM hub.renewal_handover h WHERE h.executor_id = %s AND h.confirmed_at IS NULL"
     " ORDER BY h.created_at, h.id"
@@ -1549,6 +1556,7 @@ FORMER_OPEN = (
 
 def without_the_mark(owner: psycopg.Connection[Any]) -> None:
     """The schema before `20261229123000_renewal_reopened`, inside the caller's transaction."""
+    without_the_settlement(owner)
     owner.execute("DROP TRIGGER IF EXISTS renewal_handover_reopened ON hub.renewal_handover")
     owner.execute("DROP FUNCTION IF EXISTS hub.renewal_handover_reopened()")
     owner.execute("ALTER TABLE hub.renewal_handover DROP COLUMN IF EXISTS reopened, DROP COLUMN IF EXISTS reopened_at")
@@ -1558,15 +1566,15 @@ def the_mark(owner: psycopg.Connection[Any]) -> None:
     """The mark and its origin, given by their migrations to the rows there are."""
     with owner.transaction():
         without_the_mark(owner)
-        owner.execute(REOPENED)
-        owner.execute(REOPENED_AT)
+        for migration in (REOPENED, REOPENED_AT, SETTLED):
+            owner.execute(migration)
 
 
 def every_migration(owner: psycopg.Connection[Any]) -> None:
-    """The four migrations of the renewals opened again, in one go."""
+    """The five migrations from the proof to the settlement, in one go."""
     with owner.transaction():
         without_the_mark(owner)
-        for migration in (PROOF, REOPENED_ENDED, REOPENED, REOPENED_AT):
+        for migration in (PROOF, REOPENED_ENDED, REOPENED, REOPENED_AT, SETTLED):
             owner.execute(migration)
 
 
@@ -1766,10 +1774,10 @@ FORMER_INSERT = (
 """How the hub code from before `20261229133000_renewal_reopened_at` stores a copy, for every executor it knows."""
 
 
-def stored_by_the_former_code(desk: Desk, runner: Actor, executor: Actor, record: Json) -> list[str]:
+def former_copy(desk: Desk, runner: Actor, executor: Actor, record: Json, *, legacy: bool = False) -> tuple[Any, ...]:
+    """The values of `FORMER_INSERT`; `legacy`: without a generation."""
     signature = b"\x00" * 64
-    rows = desk.world.rows(
-        FORMER_INSERT,
+    return (
         uuid7(),
         runner.id,
         executor.id,
@@ -1780,9 +1788,15 @@ def stored_by_the_former_code(desk: Desk, runner: Actor, executor: Actor, record
         signature,
         desk.hub.clock(),
         record["header"]["kind"],
-        crypto.renewal_generation(record),
-        signature,
+        None if legacy else crypto.renewal_generation(record),
+        None if legacy else signature,
     )
+
+
+def stored_by_the_former_code(
+    desk: Desk, runner: Actor, executor: Actor, record: Json, *, legacy: bool = False
+) -> list[str]:
+    rows = desk.world.rows(FORMER_INSERT, *former_copy(desk, runner, executor, record, legacy=legacy))
     return [str(row[0]) for row in rows]
 
 
@@ -1947,39 +1961,240 @@ def test_the_migration_settles_the_copies_stored_after_the_mark_was_gone(
     assert kept == [({**opened, **({"reopened": False} if outcome == "refused" else {})},)]
 
 
+CONFIRM_4350 = (
+    "WITH own AS (SELECT id FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s"
+    " AND base_version = %s AND generation IS NOT DISTINCT FROM %s AND (confirmed_at IS NULL OR reopened)"
+    " ORDER BY id FOR UPDATE) UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
+    " confirmed_generation = %s, reopened = false FROM own WHERE h.id = own.id"
+)
+"""The confirmation of the hub code of pull request #4350, word for word: one statement."""
+WRITTEN = {"handed": True, "confirmed": True, "outcome": "written"}
+LEGACY = pytest.mark.parametrize("legacy", [False, True], ids=["generation", "no-generation"])
+WHICH_CODE = pytest.mark.parametrize("former", [False, True], ids=["this-code", "the-former-code"])
+
+
+def ended_on(connection: psycopg.Connection[Any], desk: Desk, executor: Actor, handover: str, *, former: bool) -> None:
+    """The confirmation `written` of a copy inside the transaction of `connection`."""
+    now = desk.hub.clock()
+    if not former:
+        renewals.confirm(
+            connection,
+            executor=UUID(executor.id),
+            root_key=root_public(),
+            handover=UUID(handover),
+            outcome="written",
+            now=now,
+        )
+        return
+    found = "SELECT device_id, subscription_id, base_version, generation FROM hub.renewal_handover WHERE id = %s"
+    row = connection.execute(found, (handover,)).fetchone()
+    assert row is not None
+    assert connection.execute(CONFIRM_4350, (*row, now, executor.id, "written", row[3])).rowcount >= 1
+
+
+def beside(desk: Desk, first: Callable[[psycopg.Connection[Any]], object], then: Callable[[], object]) -> None:
+    """`first` in a transaction on a connection of its own, and `then` on another one while that is open: it waits for
+    the first one, or is through before that commits."""
+    with ThreadPoolExecutor(1) as threads:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            first(connection)
+            running = threads.submit(then)
+            deadline = time.monotonic() + 10
+            while not running.done() and waiting(desk.hub.pool) == 0:
+                assert time.monotonic() < deadline, "the other transaction neither ended nor waited"
+                time.sleep(0.002)
+        running.result(timeout=30)
+
+
+@EVERY_KIND
+@LEGACY
+@WHICH_CODE
+@pytest.mark.parametrize("confirmed_first", [False, True], ids=["copy-first", "confirmation-first"])
+def test_a_copy_stored_beside_a_confirmation_ends_with_it(  # noqa: PLR0917 - the cases
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, legacy: bool, former: bool, confirmed_first: bool
+) -> None:
+    """A new copy and the confirmation of its renewal at the same time, on two connections: the confirmation ends the
+    copy, or it is not stored after it. The former code confirms with one statement, whose snapshot is older than the
+    copy it waited for; a copy without a generation was not compared with the end at all."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer, kind)
+    name(desk, executor)
+    second = another_executor(desk)
+    first = newly_handed(desk, runner, executor, record, legacy=legacy)
+    items = [sealed(desk, runner, second, record, legacy=legacy)]
+
+    def confirms() -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            ended_on(connection, desk, executor, first, former=former)
+
+    def stores() -> None:
+        if former:
+            stored_by_the_former_code(desk, runner, second, record, legacy=legacy)
+        else:
+            assert hand(desk, runner, record, items).json() == WRITTEN
+
+    if confirmed_first:
+        beside(desk, lambda connection: ended_on(connection, desk, executor, first, former=former), stores)
+    else:
+        copy = former_copy(desk, runner, second, record, legacy=legacy)
+        beside(desk, lambda connection: connection.execute(FORMER_INSERT, copy), confirms)
+    assert rows_listed(desk, second) == []
+    ends = [("written", executor.id)] * (1 if confirmed_first else 2)
+    assert [(row[4], row[3]) for row in stored(desk)] == ends
+    unnamed = "SELECT id FROM hub.renewal_handover WHERE confirmed_generation IS DISTINCT FROM generation"
+    assert desk.world.rows(unnamed) == []
+    assert hand(desk, runner, record, items).json() == WRITTEN
+
+
+@EVERY_KIND
+@LEGACY
+@WHICH_CODE
+@pytest.mark.parametrize("turned", [False, True], ids=["first-ends", "second-ends"])
+def test_the_first_copies_of_a_renewal_at_the_same_time_end_together(  # noqa: PLR0917 - the cases
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, legacy: bool, former: bool, turned: bool
+) -> None:
+    """Two hand-overs for different executors, neither of which finds a copy: one of them is confirmed before the other
+    one commits."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer, kind)
+    name(desk, executor)
+    late, ending = (executor, another_executor(desk))[:: -1 if turned else 1]
+    ends = [sealed(desk, runner, ending, record, legacy=legacy)]
+
+    def handed_and_ended() -> None:
+        assert hand(desk, runner, record, ends).json() == WAITING
+        [copy] = rows_listed(desk, ending)
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            ended_on(connection, desk, ending, copy, former=former)
+
+    copy = former_copy(desk, runner, late, record, legacy=legacy)
+    beside(desk, lambda connection: connection.execute(FORMER_INSERT, copy), handed_and_ended)
+    assert rows_listed(desk, late) == []
+    assert [(row[4], row[3]) for row in stored(desk)] == [("written", ending.id)] * 2
+    assert hand(desk, runner, record, ends).json() == WRITTEN
+
+
 @EVERY_KIND
 @pytest.mark.parametrize("confirmed_first", [False, True], ids=["copy-first", "confirmation-first"])
-def test_a_copy_stored_beside_a_confirmation_ends_with_it(
+def test_a_copy_without_a_generation_stays_open_once_its_id_was_removed(
     desk: Desk, pair: tuple[Actor, Actor], kind: str, confirmed_first: bool
 ) -> None:
-    """A new copy and the confirmation of its renewal at the same time: the copy is there for the confirmation, or it is
-    not stored after it. Neither leaves an open copy of a renewal that ended."""
+    """Nobody can tell which login of the ID it means, so the end of another copy is not its end, also beside it."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    former = further(desk, writer, kind)
+    name(desk, executor)
+    second = another_executor(desk)
+    first = newly_handed(desk, runner, executor, former, legacy=True)
+    removed(desk, writer, former)
+    present = further(desk, writer, kind, former["header"]["id"])
+    items = [sealed(desk, runner, second, present, legacy=True)]
+
+    def confirms() -> None:
+        confirmed_by(desk, executor, first)
+
+    if confirmed_first:
+        confirms()
+        assert hand(desk, runner, present, items).json() == WAITING
+    else:
+        copy = former_copy(desk, runner, second, present, legacy=True)
+        beside(desk, lambda connection: connection.execute(FORMER_INSERT, copy), confirms)
+    assert len(rows_listed(desk, second)) == 1
+    assert sorted(row[4] for row in stored(desk)) == ["", "written"]
+
+
+@EVERY_KIND
+@LEGACY
+def test_two_confirmations_beside_a_new_copy_never_wait_in_a_circle(
+    desk: Desk, pair: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch, kind: str, legacy: bool
+) -> None:
+    """The first confirmation does not see a copy with a lower ID and ends it after its own rows; the executor of that
+    copy confirms at the same time and would lock the lower one first."""
     runner, executor = pair
     pool = desk.hub.pool
     record = further(desk, desk.scene.writer, kind)
     name(desk, executor)
     second = another_executor(desk)
-    first = newly_handed(desk, runner, executor, record)
-    items = [sealed(desk, runner, second, record)]
-    confirmation = {"handover_id": first, "outcome": "written"}
-    works: list[Callable[[], Any]] = [
-        lambda: hand(desk, runner, record, items),
-        lambda: desk.client(executor).post(f"{HANDOVERS}/confirm", json=confirmation),
-    ]
-    if confirmed_first:
-        works.reverse()
-    with ThreadPoolExecutor(len(works)) as threads:
-        with pool.connection() as holder, holder.transaction():
-            holder.execute("SELECT 1 FROM hub.renewal_handover WHERE id = %s FOR UPDATE", (first,))
-            running = []
-            for count, work in enumerate(works, 1):
-                running.append(threads.submit(work))
-                until_waiting(pool, count, what="the hand-over or the confirmation")
-        answers = [found.result(timeout=30) for found in running]
-    assert [answer.status_code for answer in answers] == [200, 200]
-    assert [row[4] for row in stored(desk)] == (["written"] if confirmed_first else ["written", "written"])
-    assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": True, "outcome": "written"}
-    assert rows_listed(desk, second) == []
+    lower, higher = sorted((uuid7(), uuid7()), key=str)
+    with monkeypatch.context() as patch:
+        patch.setattr(renewals, "uuid7", lambda: higher)
+        assert hand(desk, runner, record, [sealed(desk, runner, executor, record, legacy=legacy)]).json() == WAITING
+    copy = (str(lower), *former_copy(desk, runner, second, record, legacy=legacy)[1:])
+
+    def confirms(who: Actor, row: str) -> int:
+        body = {"handover_id": row, "outcome": "written"}
+        return int(desk.client(who).post(f"{HANDOVERS}/confirm", json=body).status_code)
+
+    with ThreadPoolExecutor(2) as threads:
+        with pool.connection() as connection, connection.transaction():
+            connection.execute(FORMER_INSERT, copy)
+            one = threads.submit(confirms, executor, str(higher))
+            until_waiting(pool, what="the first confirmation")
+        other = threads.submit(confirms, second, str(lower))
+        assert (one.result(timeout=30), other.result(timeout=30)) == (200, 200)
+    assert [row[4] for row in stored(desk)] == ["written", "written"]
+
+
+@EVERY_KIND
+@LEGACY
+def test_the_migration_ends_the_open_copies_of_a_renewal_that_ended(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str, legacy: bool
+) -> None:
+    """Copies the gaps left: each gets the end of its sibling, and what it held is kept. One without a generation whose
+    ID was removed since stays, and so does one whose sibling is only refused."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    name(desk, executor)
+    second = another_executor(desk)
+    left, reused, refused = (further(desk, writer, kind) for _ in range(3))
+    for record, outcome in ((left, "superseded"), (reused, "gone"), (refused, "refused")):
+        confirmed_by(desk, executor, newly_handed(desk, runner, executor, record, legacy=legacy), outcome)
+    removed(desk, writer, reused)
+    with owner.transaction():
+        without_the_settlement(owner)
+        owner.execute("ALTER TABLE hub.renewal_handover DISABLE TRIGGER renewal_handover_reopened")
+    late, doubtful, waits = (
+        stored_by_the_former_code(desk, runner, second, record, legacy=legacy)[0] for record in (left, reused, refused)
+    )
+    with owner.transaction():
+        owner.execute("ALTER TABLE hub.renewal_handover ENABLE TRIGGER renewal_handover_reopened")
+        owner.execute(SETTLED)
+    after = confirmations(desk)
+    assert (after[late][1:], after[waits]) == ((executor.id, "superseded"), (None, None, None))
+    assert after[doubtful][2] == (None if legacy else "gone")
+    kept = desk.world.rows(
+        "SELECT row_key ->> 'id', old_values FROM hub.row_history WHERE table_name = 'renewal_handover'"
+    )
+    held = {**dict.fromkeys(("confirmed_at", "confirmed_by", "outcome", "confirmed_generation")), "reopened": False}
+    assert dict(kept) == dict.fromkeys((late,) if legacy else (late, doubtful), held)
+
+
+@EVERY_KIND
+@LEGACY
+def test_a_restore_writes_every_copy_of_a_renewal_that_ended(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str, legacy: bool
+) -> None:
+    """The rows of a backup are stored with their triggers on: an open copy beside the end of its renewal, as an older
+    backup may hold one, is stored as exported and not left out."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer, kind)
+    name(desk, executor)
+    second = another_executor(desk)
+    confirmed_by(desk, executor, newly_handed(desk, runner, executor, record, legacy=legacy))
+    with owner.transaction():
+        owner.execute("ALTER TABLE hub.renewal_handover DISABLE TRIGGER renewal_handover_reopened")
+    assert len(stored_by_the_former_code(desk, runner, second, record, legacy=legacy)) == 1
+    with owner.transaction():
+        owner.execute("ALTER TABLE hub.renewal_handover ENABLE TRIGGER renewal_handover_reopened")
+    exported = "SELECT * FROM hub.renewal_handover ORDER BY id"
+    before = desk.world.rows(exported)
+    assert len(before) == 2
+    with owner.transaction():
+        owner.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        owner.execute("CREATE TEMP TABLE exported ON COMMIT DROP AS SELECT * FROM hub.renewal_handover")
+        owner.execute("DELETE FROM hub.renewal_handover")
+        owner.execute("INSERT INTO hub.renewal_handover SELECT * FROM exported ORDER BY id")
+    assert desk.world.rows(exported) == before
 
 
 # -- who asks, who may get it, and what is gone (Review 2 of pull request #4350) ---------------------------------------

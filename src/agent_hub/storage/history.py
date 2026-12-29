@@ -1971,8 +1971,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261229090300_renewal_proof opened again, 20261229104700_renewal_reopened_ended ended again and"
             " 20261229123000_renewal_reopened marked (reopened) are kept in hub.row_history by those migrations, so the"
             " confirmation that takes the place of a marked row's former one loses nothing; so are the open copies"
-            " 20261229133000_renewal_reopened_at ended or marked like their sibling, and reopened_at, set with the"
-            " mark, is never cleared",
+            " 20261229133000_renewal_reopened_at ended or marked like their sibling and those"
+            " 20261229170000_renewal_settled ended, and reopened_at, set with the mark, is never cleared",
         ),
         "minted_handover": (
             "kept",
