@@ -728,25 +728,27 @@ Since #3542 it also lists since when, until when and after which wait the planne
 ### Evidence of 2026-12-26 and 2026-12-27
 
 This is a finding and no parity: neither day reaches zero unexplained cases.
-The numbers are those of the comparison before the repairs of #3841.
+The numbers are those of the comparison with the repairs of #3841 (`rules` 3), summed over all compared repositories.
 
 | Day | Compared | Agree | Explained | Unexplained | Not judged |
 |---|---|---|---|---|---|
-| 2026-12-26 | 4,358 | 722 | 3,574 | 62 | 10,084 |
-| 2026-12-27 | 10,546 | 3,154 | 7,272 | 120 | 25,218 |
+| 2026-12-26 | 4,014 | 722 | 3,232 | 60 | 10,428 |
+| 2026-12-27 | 10,544 | 3,154 | 7,272 | 118 | 25,220 |
 
-The 182 unexplained cases of both days:
+The 178 unexplained cases of both days:
 
 - 87 are merges without green light checks at which the planner had recorded no merge intent.
   The comparison keeps them `unexplained` on purpose (`merged_not_green`); who merged is not proven.
 - 82 are lost starts of the light checks between 2026-12-26 19:42Z and 2026-12-27 09:59Z, repaired by #3056, #3240, #3639 and #3643.
-  Their refusal code is not kept per case; since #3841 the row names it.
-- 6 are false differences of the comparison, repaired in #3841.
+  Each of their rows names the refusal `refused:throttled`.
 - 3 are returns to draft near a successful update of the pull request by a session of the same task.
   That the update caused them is not proven, so they stay `unexplained`.
-- 1 is a Review 2 the coordinator had given before the planner recorded it (agent 2787), explained since #3841 (`ordered_before`).
-- 3 are heads with a red light check at which the coordinator ordered a Review 2 (agent 3319, agent 3341 and app 2447).
+- 5 are orders of four heads with a red light check at which the coordinator ordered a Review 2 (agent 3319, agent 3341, app 2447 and two of app 2452).
   There the planner was right.
+- 1 is a Review 1 the coordinator did not order at a head without a run of the light checks (app 2423).
+  It ordered a re-run there while only a render of the visual baselines was red, which is no light check, so the planner was right as well.
+
+Before #3841 the comparison had 4 more: 3 false differences, and a Review 2 the coordinator had given before the planner recorded it (agent 2787, now `ordered_before`).
 
 What these days do not show:
 
