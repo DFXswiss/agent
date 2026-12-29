@@ -1044,33 +1044,31 @@ def test_a_hub_that_does_not_compare_the_signature_moves_nothing(account: Accoun
     assert orgsubs.transfer(account, args, None)["moved"][0]["state"] == "done"  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM])
-def test_the_use_for_the_own_sessions_ends_with_the_move(account: Account, kind: str) -> None:
+@each_kind()
+def test_the_use_for_the_own_sessions_ends_with_the_move(account: Account, subscription_kind: str) -> None:
     """ADR-1882, "Built: the clients name the own sessions in a use": no session of an organization is the person's own,
     so the moved record names the person no more. One of the own sessions alone serves the organization; other places
     stay."""
-    if account.hub.older and kind == PROGRAM:
-        return  # it holds no further record of the second program
+    _needs_further(account, subscription_kind)
     _with_key(account)
     account.hub.own_program = _own_program(account, _login())
     served, other = {"pool": False, "orgs": [account.org]}, uuid7()
     for named, moved in (([account.user_id], served), ([other, account.user_id], {"pool": False, "orgs": [other]})):
-        rid = account.own(f"seat-{len(named)}@example.com", kind, use={"pool": False, "orgs": named})
+        rid = account.own(f"seat-{len(named)}@example.com", subscription_kind, use={"pool": False, "orgs": named})
         orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
         assert account.hub.uses[rid] == moved
-        held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+        held = account.hub.program[rid] if subscription_kind == PROGRAM else account.hub.records[rid]
         assert _open_org(account, held)["use"] == moved
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@each_kind()
 def test_a_record_an_older_tool_moved_keeps_only_the_own_sessions(
-    account: Account, kind: str, monkeypatch: pytest.MonkeyPatch
+    account: Account, subscription_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tool from before left the person in the use at the organization. Back at the person the organization's own use
     ends beside it as it does alone, and the own sessions stay sealed; the item then names the empty use, as for every
     record with that permission alone. A use of further places is the person's choice."""
-    if account.hub.older and kind == PROGRAM:
-        return  # it holds no further record of the second program
+    _needs_further(account, subscription_kind)
     _with_key(account)
     account.hub.own_program = _own_program(account, _login())
     me, org, other = account.user_id, account.org, uuid7()
@@ -1079,7 +1077,7 @@ def test_a_record_an_older_tool_moved_keeps_only_the_own_sessions(
     cases = [([me], [me], []), ([me, org], [me], []), ([org, me], [me], []), (more, more, more)]
     for number, (named, left, mirror) in enumerate(cases):
         use = {"pool": False, "orgs": named}
-        rid = account.own(f"seat-{number}@example.com", kind, use=use)
+        rid = account.own(f"seat-{number}@example.com", subscription_kind, use=use)
         with monkeypatch.context() as before:
             before.setattr(orgsubs, "_seal_use", lambda *_args, **_how: None)
             orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]

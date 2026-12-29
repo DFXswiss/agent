@@ -605,7 +605,7 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
             return False
         return not _expired(pool, name)
     try:
-        async with subscriptions.opened(context, found) as body:
+        async with subscriptions.opened(context, found, serving=True) as body:
             token, use = parse_token(str(body.get("token", "")).encode()), _use(owner, found.version, body.get("use"))
             expiry = _expiry(body.get("expires_at"))
     except CredentialUnavailable as exc:
