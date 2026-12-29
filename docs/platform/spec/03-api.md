@@ -7942,6 +7942,7 @@ Integers reject booleans.
   - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
     a guest with the change `HOT-52-waiting` gets it at once).
     A `pending` operation whose VM waits for room (`test.run`, `workvm.request`, `browser.open`) carries the reason `vm_room` (VM-ROOM-WAITING): `message` is the hub's sentence with the figures of its `held_back`, `until` the latest time the wait ends when no room came free (the hub ends a wait for disk, or without an eligible device, earlier).
+    While a rollout holds the device closed, `until` counts anew from each answer, so it moves; `get_operation` gives the current one.
     For a `test.run` the hub places on a device (ADR-1776) `message` names the hub's reason and what the run needs, without a device's figures: its cores, and the memory and disk its command declares.
     The platform asks again by itself until then; a guest with the change `VM-ROOM-WAITING` gets this answer as soon as the hub names a reason
   - A refused request says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step.
