@@ -636,8 +636,10 @@ Steps (each idempotent):
   `session_transition` the runner reports the session's full current state from `runner.session` as a
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
-  Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it
-  (`transition_resets`, §6), so the report after an older hub's refusal of a null leaves the two fields out.
+  Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it (`transition_resets`, §6).
+  A refused transition or report that named such a null is answered without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
+  While it still names the session's current state, the same body goes again without the null fields and without an added `resync`, also for a session that ended here: nothing else would report its `stopped` or `failed` again.
+  When the session has moved on, its full current state goes instead.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item

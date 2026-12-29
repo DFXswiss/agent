@@ -38,8 +38,8 @@ Answer handling:
   `session_transition` also with `from=<the hub's state> to=<the reported state>` (states of the closed list and codes
   only, never content), raises `runner.alert outbox_item_rejected …` or `runner.alert session_transition_rejected …`
   and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
-  `session_transition` the session's full current state follows as a new item (`sync.resync`), so a refusal never
-  leaves the hub's state wrong for good.
+  `session_transition` the session's full current state follows as a new item, or the refused body without its nulls
+  (`sync.resync`), so a refusal never leaves the hub's state wrong for good.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's

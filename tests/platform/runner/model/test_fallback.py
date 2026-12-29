@@ -33,11 +33,13 @@ from agent_runner.model import (
 from agent_runner.prompts.resume import desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.vm import records as vm_records
+from tests.platform.kind_cases import each_kind
 
 from ..credentials.continued import continued_request, set_turn
 from ..credentials.kit import BOB
-from ..sessions.kit import ORG, session_id
+from ..sessions.kit import CLAUDE, ORG, session_id
 from .fallback_kit import AT, ENTRY_A, HOUR, FKit, listed, on_entry, on_file, on_platform, order, state
 from .kit import ALICE, FLASH, api_key_body, store_record
 from .test_operator import token
@@ -126,20 +128,30 @@ def test_a_hub_with_the_fields_gets_the_wait_in_the_transition(store_dsn: str, t
     case(store_dsn, tmp_path, body)
 
 
+@each_kind()
 def test_a_suspension_of_the_default_model_names_null_only_to_a_hub_that_takes_it(
-    store_dsn: str, tmp_path: Path
+    store_dsn: str, tmp_path: Path, subscription_kind: str
 ) -> None:
+    """The same for the sessions of both programs; the golden image names no version of the further one."""
+    program = BY_KIND[subscription_kind].program
+
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         sid = await started(found, 1, on_entry("a"))
         async with found.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET model_id = NULL WHERE id = %s", (sid,))
+            await conn.execute("UPDATE runner.golden SET program_versions = '{}'")
+            await conn.execute(
+                "UPDATE runner.session SET model_id = NULL, agent_program = %s WHERE id = %s", (program, sid)
+            )
         for said in ({}, {"transition_resets": True}):
             found.env.sync.take(said)
             await found.state(sid, "working")
             await fallback.suspend(env, sid, fallback.SWITCH_REASON, {})
             last = (await transitions(found, sid))[-1]
-            assert (last["state"], last.get("model_id", "left out")) == ("suspended", None if said else "left out")
+            none = None if said else "left out"
+            assert (last["state"], last.get("model_id", "left out")) == ("suspended", none)
+            version = CLAUDE if program == SUBSCRIPTIONS[0].program else none
+            assert last.get("agent_version", "left out") == version
 
     case(store_dsn, tmp_path, body)
 
