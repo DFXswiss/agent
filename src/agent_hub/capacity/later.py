@@ -171,6 +171,8 @@ AGE_SQL = (
 )
 """What binds a ticket whose row another transaction holds (`starts.same`) and the figures of `_poll_ms`, read without a
 lock."""
+RETRY_SQL = "SELECT retry_at FROM hub.work_start WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s"
+"""The retry time of a ticket, read without a lock (`_standing`)."""
 GRANT_SQL = (
     "SELECT granted_at FROM hub.work_start WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s"
     " AND closed_at IS NULL AND target = caller AND granted_at IS NOT NULL"
@@ -256,7 +258,7 @@ def refusing(db: room.Connection, device: UUID, req: starts.Request) -> starts.R
     return req
 
 
-def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open tickets answer apart
+def _left(
     db: room.Connection,
     device: UUID,
     req: starts.Request,
@@ -301,14 +303,10 @@ def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open ticket
             raise HubError("request_invalid")
         need, disk_need = own, disk.need_mib(req.cpus, vm_class)
     row = db.execute(TICKET_SQL, key).fetchone()
-    if row is None and req.action == "refuse" and not placed:
-        # a refusal opens no ticket (a placed start takes it as a poll)
-        return _unlocked(db, req, key, now, need) or {"state": "closed"}
     if row is None:
-        reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
-        seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
-        if seq is not None:
-            return _opened(db, req, seq, now)
+        answer = _unseen(db, req, key, now, need=need, disk_need=disk_need, placed=placed)
+        if answer is not None:
+            return answer
         # another request opened the ticket meanwhile: its row is checked like every ticket that is there
         row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
@@ -316,6 +314,30 @@ def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open ticket
         # another ticket of the same operation is being opened: the next poll opens it, or is refused
         return _unlocked(db, req, key, now, need) or waits(req)
     return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
+
+
+def _unseen(
+    db: room.Connection,
+    req: starts.Request,
+    key: tuple[Any, ...],
+    now: datetime,
+    *,
+    need: int,
+    disk_need: int,
+    placed: bool,
+) -> dict[str, Any] | None:
+    """The answer to a request that got no row of its ticket: the ticket is held, or it is a new one, which a poll opens
+    and a refusal does not (a placed start takes that one as a poll). None when another request opened it meanwhile.
+    The unlocked read comes first: the insert would wait for a transaction that has written the held row, as a
+    judgement has before its commit."""
+    held = _unlocked(db, req, key, now, need)
+    if held is not None:
+        return held
+    if req.action == "refuse" and not placed:
+        return {"state": "closed"}
+    reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
+    seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
+    return None if seq is None else _opened(db, req, seq, now)
 
 
 def _opened(db: room.Connection, req: starts.Request, seq: int, now: datetime) -> dict[str, Any]:
@@ -432,21 +454,29 @@ def _carried(db: room.Connection, req: starts.Request, seq: int, now: datetime) 
         return True
 
 
-def told(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime) -> dict[str, Any]:
+def told(
+    db: room.Connection, device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime
+) -> dict[str, Any]:
     """The answer `waiting` of a poll before its ticket's retry time with the `held_back` of the judgement that stands:
-    the worker made it after an answer, so none named it yet. Every later judgement comes at or after that retry time,
-    so a kept answer whose time lies ahead is the ticket's last one. Any other answer as it is; no statement."""
-    kept = _standing(device, req, answer, now)
+    the worker made it after an answer, so none named it yet. Any other answer as it is."""
+    kept = _standing(db, device, req, answer, now)
     return answer if kept is None else {**answer, HELD_BACK: kept.answer[HELD_BACK]}
 
 
-def _standing(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime) -> Found | None:
-    """The kept wait of the judgement that stands, for an `answer` before its ticket's retry time (`told`)."""
+def _standing(
+    db: room.Connection, device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime
+) -> Found | None:
+    """The kept wait of the judgement that stands, for an `answer` before its ticket's retry time (`told`): while the
+    ticket has the retry time of that judgement (`Found.retry_at`), which a refusal or a move replaces. One read by the
+    ticket's key, and only when such a wait is kept."""
     if answer != {"state": "waiting"}:
         return None
     with _lock:
         kept = _found.get(_key(device, req))
-    return None if kept is None or kept.final or kept.retry_at <= now else kept
+    if kept is None or kept.final or kept.retry_at <= now:
+        return None
+    found = db.execute(RETRY_SQL, (req.session_id, req.ticket, device, req.kind)).fetchone()
+    return kept if found == (kept.retry_at,) else None
 
 
 def _poll_ms(key: Key, now: datetime, created: datetime, retry: datetime) -> int:
@@ -541,7 +571,7 @@ def judge(
         return Found(now, now, answer)
     if HELD_BACK in answer:
         return Found(now, now + starts.RETRY, answer)
-    return _standing(device, req, answer, now)
+    return _standing(db, device, req, answer, now)
 
 
 @dataclass(frozen=True)

@@ -30,6 +30,7 @@ from tests.platform.hub.capacity.test_work_start_later import (
     scene,
     start,
 )
+from tests.platform.hub.capacity.test_work_start_locks import _held as release_asked
 from tests.platform.hub.capacity.test_work_start_placed import report
 
 __all__ = ["scene"]
@@ -381,6 +382,50 @@ def test_a_poll_during_its_own_judgement_keeps_why_the_start_waits(
     answer = found.post().json()
     assert later.POLL_AFTER not in answer
     assert waits(answer) == ("waiting", starts.DISK)
+
+
+def test_a_move_ends_the_reason_of_the_judgement_before_it(scene: Moves) -> None:
+    """The task's release was asked and its device answered `busy`, both before the retry time of a wait for the disk.
+    Red before: the next poll named the disk again, although the ticket waits for the move since."""
+    found = start(scene, "work")
+    have(scene, "work", MINI_FULL)
+    found.post()
+    later.wait()
+    assert waits(found.post().json()) == ("waiting", starts.DISK)
+    scene.desk.hub.clock.advance(1)
+    release_asked(scene, found.session)
+    assert found.post().json() == {"state": "moving"}
+    scene.desk.execute(
+        "UPDATE hub.session SET release_requested_at = NULL, release_target = NULL, release_cut = NULL,"
+        " release_need_mib = NULL WHERE id = %s",
+        found.session,
+    )
+    assert found.post().json() == {"state": "waiting"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_due_poll_never_waits_for_the_judgement_that_has_written_its_ticket(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Red before: the poll took the held ticket for a new one, and its insert waited for the open transaction."""
+    found = start(scene, kind)
+    have(scene, kind, MINI_FULL)
+    found.post()
+    later.wait()
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    inserts: list[str] = []
+    opened = starts.opened
+
+    def counted(*args: Any, **options: Any) -> int | None:
+        inserts.append(kind)
+        return opened(*args, **options)
+
+    monkeypatch.setattr(starts, "opened", counted)
+    with scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("UPDATE hub.work_start SET expires_at = expires_at WHERE session_id = %s", (found.session,))
+        assert found.post().json() == left(kind)
+    assert inserts == []
+    later.wait()
 
 
 def test_a_run_that_waits_names_the_reason_of_its_judgement(scene: Moves) -> None:

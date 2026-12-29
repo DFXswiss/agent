@@ -1196,12 +1196,13 @@ def opened(
 
     The first polls of one ticket, and the first tickets of one operation, may arrive at once, and only a judged one
     holds the placement lock (`agent_hub.capacity.later`). Each opener holds the ticket's lock, and its operation's,
-    until its commit, so the insert never waits for the row of an open transaction - which would last as long as the
-    judgement in it - and never violates the unique key. With the operation's lock held no other ticket can bind the
-    operation, so the check before the insert (`runplace.check_bound`, a statement of its own that sees every ticket
-    committed until then) holds until the commit: of two tickets with different cores, another model access or other
-    vault items the second is `409 id_conflict`. Who opens a run's ticket binds its model access next
-    (`first_access`)."""
+    until its commit, so the insert never waits for the row another opener has not committed and never violates the
+    unique key. It would wait for a transaction that has written the row of a ticket that is there, such as a
+    judgement, so a request looks for that row without a lock first (`later._unseen`). With the operation's
+    lock held no other ticket can bind the operation, so the check before the insert (`runplace.check_bound`, a
+    statement of its own that sees every ticket committed until then) holds until the commit: of two
+    tickets with different cores, another model access or other vault items the second is `409 id_conflict`. Who opens
+    a run's ticket binds its model access next (`first_access`)."""
     names = [_opening(key)]
     if req.operation_id is not None:
         names.append(str(req.operation_id))
@@ -1825,7 +1826,7 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
-        return later.told(device, req, unjudged, now) if leave else unjudged
+        return later.told(db, device, req, unjudged, now) if leave else unjudged
     if leave:
         # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,
         # V23 of the hub call inventory)
