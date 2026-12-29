@@ -969,6 +969,79 @@ jobs:
               exit 1
               ;;
           esac
+      # a repeat of this job alone: the parts, which take the earlier result off, do not run again (ADR-3794 point 6)
+      - name: An earlier result counts no longer while this run goes
+        if: github.run_attempt > 1 && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-pr-check / check (workflow_dispatch)
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
+      - name: An earlier light result of this head of develop counts no longer while this run goes
+        if: >-
+          github.run_attempt > 1 && github.ref == 'refs/heads/develop'
+          && (github.event_name == 'push' || inputs.head == github.sha)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: light checks of develop
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - name: Every part that had to run passed
         env:
           PLATFORM: ${{ needs.platform.result }}

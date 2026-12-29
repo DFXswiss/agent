@@ -53,5 +53,5 @@ _PLACE = (int, str)
 
 
 def _place(item: dict[str, Any]) -> tuple[int, str]:
-    """The place of a window of `quota_rows` in its order: the newest fetch first, then by the window's name."""
+    """The place of a window of `own_quotas` in its order: the newest fetch first, then by the window's name."""
     return -((parse_time(item["fetched_at"]) - paging.EPOCH) // timedelta(milliseconds=1)), item["window"]

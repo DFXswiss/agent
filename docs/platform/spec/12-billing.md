@@ -171,6 +171,7 @@ has no account).
   unknown fields).
   The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
   that name, `own` is free.
+  An `operator` item is free as well when its `subscription_id` names a subscription of the session's owner that serves that person's own sessions (`agent_hub.subscriptions.shared.is_own`).
 
 ## 4a. Case 3: the provider key of an org device (ADR-081 §7)
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P3): the

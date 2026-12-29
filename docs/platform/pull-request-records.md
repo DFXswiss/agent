@@ -361,7 +361,7 @@ A release gate on GitHub cannot read the hub, so the hub writes the result of ea
   Its state is `success` for a passed review and `failure` for a failed one, and its link is the page of the pull request the review was started from.
 - The status says only passed or failed.
   The count of the findings and the text of the review never reach GitHub.
-- Who may have a review recorded is decided here alone: a person with a live grant to merge the repository into `main`, which a merge manager gives and takes back.
+- Who may have a review recorded is decided here alone: a person with a live grant to merge the repository into `main`, which an admin or a merge manager gives and takes back.
   No list of logins on GitHub, such as an Actions variable, takes part.
 - The job writes the finished review of each type that decides at the present head of every open release pull request of a coordinated repository.
   A result of an older head is written when the pull request returns to that head.

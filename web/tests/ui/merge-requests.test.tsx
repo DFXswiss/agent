@@ -18,6 +18,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { MergeGrantsSection } from '../../src/ui/merges/MergeGrantsSection';
 import { MergeManagersSection } from '../../src/ui/merges/MergeManagersSection';
@@ -404,6 +405,26 @@ describe('merge by the hub', () => {
     serveApi(t);
     t.client.on(`GET /v1/workgroups/${other}/merge-requests`, () => ({ requests: [], cut: false }));
     t.client.on(treePath(t, other, 'DFXswiss/api'), () => treeAnswer(metPoints(), { repo: API, base: 'main' }));
+    renderApi(t, other);
+    await screen.findByTestId('merge.conditions');
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
+  });
+
+  it('offers an admin the approval without write access of their own, until the workgroup is archived', async () => {
+    const t = await taskWorld();
+    const other = '0193002d-0000-7000-8000-0000000000fe';
+    serveApi(t);
+    t.client.on(`GET /v1/workgroups/${other}/merge-requests`, () => ({ requests: [], cut: false }));
+    t.client.on(treePath(t, other, 'DFXswiss/api'), () => treeAnswer(metPoints(), { repo: API, base: 'main' }));
+    await t.world.batch(t.me, [{ type: 'wg_create', wg: other, epoch: 1 }]);
+    await t.world.batch(t.me, [{ type: 'grant', subject: t.me.id, wg: other, access: 'read' }]);
+    setLog(t.store, t.org, t.world.log!);
+    expect(t.world.state.canWriteWg(t.me.id, other)).toBe(false);
+    const view = renderApi(t, other);
+    expect(await screen.findByTestId('merge.approve')).toBeVisible();
+    view.unmount();
+    await t.world.batch(t.me, [{ type: 'wg_archive', wg: other }]);
+    setLog(t.store, t.org, t.world.log!);
     renderApi(t, other);
     await screen.findByTestId('merge.conditions');
     expect(screen.queryByTestId('merge.approve')).toBeNull();

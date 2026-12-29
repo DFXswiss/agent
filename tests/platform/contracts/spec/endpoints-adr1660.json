@@ -46,7 +46,8 @@
       "method": "POST",
       "path": "/v1/workgroups/{wg}/merge-requests",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "section": "4.5"
     },
@@ -54,7 +55,8 @@
       "method": "POST",
       "path": "/v1/workgroups/{wg}/merge-requests/{request}/cancel",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "section": "4.5"
     },

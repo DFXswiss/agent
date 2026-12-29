@@ -89,13 +89,14 @@ METERED = {
 """The counters of an answer and those of the outbox item."""
 
 
-def origin_of(access: Mapping[str, Any] | None) -> str:
+def origin_of(access: Mapping[str, Any] | None, secret: families.Secret | None = None) -> str:
     """Whose access a request used, as the usage of a session names it (`agent_runner.billing.state.origin`): the
-    platform key, the owner's own record, else a subscription the organization serves (`operator`)."""
+    platform key, the owner's own record - also a further one that person uses for the own sessions, which its opened
+    `secret` says (`families.Secret.own`) -, else a subscription the organization serves (`operator`)."""
     found = access or {}
     if found.get("kind") == "platform":
         return "platform"
-    return "own" if found.get("source") == "own" else "operator"
+    return "own" if found.get("source") == "own" or (secret is not None and secret.own) else "operator"
 
 
 @dataclass(frozen=True)
@@ -549,7 +550,7 @@ class Runs:
             served = await resolve(run.session, grant.grant_id)
             found[0][grant.token_digest] = (grant.grant_id, KEY + placement)
             # without the order's number: what an answer says of the access is reported by the session's own requests
-            access = Access(str(run.session.kind), origin_of(run.session.access))
+            access = Access(str(run.session.kind), origin_of(run.session.access, served.secret))
             # nor with the record: a run's program calls the relay itself, without a gateway that would keep it back
             found[1][KEY + placement] = replace(served, seq=None, record_id=None, run=meter, run_access=access)
         live = {placement for placement, grant in held.items() if not grant.ended}

@@ -126,7 +126,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      The reader's state and counts of a head leave workflow runs out, and a run that ends `startup_failure` has no check run at all, so its loss would leave a red head green;
    - a commit without a check, the head or the merge commit: the mirror stores nothing of it, no check run, no status, not even one that does not count (`agent/light-checks`), and no workflow run.
      A commit with a workflow run alone, for example one that ended `startup_failure`, waits as `action_required` or is still queued, is asked at GitHub, and the arrival of that run changes what a kept build is compared with;
-   - whatever the head lacks, an empty list or the entry `agent/light-checks`: proven as its workflow runs are.
+   - whatever the head lacks, an empty list (of statuses also one with the hub's own alone) or the entry `agent/light-checks`: proven as its workflow runs are.
      The reader is no witness of it, because the hub fills the row of a head just pushed from deliveries as well;
    - all of this of the head also from three days before the opening on, since a branch can be pushed and checked before its pull request.
      A run of that head lost still earlier stays unseen until a build asks GitHub; no delivery says since when a commit exists;
