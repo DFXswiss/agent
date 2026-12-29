@@ -4538,14 +4538,14 @@ Follow-up requests
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
-    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is mostly full while there are rows, but may stay short like any other;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows takes one probe per workgroup and may need more than one request: such a page may hold no row,
-    its `next_before` names how far the search got and the workgroups with the newest rows, some 40 to 50, by this member's own workgroups and rows alone, and the next page goes on there;
-    once all are searched the pages go down the rows of these workgroups, and only below them does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    for a member of more than 100 workgroups the search for the newest rows looks into each workgroup and may need more than one request: such a page may hold no row,
+    its `next_before` names how far the search got and the workgroups with the newest rows, as many as fit into it, by this member's own workgroups and rows alone, and the next page goes on there;
+    once a search of several requests is through, the pages go down the rows of these workgroups as far as no other one can have a newer row, and only there does a new search begin; a right given or withdrawn in between begins it again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
@@ -4557,7 +4557,7 @@ Follow-up requests
     The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
     - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
     - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
-      With `from` after `to` nothing is read and it is 0.
+      With `from` after `to` no row is read and it is 0.
     - It is absent whenever the hub cannot settle it within its bounds of rows and time.
       A client then shows no number and concludes nothing from it, neither that there are no rows nor that there are many.
     - With or without it a page may hold fewer rows than `limit`, even none, and `next_before` alone says whether the list goes on.
@@ -4566,9 +4566,9 @@ Follow-up requests
       - A history is counted among a bounded number of rows, mostly the newest 5000: for an admin those of the whole history, also with `wg`; for a member those of the target this member may read, whatever their action.
         With a `wg` the member reads these are the rows of the target there, with another one the member's own actions on the target.
         So a long history may have a `total` for one reader and none for another.
-      - Over more than 100 workgroups a member's history without `wg` may also stay without one because the time of the request or the 10,000 entries such a count passes at most ran out.
+      - Over more than 100 workgroups a member's history without `wg` may also stay without one that these newest rows would settle, because the count ran out of time or would have to read too much.
       - For a task the hub mostly looks at the newest 250 rows the reader may read, before any other filter and with the rows no list answers (`task.rank`, below) among them; they settle no `total` when there are 250 and at most 200 of them are rows asked for.
-      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle; with `wg` also after the time of a page has ended.
+      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle, for instance with `wg`, even when the time of a page has ended before.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
