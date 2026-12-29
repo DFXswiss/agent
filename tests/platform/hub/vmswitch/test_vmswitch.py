@@ -196,8 +196,8 @@ def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) ->
     assert len(listed) == 3
     assert "outdated_more" not in whole
     uncounted = reader.browser.get(f"{path}?outdated=1").json()
-    assert "outdated_total" not in uncounted  # not counted yet, but there are more than the one VM
-    assert uncounted["outdated_more"] is True
+    # not stored yet: counted from the VMs the request read, all of them and not the one it names
+    assert (uncounted["outdated_total"], uncounted["outdated_more"]) == (2, True)
     assert reader.browser.get(f"{path}?outdated=2").json()["outdated_more"] is False
     list_totals.count(outbox.desk.hub.pool)
     first = reader.browser.get(f"{path}?outdated=1").json()
@@ -242,6 +242,10 @@ def test_the_first_outdated_vms_say_whether_there_are_more() -> None:
     assert named(2) == ([["1", "2"]], True)
     assert named(3) == named(4) == ([["1", "2"], ["3"]], False)
     assert read._first_outdated([], 1) == {"devices": [], "outdated_more": False}
+    # the number of all of them: the stored one, and while a change waits for its count that of the rows (Review 2 of
+    # #4444: a web client of an earlier release leads to all of them by this number alone)
+    assert [read._outdated_total(stored, devices) for stored in (None, 0, 7)] == [3, 0, 7]
+    assert read._outdated_total(None, []) == 0
 
 
 @pytest.mark.parametrize("outdated", ["0", "51", "07", "x", ""])

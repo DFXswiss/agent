@@ -4672,7 +4672,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
-While the hub names no number of the outdated VMs (between a change and its count), the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
+While a hub names no number of the outdated VMs, the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
 The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
@@ -4876,7 +4876,9 @@ all still shown, in these places:
   An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status says that the page is updating and names the hub's `built_at` as the page shows times ("Data as of 3 min. ago" / "Stand vor 3 Min.").
   Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
   The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
-  While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  While the hub has no answer stored (before its first one, or when the stored one is gone), or the stored one misses a change of a device it would show, it refuses with `503 unavailable` and `Retry-After`.
+  That is no failure: the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  The list pages of the VMs and of the organizations of one device wait in the same way (`useBuiltRead`) and are read again every 15 s.
   An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
   A shown answer with a `built_at` no longer reads as live from the first failed read on, a `503` with `Retry-After` included and also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back.
   When the page is shown again after a pause, the shown answer with a `built_at` no longer reads as live at once, before the read that follows, and stays so while that read is slow or fails, until a current answer brings the live line back.

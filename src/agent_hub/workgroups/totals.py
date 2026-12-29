@@ -17,8 +17,11 @@ statements each see what is committed when they start. So the count of a scope h
 change committed meanwhile keeps its own mark for the next step. `TOTALS_LOCK` lets one process count at a time: two
 could otherwise store the older of their counts last.
 
-`stored` answers a total only while no mark of its scope stands, else None: the page then shows no number, never a wrong
-one, until the job counted (`INTERVAL_SECONDS` of the job). The caller reads it in the snapshot of the rows it stands
+`stored` answers a total only while no mark of its scope stands, else None, until the job counted (`INTERVAL_SECONDS` of
+the job): a page of devices then shows no number, never a wrong one, and `outdated_total` is counted from the rows the
+request read (`read._outdated_total`), since a web client of an earlier release needs it for the way to all of them. No
+change counts in its own transaction: two changes of one scope would wait for each other's lock of its row, and among
+the writers are the placements and the reports of the devices. The caller reads it in the snapshot of the rows it stands
 beside (`agent_hub.db.snapshot`); in a later one a change and its count could lie between the two."""
 
 from __future__ import annotations

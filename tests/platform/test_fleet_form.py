@@ -4,10 +4,11 @@ forgotten there. It serves no answer either that misses a change of a device it 
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 from collections.abc import Iterator
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.platform import fleet_pages, fleet_store
+from agent_hub.release import cli, rollout
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "api" / "platform-fleet.response.json"
 REFERENCE = "$ref"
@@ -86,12 +88,12 @@ def test_a_change_of_the_fleet_contract_decides_about_the_form_of_the_stored_ans
 
 def test_an_answer_that_misses_a_change_is_never_served() -> None:
     """Review 2 of #4444: a device changed since the build and nothing laid that over the answer (the hub failed after
-    the change was stored). The statement of the read says so in its last column, and the read serves no figure; the
+    the change was stored). The statement of the read names it in its last column, and the read serves no figure; the
     copy of the answer stays for the next one, so a read after `lay` needs no bytes."""
     built_at = datetime(2026, 12, 29, tzinfo=UTC)
     rows: list[tuple[Any, ...]] = [
-        (True, [], 7, built_at, b"{}", b"index", None, None, True),
-        (True, [], 7, built_at, None, None, None, '{"marks": {}}', False),
+        (True, [], 7, built_at, b"{}", b"index", None, None, {"a": "active"}),
+        (True, [], 7, built_at, None, None, None, '{"marks": {}}', None),
     ]
     asked: list[Any] = []
 
@@ -108,6 +110,72 @@ def test_an_answer_that_misses_a_change_is_never_served() -> None:
     assert found is not None
     assert (found.copy.answer, found.moved) == (b"{}", '{"marks": {}}')
     assert asked == [(None, None), (7, built_at)]
+
+
+def test_a_change_holds_back_only_what_shows_its_device() -> None:
+    """Review 2 of #4444: a change nothing laid over the answer makes only those parts unavailable that show the device
+    or a number it moves; the lists of another device answer on, and those of the device itself while it stays."""
+    mine, other = "0190f000-0000-7000-8000-000000000001", "0190f000-0000-7000-8000-000000000002"
+
+    def held(changed: dict[str, str], part: str, device: str | None = None) -> bool:
+        wanted = fleet_pages.asked(part=part, before=None, limit=None, device=device)
+        assert wanted is not None
+        return fleet_pages.misses(wanted, changed)
+
+    figures = [("summary", None), ("overview", None), ("devices", None), ("device", mine), ("device", other)]
+    lists = [(part, device) for part in ("orgs", "vms") for device in (mine, other)]
+    for state in ("active", "decertified", "removed"):
+        changed = {mine: state}
+        assert fleet_pages.misses(None, changed)
+        assert fleet_pages.misses(fleet_pages.asked(part=None, before=None, limit="1"), changed)
+        assert all(held(changed, part, device) for part, device in figures)
+        assert [held(changed, "devices", device) for device in (mine, other)] == [True, False]
+        gone = state == "removed"
+        assert [held(changed, *found) for found in lists] == [gone, False, gone, False]
+        assert held(changed, "vms") is gone
+    assert not fleet_pages.misses(None, {})
+    assert not any(held({}, part, device) for part, device in [*figures, *lists])
+
+
+@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize(("name", "done", "laid"), [("_pause", True, 1), ("_reopen", False, 0), ("_runs", True, 0)])
+def test_the_command_of_a_release_lays_its_pause_over_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    name: str,
+    done: bool,
+    laid: int,
+    broken: bool,
+) -> None:
+    """Review 2 of #4444: a pause or a reopening of a release is laid over the stored answer after its commit, as an
+    operator's; a failure there changes neither the outcome nor the exit code."""
+    steps: list[str] = []
+
+    @contextmanager
+    def committed(_pool: Any) -> Iterator[None]:
+        yield
+        steps.append("commit")
+
+    def lay(_pool: Any, copies: fleet_store.Copies) -> None:
+        assert copies.copy is None
+        steps.append("lay")
+        if broken:
+            raise RuntimeError("no database")
+
+    def work(*_given: Any) -> rollout.Outcome:
+        return rollout.Outcome(done, "said")
+
+    pool = SimpleNamespace(close=lambda: steps.append("close"))
+    monkeypatch.setattr(cli, "load_config", lambda _environ: SimpleNamespace(database=None))
+    monkeypatch.setattr(cli, "open_pool", lambda *_given, **_named: pool)
+    monkeypatch.setattr(cli, "transaction", committed)
+    monkeypatch.setattr(cli, name, work)
+    monkeypatch.setattr(fleet_store, "lay", lay)
+    code = cli.command(argparse.Namespace(work=work))
+    assert (code, steps) == (0 if done else cli.EXIT_NOT_DONE, ["commit", *["lay"] * laid, "close"])
+    out, err = capsys.readouterr()
+    assert (out, "(RuntimeError)" in err) == ("said\n", broken and laid == 1)
 
 
 def test_a_laid_change_keeps_what_the_reads_compare_with(monkeypatch: pytest.MonkeyPatch) -> None:

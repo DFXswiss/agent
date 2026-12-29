@@ -27,11 +27,11 @@
     },
     "outdated_total": {
       "$ref": "../common.json#/$defs/count",
-      "description": "only in an answer to `outdated` (LISTS-ADMIN): how many outdated VMs the workgroup has, as the hub counted it last; absent for the moment between a change and its count, and a client then shows no number; `devices` then holds only the devices of the first ones with these VMs alone, and `members` is empty"
+      "description": "only in an answer to `outdated` (LISTS-ADMIN): how many outdated VMs the workgroup has, as the hub counted it last and, for the moment between a change and its count, as many as the request read; `devices` then holds only the devices of the first ones with these VMs alone, and `members` is empty"
     },
     "outdated_more": {
       "type": "boolean",
-      "description": "only in an answer to `outdated` (LISTS-ADMIN): whether the workgroup has more outdated VMs than `devices` names, also while `outdated_total` is absent, so a client still leads to all of them; absent from an older hub"
+      "description": "only in an answer to `outdated` (LISTS-ADMIN): whether the workgroup has more outdated VMs than `devices` names; absent from an older hub"
     },
     "members": {
       "type": "array",

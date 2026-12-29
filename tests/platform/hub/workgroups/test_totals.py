@@ -74,13 +74,15 @@ def retire(desk: Desk, device: str) -> None:
 
 
 def test_a_page_names_a_total_only_once_it_is_counted(desk: Desk) -> None:
-    nothing = dict.fromkeys((OUTDATED, CANDIDATES, DEVICES, "none", "only.org"))
+    """Only that of the outdated VMs is always named: while it waits for its count, the rows of the request give it."""
+    nothing = {OUTDATED: 0, **dict.fromkeys((CANDIDATES, DEVICES, "none", "only.org"))}
     assert shown(desk) == nothing  # the job never ran
     vm = desk.vm(desk.scene.device, "running")
     totals.count(desk.hub.pool)
     assert shown(desk) == {OUTDATED: 0, CANDIDATES: 0, DEVICES: 2, "none": 2, "only.org": 0}
     report(desk, vm)
-    assert shown(desk) == {OUTDATED: None, CANDIDATES: 0, DEVICES: 2, "none": 2, "only.org": 0}
+    assert marks(desk) == [(OUTDATED, desk.wg)]
+    assert shown(desk) == {OUTDATED: 1, CANDIDATES: 0, DEVICES: 2, "none": 2, "only.org": 0}
     totals.count(desk.hub.pool)
     assert shown(desk)[OUTDATED] == 1
     # a retired device leaves the workgroup's numbers with its VMs, and moves between those of the organization
@@ -295,7 +297,13 @@ def test_the_lists_are_read_in_one_snapshot(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_a_change_during_the_count_keeps_its_mark(desk: Desk, migrated_db: HubDatabase) -> None:
-    """A change that commits while the job counts leaves its mark for the next pass: the total stays away meanwhile."""
+    """A change that commits while the job counts leaves its mark for the next pass: the stored total is not served
+    meanwhile, the page names the number of its rows."""
+
+    def stored() -> int | None:
+        with desk.hub.pool.connection() as connection:
+            return totals.stored(connection, OUTDATED, UUID(desk.wg))
+
     vm = desk.vm(desk.scene.device, "running")
     totals.count(desk.hub.pool)
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
@@ -303,14 +311,14 @@ def test_a_change_during_the_count_keeps_its_mark(desk: Desk, migrated_db: HubDa
             other.execute("UPDATE hub.vm SET upgrade = %s WHERE id = %s", (REPORT, vm))
             assert totals.count(desk.hub.pool) == 0
             assert shown(desk)[OUTDATED] == 0  # not committed: as before
-        assert shown(desk)[OUTDATED] is None
+        assert (stored(), shown(desk)[OUTDATED]) == (None, 1)
         # another process counts: this one leaves the marks alone
         with other.transaction():
             other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (totals.TOTALS_LOCK,))
             assert totals.count(desk.hub.pool) == 0
         assert marks(desk) == [(OUTDATED, desk.wg)]
     assert totals.count(desk.hub.pool) == 1
-    assert shown(desk)[OUTDATED] == 1
+    assert (stored(), shown(desk)[OUTDATED]) == (1, 1)
 
 
 def test_many_marks_and_scopes_are_counted_in_steps(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -331,7 +339,7 @@ def test_the_names_of_the_filters() -> None:
 
 def test_the_migration_counts_the_rows_there_are(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     """The migration itself over the rows of the hub before it: it marks every scope, and the first pass counts them.
-    Before that pass a page names no total."""
+    Before that pass a page names no total but that of the outdated VMs, counted from its rows."""
     report(desk, desk.vm(desk.scene.device, "running"))
     retire(desk, desk.scene.other_device.id)
     for table, trigger in owner.execute(
@@ -347,6 +355,7 @@ def test_the_migration_counts_the_rows_there_are(desk: Desk, owner: psycopg.Conn
     with owner.transaction():
         owner.execute(text.replace("{writer}", f'"{writer}"'))
     assert marks(desk) == sorted([(OUTDATED, None), (CANDIDATES, None), (DEVICES, None)], key=str)
-    assert set(shown(desk).values()) == {None}
+    uncounted = shown(desk)
+    assert (uncounted.pop(OUTDATED), set(uncounted.values())) == (1, {None})
     totals.count(desk.hub.pool)
     assert shown(desk) == {OUTDATED: 1, CANDIDATES: 0, DEVICES: 2, "none": 1, "only.org": 1}

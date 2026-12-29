@@ -206,7 +206,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: (`list`,`scope_id`) PK, `list` CHECK in (`outdated_vms`,`device_candidates`,`org_devices`), `scope_id` uuid (a workgroup, or the organization of `org_devices`; no FK), `totals` jsonb (an object of numbers: `all`, and for `org_devices` one per choice of the filters `retired` and `kind`, such as `none.org`)
   - Notes: the totals that `GET /v1/workgroups/{wg}` with `outdated`, `GET /v1/workgroups/{wg}/device-candidates` and `GET /v1/orgs/{org}/devices` name beside their rows (`agent_hub.workgroups.totals`).
     The job `workgroups.list_totals` counts the marked ones every 2 s, one process at a time.
-    An answer leaves a total out while a mark of its scope stands, and before its first count.
+    While a mark of its scope stands, and before its first count, an answer leaves the total of its devices out and counts `outdated_total` from the rows it read.
     History class `3c`, not exported.
 - Table: `list_total_due` (same migration)
   - Columns: `id` bigint identity PK, `list` CHECK as above, `scope_id` uuid NULL (NULL: every scope of the list); index (`list`,`scope_id`); the writer may read and delete
@@ -2908,7 +2908,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `pages` the index of that answer the same build prepares - where each row begins, its rank in every order, what the filters compare and the numbers the pages show (hub migration `20261227124027_fleet_answer_pages`, `agent_hub.platform.fleet_pages.prepared`) -, so that a page reads only its rows;
     `pages_of` the `seq` of the answer the index belongs to: a hub of an earlier release stores an answer without one, and its reader makes it then;
     `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form, never one a release with other fields stored;
-    `moved` what an operator changed since the build, as JSON: the devices that left, the changed values of the others, the figures and totals as they stand then, and what each changed device held, which a read compares with the device;
+    `moved` what an operator, a release or the platform log changed of the devices since the build, as JSON: the devices that left, the changed values of the others, the figures and totals as they stand then, and what each changed device held, which a read compares with the device;
     `moved` (hub migration `20261229201500_fleet_answer_moved`, `fleet_store.lay`) is stored when the change is made and with every build, so no request counts it (KONZEPT E-101), and it is NULL while nothing changed;
     `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `fleet_device_step`

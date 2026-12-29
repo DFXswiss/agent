@@ -14,8 +14,8 @@
   with access (active members, not revoked), newest grant first. With `outdated` (LISTS-ADMIN) the answer is what a
   row of the list of workgroups shows: `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first
   ones with these VMs alone, each with at most as many `holds`, `sessions` and `without_state` and their numbers
-  (`agent_hub.vmswitch.service.first`), `outdated_more`, whether there are more of them than `devices` names, also while
-  `outdated_total` waits for its count, and no `members`.
+  (`agent_hub.vmswitch.service.first`), `outdated_more`, whether there are more of them than `devices` names, and no
+  `members`.
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
   assigned to it, and only when the org has platform access (ADR-026; otherwise none). Order: online devices first,
@@ -61,11 +61,12 @@ shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does no
 between two requests. The list without `before`/`limit` names none. The VMs of `org_devices` are read for the devices of
 the answer only.
 
-These totals and `outdated_total` are stored before a page asks (KONZEPT E-101, `agent_hub.workgroups.totals`) and left
-out for the moment between a change and its count. The change writes its mark in its own transaction, and the routes
-read the rows and the total in one snapshot (`agent_hub.db.snapshot`): a total an answer names is that of its rows. Only
-the total of a `search` and of the one `device` is counted with the rows (`COUNTED`): a search is a text a person types,
-and the one device is a row of the answer or not.
+These totals and `outdated_total` are stored before a page asks (KONZEPT E-101, `agent_hub.workgroups.totals`). For the
+moment between a change and its count the totals of the two lists are left out, and `outdated_total` is counted from the
+rows the request read (`_outdated_total`). The change writes its mark in its own transaction, and the routes
+read the rows and the total in one snapshot (`agent_hub.db.snapshot`): a total an answer names is that of its rows. The
+total of a `search` and of the one `device` is always counted with the rows (`COUNTED`): a search is a text a person
+types, and the one device is a row of the answer or not.
 """
 
 from __future__ import annotations
@@ -203,6 +204,13 @@ def _total(connection: Connection, listed: str, scope: UUID, name: str = totals.
     return {} if found is None else {"total": min(found, DEVICES_TOTAL_MAX + 1)}
 
 
+def _outdated_total(stored: int | None, devices: list[dict[str, Any]]) -> int:
+    """`outdated_total`: the stored number; while a change waits for its count, the number of the outdated VMs the
+    request read anyway, all of the workgroup's in the same snapshot (`totals.COUNTS` counts the same ones). A web
+    client of a release before this one leads to all of them by this number alone, so it is never left out."""
+    return sum(len(device["vms"]) for device in devices) if stored is None else stored
+
+
 def _first_outdated(devices: list[dict[str, Any]], most: int) -> dict[str, Any]:
     """`devices` and `outdated_more` of an answer to `outdated` from the devices with their outdated VMs."""
     found: list[dict[str, Any]] = []
@@ -284,9 +292,8 @@ def workgroup(
     }
     if outdated is None:
         return answer
-    total = totals.stored(connection, totals.OUTDATED, wg_id)
-    counted = {} if total is None else {"outdated_total": total}
-    return {**answer, **_first_outdated(devices, outdated), **counted}
+    total = _outdated_total(totals.stored(connection, totals.OUTDATED, wg_id), devices)
+    return {**answer, **_first_outdated(devices, outdated), "outdated_total": total}
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:

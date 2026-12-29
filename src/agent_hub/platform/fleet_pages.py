@@ -541,6 +541,25 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
     )
 
 
+def misses(wanted: Asked | None, changed: Mapping[str, str]) -> bool:
+    """Whether what a request asks for (None: the whole answer) shows one of the `changed` devices (its ID and its state
+    now), which changed since the build without the change laid over the answer (`fleet_store.read`), or a number it
+    moves:
+
+    - `part=orgs` and `part=vms` show nothing of a device's `fleet.Marks` but whether it is listed: only a removed
+      device counts;
+    - these two and `part=devices` of one `device`: that device alone;
+    - every other part: its rows, its order or the figures of the platform hold each device."""
+    if wanted is None:
+        return bool(changed)
+    part = wanted.page.part
+    if part in (ORGS, VMS):
+        changed = {device: state for device, state in changed.items() if state == "removed"}
+    if part in (ORGS, VMS, DEVICES) and wanted.device is not None:
+        return wanted.device in changed
+    return bool(changed)
+
+
 def needs_attention(device: dict[str, Any]) -> bool:
     """The device needs attention for its host (08-monitoring.md section 1.2, the rule of the web's
     `deviceNeedsAttention`): offline, not certified, not reachable, low on capacity or with an outdated runner. A VM

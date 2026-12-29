@@ -738,8 +738,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
     `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
     `outdated` (1 to 50, `400 request_invalid` at `/outdated` otherwise) gives what a row of the list of workgroups shows (contracts/changes/LISTS-ADMIN.md):
-    `outdated_total`, the workgroup's outdated VMs as the hub counted them last (`agent_hub.workgroups.totals`, KONZEPT E-101; absent between a change and its count);
-    `outdated_more`, whether there are more of them than `devices` names, also while the number is absent;
+    `outdated_total`, the workgroup's outdated VMs as the hub counted them last (`agent_hub.workgroups.totals`, KONZEPT E-101) and, between a change and its count, the number of those the request read in its one snapshot;
+    `outdated_more`, whether there are more of them than `devices` names;
     `devices` only those of the first ones with these VMs alone, and no `members`;
     each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`; `holds_total`, `sessions_total` and `without_state_total` count all of them.
 - Endpoint: `GET /v1/workgroups/{wg}/placement` / `PUT …/placement`
@@ -4710,7 +4710,10 @@ row a reader does not see.
     `outdated` is true when `built_at` is more than 5 s before the request; the hub logs it once per stored answer, and a build that fails is logged with its cause while the answer stored before stays, its age visible - never hidden.
     The first read after a pause in reading gets the answer stored last with its old `built_at` and `outdated` true, and asks for a build at once: a read about a second later gets the current answer.
     What a platform operator changes through the hub - a device's `pause`, its `vm_class` and its retirement - the hub lays over the stored answer before it answers the change (`hub.fleet_answer.moved`, `agent_hub.platform.fleet_store.lay`): whoever made the change never sees the value from before, and a retired device leaves the lists with its VMs.
-    A read compares what the listed devices hold with what the answer shows of them, in the same statement: while a change is not laid over it - the hub failed after the change was stored, or a production release set the pause - the read answers `503 unavailable` with `Retry-After: 1` and has asked for the next build, which shows the change.
+    The pause and the reopening of a production release (`agent_hub.release.cli`) and a certification or decertification in the platform log are laid over it in the same way after their commit.
+    A read compares what the listed devices hold with what the answer shows of them, in the same statement.
+    While a change is not laid over it - the hub failed after the change was stored, or a device got its class with the first hardware name it ever reported - whatever shows that device or a number it moves answers `503 unavailable` with `Retry-After: 1` and has asked for the next build, which shows the change (`agent_hub.platform.fleet_pages.misses`).
+    That is the whole answer, `limit`, `part=summary`, `overview` and `device`, which all name the figures of the platform, and `part=devices` unless it names another `device`; `part=orgs` and `part=vms` show nothing of the change, so they are held back only for a device that was removed.
     So no answer names a value of `pause`, `vm_class` or the device's `state` the database no longer holds, and an operator's change stays successful whatever becomes of the stored answer.
     These counts show what the devices run now; they are not the scheduler's occupancy, which also counts work reserved on a device before it has a VM.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).

@@ -1231,8 +1231,8 @@ def test_a_change_during_a_build_is_laid_over_its_answer(watch: Watch, monkeypat
 
 
 def test_another_process_lays_a_change_over_the_answer_it_never_read(watch: Watch) -> None:
-    """`fleet_store.lay` without a copy of the stored answer reads it with the row's lock and keeps it; without a stored
-    answer of this release's form it does nothing."""
+    """`fleet_store.lay` without a copy of the stored answer reads it before it takes the row's lock and keeps it;
+    without a stored answer of this release's form it does nothing."""
     reader = admin(watch)
     empty = fleet_store.Copies()
     fleet_store.lay(watch.hub.pool, empty)  # nothing is stored yet
@@ -1301,6 +1301,48 @@ def test_a_change_after_a_laid_one_is_never_hidden_by_it(watch: Watch, monkeypat
     laid(reader.browser)
     devices = {item["device_id"]: item for item in reader.browser.get(ROUTE).json()["devices"]}
     assert (devices[watch.own.id]["pause"]["reason"], watch.shared.id in devices) == ("maintenance", False)
+
+
+def test_a_change_nothing_laid_holds_back_only_its_device(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4444: while a change of one device is not laid over the answer, the lists of the VMs and the
+    organizations of every device still answer; those of a device that left do not, those of another one do."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+    mine, other = watch.own.id, watch.shared.id
+
+    def refused_parts() -> set[str]:
+        asked = ("", "?part=overview", *(f"?part={part}&device={d}" for part in ("orgs", "vms") for d in (mine, other)))
+        found = {part: reader.browser.get(ROUTE + part).status_code for part in asked}
+        assert set(found.values()) <= {200, 503}
+        return {part for part, status in found.items() if status == 503}
+
+    assert refused_parts() == set()
+    watch.desk.execute("UPDATE hub.device SET state = 'decertified' WHERE id = %s", mine)
+    assert refused_parts() == {"", "?part=overview"}
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", mine)
+    assert refused_parts() == {"", "?part=overview", f"?part=orgs&device={mine}", f"?part=vms&device={mine}"}
+    laid(reader.browser)
+    assert refused_parts() == set()
+
+
+def test_a_certification_in_the_platform_log_is_laid_over_the_answer(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4444: the route of the platform log lays a decertification over the stored answer after its commit;
+    the very next read shows it, with the figures it moves."""
+    device, _seq = watch.fleet.platform_device()
+    reader = admin(watch)
+    before = read(reader)["summary"]["devices"]
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+    watch.fleet.platform.post({"type": "device_decertify", "device": device.id})
+    response = reader.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    found = response.json()
+    states = {item["device_id"]: item["state"] for item in found["devices"]}
+    assert (states[device.id], found["summary"]["devices"]) == ("decertified", before)
 
 
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:
