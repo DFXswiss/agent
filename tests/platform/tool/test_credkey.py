@@ -244,7 +244,7 @@ def test_a_token_entered_by_hand_is_the_primary_login(
 ) -> None:
     """`credentials set-subscription --family <provider>` for every provider: a token that names no address needs
     `--email`, else nothing is sent (ADR-1892 section 6e), and the stored one replaces the login under its ID."""
-    family = BY_KIND[subscription_kind].provider
+    family = BY_KIND[subscription_kind].family
     argv = ("credentials", "set-subscription", "--family", family)
     for named, reason in (((), "email_required"), (("--email", "nobody"), "email")):
         code, refused = tool.run(*argv, *named, stdin=STORED_TOKEN)

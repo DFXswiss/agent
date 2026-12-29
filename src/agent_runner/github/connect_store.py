@@ -211,9 +211,7 @@ async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any
     return cast(int, header["version"]), str(header["id"]), cache.signature(record), previous
 
 
-async def _put_primary(
-    flow: Flow, body: Mapping[str, object], release_wg: str | None, first: cache.ReadFirst
-) -> str:
+async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None, first: cache.ReadFirst) -> str:
     """The legacy write of the user's primary record; its record ID. Every attempt reads the primary record again,
     carries its signing key and release into a copy of `body` (`_carry`, `_release`) and writes that copy pinned to the
     version it was read from (`cache.put` with `slot`): a release a device changed meanwhile - also one withdrawn - is

@@ -270,7 +270,8 @@ async def _unfile(conn: Any, owner: str) -> None:
 
 async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False) -> None:
     """Store the row, one of a further record in the table of its kind. `instead_of`: the version it was to write before
-    it was merged into a newer one (`refusals`). `moved`: it stood as the one of the owner's primary record until now (`_further`)."""
+    it was merged into a newer one (`refusals`). `moved`: it stood as the one of the owner's primary record until now
+    (`_further`)."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.primary:

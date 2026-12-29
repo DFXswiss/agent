@@ -26,18 +26,19 @@ back to it.
 
 **On a central executor** (`take`; only while a valid central certificate names this installation, `role.acting`):
 for every hand-over the desired state lists (`central.renewals`) it checks the sender's signature with the sender's
-key from its own verified platform log, opens the seal with its device key, checks that the two sealed records are
-the record and versions the fields name and of one subscription kind this release knows, and keeps the row as its own
+key from its own verified platform log, opens the seal with its device key, checks that the two sealed records are the
+record and versions the fields name and of one subscription kind this release knows, and keeps the row as its own
 pending renewal; the `quota` task then writes it like every renewal of this device (`quota.renewal.flush`,
-`quota.program_renewal`), which also settles a record that changed meanwhile. When the row is gone it confirms the hand-over with how it ended (`written`, `gone`, `superseded`). A hand-over that
-does not verify, does not open or holds other records is confirmed `refused`, so it does not hold up the next ones; the
-hub then closes only this executor's copy. A hand-over waits for the log instead while this device's platform log does
-not know its sender yet (`sender_unknown`), and while that log is behind the hub's head (`central.platform_head`,
-`behind`) when the sender's certification it knows is decertified or does not verify the signature (`log_behind`): the
-sender may be certified again with new keys in the entries it does not have yet (ADR-471). Only at the hub's head is
-such a hand-over refused. A record this device is itself writing a renewal for, or of which it took another
-hand-over that is not confirmed yet, is taken after that one ended. A taken hand-over the hub no longer lists (another
-executor closed every copy with its outcome) is forgotten (`take_closed`), so the next hand-over of its record does
+`quota.program_renewal`), which also settles a record that changed meanwhile. When the row is gone it confirms the
+hand-over with how it ended (`written`, `gone`, `superseded`). A hand-over that does not verify, does not open or
+holds other records is confirmed `refused`, so it does not hold up the next ones; the hub then closes only this
+executor's copy. A hand-over waits for the log instead while this device's platform log does not know its sender yet
+(`sender_unknown`), and while that log is behind the hub's head (`central.platform_head`, `behind`) when the sender's
+certification it knows is decertified or does not verify the signature (`log_behind`): the sender may be certified
+again with new keys in the entries it does not have yet (ADR-471). Only at the hub's head is such a hand-over refused.
+A record this device is itself writing a renewal for, or of which it took another hand-over that is not confirmed yet,
+is taken after that one ended. A taken hand-over the hub no longer lists (another executor closed every copy with its
+outcome) is forgotten (`take_closed`), so the next hand-over of its record does
 not wait for it.
 
 The tokens stay inside the sealed records, which only open under the owner's `CK`; nothing of a hand-over is logged
@@ -270,10 +271,10 @@ def opened(context: Any, found: Handed, late: bool = False) -> renewal.Pending |
     except CryptoError:
         return REFUSED
     base, record = records["base_record"], records["record"]
-    if not _names(base, found, found.base_version) or not _names(record, found, found.base_version + 1):
+    named = _names(base, found, found.base_version) and _names(record, found, found.base_version + 1)
+    # one of another kind would be written by the rules of a kind it is not
+    if not named or _kind(base) not in SUBSCRIPTION_KINDS or _kind(record) != _kind(base):
         return REFUSED
-    if _kind(base) not in SUBSCRIPTION_KINDS or _kind(record) != _kind(base):
-        return REFUSED  # it would be written by the rules of another kind
     return renewal.Pending(
         found.subscription,
         found.owner,

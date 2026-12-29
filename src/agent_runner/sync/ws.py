@@ -366,7 +366,8 @@ hands over (`agent_runner.central.renewals`; an executor without `central.progra
 first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), and the revocation of the GitHub
 tokens the runner devices minted (`agent_runner.central.minted`). A capability of the release, announced by every
 runner of it: the hub gives a device those functions only while a valid central certificate names it
-(`agent_hub.central.store.serving`), so the announcement alone makes no device a central executor (ADR-820 section 3)."""
+(`agent_hub.central.store.serving`), so the announcement alone makes no device a central executor (ADR-820 section
+3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and

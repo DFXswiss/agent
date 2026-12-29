@@ -1393,7 +1393,7 @@ def test_a_mark_refused_for_another_record_in_its_place_reads_that_record_at_onc
             scene.id = scene.hub.add(new, owner=ALICE, kind=scene.record_kind, primary=True)
             return stores(owner, stored, sent)
 
-        scene.env.hub.put = put  # type: ignore[method-assign]
+        scene.env.hub.put = put  # type: ignore[method-assign,assignment]
         await scene.tick(NOW)
         assert (scene.id != old, provider.asked) == (True, 1)
         assert "relogin_failed" not in scene.env.log()

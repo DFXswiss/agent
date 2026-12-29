@@ -2624,10 +2624,10 @@ def test_a_known_holder_whose_kind_is_not_known_is_never_renewed_by_a_guess(
     """Review 2 of #2371 at 24fb8e53, the cells of a known holder without a usable kind, over the real store: a
     subagent on its owner's own subscription whose switch in place to the API key lost its answer at a release before
     (`lost`: the row keeps the owner with neither record nor kind), whose access was withdrawn (`withdrawn`:
-    `HELD_NONE`), or whose row names DFX access (`platform`). After a restart without an order the renewal keeps what the gateway holds and puts nothing - neither
-    kind is guessed (`gateways._held_session`) -, and a lost credential (`reprovision`) withdraws the access, so the
-    state ends (`gateways._unknown_holding`). Red before: the stored kind was renewed, a credential put without an
-    order."""
+    `HELD_NONE`), or whose row names DFX access (`platform`). After a restart without an order the renewal keeps what
+    the gateway holds and puts nothing - neither kind is guessed (`gateways._held_session`) -, and a lost credential
+    (`reprovision`) withdraws the access, so the state ends (`gateways._unknown_holding`). Red before: the stored kind
+    was renewed, a credential put without an order."""
 
     async def body(found: FKit) -> None:
         owner = desired().owner_id
