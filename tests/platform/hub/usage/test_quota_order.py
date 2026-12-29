@@ -178,6 +178,11 @@ class Reports:
             stored = json.dumps([{"window": FIVE, "used_percent": used, "resets_at": None, "severity": None}])
             self.meter.execute("UPDATE hub.subscription_quota SET windows = %s::jsonb, fetched_at = %s", stored, at)
 
+    def written_again_before(self, minute: int) -> None:
+        """That hub stores the very windows that stand once more, as a newer reading: only its time changes."""
+        table = "quota_snapshot" if self.with_owner else "subscription_quota"
+        self.meter.execute(f"UPDATE hub.{table} SET fetched_at = %s", self.at(minute))
+
     def refuse(self, minute: int) -> None:
         """The provider refused the reading of the platform device."""
         body: Json = {"owner_id": self.writer.id, "fetched_at": format_time(self.at(minute)), **self.names}
@@ -415,6 +420,52 @@ def test_the_times_of_other_windows_count_for_nothing_after_a_rollback(
     assert subscription.shown() == ({FIVE: 30}, subscription.usable(whole=True, fable=True))
     subscription.read(4, WHOLE, {WEEK: 40})
     assert subscription.shown() == ({WEEK: 40}, subscription.usable(whole=True, fable=True))
+
+
+@each_kind()
+@EITHER
+@pytest.mark.parametrize("late", [WORKED, REFUSED], ids=["worked", "refused"])
+def test_the_same_windows_stored_again_after_a_rollback_are_a_newer_reading(
+    meter: Meter, subscription_kind: str, named: bool, late: bool
+) -> None:
+    """The hub before the times stores the same windows at a newer time, so the mark still fits them; a report between
+    the two, a complete reading or a refusal, changes nothing after the way forward."""
+    subscription = Reports(meter, subscription_kind, named)
+    subscription.relayed()
+    subscription.read(1, WHOLE, {FIVE: 10})
+    subscription.written_again_before(3)
+    if late is WORKED:
+        subscription.read(2, WHOLE, {FIVE: 100, WEEK: 100})
+    else:
+        subscription.refuse(2)
+    assert subscription.shown() == ({FIVE: 10}, subscription.usable(whole=True, fable=True))
+    subscription.read(4, WHOLE, {WEEK: 40})
+    assert subscription.shown() == ({WEEK: 40}, subscription.usable(whole=True, fable=True))
+
+
+@each_kind()
+@EITHER
+def test_a_use_of_minus_zero_keeps_the_times_of_its_window(meter: Meter, subscription_kind: str, named: bool) -> None:
+    """`jsonb` keeps -0.0 as 0: the mark is that of the stored windows all the same."""
+    subscription = Reports(meter, subscription_kind, named)
+    owner, device = UUID(subscription.writer.id), UUID(meter.low.id)
+    with storing(meter.hub.pool) as connection:
+        [(record,)] = connection.execute("SELECT id FROM hub.credential WHERE owner_id = %s", (owner,)).fetchall()
+        at = subscription.at(1)
+        if subscription.with_owner:
+            order.worked(connection, owner, at, device, [(FIVE, -0.0, None, None)], whole=False)
+            kept = order.of_owner(connection, owner)
+        else:
+            listed = [{"window": FIVE, "used_percent": -0.0, "resets_at": None, "severity": None}]
+            told: dict[str, Any] = {"owner": owner, "windows": listed, "fetched_at": at, "device": device}
+            if subscription_kind == SUBSCRIPTION:
+                store.store_reading(connection, subscription=record, whole_at=None, **told)
+            else:
+                family = BY_KIND[subscription_kind].family
+                store.store_family_reading(connection, family=family, record=record, whole=False, **told)
+            kept = store._kept(connection, store._KEPT_RECORD, {"id": record})
+    assert kept is not None
+    assert (kept.at, kept.whole) == (at, None)  # without its mark it would be a whole reading
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["parts", "before"])

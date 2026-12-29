@@ -403,7 +403,9 @@ def _kept(connection: Connection, query: str, names: Mapping[str, Any]) -> order
         for name, used, resets, severity in _named(windows)
     ]
     kept = order.kept_of(found, whole=whole, at=at, device=device)
-    if mark == order.mark_of(kept):
+    # this hub writes the time of the newest window as that of the reading (`order.kept_of`); a later one is another
+    # hub's, which stored the same windows again and left their times and the mark as they were
+    if kept.at == at and mark == order.mark_of(kept):
         return kept
     # the windows of another hub: all of them are of the reading the row names, whatever times it still holds
     return order.whole_reading(order.Kept(at, device, None, tuple(replace(window, at=at) for window in kept.windows)))

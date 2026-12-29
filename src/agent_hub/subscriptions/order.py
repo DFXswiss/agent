@@ -189,8 +189,9 @@ def _newest(one: datetime | None, other: datetime | None) -> datetime | None:
 
 
 def _real(used: float) -> float:
-    """The use as `hub.quota_snapshot` keeps it (`real`), so that both ways compare the same figure."""
-    return float(struct.unpack("f", struct.pack("f", used))[0])
+    """The use as `hub.quota_snapshot` keeps it (`real`), so that both ways compare the same figure; -0.0 is 0.0, as
+    `jsonb` keeps it."""
+    return float(struct.unpack("f", struct.pack("f", used))[0]) + 0.0
 
 
 def _rank(window: Window) -> tuple[float, datetime, str]:
