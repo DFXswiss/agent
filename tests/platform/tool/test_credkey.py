@@ -635,6 +635,40 @@ def test_the_address_alone_gives_a_login_to_nobody_new(  # noqa: PLR0917 - the c
 
 
 @each_kind()
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("case", ["alone", "same-account", "same-token"])
+def test_a_released_record_needs_more_than_the_address_while_an_account_is_unknown(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, use: str, turned: bool, subscription_kind: str
+) -> None:
+    """Review 1 of #4321, finding 3: an own record that does not open may be the one of the token, so a released one
+    of the address takes it only with the same token or account ID. Only the second program's token names an account
+    ID, so the same account alone is no more than the address for the first one."""
+    new = pasted(subscription_kind)
+    if case != "same-account":  # neither side names an account ID
+        new = {**new, "token": "opaque-new", "email": "seat@example.com"}
+    old = {**new, "token": "opaque-old"} if case == "alone" else new
+    if case == "same-account":
+        old = pasted(subscription_kind, "old")
+    body = {**old, **KEPT_WORDS[use]}
+    closed = pasted(subscription_kind, "closed")
+    first, second = (closed, body) if turned else (body, closed)
+    ids = [further(hub, account, subscription_kind, item) for item in (first, second)]
+    held, shut = ids[::-1] if turned else ids
+    records = state_of(hub).records
+    records[shut]["record"] = {**records[shut]["record"], "sig": records[held]["record"]["sig"]}  # it does not open
+    code, answer = paste(tool, subscription_kind, new["token"])
+    assert (code, answer["stored"]) == (0, True), answer
+    named = case == "same-token" or (case == "same-account" and program_account.account_of(new) is not None)
+    if named or use == "nobody":
+        assert (answer["subscription_id"], version_of(hub, held)) == (held, 2)
+        assert (account.id, subscription_kind) not in hub.credentials
+    else:
+        assert version_of(hub, held) == 1
+        assert primary_of(hub, account, subscription_kind) == new
+
+
+@each_kind()
 @pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
 @pytest.mark.parametrize("own", [True, False])
 def test_a_full_login_alone_of_its_account_takes_the_token(  # noqa: PLR0917 - the cases

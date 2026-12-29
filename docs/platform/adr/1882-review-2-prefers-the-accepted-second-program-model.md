@@ -1051,7 +1051,7 @@ A person's own login of the second provider was in the figures alone, with the s
 ### Built: the login of the computer finds its record by its ID (2026-12-28)
 
 The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
-Of several of that address with different uses it writes into none (amendment of 2026-12-29, point 5 of "Built: a token entered by hand seals whom it serves").
+Of several of that address with different uses `connect` and `setup-token` write into none, and `sync` only into the login token it keeps up to date (amendment of 2026-12-29, point 5 of "Built: a token entered by hand seals whom it serves").
 The name, the note, the use and the mailbox stay.
 `connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
@@ -1469,9 +1469,13 @@ The answer also named the subscription, its use and the command that changes it 
    *Amended 2026-12-29 (Review 2 of #4309):* the order of the list could give the pool the login of another account of the same address.
    So the address alone counts only while all the records it finds name the same account ID, or none, and have the same use.
    Where exactly one side names an account ID, it counts only for a record that serves neither the pool nor an organization.
+   While the account of any own record is not known, it counts for no such released record either, because the unknown one may be the record of the token.
    Else no further record is written and the token becomes the primary login, so nobody gets a login their record did not hold.
-   A token without an account ID still goes into the single record of its address that names none either, whomever that one serves.
-   `claude connect`, `claude sync`, `claude watch` and `claude setup-token` compare by the same rule: with several records of different uses they store a primary login, where they wrote into the first of them or kept its setup token.
+   A token without an account ID still goes into the single record of its address that names none either, whomever that one serves, while the account of every own record is known.
+   `claude connect` and `claude setup-token` compare by the same rule: with several records of different uses they store a primary login, where they wrote into the first of them or kept its setup token.
+   `claude sync` and `claude watch` store no primary login then, because nobody asked for one: they store nothing and say so once (`own_ambiguous`).
+   They go on where the login they keep up to date is plain: when the records of the address that hold a login token have one use, the new one goes into them.
+   This gives the token to nobody new, because whom that record serves holds the login of this address already, by the same command; two of them with different uses leave it open.
    Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
    Only the state that was compared is written; when it changed, the records are compared again, three times at most.
    Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.
@@ -1489,7 +1493,8 @@ The answer also named the subscription, its use and the command that changes it 
    A login without an ID finds no primary record then and stores one, which serves them.
 
 What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
-So a single released record of the address takes the first program's token, and the second program's only when it names the same account ID, or when neither side names one.
+So a single released record of the address takes the first program's token while every own account is known, and the second program's only when it names the same account ID, or when neither side names one and every own account is known.
+Only the first program has `claude sync` and `claude watch`; the devices renew the second program's logins themselves.
 The web writes the primary record of either program and looks for no further one.
 
 ## What remains before the preferred model applies

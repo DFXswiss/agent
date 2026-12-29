@@ -696,7 +696,10 @@ commands and options as `agent-platform <group> --help` lists them):
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
     A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync`, `setup-token` and `credentials set-subscription` of either program then write into the own record of the same token, else of the same address and account ID, else of the same address alone, by its ID.
     The address alone counts only while every record it finds names the same account ID, or none, and has the same use; where exactly one side names an account ID, only for a record that serves neither the pool nor an organization.
-    Else no further record is written and the login becomes the primary one, so it reaches nobody whose record did not hold it.
+    While the account of an own record is not known (it does not open, or nothing names its address), the address alone never decides for a record that serves the pool or an organization.
+    Else no further record is written, so the login reaches nobody whose record did not hold it: `connect`, `setup-token` and `credentials set-subscription` store it as the primary one, `sync` stores nothing.
+    `sync` keeps the `login_token` up to date: of several records of the address with different uses it still writes into the one that holds a `login_token` when that is the only one, or when all that hold one have the same use, under the rules above.
+    Without such a record `sync` answers `own_ambiguous`.
     Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
     When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
     A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
@@ -727,7 +730,7 @@ commands and options as `agent-platform <group> --help` lists them):
     When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
-    It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`)
+    It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`) or because its address leaves open which own record holds it (`own_ambiguous`)
     A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
   - Effect: run `claude setup-token` locally (browser approval only), store as `setup_token`

@@ -10,9 +10,12 @@ The record that holds it is the one of the same token, else one of the same addr
 the same address alone (`holding`): the members of a team share the account ID, each with an address of their own. The
 address alone does not say whose login it is when a side names no account ID, so it counts only while every record it
 finds names the same account ID, or none, and serves the same people; and where exactly one side names an account ID,
-only for a record that serves nobody else. Else none of them is written, the login is stored as a primary record, and
-nobody gets a login their record did not hold. A login that names no account ID, as every one of the first provider,
-still goes into the single record of its address, whomever that one serves.
+only for a record that serves nobody else. The same holds while the account of any own record is not known, because that
+one may be the record of the login. Else none of them is written, and nobody gets a login their record did not hold: a
+login a person asked to store becomes a primary record, and one that is only kept up to date (`claude sync`) is not
+stored. A login that names no account ID, as every one of the first provider, still goes into the single record of its
+address, whomever that one serves, while the account of every own record is known. What is kept up to date goes on
+where the records of its own kind of login agree in their use: they hold the login of this address already.
 A record whose body names no address is known by the one the hub keeps beside it (`_stored_addresses`). Only
 the record in the state that was compared is written; when another write reached it meanwhile the caller compares again,
 `COMPARISONS` times at most.
@@ -144,28 +147,43 @@ def _released(login: OwnLogin) -> bool:
     return pool or bool(orgs)
 
 
-def holding(logins: list[OwnLogin], login: Mapping[str, Any], email: str | None) -> OwnLogin | None:
+def of_token(logins: list[OwnLogin], token: str) -> OwnLogin | None:
+    """The record that holds this very token."""
+    digest = token_digest(token)
+    return next((item for item in logins if item.token == digest), None)
+
+
+def holding(
+    logins: list[OwnLogin], login: Mapping[str, Any], email: str | None, *, unknown: bool, renews: str | None = None
+) -> tuple[OwnLogin | None, bool]:
     """The record that holds the token of `login`, else one of the address `email` and of the account ID `login` names,
-    else one of that address alone, where one side or both name no account ID. None when none is, and when the address
-    alone leaves open whose login it is and a write could give it to somebody new (module docstring).
+    else one of that address alone, where one side or both name no account ID; and whether the address alone names
+    records of which none may take the login, because it leaves open whose it is and a write could give it to somebody
+    new (module docstring). `unknown`: the account of a further own record is not known (`own_logins`). `renews`: the
+    kind of login the caller keeps up to date unasked; of several records of one account ID, or none, with different
+    uses those of this kind decide alone.
 
     Of several the one of the same kind of login comes first, a full login, which renews itself, last, and among equal
     ones the one that serves nobody else, so the order of the list never decides who gets the login."""
-    digest, account, kind = token_digest(str(login["token"])), account_of(login), login.get("kind")
-    for item in logins:
-        if item.token == digest:
-            return item
+    same = of_token(logins, str(login["token"]))
+    if same is not None:
+        return same, False
+    account, kind = account_of(login), login.get("kind")
     named = [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
     named.sort(key=lambda item: (item.kind != kind, item.kind == FULL_LOGIN, _released(item)))
     exact = [item for item in named if account is not None and item.account == account]
     if exact:
-        return exact[0]
+        return exact[0], False
     alone = [item for item in named if None in (item.account, account)]
+    if not alone:
+        return None, False
+    if renews is not None and len({item.account for item in alone}) == 1:
+        alone = [item for item in alone if item.kind == renews] or alone
     if len({(item.account, _audience(item)) for item in alone}) != 1:
-        return None  # none, or several that may be of different accounts or serve somebody else
+        return None, True  # they may be of different accounts, or serve somebody else
     found = alone[0]
     one_side = (found.account is None) != (account is None)
-    return None if one_side and _released(found) else found
+    return (None, True) if _released(found) and (one_side or unknown) else (found, False)
 
 
 def into(
@@ -223,13 +241,13 @@ def store_token(
     named = {} if account_ref is None else {"account_ref": account_ref}
     own: list[OwnLogin] = []
     # `first`: every comparison writes over the one record the first of them read
-    fresh, told, first = uuid7(), Told(), ReadFirst()
+    unknown, fresh, told, first = [False], uuid7(), Told(), ReadFirst()
 
     def guard(_new: Mapping[str, Any], record: object, _current: Mapping[str, Any] | None) -> None:
-        own[:] = [] if record is not None else own_logins(account, kind)[0]
+        own[:], unknown[0] = ([], False) if record is not None else own_logins(account, kind)
 
     def fields() -> dict[str, Any]:
-        holder = holding(own, login, subaddresses.body_address(kind, login))
+        holder, _unclear = holding(own, login, subaddresses.body_address(kind, login), unknown=unknown[0])
         if holder is not None:
             raise Held(holder, verified)
         return dict(named)
