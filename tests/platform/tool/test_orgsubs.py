@@ -725,7 +725,7 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("words", [{"name": "Seat"}, {"note": "reviews"}])
 @pytest.mark.parametrize("measured", [False, True])
-def test_a_token_entered_by_hand_keeps_no_named_record_from_serving_the_organization(  # noqa: PLR0917 - the cases
+def test_a_token_entered_by_hand_keeps_no_named_record_from_serving_the_organization(
     account: Account, monkeypatch: pytest.MonkeyPatch, kind: str, words: Json, measured: bool
 ) -> None:
     """A login stored by its kind over a record with a name or a note and no use, then the move: the record of either

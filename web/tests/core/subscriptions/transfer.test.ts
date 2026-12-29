@@ -404,7 +404,11 @@ describe('a move to an organization', () => {
       const email = 'named@example.com';
       await w.put(id, login({ email, name: 'Seat' }), { program: provider === 'openai', own: true, primary: true });
       const token = { token: 'test-entered-by-hand', email, ...form };
-      expect(await storeCredential(w.t.context, kind, token)).toMatchObject({ version: 2 });
+      // the list of the credentials names the record the token goes over
+      const { version } = w.hub.rows.get(id)!;
+      const listed = { kind, version, epoch: 1, updated_at: '2026-01-01T00:00:00.000Z' };
+      w.t.client.on('GET /v1/me/credentials', () => ({ credentials: [listed] }));
+      expect(await storeCredential(w.t.context, kind, token)).toMatchObject({ version: version + 1 });
       await moveToOrg(w.t.context, w.t.org, { provider, id });
       expect(w.owner(id)).toBe('org');
       expect(await w.opened(id)).toEqual({ ...token, name: 'Seat', use: { pool: false, orgs: [w.t.org] } });
