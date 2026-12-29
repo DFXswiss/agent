@@ -1179,14 +1179,14 @@ def test_a_newer_success_of_another_pull_request_counts(tmp_path: Path, taken: b
     assert set(_results(github)) == {"success"}  # 9 still runs, so its `pending` is on the commit as well
 
 
-@pytest.mark.parametrize("way", ["closed", "newer_head"])
+@pytest.mark.parametrize("way", ["closed", "newer_head", "orphan"])
 @pytest.mark.parametrize("followed", [False, True])
 def test_a_failure_waits_for_its_pull_request_beside_one_that_does_not_report_the_check(
     tmp_path: Path, followed: bool, way: str
 ) -> None:
     """Review 1 of #4148 (security): 7 leaves the commit while its `failure` waits, and comes back. 8 is open there too,
     but nothing ran `unit` for it: as a draft it is not `followed`. The `failure` is not lost, so the merge gate still
-    refuses 7."""
+    refuses 7, also when a turn of 8 of before a restart ends as an `orphan` meanwhile and leaves an `error`."""
     control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("checks")])
     github.files |= {"develop": ONE_HEAVY, "other": ONE_HEAVY + b" "}
     seventh, eighth = Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "other", draft=not followed)
@@ -1203,15 +1203,54 @@ def test_a_failure_waits_for_its_pull_request_beside_one_that_does_not_report_th
     [run] = control.heads[(REPO, 7)].runs
     _refused_failures(control, link, github, [str(run.check_id)])
     asyncio.run(control.poll())
-    github.open = [eighth] if way == "closed" else [Pull(7, NEW, "develop", draft=True), eighth]
+    if way == "orphan":
+        orphan = Orphan(REPO, 8, SHA, "0" * 12, (("unit", None),), own=("unit",))
+        asyncio.run(control._end_orphan(control.config.repositories[0], orphan, "superseded", NEW_DEFINITION))
+        assert _waiting(control) == [("failure", 7), ("error", None)]
+    github.open = [Pull(7, NEW, "develop", draft=True), eighth] if way == "newer_head" else [eighth]
     asyncio.run(control.poll())
     github.open = [seventh, eighth]
     asyncio.run(control.poll())
-    assert _waiting(control) == [("failure", 7)]
+    assert _waiting(control)[0] == ("failure", 7)
     github.fail["status"] = []
     _tick(control, poll=False)
     assert control.leftovers == []
     assert _results(github) == ["failure"]
+
+
+def test_only_a_success_of_another_pull_request_replaces_a_failure_that_waits(tmp_path: Path) -> None:
+    """Review 1 of #4148: a command starts `unit` for 8 while the `failure` of 7 waits. Its `pending` is no result, so
+    the `failure` is still posted; the later `success` of 8 counts."""
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("checks")])
+    github.files |= {"develop": ONE_HEAVY, "other": ONE_HEAVY + b" "}
+    github.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "other", draft=True)]
+    orders = [Order(1, 7, SHA, ("unit",), 2_000_000.0)]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    [failed] = control.heads[(REPO, 7)].runs
+    _refused_failures(control, link, github, [str(failed.check_id)])
+    asyncio.run(control.poll())
+    orders.append(Order(2, 8, SHA, ("unit",), 2_000_100.0))
+    for _ in range(2):
+        _tick(control)
+        clock[0] += 10.0
+    [run] = control.heads[(REPO, 8)].runs
+    assert run.state == "running"
+    assert _waiting(control) == [("failure", 7)]
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["failure"]
+    link.finish(str(run.check_id))
+    _tick(control, poll=False)
+    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
 
 
 @pytest.mark.parametrize("first", [False, True])
@@ -1230,19 +1269,78 @@ def test_a_failure_github_takes_in_the_poll_is_not_hidden_by_a_later_turn(tmp_pa
     assert _results(github) == ["success", "failure"]
 
 
-def test_the_leftovers_stay_within_their_limit_when_an_error_replaces_a_failure(tmp_path: Path) -> None:
-    """Review 2 of #4148: the oldest of a full list is a `failure` that stays. One more drops it, an `error` takes its
-    place, and the next oldest goes as well."""
-    control, _link, _github, _clock, _orders = _failure_waits(tmp_path)
+def test_a_full_list_drops_only_the_oldest_failure(tmp_path: Path) -> None:
+    """Review 2 of #4148 (security): every waiting last word is a `failure` that stays, each on a commit of its own. One
+    more drops the oldest alone, and GitHub gets all the others once it answers."""
+    control, _link, github, _clock, _orders = _failure_waits(tmp_path)
     oldest = control.leftovers[0]
     assert oldest.stays == 7
-    others = [replace(oldest, context=f"agent/x{n}", stays=None) for n in range(LEFTOVER_MAX)]
-    control.leftovers = [oldest, *others[1:]]
-    control._leave(others[0])
-    assert len(control.leftovers) == LEFTOVER_MAX
-    assert _waiting(control) == [("error", None)]
-    assert others[1] not in control.leftovers
-    assert others[0] in control.leftovers
+    waiting = [replace(oldest, sha=f"{n:040x}") for n in range(LEFTOVER_MAX + 1)]
+    control.leftovers = waiting[:-1]
+    control._leave(waiting[-1])
+    assert control.leftovers == waiting[1:]
+    github.fail["status"] = []
+    asyncio.run(control._flush())
+    assert control.leftovers == []
+    assert all(_of(github, item.sha, "agent/unit") for item in waiting[1:])
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_a_newer_success_counts_also_once_its_turn_ended(tmp_path: Path, first: bool) -> None:
+    """Review 2 of #4148: 8 passed, then `unit` failed for 7 and GitHub refused that, then it passed for 9 on the same
+    base. The definition changes, and the turn of 9 ends before (`first`) or after that of 7: the newer `success` counts
+    either way, so the older `failure` is not posted."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "develop", Pull(8, SHA, "main"), first=first)
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(checks[7], "failed")
+    _tick(control, poll=False)
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    asyncio.run(control.poll())
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    assert set(_results(github)) == {"success"}
+    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+
+
+def test_a_success_that_is_not_posted_replaces_no_failure(tmp_path: Path) -> None:
+    """Review 2 of #4148: with the aggregate alone a light check has no status of its own. Its newer `success` is not on
+    the commit, so the `failure` of the heavy `unit` of 7 waits, also beside the older heavy `success` of 9."""
+    control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("aggregate")])
+    link.pulls[9] = PR_OWNER
+    github.files |= {"develop": ONE_HEAVY, "main": DEFINITION, "other": ONE_HEAVY + b" "}
+    github.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "main"), Pull(9, SHA, "other", draft=True)]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands((Order(1, 7, SHA, ("unit",), 2_000_000.0), Order(2, 9, SHA, ("unit",), 2_000_000.0)))
+
+    control.commands = commands
+    for _ in range(3):
+        _tick(control)
+        clock[0] += 10.0
+    checks = {
+        number: next(str(run.check_id) for run in head.runs if run.check.name == "unit")
+        for (_repo, number), head in control.heads.items()
+    }
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(checks[7], "failed")
+    _tick(control, poll=False)
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7)]
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert _results(github) == ["success", "failure"]
 
 
 @pytest.mark.parametrize("scene", ["later_poll", "same_poll", "refused_success"])

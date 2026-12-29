@@ -2344,11 +2344,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    status is posted again.
    Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
    request by that result while the check is heavy.
-   Until GitHub took it, the other pull requests post on that context only what is new, and every other last word is held.
-   It gives way to a newer `success` of another followed pull request on that context.
+   Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
+   replaces it, and every other last word is held.
+   It gives way to a newer `success` of another pull request on that context.
    It also goes once its pull request left the commit and another one reports the context there, or did until its turn ended.
    When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
-   words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good).
+   words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
+   when it is the oldest beyond 200).
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).

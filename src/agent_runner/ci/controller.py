@@ -285,8 +285,8 @@ heavy. So nothing older on the context is posted over it: the other pull request
 newer `success` of another pull request (`_outdone`), and to the status of another one that reports the context, or did
 until its turn ended, once its own pull request left the commit (`_left`). When it goes that way or is dropped
 (`_drop`), the status of the other followed pull request is posted again, else the held last words, else an `error`, so
-the check does not stay `pending` (`_gone`); no `error` follows a refusal for good. The link of a last word is the
-head's page, as for every status of a check.
+the check does not stay `pending` (`_gone`); no `error` follows a refusal for good or a full list. The link of a last
+word is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -908,7 +908,8 @@ class Leftover:
     does not give way to an older status of another pull request (`Controller._last_word`, `_left`). None for every
     other last word."""
     number: int | None = None
-    """The pull request whose last word this is."""
+    """The pull request whose last word this is, when this start of the controller followed it; None for the `error` of
+    a turn of before a restart, which stands for no result here (`Controller._left`)."""
 
     @property
     def place(self) -> tuple[str, str, str]:
@@ -1443,6 +1444,9 @@ class Controller:
     again every tick (`_flush`); in memory only, so a restart loses them."""
     orders: int = 0
     """How many statuses of checks arose so far (`_order`)."""
+    passed: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    """By place (`Leftover.place`), while a head of the commit is followed: the order of the newest `success` a check
+    reports there (`_order`), also once its turn ended (`_outdone`)."""
     settled: set[tuple[str, str, str]] = field(default_factory=set)
     """The places (`Leftover.place`) where GitHub took a `failure` that stayed since the current poll began: a turn that
     ends later in the same poll lets nobody post an older status over it (`_yields`)."""
@@ -1645,6 +1649,8 @@ class Controller:
         the ticks go on between its heads (`_between`)."""
         self._load_ledger()
         self.settled.clear()
+        commits = {(head.repository.key, head.sha) for head in self.heads.values()}
+        self.passed = {place: order for place, order in self.passed.items() if place[:2] in commits}
         if self.advanced_at is None:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         if self.config.org_segment is not None and not self.org_asked:
@@ -2119,8 +2125,7 @@ class Controller:
             contexts = [f"agent/{name}" for name in sorted(names)]
             contexts += [aggregate.CONTEXT] if repository.aggregated else []
             for context in contexts:
-                text = stamped(version, note)
-                item = Leftover(repository, sha, context, "error", text, None, self.clock(), number=number)
+                item = Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock())
                 if not self._reported(item, number) and not self._yields(item, number):
                     self._leave(item)
 
@@ -2347,16 +2352,7 @@ class Controller:
             contexts += [aggregate.CONTEXT] if repository.aggregated else []
             description = stamped(orphan.version, note)
             for context in contexts:
-                item = Leftover(
-                    repository,
-                    orphan.sha,
-                    context,
-                    "error",
-                    description,
-                    orphan.link,
-                    self.clock(),
-                    number=orphan.number,
-                )
+                item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
                 if not self._reported(item, orphan.number) and not self._yields(item, orphan.number):
                     self._leave(item)
                     await self._flush(item)
@@ -2934,14 +2930,19 @@ class Controller:
         its earlier turn (a leftover) goes with the first status the head posts on the same context (`_overtake`)."""
         self.heads[(head.repository.key, head.number)] = head
 
-    def _overtake(self, head: Head, context: str) -> None:
+    def _overtake(self, head: Head, context: str, state: str) -> None:
         """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an
         old last word never follows a newer status. One of a context on which nothing new is posted stays until GitHub
         takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
         heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
         without checks, and the last word of another pull request on the same commit while this head's status is
-        unchanged."""
+        unchanged. A `failure` that stays for another pull request (`Leftover.stays`), and what is held behind it, goes
+        only with a `success`: every other `state` is no result that could count instead."""
         posted = (head.repository.key, head.sha, context)
+        if state != "success" and any(
+            item.place == posted and item.stays not in (None, head.number) for item in self.leftovers
+        ):
+            return
         self.settled.discard(posted)
         self.leftovers = [item for item in self.leftovers if item.place != posted]
 
@@ -2963,18 +2964,19 @@ class Controller:
             self.leftovers.remove(item)
             self._gone(item, item.stays)
 
-    def _gone(self, item: Leftover, number: int, *, refused: bool = False) -> None:
+    def _gone(self, item: Leftover, number: int, *, bare: bool = False) -> None:
         """The `failure` `item` of the pull request `number`, which stayed (`Leftover.stays`), is not posted any more.
         While no other one stays on the context, a status that ends it is owed again: the one of another followed pull
         request (`_yields`), else the last words held meanwhile, else an `error`, since the last status GitHub took may
-        be the `pending` of `number` - no `error` when GitHub `refused` the `failure` for good."""
+        be the `pending` of `number` - no `error` when it goes `bare`: GitHub refused the `failure` for good, or the
+        list is full and the `error` would cost another last word its place."""
         if self._held(item):
             return
         held = [other for other in self.leftovers if other.beside(item)]
         self.leftovers = [other for other in self.leftovers if not other.beside(item)]
         if self._yields(item, number):
             return
-        if not held and not refused:
+        if not held and not bare:
             description = f"{item.description.split(' ', 1)[0]} {NEW_DEFINITION}"
             held = [replace(item, state="error", description=description, stays=None)]
         self.leftovers += [replace(other, since=self.clock()) for other in held]
@@ -3697,7 +3699,7 @@ class Controller:
                 head.extra.remove((context, state, description))
         page = self.target(head)
         for run in head.runs:
-            self._order(run)
+            self._order(head, run)
             if posts_check(head.repository, run) and run.want is not None and run.want != run.posted:
                 state, description = run.want
                 if await self._status(head, run.check.context, state, stamped(head.version, description), page):
@@ -3732,33 +3734,33 @@ class Controller:
             self._leave(item)
             await self._flush(item)
 
-    def _order(self, run: Run) -> int:
+    def _order(self, head: Head, run: Run) -> int:
         """The place of the check's status (`Run.want`) in the order in which the statuses of all checks arose, given
-        when the controller first posts it, whether GitHub takes it or not."""
+        when the controller first posts it, whether GitHub takes it or not. A `success` the check reports on its own
+        context is kept as the newest one there (`passed`)."""
         if run.want != run.counted:
             self.orders += 1
             run.counted, run.order = run.want, self.orders
+            if run.want is not None and run.want[0] == "success" and posts_check(head.repository, run):
+                self.passed[(head.repository.key, head.sha, run.check.context)] = self.orders
         return run.order
 
     def _outdone(self, head: Head, run: Run) -> bool:
-        """Whether the check of `run` passed for another followed pull request on the commit after it failed for `head`:
-        that newer `success` counts, as it does when GitHub takes each status at once."""
-        failed = self._order(run)
-        return any(
-            other.check.context == run.check.context
-            and other.want is not None
-            and other.want[0] == "success"
-            and self._order(other) > failed
-            for beside in self.heads.values()
-            if beside is not head and (beside.repository.key, beside.sha) == (head.repository.key, head.sha)
-            for other in beside.runs
-        )
+        """Whether the check of `run` passed for another pull request on the commit after it failed for `head`, also
+        when that one's turn ended since: the newer `success` counts, as it does when GitHub takes each status at
+        once."""
+        failed = self._order(head, run)
+        for beside in self.heads.values():
+            if (beside.repository.key, beside.sha) == (head.repository.key, head.sha):
+                for other in beside.runs:
+                    self._order(beside, other)
+        return self.passed.get((head.repository.key, head.sha, run.check.context), 0) > failed
 
     def _protect(self, item: Leftover) -> None:
         """What another followed pull request reports on the context of `item`, a `failure` that stays, is not posted
         any more, also when GitHub had not taken it or `_yields` asked for it again, since that would drop or hide the
-        `failure` (`_overtake`): it is older, or no result that could count instead (`_outdone`). Only a new status of
-        it is, or this one once the `failure` is gone (`_gone`)."""
+        `failure` (`_overtake`): it is older, or no `success` that counts instead (`_outdone`). Only a new status of it
+        is, or this one once the `failure` is gone (`_gone`)."""
         for _head, run in self._reporters(item, item.stays):
             if run is not None:
                 run.posted = run.want
@@ -3787,9 +3789,9 @@ class Controller:
 
     def _leave(self, item: Leftover) -> None:
         """Keep a last word of a head no longer followed until GitHub takes it (`leftovers`, `_flush`); beyond
-        `LEFTOVER_MAX` the oldest is dropped, and the next one when another status took its place (`_gone`)."""
+        `LEFTOVER_MAX` the oldest is dropped."""
         self.leftovers.append(item)
-        while len(self.leftovers) > LEFTOVER_MAX:
+        if len(self.leftovers) > LEFTOVER_MAX:
             self._drop(self.leftovers[0], "full")
 
     def _reported(self, item: Leftover, number: int) -> bool:
@@ -3827,7 +3829,7 @@ class Controller:
         """Give a leftover up; in place of one that stayed (`Leftover.stays`) another status is owed (`_gone`)."""
         self.leftovers.remove(item)
         if item.stays is not None:
-            self._gone(item, item.stays, refused=reason in PERMANENT)
+            self._gone(item, item.stays, bare=reason in PERMANENT or reason == "full")
         self.log(f"ci.leftover_dropped reason={reason}")
 
     async def _flush(self, only: Leftover | None = None) -> None:
@@ -3945,7 +3947,7 @@ class Controller:
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
         """Post a status of a followed head; whether GitHub took it. An older leftover on the context goes first, also
         when GitHub refuses the new status: the head posts it again on the next tick (`_post`)."""
-        self._overtake(head, context)
+        self._overtake(head, context, state)
         try:
             await self.github.status(
                 head.repository, head.sha, state=state, context=context, description=description, target_url=link
