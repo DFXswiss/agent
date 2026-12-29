@@ -4552,8 +4552,8 @@ Follow-up requests
     with `target` a request reads a bounded part of the target's rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
   - Number of the rows (`total`; contracts/changes/LISTS-ADMIN.md, contracts/changes/LISTS-INVITES-LOGS-AUDIT.md): two lists may name it.
-    A page (`before` or `limit`) of a merge request's history, `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, names it by itself.
-    The first page of the rows of a `task` names it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
+    A page (`before` or `limit`) of a merge request's history, `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, may name it by itself.
+    The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
     - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
     - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
       With `from` after `to` nothing is read and it is 0.
