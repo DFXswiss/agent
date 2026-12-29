@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 import { knownGap } from './gaps.ts';
-import { opensAtItsHead } from './opening.ts';
+import { opensAtItsNewest } from './opening.ts';
 
 export const COVERS = [
   'tab:terminal',
@@ -176,11 +176,11 @@ test('route:/o/:org/t/:task/history', async ({ volume }, info) => {
   });
 });
 
-// with more than a window of entries the full list opens at its head, the newest change: the data set holds more than one
-// page of changes of the task (`Seeder.task_changes`), and the hub answers them
+// with more than a page of entries the full list opens at its head, the newest change, and reads on below: the data set
+// holds more than one page of changes of the task (`Seeder.task_changes`), and the hub answers them
 test('route:/o/:org/t/:task/history opens at its head', async ({ volume }) => {
   await volume.open(orgPath(volume.data, `/t/${volume.data.big_task}/history`));
-  await opensAtItsHead(
+  await opensAtItsNewest(
     volume.page.getByTestId('task.history.page.rows'),
     volume.page.getByTestId('task.history.page.title'),
   );
