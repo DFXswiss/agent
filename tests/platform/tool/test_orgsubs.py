@@ -696,6 +696,48 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_the_use_for_the_own_sessions_ends_with_the_move(account: Account, kind: str) -> None:
+    """ADR-1882, "Built: the clients name the own sessions in a use": no session of an organization is the person's own,
+    so the moved record names the person no more. One of the own sessions alone serves the organization; other places
+    stay."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    served, other = {"pool": False, "orgs": [account.org]}, uuid7()
+    for named, moved in (([account.user_id], served), ([other, account.user_id], {"pool": False, "orgs": [other]})):
+        rid = account.own(f"seat-{len(named)}@example.com", kind, use={"pool": False, "orgs": named})
+        orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+        assert account.hub.uses[rid] == moved
+        held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+        assert _open_org(account, held)["use"] == moved
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_record_an_older_tool_moved_keeps_only_the_own_sessions(
+    account: Account, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool from before left the person in the use at the organization. Back at the person the organization's own use
+    ends beside it as it does alone, and the own sessions stay; a use of further places is the person's choice."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    me, org, other = account.user_id, account.org, uuid7()
+    cases = (([me], [me]), ([me, org], [me]), ([org, me], [me]), ([me, org, other], [me, org, other]))
+    for number, (named, left) in enumerate(cases):
+        use = {"pool": False, "orgs": named}
+        rid = account.own(f"seat-{number}@example.com", kind, use=use)
+        with monkeypatch.context() as before:
+            before.setattr(orgsubs, "_seal_use", lambda *_args: None)
+            orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+        assert account.hub.uses[rid] == use
+        orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+        assert account.hub.uses[rid] == {"pool": False, "orgs": left}
+        assert _opened(account, rid, account.ck[1])["use"] == {"pool": False, "orgs": left}
+
+
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
     """`_put_item` leaves the use out only where the hub does not know a field of the body: `/use` is a hub that knows
     the field and refuses this use."""

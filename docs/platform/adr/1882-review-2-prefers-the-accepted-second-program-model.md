@@ -992,10 +992,15 @@ The web form "Use" showed the person as an organization without a name, the card
 1. The web and the agent tool name such a use the own sessions and never list or count the person among the organizations (`orgsOf` and `servesOwn` of `web/src/core/credentials/use.ts`, `shown_use` of `agent_platform.subscriptions`).
 2. A save of another choice keeps it.
    In the web only the person's own choice ends it, the box "Your own sessions" or "Only measure"; in the tool only `use --measure`.
+   The use `add` and `add-many` set once a login is done keeps it too, when another device chose it meanwhile (`_beside_own`).
 3. Neither asks the person for an address key: a release to the person shows the record to nobody else.
 4. Nothing gives this use yet: the box is there only for a record that has it, and the tool has no option for it.
    The tool refuses the person's own ID as an organization of `use`, `add` and `add-many` (`invalid_argument`, reason `use`) before it sends anything, because no hub and no runner serves the own sessions by it yet.
    A use without the person is shown and saved as before, and no hub and no runner changes.
+5. When a record moves to an organization, this use ends: the client seals the use without the person, and one that named nothing else names the organization (`servedBy` of the web's `transfer.ts`, `agent_platform.orgsubs._seal_use`).
+   No session of the organization is the person's own, so a record that named the person alone would serve nobody there.
+   Back at the person the use of that organization alone ends as before, also beside the own sessions, which only a client from before leaves in the use of a moved record.
+   Such a client seals the use as it is: one of the own sessions alone then serves nobody in the organization until an admin chooses its use.
 
 ### Built: one list and one shape
 

@@ -1157,26 +1157,36 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
     return owner, account.org_cred_keys(owner)
 
 
+def _beside_own(account: Account, body: dict[str, Any], orgs: list[str]) -> list[str]:
+    """What a new use of a record for `orgs` names: the user itself as well where the use of its `body` does by then.
+    The own sessions stay a use of the record whatever else is chosen; only `use --measure` ends them."""
+    named = sorted({*orgs, account.user_id}) if account.user_id in _used_orgs(body) else orgs
+    if len(named) > MAX_ORGS:
+        raise PlatformError("invalid_argument", reason="use")
+    return named
+
+
 def _used(account: Account, record_id: str, entry: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """The result of the login of a new subscription with the use of its entry (`orgs`): set once the login is done,
     for only then the record exists; before that, or when the write fails, `then` names the command that sets it. A
-    failed login leaves nothing to use."""
+    failed login leaves nothing to use. The own sessions another device chose meanwhile stay (`_beside_own`)."""
     orgs = entry.get("orgs")
     if not orgs or result.get("step") in (None, "failed"):
         return result
     then = " ".join([f"agent-platform subscriptions use --id {record_id}", *(f"--org {org}" for org in orgs)])
     if result["step"] != "done":
         return {**result, "then": f"once the login is done: {then}"}
-    wanted = {"pool": False, "orgs": list(orgs)}
+    wanted: dict[str, Any] = {"pool": False}
 
     def edit(body: dict[str, Any]) -> None:
+        wanted["orgs"] = _beside_own(account, body, list(orgs))
         body["use"] = dict(wanted)
 
     try:
         change(account, record_id, edit)
     except PlatformError as error:  # the subscription is logged in: its use alone is missing
         return {**result, "use_failed": {"error": error.code, **error.fields}, "then": then}
-    return {**result, "use": wanted}
+    return {**result, "use": shown_use(account, wanted)}
 
 
 def _start_program(
@@ -1840,12 +1850,7 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        # the own sessions stay a use of the record: only `--measure` ends them
-        keeps = not args.measure and account.user_id in _used_orgs(body)
-        named = sorted({*orgs, account.user_id}) if keeps else orgs
-        if len(named) > MAX_ORGS:
-            raise PlatformError("invalid_argument", reason="use")
-        wanted["orgs"] = named
+        wanted["orgs"] = orgs if args.measure else _beside_own(account, body, orgs)
         # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
         body["use"] = dict(wanted)
 
