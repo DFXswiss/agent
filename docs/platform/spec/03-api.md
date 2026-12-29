@@ -4371,7 +4371,7 @@ device_not_assigned` for any other device), which stores the login as the organi
 under that key (`PUT /v1/device/credentials/{org}/openai_subscription` with the `request_id`).
 The sealed body may name `subscription_id`, `name` and `note` (ADR-1882 as amended on 2026-12-24); `slot` is then that ID, and without it the login is the owner's primary record's.
 The slot is a stored `openai_subscription` record of the owner, the sender's own or the organization's, or the ID of a new further one - for an organization while the switch `org_program_subscriptions` is on -, never that of a removed one; any other is `400 request_invalid` (`/slot`), a new one beyond the 200 of its program `size_exceeded` (`second_program_full`).
-The hub stores such a login only for a device that announced `model.program_records`, for a person's further one `model.program_personal` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the primary record.
+The hub stores a login with a `slot` only for a device that announced `model.program_records`, for a person's one, also the primary one, `model.program_personal` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the primary record or refuse it; the login without a `slot` still goes to that device.
 The device stores a further one with `PUT /v1/device/subscriptions/{id}`, the primary one as above; the request is bound to its record, so it creates one once; no login creates a removed record again.
 
 A `github.release_review {text, signature, key}` (ADR-1821 section 7) is the GitHub approval of a release of
@@ -7391,7 +7391,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `subscription_unknown` (the constant true, only to a hub with `subscriptions.usage_unknown`): a subscription the runner cannot name may have served them; the hub keeps the access kind `unknown`
   - Effect: `usage_counter` += delta; token charge (`12-billing.md` §4)
 - `item_kind`: `quota`
-  - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8)
+  - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8; with `read_copy` it is named only while the stored record is that copy)
     or `{owner_id,unavailable:true,fetched_at}` (the usage endpoint refused the token, KOR-05); either form may carry `need:{cause,blocker}` (only to a hub with `subscriptions.api >= 4`;
     SUB-NEED, 05-runner.md §10.6a): kept in `subscription_need` for the record (the further subscription, else the owner's primary record), a new `blocker` notifies the owner (`subscription.attention`), a report without it that is not older clears it; with `subscription_id` (KOR-69, only to a hub whose state carries `subscriptions.api`) the reading of that further subscription
     or, with `subscriptions.outcomes`, `{owner_id,failure,fetched_at}` with the optional `subscription_id` and `family` (ADR-1892 §6d): the measurement gave no reading, `failure` one of `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened`, `no_login`; kept in `subscription_failure` until the next reading, and nothing else changes

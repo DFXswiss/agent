@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub.central import store as central_store
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.models import access, limits, pending
 from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
@@ -162,9 +162,10 @@ def _of_record(
     owner: str | None = None,
     seconds: float = 0,
     account: str | None = None,
+    read: bytes | None = None,
 ) -> Any:
     """Push the reading of the organization's record `record` (None: refused) from the device that polls it; `account`:
-    the account behind it, when the device names one."""
+    the account behind it, when the device names one, with the signature of the record it read."""
     now = _now(keys)
     body: dict[str, Any] = {
         "owner_id": owner or keys.org,
@@ -178,6 +179,8 @@ def _of_record(
         body["windows"] = [_window("five_hour", used, format_time(now + timedelta(hours=2)))]
     if account is not None:
         body["account_ref"] = account
+    if read is not None:
+        body["read_copy"] = {"id": record, "sig": b64u_encode(read)}
     keys.bill.meter.desk.online(keys.device)
     announce(keys, keys.device)
     return keys.bill.meter.status("quota", body, keys.device)
@@ -236,6 +239,13 @@ def test_a_reading_names_the_account_of_its_own_program_alone(keys: Keys, org_re
     assert (duplicates(SECOND), duplicates()) == ([writer], [])
     assert _of_record(keys, further, 61, seconds=1, account="b" * 64) == ("ok", None)  # another login since
     assert duplicates(SECOND) == []
+    # with the copy it read: nothing for another one than the stored, else at once and over the naming before
+    [(stored,)] = keys.rows("SELECT sig FROM hub.credential WHERE id = %s", further)
+    assert _of_record(keys, further, 62, seconds=2, account=account, read=bytes(64)) == ("ok", None)
+    assert keys.rows(named, further) == [("b" * 64, "measured")]
+    assert _of_record(keys, further, 63, seconds=3, account=account, read=bytes(stored)) == ("ok", None)
+    assert keys.rows(named, further) == [(account, "measured")]
+    assert duplicates(SECOND) == [writer]
 
 
 def test_the_record_that_is_left_is_measured_on(keys: Keys, org_records: tuple[str, str, str]) -> None:

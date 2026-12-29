@@ -3,11 +3,10 @@
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
 // A login that could not be compared with some of the organization's records of its provider names them after the move
-// (`NotComparedNote`), until the user closes that.
+// (`NotComparedNote`), until the user closes that; so does a move at an older hub that did not take whom it serves.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
-import type { NotCompared } from '../../core/subscriptions/orgmanage';
-import { moveBack, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
+import { moveBack, type Moved, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
@@ -30,8 +29,8 @@ function MoveForm({
   readonly text: string;
   readonly label: string;
   readonly ready: boolean;
-  /** Moves it; the organization's records it could not be compared with. */
-  readonly work: () => Promise<readonly NotCompared[]>;
+  /** Moves it; what is left to say then. */
+  readonly work: () => Promise<Moved>;
   readonly onMoved: () => void;
   readonly onClose: () => void;
   readonly children?: ReactNode;
@@ -40,30 +39,37 @@ function MoveForm({
   const refusal = useRefusal();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [skipped, setSkipped] = useState<readonly NotCompared[]>([]);
+  const [moved, setMoved] = useState<Moved | null>(null);
   const move = async () => {
     setBusy(true);
     setFailure(null);
-    let notCompared;
+    let done;
     try {
-      notCompared = await work();
+      done = await work();
     } catch (error) {
       setFailure(failureCode(error));
       setBusy(false);
       return;
     }
-    if (notCompared.length > 0) setSkipped(notCompared);
+    if (done.notCompared.length > 0 || done.useNotTaken) setMoved(done);
     else onMoved();
   };
-  // moved: the caller reads its list again once the user closed what could not be compared
-  if (skipped.length > 0)
+  // moved: the caller reads its list again once the user closed what is left to say
+  if (moved !== null)
     return (
       <div className="flex flex-col gap-2" role="group" aria-label={label} data-testid="submove">
-        <NotComparedNote
-          text={t('subscription-login.org.not-compared.move')}
-          items={skipped}
-          testId="submove.not-compared"
-        />
+        {moved.useNotTaken && (
+          <p role="status" data-testid="submove.use-not-taken">
+            {t('subscription-login.move.use-not-taken')}
+          </p>
+        )}
+        {moved.notCompared.length > 0 && (
+          <NotComparedNote
+            text={t('subscription-login.org.not-compared.move')}
+            items={moved.notCompared}
+            testId="submove.not-compared"
+          />
+        )}
         <button type="button" className={BUTTON} onClick={onMoved} data-testid="submove.close">
           {t('subscription-login.close')}
         </button>
@@ -156,8 +162,7 @@ export function MoveBack({
       text={t('subscription-login.move.back.confirm')}
       label={t('subscription-login.move.back')}
       ready
-      // the hub compares the accounts of a person's subscriptions of either provider alike (`account_ref`)
-      work={() => moveBack(app.tasks, org, target.provider, target.id).then(() => [])}
+      work={() => moveBack(app.tasks, org, target.provider, target.id)}
       onMoved={onMoved}
       onClose={onClose}
     />

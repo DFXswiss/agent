@@ -2899,6 +2899,8 @@ The dry run names this in each entry, and the answer lists in `left_out` what st
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
+`use_not_taken` in an entry of `moved`: the subscription moved, but this hub is older and did not take whom it serves,
+so its list may show another use; check it with `subscriptions list` and set it again once the hub is updated.
 `subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
