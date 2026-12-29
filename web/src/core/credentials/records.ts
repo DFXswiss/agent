@@ -1045,7 +1045,9 @@ async function readStored(context: RequestsContext, kind: CredentialKind): Promi
   const stored = listed === undefined ? null : await fetchRecord(context, kind);
   if (stored === null) return { version: 0, stored };
   if (isSubscriptionKind(kind) && !hasSignature(stored)) refuse('signature_invalid');
-  return { version: listed!.version, stored };
+  // the version of the record that was read: one stored after the list was read has another
+  const read = isRecord(stored) && isRecord(stored.header) ? stored.header.version : undefined;
+  return { version: typeof read === 'number' ? read : listed!.version, stored };
 }
 
 /** Refuses the second try of a write unless `now` continues `before`, the record the first try read (module comment):

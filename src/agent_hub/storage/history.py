@@ -1958,7 +1958,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
             " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
-            " 20261211140635_renewal_handover, central/renewals.py)",
+            " 20261211140635_renewal_handover, 20261229075000_renewal_generation, central/renewals.py)",
         ),
         "minted_handover": (
             "kept",

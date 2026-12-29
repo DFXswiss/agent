@@ -743,6 +743,73 @@ def test_an_account_connected_meanwhile_is_never_replaced(
     run(store_dsn, gh, body)
 
 
+HELD_BY_OTHER = "double-other-token"  # `kit.ACCOUNTS`: the account 102
+
+SAME_ID_CASES: dict[str, tuple[Json, Json, bool]] = {
+    # the record the connection decides on, what takes its place under the same ID, whether the connection still stores
+    "another-account": ({}, {"token": HELD_BY_OTHER}, False),
+    "one-that-does-not-open": ({}, {"token": HELD_BY_OTHER, "epoch": 2}, False),
+    "the-same-account": ({}, {"token": OCTO}, True),
+    "another-account-over-an-unreadable-one": ({"author": "bob"}, {"token": HELD_BY_OTHER}, False),
+    "an-unreadable-one-over-an-unreadable-one": ({"author": "bob"}, {"token": HELD_BY_OTHER, "author": "bob"}, False),
+    "the-same-account-over-an-unreadable-one": ({"author": "bob"}, {"token": OCTO}, True),
+}
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "chosen"])
+@pytest.mark.parametrize("when", ["before-the-slot", "before-the-write"])
+@pytest.mark.parametrize("case", SAME_ID_CASES)
+def test_an_account_stored_under_the_same_id_is_replaced_only_by_an_order(  # noqa: PLR0917 - the cases
+    store_dsn: str, gh: GitHub, monkeypatch: pytest.MonkeyPatch, case: str, when: str, named: bool
+) -> None:
+    """Without `identity_id` the connection replaces the primary record because it holds the same account. Another
+    connection then stores another account under the very ID, before the write reads the record again or right before
+    it arrives: that account stays. The owner's request that names the record replaces whatever account it holds."""
+    before, after, kept = SAME_ID_CASES[case]
+
+    async def body(env: Env) -> None:
+        def record(version: int, *, token: str = OCTO, **how: Any) -> Json:
+            return make_record(kit.github_body(token=token), version=version, record_id=record_id, **how)
+
+        record_id = uuid7()
+        env.hub.records[(ALICE, "github")] = record(1, **before)
+        other = record(2, **after)
+        if when == "before-the-write":
+            original, pending = env.hub.put, [True]
+
+            def put(owner: str, kind: str, sent: Any) -> tuple[int, dict[str, Any]]:
+                if pending:
+                    pending.clear()
+                    env.hub.records[(ALICE, "github")] = other
+                return original(owner, kind, sent)
+
+            env.hub.put = put  # type: ignore[method-assign,assignment]
+        else:
+            write = connect_store._put_primary
+
+            async def replaced(*args: Any) -> str:
+                env.hub.records[(ALICE, "github")] = other
+                return await write(*args)
+
+            monkeypatch.setattr(connect_store, "_put_primary", replaced)
+        request: Json = {"token": OCTO_REPO, "identity_id": record_id} if named else {"token": OCTO_REPO}
+        (answer,) = await connect(env, request)
+        assert hub(env).identities == {}
+        if named or kept:
+            assert answer == done("octo-user", record_id)
+            assert primary(env)["header"]["version"] == 3
+            stored = await primary_body(env)
+            # the release of the account it replaces is kept, never the one of another account
+            use = {"wgs": [kit.RELEASED_WG]} if kept else None
+            assert (stored["token"], stored["user_id"], stored.get("use")) == (OCTO_REPO, 101, use)
+            return
+        assert answer == {"step": "failed", "code": "upstream_error"}
+        assert "github_connect store_failed reason=refused code=request_invalid" in env.log()
+        assert primary(env) == other
+
+    run(store_dsn, gh, body)
+
+
 def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(store_dsn: str, gh: GitHub) -> None:
     """The pinned read of the primary record (`_primary_slot`): a record that does not verify on this device is
     replaced with its version and ID, carrying nothing, as `cache.current_slot` does."""

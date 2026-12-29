@@ -72,6 +72,7 @@ Until the central executor runs the sessions' GitHub operations (P4 to P6), devi
 Amended 2026-12-28 (pull request #4027): the hub's feature switch `central_builds` is the one control of the image builds of section 4c, and the central executor's own setting for them is retired (section 4c points 9 and 12).
 Amended 2026-12-29 (pull request #4141): with that switch off the hub orders no new build and finishes every build that runs (section 4c point 12).
 Amended 2026-12-29 (pull request #4253): the renewals of further ChatGPT logins are handed over exactly like those of Claude ones, to an executor that announced `central.program_renewal` (section 7 step P2).
+Amended 2026-12-29 (pull request #4294): a handed renewal names its generation, the login it belongs to, and the row at the hub keeps its subscription kind (section 7 step P2).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1491,6 +1492,12 @@ path is removed only after every running session moved over by itself.
    executor or of the same executor's newer certification - is still open.
    Since 2026-12-29 (pull request #4253) this holds for the further subscriptions of both programs.
    An executor of a release before takes only Claude ones, so the hub stores a copy of a ChatGPT renewal only for an executor that announced `central.program_renewal` and answers `handed: false` while there is none.
+   Since pull request #4294 a hand-over names its **generation**, a digest of the signature of the record it replaces, signed by the sender.
+   A login deleted and stored again under the same ID is therefore a hand-over of its own and is never ended by the confirmation of the former one, which could have deleted the only copy of a rotated refresh token.
+   A second signature beside the unchanged one carries it, so an executor of a release before opens every copy.
+   A request without a generation comes from an older runner: the hub tells it how it ended only while no record of this ID was ever deleted, because later nobody can tell which login it means; keeping a row that ended costs a repeated request, deleting one that did not costs the login.
+   For the same reason a runner deletes nothing on the word of a hub that does not know generations (`central.api` below 4).
+   The row keeps the subscription kind of the moment it was handed over, and an executor without `central.program_renewal` is listed no row of the second kind or of an unknown one, also after its record was deleted or its ID is used by the other kind.
    **Not yet,
     and where:** the platform key's spend and the DFX key issuer stay on
     the runner devices that hold these files until P3 imports them as records (the operator's token files stayed there likewise until 2026-12-27, section 5a); a client may still address a login or a

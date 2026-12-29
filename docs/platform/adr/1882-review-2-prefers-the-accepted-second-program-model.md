@@ -402,7 +402,8 @@ It must work in production as it is now, without the relay.
    An unknown holder decides conservatively: the order provisions anew, the renewal keeps what is installed without an order, and a purge of the session's owner or organization withdraws it.
    A further-program session provisioned before this change keeps its credential without an order until its next delivery, a one-time limit of the roll-out.
    A resume delivers only while the record it opened is still the cached one, checked under the session's lock (`access.record_present`, `prompts.resume`), so a purge between the opening and the delivery fails the resume.
-   A first-program provisioning of the owner's own record names no record ID, so its stamp keeps the ID of the record it opened from (`Stamp.opened`, not compared and not part of the holder), and the check reads that exactly this record is still cached (Review 2 of #2349 and of #2365).
+   A first-program provisioning of the owner's own record named no record ID, so its stamp kept the ID of the record it opened from apart (`Stamp.opened`), and the check read that exactly this record is still cached (Review 2 of #2349 and of #2365).
+   Amended on 2026-12-29: `Stamp.opened` is gone; the stamp of every program and access kind names the record in `Stamp.record`, which is compared and part of the holder, and the check reads that one (point "A provisioning names its record" below).
    A purge the listener skips, because the gateway still holds a pool entry, nothing or another kind, fails the resume as well, also when another record of that kind was cached after the purge at any version.
    A purge withdraws the credential from the sessions whose gateway holds it (`model.gateways.Holding.owner`, the owner the installed provisioning names): a member's session on the organization's record keeps it when the member's own login is deleted, and a purge of the organization's record withdraws it.
    Each session is decided under its own lock, on the owner and access kind of the provisioning installed then; a purge listener that runs inside one session's renewal takes no other session's lock and leaves the others to a task each (`gateways.on_purge`).
@@ -1497,6 +1498,7 @@ The primary records are alike since the sections above; this one closes what was
    The holder a session's row keeps names it too (`owner:<owner>:<record>`); a row of a release before, without the record, counts as the owner's record until the guest took the next delivery.
 3. **A renewal of the second program is handed over too.**
    It goes to a central executor that announced `central.program_renewal`; while none did, `handed` is `false` and the device writes the renewal itself as before ([ADR-538](538-a-runner-is-only-hardware.md) section 7 step P2).
+   Since pull request #4294 the row at the hub keeps the kind it was handed over with, and a hand-over of either program names the login it belongs to.
 4. **A token of either program is entered by hand.**
    The one of the first names no account, so its address is required, and no expiry, so none is taken.
 5. **A login writes one record.**

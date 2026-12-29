@@ -3729,7 +3729,9 @@ A write by an agent notifies the user as every credential write does, except for
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only,
 so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078).
 After the primary record was deleted the old endpoints answer `404` as after a disconnect.
-| `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
+| `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[],replaced?}` → `{}` (CK rotation, all records re-encrypted atomically;
+`replaced`, `[{id,sig}]`, names the signature of each stored record the caller opened: another one of the same version, or the record under another ID, is `409 version_conflict`;
+non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
 | `GET /v1/me/github-identities` | user | `?owner=&before=&limit=` (all optional, below) →
 `{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}],defaults:[{scope,scope_id,identity_id,set_by,set_at}],enablement:[{identity_id,wg_id}],choices:[{wg_id,usable,usable_others?,automatic}]}`: the caller's own `github` records and the company records of every organization the caller is an active member of;
 the defaults of those organizations and of their workgroups the caller reads, without a default naming a company record in a private organization; the workgroups each of those company records is enabled for, among the workgroups the caller reads (every workgroup of an organization the caller administers);
@@ -4538,14 +4540,13 @@ Follow-up requests
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
-    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is mostly full while there are rows, but may stay short like any other;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows takes one probe per workgroup and may need more than one request: such a page may hold no row,
-    its `next_before` names how far the search got and the workgroups with the newest rows, some 40 to 50, by this member's own workgroups and rows alone, and the next page goes on there;
-    once all are searched the pages go down the rows of these workgroups, and only below them does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    for a member of more than 100 workgroups the search for the newest rows may need more than one request: such a page may hold no row, and the next page goes on with the search from its `next_before`;
+    a right given or withdrawn in between begins the search again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
@@ -4557,7 +4558,7 @@ Follow-up requests
     The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
     - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
     - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
-      With `from` after `to` nothing is read and it is 0.
+      With `from` after `to` no row is read and it is 0.
     - It is absent whenever the hub cannot settle it within its bounds of rows and time.
       A client then shows no number and concludes nothing from it, neither that there are no rows nor that there are many.
     - With or without it a page may hold fewer rows than `limit`, even none, and `next_before` alone says whether the list goes on.
@@ -4566,9 +4567,9 @@ Follow-up requests
       - A history is counted among a bounded number of rows, mostly the newest 5000: for an admin those of the whole history, also with `wg`; for a member those of the target this member may read, whatever their action.
         With a `wg` the member reads these are the rows of the target there, with another one the member's own actions on the target.
         So a long history may have a `total` for one reader and none for another.
-      - Over more than 100 workgroups a member's history without `wg` may also stay without one because the time of the request or the 10,000 entries such a count passes at most ran out.
+      - Over more than 100 workgroups a member's history without `wg` may also stay without one that these newest rows would settle, because the count ran out of time or would have to read too much.
       - For a task the hub mostly looks at the newest 250 rows the reader may read, before any other filter and with the rows no list answers (`task.rank`, below) among them; they settle no `total` when there are 250 and at most 200 of them are rows asked for.
-      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle; with `wg` also after the time of a page has ended.
+      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle, for instance with `wg`, even when the time of a page has ended before.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -5391,13 +5392,20 @@ judges only the newest of each device, the one with the highest `seq`.
     `handed: false` (nothing stored): no central executor that takes the measurement is eligible for the owner, or the record is gone, primary or another owner's - the device writes the renewal itself as before.
     A renewal of an `openai_subscription` record is handed over the same way (ADR-1882 amendment of 2026-12-29), but only to a central executor that announced `central.program_renewal`: while none of the owner's did, `handed` is `false`, and an executor without it is listed no such row.
     Otherwise every item for a central executor of the owner whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, record, replaced version, executor and the executor's valid certification `seq` (`hub.renewal_handover.executor_seq`;
-    the same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
+    The body may name the `generation` of the renewal, the digest of the signature of the record it replaces (64 hexadecimal digits), and then every item carries `generation_sig`, the sender's signature over it (04-crypto.md §4.15c); one without the other is `400 params_invalid`.
+    The generation is part of that identity: a login deleted and stored again under the same ID that reaches the same version is another hand-over, and it is never answered with the end of the former one.
+    A request without a generation comes from an older runner and is kept apart from every generation (`generation` NULL).
+    It is told how it ended only while no record of this ID was ever deleted; after a deletion the hub cannot tell which login it means, so it answers `confirmed: false` for good, the device keeps its row, and its updated runner names the generation.
+    The row stores the subscription kind of the record at that moment, which decides later to whom it is listed.
+    It stores none when a deleted record of the same ID was of the other kind, because the renewal may be of that one.
+    The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
     `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
+    Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**
   - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
@@ -6316,10 +6324,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     A booking a member cancelled while it waited for its box is no longer listed: the runner books no box for it, and a box it already handed to the holder before the cancel reached it stays until its minimum period passed and is charged at the Mac hour as a Mac of no booking (`12-billing.md` §4).
-    `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
+    `central:{api:4,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
+    Since `api` 4 an entry of `renewals` also carries `generation` and `generation_sig` when its sender named them (§4.16a); an older executor ignores both, and a runner deletes a handed renewal only on the word of a hub of `api` 4 or more.
+    A renewal whose stored kind is `openai_subscription`, or unknown, is listed only to an executor that announced `central.program_renewal`, whatever its record is now.
     Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
     `relay?` for a central executor that announced `central.relay`: `{sessions, runs}` (ADR-538 §3a, §4.16a; `runs` ADR-2970: the live test runs that asked for model access and whose lease holds, at most 100, those with a grant first, then the oldest).
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.

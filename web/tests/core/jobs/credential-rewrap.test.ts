@@ -461,6 +461,46 @@ describe('rotateCredentialKey', () => {
     }
   });
 
+  it.each([
+    ['claude_subscription', SUBSCRIPTION],
+    ['openai_subscription', PROGRAM_LOGIN],
+  ])('never writes over a login stored again meanwhile, and rotates at an older hub (%s)', async (kind, login) => {
+    const served = async () => {
+      const world = await credWorld();
+      world.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: world.hub.records.get(kind)!.record }));
+      return world;
+    };
+    const t = await served();
+    const first = await seed(t, kind, login);
+    await unassign(t);
+    const next = { ...login, token: 'test-program-login-not-real-0203' };
+    let again: unknown = null;
+    t.client.on('POST /v1/me/credentials/rotate', async (body) => {
+      // deleted and stored again since it was read: the same ID and the same version, another login
+      again ??= await seed(t, kind, next);
+      const { replaced } = body as { replaced: { sig: string }[] };
+      if (replaced[0]!.sig !== t.hub.records.get(kind)!.record.sig) throw new HubError('version_conflict', 409);
+      return t.hub.rotate(body as never);
+    });
+    await expect(rotateCredentialKey(t.context)).rejects.toMatchObject({ code: 'version_conflict' });
+    expect(t.hub.records.get(kind)!.record).toBe(again);
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', records: 1 });
+    const sent = t.client.of('POST /v1/me/credentials/rotate').map((call) => call.body as { replaced?: unknown });
+    expect(sent.map((body) => body.replaced)).toEqual([
+      [{ id: (first.header as { id: string }).id, sig: first.sig }],
+      [{ id: (first.header as { id: string }).id, sig: (again as unknown as { sig: string }).sig }],
+    ]);
+    const u = await served();
+    await seed(u, kind, login);
+    await unassign(u);
+    u.client.on('POST /v1/me/credentials/rotate', (body) => {
+      if ('replaced' in (body as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      return u.hub.rotate(body as never);
+    });
+    expect(await rotateCredentialKey(u.context)).toMatchObject({ status: 'rotated', records: 1 });
+    expect(u.client.of('POST /v1/me/credentials/rotate')).toHaveLength(2);
+  });
+
   it('is blocked by a record it cannot open: nothing is deleted or rotated, the notice comes once', async () => {
     const t = await credWorld();
     await seed(t, 'anthropic_api_key', { key: 'a', extra: 1 });

@@ -125,6 +125,11 @@ def record(monkeypatch: pytest.MonkeyPatch) -> None:
     async def nothing(_pool: Any) -> AsyncIterator[Any]:
         yield None
 
+    async def superseded(_conn: Any, _record: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(cache, "superseded", superseded)
+    monkeypatch.setattr(subscriptions, "session", nothing)
     monkeypatch.setattr(subscriptions, "cached", cached)
     monkeypatch.setattr(subscriptions, "opened", opened)
     monkeypatch.setattr(resolver, "store_session", nothing)

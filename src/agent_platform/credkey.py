@@ -91,6 +91,7 @@ from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
 from agent_runner.subscription_kinds import BY_KIND
 
+ROTATE = "/v1/me/credentials/rotate"
 HANDLED_MAX = 256
 FURTHER: tuple[tuple[str, Callable[[Account, Resigner], int]], ...] = (
     ("github", identities.rewrap_own),
@@ -387,7 +388,7 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     recipients = sorted(cred_readers(view.states, user, excluded))
     wraps = [make_wrap(account.signer, WrapSlot(CRED, user, epoch, r), _kem(view, account, r), key) for r in recipients]
     records = []
-    for header, body in opened:
+    for header, body, _sig in opened:
         fields = new_header(
             id=str(header["id"]),
             owner=user,
@@ -398,7 +399,8 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
             ts=sublist.signed_at(str(header["kind"]), header["ts"]),
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    replaced = [{"id": str(header["id"]), "sig": sig} for header, _body, sig in opened]
+    _post(account, {"epoch": epoch, "wraps": wraps, "records": records, "replaced": replaced})
     account.refresh_wraps()
     remember_handled(account, _every(groups))
     return {
@@ -417,11 +419,11 @@ def _open_records(
     keys: Sequence[OwnKey],
     lost_holders: Mapping[str, Loss],
     split: CredEpochs,
-) -> tuple[list[tuple[dict[str, Any], object]], list[str], list[str]]:
-    """Every primary record of the user: opened (header and body), dropped (written by a device that lost eligibility,
-    or under an epoch only former agents wrapped above the bound, `split.beyond`: it opens for no reader) or blocking
-    (module docstring)."""
-    opened: list[tuple[dict[str, Any], object]] = []
+) -> tuple[list[tuple[dict[str, Any], object, str]], list[str], list[str]]:
+    """Every primary record of the user: opened (header, body and signature), dropped (written by a device that lost
+    eligibility, or under an epoch only former agents wrapped above the bound, `split.beyond`: it opens for no reader)
+    or blocking (module docstring)."""
+    opened: list[tuple[dict[str, Any], object, str]] = []
     dropped: list[str] = []
     blocked: list[str] = []
     for kind in _listed(account):
@@ -440,7 +442,7 @@ def _open_records(
             if sig_key is None:
                 dropped.append(kind)
                 continue
-            opened.append(open_record(account, kind, record, keys, sig_key))
+            opened.append((*open_record(account, kind, record, keys, sig_key), str(record["sig"])))
         except (CryptoError, BodyInvalid):
             blocked.append(kind)
     return opened, dropped, blocked
@@ -475,6 +477,18 @@ def _author_key(account: Account, view: _View, author: object, lost_holders: Map
         if known or author in lost_holders:
             return None
         raise
+
+
+def _post(account: Account, rotation: dict[str, Any]) -> None:
+    """The rotation with the signature of every record it replaces: one stored again meanwhile is `version_conflict`. A
+    hub that does not know `replaced` is asked once more without it: a lost device must not keep the key until the hub
+    is newer, and such a hub compares the versions as before."""
+    try:
+        account.call("POST", ROTATE, rotation)
+    except PlatformError as error:
+        if not sublist.unknown_field(error):
+            raise
+        account.call("POST", ROTATE, {name: value for name, value in rotation.items() if name != "replaced"})
 
 
 def _delete(account: Account, kind: str) -> None:

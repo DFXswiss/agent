@@ -1789,7 +1789,8 @@ class Estate:
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (
                 "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
-                " base_version, sealed, sig, created_at) VALUES (%s, %s, %s, 2, %s, %s, 1, %s, %s, %s)",
+                " base_version, sealed, sig, created_at, generation, generation_sig)"
+                " VALUES (%s, %s, %s, 2, %s, %s, 1, %s, %s, %s, %s, %s)",
                 (
                     new_id(),
                     device.id,
@@ -1799,6 +1800,8 @@ class Estate:
                     secrets.token_bytes(80),
                     secrets.token_bytes(64),
                     now,
+                    secrets.token_hex(32),
+                    secrets.token_bytes(64),
                 ),
             ),
             # a minted GitHub token handed to a central executor (ADR-538 section 6, step P4): alike
