@@ -741,10 +741,10 @@ _WAS_OWN = (
 )
 """Those of the times `ats` at which the record served the sessions of `owner` as that person's own subscription
 (`OWN_RECORD`), not whether it does now: a report may arrive after its owner chose another use, removed the record or
-moved it to an organization, which may have removed it since. The hub keeps what it replaces or removes of a
-record and of its use (E-66, `agent_hub.storage.history`), so each field is read as it was then (`_then`): the owner, the kind and the mark, and the
-use, which counts only when it was set by then (`set_at`). The kept rows are read once for all times, by time
-(`row_history_table`), from `since` on, the earliest of them."""
+moved it to an organization, which may have removed it since. The hub keeps what it replaces or removes of a record and
+of its use (E-66, `agent_hub.storage.history`), so each field is read as it was then (`_then`): the owner, the kind and
+the mark, and the use, which counts only when it was set by then (`set_at`). The kept rows are read once for all times,
+by time (`row_history_table`), from `since` on, the earliest of them."""
 
 
 def own_times(connection: Connection, record: UUID | str, owner: UUID, ats: Collection[datetime]) -> set[datetime]:

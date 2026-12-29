@@ -63,11 +63,12 @@ from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.billing import mac as booked_mac
 from agent_hub.central import runs
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.outbox import runtime
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
-from agent_hub.outbox.bodies import MAX_SAFE_INTEGER, RuntimeBody, RunUsageBody, UsageBody, UsageDelta
+from agent_hub.outbox.bodies import RuntimeBody, RunUsageBody, UsageBody, UsageDelta
 from agent_hub.subscriptions.shared import own_times
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
