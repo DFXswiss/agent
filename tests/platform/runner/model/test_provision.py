@@ -144,9 +144,10 @@ def test_owner_secrets_are_taken_from_the_credential_bodies(subscription_kind: s
     assert owner_secret("anthropic_api_key", {"key": KEY}) == KEY
     primary = {name: value for name, value in body_of(subscription_kind).items() if name not in {"name", "use"}}
     assert owner_secret(subscription_kind, {**primary, "token": KEY}) == KEY
-    # a further subscription's body served as the primary record is not used for the owner's sessions (KOR-69)
-    further = {"token": KEY, "email": None, "kind": "setup_token", "name": "Spare"}
-    assert owner_secret("claude_subscription", further) is None
+    # the owner's words and the use beside the login make it no other login, for either kind
+    words = {"name": "Mine", "note": "for reviews", "use": {"pool": False, "orgs": []}}
+    for name, value in words.items():
+        assert owner_secret(subscription_kind, {**primary, "token": KEY, name: value}) == KEY
     assert owner_secret("anthropic_api_key", {"key": "two words"}) is None
     assert owner_secret("anthropic_api_key", {"key": 5}) is None
     assert owner_secret(subscription_kind, {}) is None

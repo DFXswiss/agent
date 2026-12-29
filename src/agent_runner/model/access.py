@@ -346,10 +346,9 @@ class Opened:
 
 
 async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
-    """The owner's credential when it opens on this device (`Opened`), `MISSING` when the owner has no such record, when
-    the record carries the body of a further subscription (measured only, or shared: never the owner's own access) or
-    when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body, the hub or the transport
-    failed while fetching). The version of a first-program record is the cached one before and after opening; when they
+    """The owner's credential when it opens on this device (`Opened`), `MISSING` when the owner has no such record or
+    when there is no daemon context to ask, else `UNUSABLE` (no `CK`, a malformed body, the hub or the transport failed
+    while fetching). The version of a first-program record is the cached one before and after opening; when they
     differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
     does not hold."""
     if env.context is None:
@@ -372,7 +371,6 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
             # the header of the very record the body was opened from (`cache.opened_header`, as
             # `ordered._program_org`): a fetch that replaces the cached record meanwhile never lends its ID or version
             async with cache.opened_header(context, owner, credential_kind) as (header, body):
-                further = provision.further(credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
                 record, version = str(header["id"]), int(header["version"])
@@ -382,7 +380,6 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
                 before = await cache.cached(conn, owner, credential_kind)
             # the ID of the very record the body was opened from (`cache.opened_header`), kept apart from the version
             async with cache.opened_header(context, owner, credential_kind) as (header, body):
-                further = provision.further(credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body)
                 account = provision.owner_account(credential_kind, body)
                 source = str(header["id"])
@@ -401,11 +398,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         _line(env, f"credential_fetch_failed owner={owner} kind={credential_kind} error={type(exc).__name__}")
         return UNUSABLE
     if secret is None:
-        # a further subscription (measured, or shared with organizations) never serves its owner's own sessions: it
-        # is no own subscription at all, not an unusable one
-        if not further:
-            _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
-        return MISSING if further else UNUSABLE
+        _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
+        return UNUSABLE
     return Opened(secret, version, account, record, source)
 
 

@@ -39,8 +39,7 @@ from .test_program_quota import quota_items
 
 DENIED = httpx.Response(401, json={"error": "refresh_token_reused"})
 EDITED = "edited@example.test"
-"""What an owner changes in a record without a new login. Not its `note`: with one, a primary record of the first
-program counts as a further subscription (`model.provision.further`) and is not read as the owner's login."""
+"""What an owner changes in a record without a new login."""
 RESTART = pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 
 

@@ -201,22 +201,9 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
     return [{"model_id": model, "context_window": window} for model, window in catalog.allowed_models(kind)]
 
 
-FURTHER_FIELDS = frozenset({"name", "note", "use"})
-"""Fields only a further subscription carries (ADR-090 section 1): such a body served as the owner's primary record is
-not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them)."""
-
-
-def further(credential_kind: str, body: Mapping[str, Any]) -> bool:
-    """The body of the owner's `claude_subscription` is that of a further subscription (`FURTHER_FIELDS`): measured
-    only or shared with organizations, never the owner's own access."""
-    return credential_kind == "claude_subscription" and bool(FURTHER_FIELDS & set(body))
-
-
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
-    """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or is the body
-    of a further subscription)."""
-    if further(credential_kind, body):
-        return None
+    """The secret of a decrypted owner credential, or None when the body does not carry a usable one. The name, the
+    note, the use and the mailbox a subscription's record holds beside its login change nothing, for either kind."""
     value = body.get(SECRET_FIELDS[credential_kind])
     if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
         return None

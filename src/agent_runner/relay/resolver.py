@@ -2,8 +2,8 @@
 "Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
 
 - `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
-  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3); a body of a further subscription is
-  no own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
+  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3), whatever name,
+  note or use the owner gave it. The same for the second agent program's family `openai` (owner decision of 2026-12-14,
   ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
   and open on this path exactly as the first program's, the subscription with the login's account
   (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
@@ -141,8 +141,6 @@ class ExecutorResolver:
         try:
             # the header of the very record the body was opened from: the relay names it with the answers it serves
             async with cache.opened_header(self.context, owner, kind) as (header, body):
-                if provision.further(kind, body):
-                    return orders.ABSENT
                 secret = provision.owner_secret(kind, body)
                 account = provision.owner_account(kind, body)
                 fields = {"owner_id": owner, "record_id": str(header["id"])}

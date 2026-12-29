@@ -18,12 +18,12 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders
 from agent_runner.model.access import AccessRefused, Stamp, provisions
 from agent_runner.model.orders import Order
 from agent_runner.model.selection import BUILTIN
 from agent_runner.sessions.start import Starter
+from tests.platform.kind_cases import body_of, each_kind
 
 from ..credentials.kit import make_record
 from ..sessions.kit import PLATFORM, deciding, desired, session_id
@@ -189,13 +189,21 @@ def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> No
         assert report.reason == "model_access_unavailable"
         assert "kind=anthropic_api_key reason=key_missing" in "\n".join(found.lines)
         assert [item["reason"] for item in await found.of_kind("access_refused")] == ["unreadable", "unreadable"]
-        # a further subscription's body under the owner's own kind is no own subscription at all: missing
-        # (and nothing is logged as unusable for it)
-        store_record(env, "claude_subscription", {**subscription_body(), "use": {"pool": False, "orgs": []}}, version=2)
-        await cache.refresh_owner(env.context, desired().owner_id)
-        unusable = "\n".join(found.lines).count("credential_unusable")
-        assert await access.owner_opened(found.session_env, desired().owner_id, "claude_subscription") == access.MISSING
-        assert "\n".join(found.lines).count("credential_unusable") == unusable
+
+    run(store_dsn, body)
+
+
+@each_kind()
+def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(store_dsn: str, subscription_kind: str) -> None:
+    async def body(env: Env) -> None:
+        words = {"name": "Mine", "note": "for reviews", "use": {"pool": False, "orgs": []}}
+        login = {**body_of(subscription_kind), **words}
+        store_record(env, subscription_kind, login)
+        found = await model_kit(env)
+        opened = await access.owner_opened(found.session_env, desired().owner_id, subscription_kind)
+        assert isinstance(opened, access.Opened)
+        assert opened.secret == login["token"]
+        assert "credential_unusable" not in "\n".join(found.lines)
 
     run(store_dsn, body)
 

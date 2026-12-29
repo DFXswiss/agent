@@ -115,9 +115,9 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER, "record_id": RECORD})
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
-    # a body of a further subscription is no own access; a body without its secret does not open
-    opened(monkeypatch, {"token": "T", "use": {"pool": True, "orgs": []}})
-    assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
+    # the owner's words and the use beside the login change nothing; a body without its secret does not open
+    opened(monkeypatch, {"token": "T", "name": "Mine", "note": "n", "use": {"pool": False, "orgs": []}})
+    assert run(make(context), own, SUBSCRIPTION).value == "T"
     opened(monkeypatch, {"other": 1})
     assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
     opened(monkeypatch, cache.CredentialUnavailable("missing"))
