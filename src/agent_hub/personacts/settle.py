@@ -6,7 +6,11 @@ the person's account and reports a plain outcome. Whether GitHub merged, only th
 - `merged`: the reader keeps the pull request as merged at exactly the head, and the mirror its merge commit. This wins
   over every reported outcome, so a lost answer never hides a merge.
 - `refused` with the executor's reason, when it reported that nothing was written. `act_unclear` - GitHub's answer was
-  lost - waits `UNCLEAR` for the facts first.
+  lost - waits `UNCLEAR` for the facts first, and so does every refusal of a request that took the place of one a
+  cancel stopped while it waited for the facts of a merge that may have gone through (`merge_request.unconfirmed_at`,
+  `merging.requests._end_stopped`): that merge makes GitHub refuse the person's, and its facts may come later (Review
+  1 of #4445 at 3807646f). Every other refusal ends the request at once, and the person's next own merge of the pull
+  request ends such a wait at once as well (`merging.requests._end_refused`).
 - `refused` `act_unanswered`, when no outcome came within `store.ANSWER_WITHIN` and the facts had `UNCLEAR` more.
   Each pass first ends the acts without an outcome (`store.unanswered`, every kind of act) and marks the rights that
   became too old (`rights.expire`), so the pages show both as they are stored (KONZEPT E-101).
@@ -35,7 +39,8 @@ CONFIRM = timedelta(minutes=30)
 PER_PASS = 50
 DUE = (
     "SELECT m.id, a.outcome, a.outcome_at, CASE WHEN p.state = 'merged' AND p.head_sha = m.head_sha"
-    " THEN g.merge_sha END FROM hub.merge_request m JOIN hub.person_act a ON a.id = m.person_act"
+    " THEN g.merge_sha END, m.unconfirmed_at IS NOT NULL FROM hub.merge_request m JOIN hub.person_act a"
+    " ON a.id = m.person_act"
     " LEFT JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo AND r.unlisted_at IS NULL"
     " AND r.coordinated"
     " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
@@ -54,13 +59,14 @@ _REFUSED = (
 )
 
 
-def refusal(outcome: str | None, at: datetime | None, now: datetime) -> str | None:
-    """Why a merge the facts do not show ends refused now, None while it waits (module docstring)."""
+def refusal(outcome: str | None, at: datetime | None, now: datetime, *, hides: bool = False) -> str | None:
+    """Why a merge the facts do not show ends refused now, None while it waits (module docstring); `hides`: the
+    request took the place of one whose merge may have gone through, so every refusal waits `UNCLEAR` for the facts."""
     if outcome is None or at is None:
         return None  # `store.unanswered` ends it first
     if outcome == DONE:
         return UNCONFIRMED if at + CONFIRM <= now else None
-    if outcome in ("act_unclear", UNANSWERED):
+    if outcome in ("act_unclear", UNANSWERED) or hides:
         return outcome if at + UNCLEAR <= now else None
     return outcome
 
@@ -68,8 +74,8 @@ def refusal(outcome: str | None, at: datetime | None, now: datetime) -> str | No
 def settle(connection: Connection, now: datetime) -> int:
     """End every waiting request whose merge is known (module docstring); how many ended."""
     ended = 0
-    for ident, outcome, at, sha in connection.execute(DUE, (PER_PASS,)).fetchall():
-        reason = None if sha is not None else refusal(outcome, at, now)
+    for ident, outcome, at, sha, hides in connection.execute(DUE, (PER_PASS,)).fetchall():
+        reason = None if sha is not None else refusal(outcome, at, now, hides=hides)
         if sha is not None:
             row = connection.execute(_MERGED, (sha, now, now, ident)).fetchone()
         elif reason is not None:

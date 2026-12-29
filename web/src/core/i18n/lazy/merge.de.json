@@ -478,6 +478,7 @@
   "reason.not_found": "Der Hub darf in diesem Repository nicht mergen.",
   "reason.attempts_exhausted": "Der Merge ist dreimal fehlgeschlagen.",
   "reason.cancelled": "Der Merge wurde gestoppt.",
+  "reason.superseded": "Ein Abbruch hat diesen Merge gestoppt, während er auf die Daten des Hubs wartete; der Merge mit dem eigenen Konto einer Person hat seinen Platz eingenommen.",
   "reason.release_approval_required": "Ein Release in main von DFXswiss/agent wird nur durch die Release-Freigabe auf seinem Pull Request beauftragt.",
   "reason.release_unapproved": "Das Release hat keine gültige Freigabe eines Schlüssels der Allowlist mehr.",
   "reason.release_untrusted": "Das Release-Ziel oder seine Schlüssel sind auf dem Host des Hubs nicht mehr vertrauenswürdig.",

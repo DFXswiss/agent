@@ -588,30 +588,113 @@ def _requests(release: Release) -> dict[str, tuple[Any, ...]]:
     return {str(row[0]): tuple(row[1:]) for row in found}
 
 
+def _in_place_of_stopped(release: Release) -> tuple[str, str, str]:
+    """The person's own merge ordered in place of a request a cancel stopped while it waits for the hub's facts, and
+    GitHub's refusal of the person's write: the stopped request, the person's request and the device request."""
+    stopped = _waiting(release, stopped=True)
+    request = release.ordered(*release.own()["conditions"])
+    [mine] = set(_requests(release)) - {stopped}
+    release.may(request)
+    release.answer(request, "act_refused")
+    return stopped, mine, request
+
+
+def _marked(release: Release, ident: str) -> Any:
+    """When the person's request began to wait for the facts of the merge it replaced (`unconfirmed_at`)."""
+    return release.desk.rows("SELECT unconfirmed_at FROM hub.merge_request WHERE id = %s", ident)[0][0]
+
+
 def test_the_persons_own_merge_ends_a_wait_a_cancel_stopped(checkpoints: Checkpoints) -> None:
     """Review 1 of #4445 at ef785eed (never stricter than GitHub): a merge request of the hub's executor waits for the
     hub's facts after a refusal that may hide a merge and the person stopped it; GitHub lets the person merge with
-    their own account, so their approval ends the stopped request `cancelled`, audited with the person, and orders
-    their own merge in the same transaction instead of `409 duplicate`. The merge the stopped request may have made is
-    not lost: when the facts show it, GitHub refused the person's write, and the person's request ends `merged` with
-    that commit. Red at ef785eed: `409 duplicate` for up to 10 minutes."""
+    their own account, so their approval ends the stopped request `cancelled` with the reason `superseded`, audited
+    with the person, and orders their own merge in the same transaction instead of `409 duplicate`, marked as one that
+    may hide the stopped request's merge. Red at ef785eed: `409 duplicate` for up to 10 minutes."""
     release = Release(checkpoints)
     stopped = _waiting(release, stopped=True)
-    request = release.ordered(*release.own()["conditions"])
+    release.ordered(*release.own()["conditions"])
     found = _requests(release)
-    assert found.pop(stopped) == ("cancelled", "cancelled", False, None)
+    assert found.pop(stopped) == ("cancelled", requests.SUPERSEDED, False, None)
     [(mine, shown)] = found.items()
     assert shown == ("queued", None, True, None)
+    assert _marked(release, mine) is not None
     ended = [row for row in audit_rows(release.desk, requests.AUDIT) if str(row[2]) == stopped]
-    assert [(str(row[1]), row[3]["event"], row[3]["state"]) for row in ended] == [
-        (str(release.writer.id), "cancelled", "cancelled")
+    assert [(str(row[1]), row[3]["event"], row[3]["state"], row[3]["reason"]) for row in ended] == [
+        (str(release.writer.id), "cancelled", "cancelled", requests.SUPERSEDED)
     ]
-    release.may(request)
-    release.merged_on_github()  # the stopped request's merge, whose facts arrive now
-    release.answer(request, "act_refused")  # GitHub refuses the person's write: already merged
-    settle.collect(_Context(release.hub))
+
+
+def test_a_merge_of_the_stopped_request_whose_facts_come_after_githubs_refusal_ends_merged(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 1 of #4445 at 3807646f: the stopped request's merge went through, so GitHub refuses the person's write
+    (`act_refused`) before the hub's facts show that merge. The person's request waits for them up to `settle.UNCLEAR`
+    after GitHub's answer and ends `merged` with that commit, so the merge is recorded on a request. Red at 3807646f:
+    the refusal ended the request `refused` at once and the merge was recorded on no request."""
+    release = Release(checkpoints)
+    stopped, mine, _request = _in_place_of_stopped(release)
+    release.settle()
+    assert _requests(release)[mine] == ("queued", None, True, None)
+    release.merged_on_github()  # the facts of the stopped request's merge arrive now
+    release.settle(settle.UNCLEAR - timedelta(seconds=1))
     found = _requests(release)
-    assert (found[mine], found[stopped][0]) == (("merged", None, True, MERGED), "cancelled")
+    assert (found[mine], found[stopped][:2]) == (("merged", None, True, MERGED), ("cancelled", requests.SUPERSEDED))
+
+
+def test_githubs_refusal_ends_the_request_that_replaced_a_stopped_one_after_the_wait(checkpoints: Checkpoints) -> None:
+    """Without the facts of a merge the person's request ends `refused` with GitHub's reason once `settle.UNCLEAR`
+    passed since GitHub's answer, never before."""
+    release = Release(checkpoints)
+    _stopped, mine, _request = _in_place_of_stopped(release)
+    release.settle(settle.UNCLEAR - timedelta(seconds=1))
+    assert _requests(release)[mine] == ("queued", None, True, None)
+    release.settle(timedelta(seconds=1))
+    assert _requests(release)[mine] == ("refused", "act_refused", True, None)
+    assert release.desk.rows("SELECT blockers FROM hub.merge_request WHERE id = %s", mine) == [(["act_refused"],)]
+
+
+def test_a_refusal_of_a_request_that_replaced_none_ends_it_at_once(checkpoints: Checkpoints) -> None:
+    """Only a request in place of a stopped one waits: every other refusal of GitHub ends the request at once, as
+    before (`test_what_comes_of_the_merge`)."""
+    release = Release(checkpoints)
+    request = release.ordered(*release.own()["conditions"])
+    [mine] = _requests(release)
+    assert _marked(release, mine) is None
+    release.may(request)
+    release.answer(request, "act_refused")
+    release.settle()
+    assert _requests(release)[mine] == ("refused", "act_refused", True, None)
+
+
+def test_the_persons_next_own_merge_is_not_held_back_by_the_wait(checkpoints: Checkpoints) -> None:
+    """The platform is never stricter than GitHub: while the person's request GitHub refused only waits for the facts
+    of the merge it replaced, the person approves the same release again at once. That approval ends the waiting
+    request `refused` with GitHub's reason, audited with the person, and orders the new merge in the same transaction,
+    which carries the wait on: a merge of the stopped request whose facts come later still ends a request `merged`."""
+    release = Release(checkpoints)
+    _stopped, first, _request = _in_place_of_stopped(release)
+    release.settle()
+    assert _requests(release)[first] == ("queued", None, True, None)
+    began = _marked(release, first)
+    envelope, signature = release.sealed(), release.key.approve(release.text)
+    status, body = release.approve(*release.own()["conditions"], sealed=envelope, signature=signature)
+    assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+    found = _requests(release)
+    assert found[first] == ("refused", "act_refused", True, None)
+    again = str(body["merge_request"]["id"])
+    assert (found[again], _marked(release, again)) == (("queued", None, True, None), began)
+    ended = [row for row in audit_rows(release.desk, requests.AUDIT) if str(row[2]) == first]
+    assert [(str(row[1]), row[3]["event"], row[3]["reason"]) for row in ended][-1] == (
+        str(release.writer.id),
+        "refused",
+        "act_refused",
+    )
+    request = str(envelope["header"]["id"])
+    release.may(request)
+    release.answer(request, "act_refused")
+    release.merged_on_github()
+    release.settle()
+    assert _requests(release)[again] == ("merged", None, True, MERGED)
 
 
 def test_a_live_request_that_is_not_stopped_still_holds_the_pull_request(checkpoints: Checkpoints) -> None:
@@ -625,7 +708,7 @@ def test_a_live_request_that_is_not_stopped_still_holds_the_pull_request(checkpo
 
 def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
     now = datetime(2026, 12, 28, tzinfo=UTC)
-    found = SimpleNamespace(fetchall=lambda: [(uuid4(), "act_refused", now, None)], fetchone=lambda: None)
+    found = SimpleNamespace(fetchall=lambda: [(uuid4(), "act_refused", now, None, False)], fetchone=lambda: None)
     connection: Any = SimpleNamespace(execute=lambda _statement, _values: found)
     assert settle.settle(connection, now) == 0
 

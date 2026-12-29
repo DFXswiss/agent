@@ -478,6 +478,7 @@
   "reason.not_found": "The hub may not merge in this repository.",
   "reason.attempts_exhausted": "The merge failed three times.",
   "reason.cancelled": "The merge was stopped.",
+  "reason.superseded": "A cancel stopped this merge while it waited for the hub's facts; the merge of a person's own account took its place.",
   "reason.release_approval_required": "A release into main of DFXswiss/agent is ordered only by the release approval on its pull request.",
   "reason.release_unapproved": "The release no longer holds a valid approval of an allowlisted key.",
   "reason.release_untrusted": "The release target or its keys are no longer trusted on the hub's host.",
