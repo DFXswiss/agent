@@ -327,7 +327,9 @@ def _programs_on(context: HubContext) -> bool:
 def _moved_use(connection: Any, moved: records.Identity, use: UseBody | None, now: datetime) -> None:
     """The mirror of the sealed use of a record a transfer stored under its new owner: what the client names. A client
     from before names none: the mirror moved with the record (`orgowned.MIRRORS`), and one of the second program that
-    moved to an organization without any serves that organization (the trigger `credential_org_use_move`). The mirror
+    moved to an organization without any serves that organization (the trigger `credential_org_use_move`); one of the
+    first program that was the person's primary one had none, so it is measured until an admin names whom it serves.
+    The mirror
     of a record of either program that came back to a person from such a client ends: the hub cannot tell whether the
     body still holds the use it stands for, and a mirror without one releases what every runner refuses. The person
     names whom it serves again."""
@@ -1769,16 +1771,16 @@ async def put_subscription_transfer_item(
             root_key=context.config.platform_root_key,
             create_further=_creates_program(context),
             given=given(body.address, body.addresses, needed=True),
+            released=body.use is not None and (body.use.pool or bool(body.use.orgs)),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored:
             _moved_use(connection, owner, body.use, now)
         if change.stored:
             _decide_again(connection, effects, owner.owner.id, record_id, now, kind=owner.kind)
-        if change.stored and owner.kind != KIND:
-            # a login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) may be or
-            # become the person's primary record, which serves the person's own sessions: they are decided again as
-            # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
+            # the login may have been or become the person's primary record, which serves the person's own sessions:
+            # they are decided again as after any change of an own record (the job's starter is that person,
+            # `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
         return change, owner.owner.id, effects
 

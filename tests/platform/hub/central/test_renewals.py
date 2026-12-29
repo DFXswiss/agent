@@ -23,7 +23,7 @@ from agent_hub.central import device_state, renewals, store
 from agent_hub.credentials.claims import CLAIM_S, FINISH, UNANSWERED
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_RENEWAL
+from agent_hub.device.features import PRIMARY_OPTIONS, PROGRAM_RENEWAL
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin import store as join_store
@@ -813,8 +813,14 @@ def renewed(
 
 
 def by_the_owner(desk: Desk, owner: Actor, record: Json, version: int, *, primary: bool, **said: object) -> None:
-    """The owner writes the record as `version`: a login, a logout or an edit, which the hub cannot open."""
+    """The owner writes the record as `version`: a login, a logout or an edit, which the hub cannot open. Every device
+    keeps the owner's words (`login.primary_options`), without which the hub stores no edit of a primary record."""
     header = record["header"]
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features) RETURNING id",
+        PRIMARY_OPTIONS,
+        PRIMARY_OPTIONS,
+    )
     new = desk.record(owner, header["kind"], record_id=header["id"], version=version, body=PROGRAM_LOGIN)
     path = f"/v1/me/credentials/{header['kind']}" if primary else f"/v1/subscriptions/{header['id']}"
     answer = owner.browser.put(path, json={"record": new, "expected_version": version - 1, **said})

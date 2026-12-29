@@ -527,19 +527,23 @@ def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, famil
 
 _CARRIED = (
     "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at, reason)"
-    " SELECT gen_random_uuid(), %(record)s, l.kind, l.at, l.until, l.org_id, l.session_id, l.device_id, l.created_at,"
+    " SELECT gen_random_uuid(), %(into)s, l.kind, l.at, l.until, l.org_id, l.session_id, l.device_id, l.created_at,"
     " l.reason FROM hub.access_limit l WHERE l.access_key = %(key)s AND l.kind = 'exhausted' AND l.ended_at IS NULL"
     " AND (l.until IS NULL OR l.until > %(now)s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit h WHERE h.access_key = %(into)s AND h.kind = 'exhausted'"
+    " AND h.ended_at IS NULL AND h.until IS NOT DISTINCT FROM l.until)"
 )
-"""The `exhausted` marks of an own subscription that hold, once more under its record's ID (`carry`)."""
+"""The `exhausted` marks of a subscription that hold, once more under its other key (`carry`); one that is there already
+with the same end is not repeated."""
 
 
-def carry(connection: Connection, key: str, record: UUID, now: datetime) -> int:
-    """The own subscription kept under `key` (`own_key`) is limited under its record's ID from now on
-    (`agent_hub.subscriptions.store.carry`): its `exhausted` marks that still hold are kept there as well, without a
-    version, so the write that brought this about does not end them - the account is used up whoever it serves. A
-    block is not taken over: a new version of a record ends it. The number of marks."""
-    return int(connection.execute(_CARRIED, {"record": str(record), "key": key, "now": now}).rowcount)
+def carry(connection: Connection, key: str, into: UUID | str, now: datetime) -> int:
+    """The subscription kept under `key` is limited under `into` from now on: an own one (`own_key`) under its record's
+    ID once it is no primary one any more, and the other way round once it is one again
+    (`agent_hub.subscriptions.store.carry`, `own_again`): its `exhausted` marks that still hold are kept there as
+    well, without a version, so the write that brought this about does not end them - the account is used up whoever it
+    serves. A block is not taken over: a new version of a record ends it. The number of marks."""
+    return int(connection.execute(_CARRIED, {"into": str(into), "key": key, "now": now}).rowcount)
 
 
 def renewed(

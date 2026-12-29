@@ -402,6 +402,29 @@ def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: 
         )
 
 
+_OWN_READING = (
+    "WITH read AS (SELECT q.owner_id, q.windows, q.unreadable, q.fetched_at, q.device_id FROM hub.subscription_quota q"
+    " WHERE q.credential_id = %(id)s), refused AS (INSERT INTO hub.quota_unreadable (owner_id, since, device_id)"
+    " SELECT r.owner_id, r.fetched_at, r.device_id FROM read r WHERE r.unreadable ON CONFLICT (owner_id) DO NOTHING)"
+    ' INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+    ' SELECT r.owner_id, w."window", w.used_percent, w.resets_at, w.severity, r.fetched_at, r.device_id FROM read r'
+    " CROSS JOIN LATERAL jsonb_to_recordset(r.windows)"
+    ' AS w("window" text, used_percent real, resets_at timestamptz, severity text)'
+    ' WHERE NOT r.unreadable AND r.windows IS NOT NULL ON CONFLICT (owner_id, "window") DO NOTHING'
+)
+"""The reading kept with a record, once more with its owner (`own_again`)."""
+
+
+def own_again(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
+    """The record of `kind` became the primary one of the person `owner`, the reverse of `carry`: the marks of a used-up
+    quota that hold and, where the owner keeps the reading (`by_owner`), the newest reading of it are kept with the
+    owner from now on; what an earlier primary record of the kind left there ends first (`outcomes.forget`)."""
+    outcomes.forget(connection, owner=owner, kind=kind)
+    limits.carry(connection, str(record_id), limits.own_key(owner, KIND_FAMILIES.get(kind)), now)
+    if by_owner(kind, True):
+        connection.execute(_OWN_READING, {"id": record_id})
+
+
 _UPSERT_PROGRAM_READING = (
     "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
     " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"

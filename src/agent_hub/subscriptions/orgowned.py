@@ -13,16 +13,20 @@ another user's record.
 - `org_records(connection, org)`: the organization's subscription records of either program, the primary one first, then
   newest change first; `program_rows` the rows of its subscriptions of the second program.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
-  further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller
-  moved there back to the caller (`to_user`). The hub moves no key: the caller's client seals each record again under
-  the new owner's current epoch and stores it item by item (`put_item`), each in one short transaction; the record
-  keeps its ID, so its readings, limits, usage and history stay attached, and the mirrors that name the owner
-  (`MIRRORS`) follow it. A job also moves the caller's one primary subscription login of the second agent program's
-  family (`PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) to the organization and back, by the same steps: the
-  organization's primary record of the kind while it holds none, else a further one (amendment of 2026-12-25, only with
-  the switch `org_program_subscriptions`); back at the person it is the primary one again, whichever it was. The record
-  is updated in place, so there is never a second live copy of the login, and a renewal stored meanwhile is a newer
-  version the item's write refuses (`version_conflict`) until the client sealed it.
+  subscriptions of either provider, the primary one as well as the further ones, to the organization (`to_org`) or, as
+  the rollback, the organization's subscriptions the caller moved there back to the caller (`to_user`). The hub moves
+  no key: the caller's client seals each record again under the new owner's current epoch and stores it item by item
+  (`put_item`), each in one short transaction; the record keeps its ID, so its readings, limits, usage and history stay
+  attached, and the mirrors that name the owner (`MIRRORS`) follow it. What a moved login becomes is one rule
+  (`_becomes_further`): at the person the primary one while the person holds none of its kind and its use names nobody,
+  else a further one, whichever provider it is of and whichever it was before. At an organization a login of a kind it
+  holds a primary record of (`PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) is that one while the organization
+  holds none, else a further one (amendment of 2026-12-25, only with the switch `org_program_subscriptions`); every
+  other one is a further one. What the hub keeps
+  of a primary login with its owner - the used-up marks and, where the owner keeps it, the reading - goes with it
+  (`store.carry`, `store.own_again`). The record is updated in place, so there is never a second live copy of the
+  login, and a renewal stored meanwhile is a newer version the item's write refuses (`version_conflict`) until the
+  client sealed it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
   (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
@@ -52,7 +56,7 @@ from agent_hub.events import ordered
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import accounts, addresses, choice
-from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, carry, own_again, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -240,17 +244,16 @@ the unique partial index `subscription_transfer_item_credential_last` (the migra
 `20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
 record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
-"""The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
-second agent program's family, which a person and an organization hold as their primary record of the kind or as a
-further one (`records.ORG_PRIMARY_KINDS`), moved without a new login like the further subscriptions of the first program
-- one record, so never two live copies of one login."""
-MOVABLE = (KIND, *sorted(PROGRAM_KINDS))
+"""The kinds an organization holds a primary record of (`records.ORG_PRIMARY_KINDS`): there the first login of such a
+kind is the primary one, every other one a further one. A person holds a primary record of every kind."""
+MOVABLE = tuple(sorted(records.SUBSCRIPTION_KINDS))
+"""The kinds a job moves, primary or further, without a new login - one record, so never two live copies of one
+login."""
 _OWNERS = (
-    "SELECT id, owner_id, owner_kind, is_primary, kind FROM hub.credential WHERE id = ANY(%s::uuid[])"
-    " AND kind = ANY(%s::text[])"
+    "SELECT id, owner_id, owner_kind, kind FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s::text[])"
 )
 _PRIMARY_HELD = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s::text[]) AND is_primary"
-"""The kinds of `PROGRAM_KINDS` the new owner holds a primary record of already (one probe of the unique index
+"""The kinds among some the new owner holds a primary record of already (one probe of the unique index
 `credential_owner_primary` per kind): it takes the moved login as a further one (`_becomes_further`)."""
 
 
@@ -264,17 +267,19 @@ class Moved:
     target: UUID
 
 
-def movable(kind: str, primary: bool) -> bool:
-    """A record a job moves (module docstring): a further subscription of the first program (never a primary one), or a
-    subscription login of the second program's family (`PROGRAM_KINDS`), primary or further."""
-    return kind in PROGRAM_KINDS or (kind == KIND and not primary)
-
-
-def _becomes_further(held: bool, direction: str, create_further: bool) -> bool:
-    """Whether a login of `PROGRAM_KINDS` becomes a further one of its new owner, which holds a primary one already
-    (`held`), a person or an organization; `409 conflict` with the reason `exists` for an organization while
-    `create_further`, the switch `org_program_subscriptions`, is off."""
-    if held and direction == TO_ORG and not create_further:
+def _becomes_further(
+    kind: str, *, held: bool, direction: str, create_further: bool = False, released: bool = False
+) -> bool:
+    """Whether a moved login of `kind` becomes a further one of its new owner (module docstring), which holds a primary
+    one already (`held`): a person's also when its use names whom it serves (`released`), since a primary login serves
+    that person alone; an organization's always for a kind it holds no primary record of. `409 conflict` with the
+    reason `exists` for a login of `PROGRAM_KINDS` beside the organization's primary one while `create_further`, the
+    switch `org_program_subscriptions`, is off."""
+    if direction != TO_ORG:
+        return held or released
+    if kind not in PROGRAM_KINDS:
+        return True
+    if held and not create_further:
         raise HubError("conflict", detail={"reason": "exists"})
     return held
 
@@ -284,10 +289,10 @@ def _item_owners(
 ) -> list[Moved]:
     """Every record of a new job, in at most three statements for up to `MAX_ITEMS` records (ADR-1191);
     `request_invalid` (pointer `/subscriptions`) when one of them is a record the caller may not move in that
-    direction, `409 conflict` with the reason `exists` when an organization takes no other login of a moved kind of
-    `PROGRAM_KINDS` (`_becomes_further`)."""
+    direction, `409 conflict` with the reason `exists` when an organization takes no other login of a moved kind
+    (`_becomes_further`)."""
     found = {
-        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), bool(row[3]), str(row[4]))
+        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), str(row[3]))
         for row in connection.execute(_OWNERS, ([str(item) for item in wanted], list(MOVABLE)))
     }
     moved: set[UUID] = set()
@@ -298,19 +303,18 @@ def _item_owners(
     source, target = (user, org) if direction == TO_ORG else (org, user)
     kinds: list[tuple[UUID, str]] = []
     for record_id in wanted:
-        owner, primary, kind = found.get(record_id, (None, True, KIND))
-        if not movable(kind, primary) or owner != expected or (direction != TO_ORG and record_id not in moved):
+        owner, kind = found.get(record_id, (None, ""))  # a record of no movable kind is not read
+        if owner != expected or (direction != TO_ORG and record_id not in moved):
             raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
         kinds.append((record_id, kind))
-    programs = sorted({kind for _record_id, kind in kinds if kind in PROGRAM_KINDS})
-    held: set[str] = set()
-    if programs:
-        held = {str(row[0]) for row in connection.execute(_PRIMARY_HELD, (target, programs))}
+    held = {
+        str(row[0]) for row in connection.execute(_PRIMARY_HELD, (target, sorted({kind for _record_id, kind in kinds})))
+    }
     owners = []
     for record_id, kind in kinds:
-        if kind in PROGRAM_KINDS:
-            _becomes_further(kind in held, direction, create_further)  # refuses one the organization does not take
-            held.add(kind)  # the next login of the kind finds this one
+        # refuses one the organization does not take
+        _becomes_further(kind, held=kind in held, direction=direction, create_further=create_further)
+        held.add(kind)  # the next login of the kind finds this one
         owners.append(Moved(record_id, kind, source, target))
     return owners
 
@@ -452,7 +456,7 @@ def start_transfer(
 ) -> dict[str, Any]:
     """Record a job (module docstring); an identical repeat of a stored job is answered with it, also one that ran at
     the same time (`_repeat` again after the owners' locks; the insert's `ON CONFLICT` for a job of other records).
-    `create_further`: the switch `org_program_subscriptions`, under which a login of the second program becomes a
+    `create_further`: the switch `org_program_subscriptions`, under which a login of `PROGRAM_KINDS` becomes a
     further one of an organization that holds a primary one (`_becomes_further`)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     wanted = sorted(set(subscriptions), key=str)
@@ -594,8 +598,9 @@ def _move_mirrors(connection: Connection, record_id: UUID, owner: UUID) -> None:
 
 
 LOGIN_OPEN = "subscription_transfer_item_login_open"
-"""The constraint name with which the trigger of that name refuses an item of a second-program login while its former
-owner has an active `program.login`, bound or not (the migration `20261223233051_transfer_login_open_any`): that
+"""The constraint name with which the trigger of that name refuses an item of a login while its former owner has an
+active login request of its provider (`claude.login`, `program.login`), bound or not (the migration
+`20261229052105_transfer_login_open_both`): that
 request may still write - through the previous hub code also without its binding -, so its owner's login does not move
 until it ended, and no write of a request started before a move lands after it."""
 
@@ -631,11 +636,13 @@ def put_item(
     create_further: bool = False,
     given: Given = NONE,
     expected_sig: bytes | None = None,
+    released: bool = False,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
-    and the next version. A done item answers its stored version again (an idempotent retry). What a login of the second
-    program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`).
+    and the next version. A done item answers its stored version again (an idempotent retry). What a login becomes is
+    judged here, by what the new owner holds now (`create_further`, `start_transfer`) and whether the item's `use` names
+    whom it serves (`released`; a client that names no use releases it to nobody, `_becomes_further`).
     `given`: the account's address sealed for the new owner and, for an organization, for its members (ADR-1892 section
     6e); the former owner's addresses end with the move."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
@@ -660,10 +667,8 @@ def put_item(
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    further = kind == KIND
-    if kind in PROGRAM_KINDS:
-        held = connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None
-        further = _becomes_further(held, str(job[3]), create_further)
+    held = connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None
+    further = _becomes_further(kind, held=held, direction=str(job[3]), create_further=create_further, released=released)
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client
@@ -678,6 +683,12 @@ def put_item(
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
     address = given.checked(kind, header["epoch"], new=True)
+    own = target_kind == records.USER and not further
+    if stored.primary and stored.owner.kind == records.USER:
+        # what is kept with its owner goes with the login; the mark ends first, since a reading is kept with a record
+        # only once it is no primary one (`store.carry`)
+        connection.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", (record_id,))
+        carry(connection, record_id, source, kind, now)
     connection.execute(
         "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
         " ct = %s, sig = %s, updated_at = %s, is_primary = %s, address_epoch = %s, address = %s WHERE id = %s",
@@ -705,6 +716,8 @@ def put_item(
         required=(target,) if to_org else (),
     )
     _move_mirrors(connection, record_id, target)
+    if own:
+        own_again(connection, record_id, target, kind, now)
     _mark_done(connection, transfer_id, record_id, now)
     connection.execute(
         "UPDATE hub.subscription_transfer SET done = done + 1, updated_at = %s WHERE id = %s", (now, transfer_id)
@@ -734,8 +747,7 @@ def put_item(
 
 
 def moved_record(connection: Connection, record_id: UUID) -> records.Identity:
-    """The record of a job's item after its write (`put_item` stored or found it): a further subscription or a record of
-    `PROGRAM_KINDS`, one probe of the primary key."""
+    """The record of a job's item after its write (`put_item` stored or found it), one probe of the primary key."""
     row = connection.execute(
         f"SELECT {records.IDENTITY_COLUMNS} FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])",
         (record_id, list(MOVABLE)),
@@ -746,7 +758,7 @@ def moved_record(connection: Connection, record_id: UUID) -> records.Identity:
 
 def _kind_of(connection: Connection, record_id: UUID) -> str:
     """The stored kind of a job's record (one probe of the primary key): a kind of `MOVABLE`; a record that is gone
-    reads as a further subscription, whose missing record `put_item` refuses as before (`transfer_item_moved`)."""
+    reads as one of the first, whose missing record `put_item` refuses as before (`transfer_item_moved`)."""
     row = connection.execute(
         "SELECT kind FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])", (record_id, list(MOVABLE))
     ).fetchone()

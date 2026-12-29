@@ -1166,6 +1166,7 @@ The order supersedes every older sentence that states a difference; this section
 
 - The switch `org_program_subscriptions` still guards the creation of an organization's further records; a person's need no switch.
 - The mark `primary` stays with its meaning until its removal for both programs.
+  Amended 2026-12-29: what still differed between the primary records of the two kinds is closed (section "Amendment of 2026-12-29: no difference between the two kinds").
 
 ## Amendment of 2026-12-27: one login for both programs
 
@@ -1224,6 +1225,7 @@ The order supersedes every older sentence that gives a login, a mailbox, a regis
   Such a login ends with the reason `device_code_off` and goes on with the person.
 - **The provider's pages behind the address are recognised by structure**, as the first program's are; a page that is not known hands the login to the person (`unknown_page`).
 - **A person's own primary record of the first program is still logged in by its owner** (`manual`): it holds a setup token ([ADR-090](090-every-subscription-logged-in-centrally.md) section 1); the difference ends with the mark `primary`.
+  Amended 2026-12-29: it takes the options of every other record, on a device that announced `login.primary_options` (section "Amendment of 2026-12-29: no difference between the two kinds").
 
 ## Amendment of 2026-12-28: one account, one record for both programs
 
@@ -1316,6 +1318,7 @@ Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) sect
 - A reviewer of the preferred model of such a task is an ordinary child on the task's combination: it needs no own one and may stay beside its parent.
 - It falls back to the base's `review2_model` for the reasons `credential`, `quota` and `start_failed`, judged for the access kind its task keeps.
   `no_device` cannot hold: the program runs where its task does.
+  *Amended 2026-12-29 (section "Amendment of 2026-12-29: no difference between the two kinds", point 5): it holds when no device that could start the reviewer opens its subscription.*
 - The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
   Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
 - In a test workgroup ([ADR-112](112-test-workgroup-vm-per-task.md)) such a task gets no reviewer of the first program: all its sessions share one VM, which holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
@@ -1324,6 +1327,49 @@ Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) sect
 - Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
 - The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
   When it gets none, it fails, and the parent's next request falls back with `start_failed`.
+  *Amended 2026-12-29 (the same section, point 5): its access and its devices are judged again like those of any reviewer, and without an access it falls back at once.*
+
+## Amendment of 2026-12-29: no difference between the two kinds
+
+### Owner order (2026-12-27)
+
+The subscriptions of both providers have equal rights and there is no difference between them; this section closes what still differed at the hub.
+
+### Defect
+
+- A job moved a person's primary login of the second kind and refused the one of the first; back at the person, a login of the first kind was always a further one.
+- A move of a login of the first kind did not wait for an open `claude.login` of its former owner, which could store the login a second time after the move.
+- The primary record of the first kind took no login by its ID, and its name and note were lost with the next login or renewal.
+- A reviewer on its task's own preferred program was placed without the devices that open its subscription, and so was a reviewer of the first program beside a task of the second: the least loaded device could be one where the access is refused.
+
+### Decision
+
+1. **Every login moves.**
+   A job takes a person's primary and further records of both kinds (`orgowned.movable`).
+   At an organization a record of the first kind is always a further one, because an organization holds no primary one of it.
+2. **One rule for the way back.**
+   A record becomes the person's primary one while the person holds none of its kind and the item's `use` names nobody, else a further one (`orgowned._becomes_further`).
+   A primary record serves its owner alone, so one that names an organization or the pool stays a further one.
+   A client that names no `use` releases the record to nobody, as the hub's mirror already said.
+3. **What the hub keeps goes along.**
+   The used-up marks that hold and the newest reading of a primary login move with it, in both directions (`subscriptions.store.carry`, `own_again`), so no session is placed on a used-up quota and the lists show the same figures.
+4. **No move beside an open login.**
+   The trigger `subscription_transfer_item_login_open` (migration `20261229052105_transfer_login_open_both`) refuses an item while the former owner has an active login request of the record's own provider.
+5. **A reviewer keeps its devices.**
+   Whether a reviewer stores a combination of its own and where it may start are two answers (`review_child.Kept`).
+   A reviewer on its task's program stores none and is placed only on a device that opens its access, at its request and at every retry; it may still run beside its parent when that device opens it.
+   A reviewer of the first program beside a task of another one names the devices of its subscription as well (`review_child.opened`).
+   While none is usable it names no device, because the base's model is the last one a review has: it starts, and its access decision says what it waits for.
+6. **The primary record of the first kind takes the same options.**
+   A login by its ID goes only to a device that announced `login.primary_options`, as a `program.login` by an ID goes only to one with `model.program_personal`; without an ID it goes to every device as before.
+   A name or note is stored only while every device that opens the person's records announced it, because an older runner would write its next login or renewal without them; the refusal is `peer_outdated` with the reason `device_outdated` and the devices.
+7. **A renewal of the second kind is handed over too.**
+   It goes to a central executor that announced `central.program_renewal`; while none did, `handed` is `false` and the device writes the renewal itself as before.
+
+### What stays, and why
+
+- An organization holds no primary record of the first kind: nothing asks for one, and every one of its records is used by its ID.
+- Older runners and clients keep working: a runner without a feature gets no request that needs it, and an item without a `use` moves as before.
 
 ## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
 

@@ -118,11 +118,13 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 ### 4. Transfer
 
 - `POST /v1/orgs/{org}/subscription-transfers` (admin of `org`, switch on) records a job with the IDs of the caller's own further subscriptions it moves and the filter text, for example `domain=dfx.ag`; it moves nothing itself.
+  *Amended 2026-12-29: a job moves the caller's primary subscription of either provider as well as further ones ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Amendment of 2026-12-29: no difference between the two kinds").*
 - The caller's client (`agent-platform subscriptions transfer --org <org> --domain dfx.ag`) opens each of its own further subscriptions, keeps those whose address ends in the domain, and for each one seals the same body again under the organization's current `OCK` epoch with the same record ID and the next version.
 - `PUT /v1/orgs/{org}/subscription-transfers/{job}/items/{id}` stores one such record in one transaction: the row of `hub.credential` changes owner and kind of owner, the mirrors that name the owner change with it, the item becomes `done`, and the change notices reach the organization's holders.
 - No new login is needed: the tokens and the mailbox are the same bytes under another key.
 - The bulk work runs in the client, one short request per subscription, never in one request; `GET /v1/orgs/{org}/subscription-transfers/{job}` shows the job and every item to every admin.
 - **Rollback**: the former owner, while an admin, runs the same command with `--back`; it moves the job's records back under the former owner's `CK` (direction `to_user`), again item by item.
+  *Amended 2026-12-29: a record of either provider becomes the owner's primary one again while the owner holds none of its kind and its use names nobody, else a further one; no login moves while its former owner has an open login request of its provider (`409 conflict`, `in_use`).*
 
 ### 5. Audit
 

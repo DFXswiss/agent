@@ -387,7 +387,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261224093007_org_program_subscriptions, with the program since 20261224204425_transfer_item_program)
             ("subscription_transfer_item_further",),
             # no move of a login while its former owner has an open login request (Review 2 of #2325, migration
-            # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
+            # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any;
+            # of either provider since 20261229052105_transfer_login_open_both)
             ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)

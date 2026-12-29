@@ -366,11 +366,15 @@ def parent_starts(
     program"). It starts a child it keeps from the registration answer, before any device state lists it: that answer
     names the program only to a device that announced `child.program`, and without a name the runner starts the first
     program. A child whose program the hub chose (`own`) also needs what any device of its program needs (`runtime`,
-    `needs`, `devices`), and never starts in a test workgroup (`_one_vm`); the task's own program runs on the parent's
-    device already. Never for a reviewer with its own combination (`runtime` without `own`: ADR-1882, amendment "the
-    reviewer never starts on its parent's device" of 2026-12-21)."""
+    `needs`), and never starts in a test workgroup (`_one_vm`); the task's own program runs on the parent's
+    device already. No child starts on a device that is none of its `devices`: a reviewer that runs its task's program
+    (`review_child.Kept`) stays with its parent only where that device opens one of its accesses. Never for a reviewer
+    with its own combination (`runtime` without `own`: ADR-1882, amendment "the reviewer never starts on its parent's
+    device" of 2026-12-21)."""
+    if devices is not None and str(parent_device) not in devices:
+        return False
     if own:
-        if (devices is not None and str(parent_device) not in devices) or _one_vm(connection, task):
+        if _one_vm(connection, task):
             return False
         asked = [item for item in (runtime, needs) if item is not None]
     elif runtime is not None:
@@ -419,7 +423,8 @@ def device_for(
     `agent_hub.operations.register._review_fallback`).
     `needs`: a feature the child's access needs of its device besides that runtime (`combinations.Combination.needs`: a
     reviewer whose only usable subscription is a further record of its organization); only such a device is a candidate.
-    `devices`: those that open one of the child's accesses (`combinations.Combination.devices`: by the key of the
+    `devices`, also for a reviewer that runs its task's program (`review_child.Kept`, without `runtime` and `own`):
+    those that open one of the child's accesses (`combinations.Combination.devices`: by the key of the
     record's owner, that feature and, for one of the operator's pool alone, a platform device), and for a program the
     hub chose (`agent_hub.agents.choice.for_child`) those the access that won can be used on; no other one, the parent's
     included, is a candidate, however empty it is, since the access decision would refuse the record there. None: no
@@ -485,8 +490,8 @@ def _by_order(
     candidates = load.among(candidates, devices)  # and only those that open one of its accesses
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
-    if (runtime is not None or own) and not candidates:
-        return None  # no other device of the workgroup runs the child's program: refused as ADR-1882 refuses it
+    if (runtime is not None or own or devices is not None) and not candidates:
+        return None  # no device of the workgroup runs the child on its access: refused as ADR-1882 refuses it
     # ADR-1452: the occupancy of now and the decision's round, under the placement lock (the registration holds the
     # audit lock before it already)
     candidates = load.refreshed(connection, candidates)
@@ -505,8 +510,9 @@ def _by_order(
     # hub settings on waiting children (`waiting_full`, `Waits.full`). Else it is denied, or a reviewer of its own
     # program that no other device could ever start falls back (`startable`); a child whose program the hub chose never
     # waits for it (`agent_hub.operations.register._place_chosen`)
+    beside = runtime is None and (devices is None or str(parent_device) in devices)
     could = moving and (
-        (runtime is None and announced(connection, parent_device, SUBAGENT_BESIDE))
+        (beside and announced(connection, parent_device, SUBAGENT_BESIDE))
         or other_mover(
             connection,
             task.wg_id,

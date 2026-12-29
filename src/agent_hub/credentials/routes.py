@@ -150,10 +150,11 @@ from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.agents.store import agent_author_key
 from agent_hub.credentials import claims, notices, orgkas, personal_rules, records, renewal
-from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
+from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_eligible, is_org, writes_for
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.device.features import PRIMARY_OPTIONS, outdated_devices
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
@@ -163,16 +164,17 @@ from agent_hub.models import candidate_rows, occasions, pending
 from agent_hub.modes.choice import session_agent
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
+from agent_hub.orgs.admit import MAX_DETAIL_DEVICES
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write, bind_record, login_record
+from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, login_record
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
-from agent_hub.subscriptions import accounts, addresses
+from agent_hub.subscriptions import accounts, addresses, shared
 from agent_hub.telegram import store as telegram
 from agent_hub.workgroups.routes import path_id
 
@@ -345,6 +347,19 @@ def bind_scheduler(context: HubContext) -> None:
     scheduler_settings.bind(context.config)
 
 
+def _require_primary_options(connection: Any, user: UUID, kind: str) -> None:
+    """A name or note of a person's primary subscription (`same_login`) is stored only once every device that opens the
+    person's records keeps it: an older runner would write its next login or renewal of the first program's record
+    without them. `409 peer_outdated` with those devices and the reason `device_outdated`. The runners of before keep
+    the words of the second program's record already."""
+    if kind not in shared.walk_kinds():
+        return
+    devices = [str(device) for device in eligible_device_ids(connection, user)]
+    outdated = outdated_devices(connection, devices, PRIMARY_OPTIONS)
+    if outdated:
+        raise HubError("peer_outdated", detail={"reason": "device_outdated", "devices": outdated[:MAX_DETAIL_DEVICES]})
+
+
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
@@ -363,6 +378,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         _require_orchestrator(connection, principal, found_kind)
+        if words_only:
+            _require_primary_options(connection, user, found_kind)
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
@@ -628,7 +645,7 @@ async def put_device_credential(
             raise HubError("forbidden")
         slot = None if body.request_id is None else login_record(connection, UUID(body.request_id))
         if slot is not None and slot != records.primary_id(connection, owner_id, kind, owner_kind):
-            # a `program.login` that names a subscription (ADR-1882 amendment of 2026-12-24) never writes another one:
+            # a login that names a subscription (ADR-1882 amendments of 2026-12-24 and 2026-12-27) never writes another:
             # a further one is written by its ID (`PUT /v1/device/subscriptions/{id}`)
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if kind == records.TELEGRAM_BOT:
@@ -668,7 +685,7 @@ async def put_device_credential(
         # transaction with its write rolls back; the binding takes no lock of the request's row, so this write waits
         # for nothing a request's transition holds (`hub.request_binding`)
         if body.request_id is not None and not bind_record(
-            connection, UUID(body.request_id), str(body.record["header"]["id"])
+            connection, UUID(body.request_id), str(body.record["header"]["id"]), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if kind in ADDRESSED and change.stored:

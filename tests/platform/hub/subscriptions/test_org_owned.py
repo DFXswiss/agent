@@ -306,9 +306,10 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
         "state": "done",
         "version": 3,
     }
-    assert studio.rows("SELECT owner_id::text, owner_kind FROM hub.credential WHERE id = %s", record_id) == [
-        (admin.id, "user")
-    ]
+    # the person holds no other one of the kind and the item names no use: it is the primary one now
+    assert studio.rows(
+        "SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = %s", record_id
+    ) == [(admin.id, "user", True)]
     # nobody moves a subscription that is not the caller's
     other = uuid7()
     refused = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other]}
