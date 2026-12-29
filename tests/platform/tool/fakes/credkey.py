@@ -1,9 +1,10 @@
 """The credential-key routes of the hub fake as `agent_hub.credentials.records` runs them:
 
-- `POST /v1/me/credentials/rotate` `{epoch, wraps, records}`: `epoch` is the current `CK` epoch + 1 (`409
+- `POST /v1/me/credentials/rotate` `{epoch, wraps, records, replaced}`: `epoch` is the current `CK` epoch + 1 (`409
   version_conflict`); every wrap is of `cred`/the caller/`epoch` and one is for the caller (`400 request_invalid`);
   every stored record comes back exactly once, signed by the caller as author and owner under the new epoch, same ID,
-  `version + 1` (`409 version_conflict` for a missing record or a wrong version); every wrap passes W3 for the `cred`
+  `version + 1` (`409 version_conflict` for a missing record, a wrong version or another signature than `replaced`
+  names); every wrap passes W3 for the `cred`
   scope against the caller's logs with the decertified devices excluded. All or nothing.
 - `DELETE /v1/me/credentials/{kind}` (`404 not_found` when there is none).
 """
@@ -32,7 +33,9 @@ def require(condition: bool, status: int, code: str) -> None:
 def install(hub: HubFake) -> None:
     def checked(user: User, body: Json) -> dict[str, Json]:
         """The records of a rotation request by kind (module docstring); `Refused` otherwise."""
-        require(set(body) == {"epoch", "wraps", "records"} and bool(body["wraps"]), 400, "request_invalid")
+        fields = {"epoch", "wraps", "records"}
+        require(fields <= set(body) <= {*fields, "replaced"} and bool(body["wraps"]), 400, "request_invalid")
+        opened = {item["id"]: item["sig"] for item in body.get("replaced", [])}
         epoch = body["epoch"]
         require(epoch == user.cred_epoch + 1, 409, "version_conflict")
         require(
@@ -53,6 +56,8 @@ def install(hub: HubFake) -> None:
             previous = stored.pop(cast(str, header["kind"]), None)
             require(previous is not None and header["version"] == previous["version"] + 1, 409, "version_conflict")
             require(header["id"] == cast(Json, previous)["record"]["header"]["id"], 400, "request_invalid")
+            sig = cast(Json, previous)["record"]["sig"]
+            require(opened.get(header["id"], sig) == sig, 409, "version_conflict")
             updates[cast(str, header["kind"])] = {"record": record, "version": header["version"]}
         require(not stored, 409, "version_conflict")
         return updates

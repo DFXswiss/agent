@@ -605,6 +605,15 @@ TAKES_FURTHER = (
 is a platform device, with `elsewhere` none (`taking_further`). It starts from the organization's devices
 (`hub.org_member`, as `ON_ORG_DEVICE`), so each device is read once however many workgroups it is assigned to, and its
 certificate and its assignments are probed only once it announced the feature (ADR-1191)."""
+SESSION_DEVICES = (
+    "SELECT dv.id::text FROM hub.org_member fd JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
+    " WHERE fd.org_id = %(org)s AND fd.kind = 'device' AND fd.removed_seq IS NULL"
+    + RUNS_SESSIONS
+    + ASSIGNED_IN.format(w="fw", g="fg", org="fd.org_id")
+    + " ORDER BY 1"
+)
+"""The devices sessions of one organization can run on (`session_devices`): the device condition of `TAKES_FURTHER`,
+without the capability."""
 ON_ORG_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
     " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
@@ -910,6 +919,13 @@ def taking_further(
         return set()
     asked = {"orgs": wanted, "records": feature, "platform": platform, "elsewhere": elsewhere, "wg": wg}
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, asked)}
+
+
+def session_devices(connection: Connection, org: UUID | str) -> list[str]:
+    """The devices sessions of `org` can run on, by ID (`SESSION_DEVICES`): what a view that knows no device judges one
+    by one where a single device has to meet several conditions (`agent_hub.scheduler.reach`), since the answers of
+    `taking_further` and `serving` may each come from another device."""
+    return [str(row[0]) for row in connection.execute(SESSION_DEVICES, {"org": org})]
 
 
 def startable(

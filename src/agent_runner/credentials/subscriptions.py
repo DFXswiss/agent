@@ -724,6 +724,7 @@ async def put_sealed(
     call = functools.partial(cache.send_expecting, write, out, sig, renewed=renewed)
     # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
     async with cache._fetch_lock(context, record_id, kind):
+        before = await cache.before_write(context, record)
         try:
             answer = await cache._transient(context, call, delays, sleep, "write")
         except HubRefusal as refusal:
@@ -734,7 +735,7 @@ async def put_sealed(
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise CredentialUnavailable("refused", "response_invalid")
         async with session(context.pool) as conn, conn.transaction():
-            if await cache._stands_in(context, conn, owner, kind, record):
+            if await cache._stands_in(context, conn, owner, kind, record, before=before):
                 await _store(conn, Subscription(record_id, owner, False, stored, record))
             else:  # a renewal that waited for its write since before a reset
                 _line(context, f"former_not_cached id={record_id} version={stored}")

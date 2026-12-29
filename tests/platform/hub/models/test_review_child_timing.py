@@ -108,9 +108,9 @@ def bound(keys: Keys) -> Iterator[None]:
 
 def _other_device(keys: Keys, *features: str) -> None:
     """The second program runs on both devices and both take remote children; the other device (`keys.issuer`) is
-    online with room: a review child never stays on its parent's device (ADR-1882, amendment "the reviewer never starts
-    on its parent's device" of 2026-12-21; the deviation from rule E-92 is ADR-1774 section 5 gap (d)), so it goes
-    there, as in `test_review_child._main`."""
+    online with room: the parent's runner did not announce that it starts a child of another program beside its parent
+    (`child.program`, ADR-1882 as amended on 2026-12-29), so the review child goes there, as in
+    `test_review_child._main`."""
     desk = _desk(keys)
     keys.execute(
         "UPDATE hub.device SET features = %s WHERE id = %s", [*features, CAPACITY_MOVE, RUNTIME], keys.issuer.id
@@ -276,7 +276,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             " JOIN hub.session s ON s.id = c.session_id WHERE s.parent_session_id = %s ORDER BY c.created_at LIMIT 1",
             session,
         )
-        assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
+        assert placed == keys.issuer.id  # its parent's runner does not name its program (ADR-1882)
         keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
         _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working", device=keys.issuer)
         figures["POST /v1/device/operations dfx.debug (review child, by its profile)"] = _slowest(

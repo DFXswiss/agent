@@ -1224,7 +1224,8 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
     """Review 2 of #4258: the first write meets `version_conflict`. A renewal of the login is written over with the
     owner's words kept; a record created again under the same ID for another account, and one that does not open, stay
     as they are, although their ID and signature are the ones the hub holds by then."""
-    own_login(hub, account, kind, name="Seat")
+    words: Json = {"name": "Seat", "use": {"pool": False, "orgs": [account.id]}}
+    own_login(hub, account, kind, **words)
     row = hub.credentials[(account.id, kind)]
     login, rid = held(hub, account, kind), row["record"]["header"]["id"]
     version = 1 if meanwhile == "created-again" else 2
@@ -1243,7 +1244,7 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
         return 409, {"error": "version_conflict"}
 
     hub.hooks[("PUT", f"/v1/me/credentials/{kind}")] = conflict
-    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name != "name"}
+    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name not in words}
     writer = Account.open(Home.from_env(tool.env))
     try:
         if meanwhile == "renewed":
@@ -1255,7 +1256,7 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
     finally:
         writer.close()
     if meanwhile == "renewed":
-        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, "name": "Seat"})
+        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, **words})
     else:
         assert (len(sent), hub.credentials[(account.id, kind)]["record"]) == (1, again)
 
@@ -1604,6 +1605,9 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     logged_out = tool.run("subscriptions", "logout", "--id", record_id)[1]
     assert (logged_out["status"], logged_out["revoke_at"]) == ("not_logged_in", page)
     assert stored(hub, account, record_id) == kept
+    # the hub cannot open the record: each write says what became of the login, the one after a conflict as well
+    said = [(put.get("same_login"), put.get("logout")) for put in state_of(hub).puts]
+    assert said == [*[(True, None)] * 3, *[(None, True)] * 2]
     state_of(hub).conflicts = 2
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "X")[1]["hub_error"] == "version_conflict"
     for argv in (

@@ -10,23 +10,30 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
 
+from agent_runner.credentials import cache
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.model import gateways
 from agent_runner.model.access import provisions
+from agent_runner.model.reconcile import STEPS
+from agent_runner.orgs.book import book_for
+from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import HANDLERS
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
+from tests.platform.kind_cases import each_kind
 
+from ..credentials.kit import WALL, make_record
 from ..sessions.kit import desired, session_id, wire
 from .kit import (
     API_KEY,
     OPENAI_KEY,
+    RECORD_KINDS,
     SECOND,
     Env,
     Kit,
@@ -34,9 +41,11 @@ from .kit import (
     credentials,
     model_env,
     model_kit,
+    openai_login_body,
     own_records,
     own_secrets,
     program_fields,
+    subscription_body,
 )
 
 Body = Callable[[Env], Awaitable[None]]
@@ -290,5 +299,42 @@ def test_records_without_a_local_session_change_nothing(store_dsn: str) -> None:
         await consume(found)
         assert credentials(found) == []
         assert "foreign_session" in text(found)
+
+    run(store_dsn, body)
+
+
+OF_PROGRAM = {kinds["subscription"]: program for program, kinds in RECORD_KINDS.items()}
+
+
+@each_kind()
+def test_a_login_stored_again_at_its_version_reaches_the_running_session_once(
+    store_dsn: str, subscription_kind: str
+) -> None:
+    """The owner removed the record and stored another login under its ID: version 1 as before, and only the signature
+    tells the two apart. A stamp without a signature, of a session whose login is not known, is kept."""
+
+    async def body(env: Env) -> None:
+        program, slot = OF_PROGRAM[subscription_kind], (desired().owner_id, subscription_kind)
+        found, _gateway = await running(env, "subscription", program)
+
+        async def step() -> list[dict[str, Any]]:
+            run_ = Run(context=env.context, sync=env.sync, book=book_for(env.context))
+            run_.desired = dict(found.session_env.desired or {})
+            await STEPS[0].run(run_)
+            assert {sid for sid, _credential in credentials(found)} <= {session_id()}
+            return [credential for _sid, credential in credentials(found)]
+
+        assert await step() == []  # nothing changed since the start
+        fresh = "test-token-STOREDAGAIN-0123456789abcdef"
+        login = subscription_body(fresh) if program is None else openai_login_body(fresh)
+        former = env.hub.records[slot]["header"]["id"]
+        env.hub.records[slot] = make_record(login, kind=slot[1], owner=slot[0], record_id=former, ts=WALL + 1)
+        await cache.refresh_owner(env.context, slot[0])
+        for _round in range(2):  # once, and the next round finds the login it holds
+            [credential] = await step()
+            assert fresh in credential["auth_value"]
+        stamps = provisions(env.context).stamps
+        stamps[session_id()] = replace(stamps[session_id()], signature=None)
+        assert len(await step()) == 1
 
     run(store_dsn, body)

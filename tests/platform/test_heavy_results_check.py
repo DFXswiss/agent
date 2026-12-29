@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -667,6 +667,100 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
     for commit, code in ((passed, 0), (failed, 1), (renewed, 0), (unreadable, 2)):
         assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
     assert list(elsewhere.iterdir()) == []
+
+
+IN_PROCESSES = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("check", sys.argv[1])
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+started, real = [], check.heavy.started
+check.heavy.started = lambda *args: started.append(args) or real(*args)
+code = check.main(sys.argv[3:], processes=int(sys.argv[2]))
+print("started", len(started), file=sys.stderr)
+sys.exit(code)
+"""
+"""The check with a number of processes, and how many it started. It runs as a program of its own: a test run has
+threads, and a copy of a process with threads may hang."""
+
+
+@pytest.mark.parametrize(
+    ("file", "source", "code"),
+    [
+        ("tests/test_a.py", FILES["tests/test_a.py"], 0),
+        ("tests/many/test_120.py", "def test_(:\n", 1),
+        ("tests/many/test_121.py", "from shared import TestB\nclass TestB(TestB):\n    def test_two(self): ...\n", 2),
+    ],
+    ids=["all-readable", "a-file-not-readable", "a-process-that-breaks"],
+)
+def test_several_processes_give_the_verdict_of_one(repository: Repository, file: str, source: str, code: int) -> None:
+    """Release #4093: one process alone read the tests for 8 s of the 32 s the release gate has."""
+    for number in range(heavy.MANY):
+        repository.write(f"tests/many/test_{number}.py", f"def test_{number}(): ...\n")
+    repository.write(file, source)
+    # a pattern of a computed title comes back from the other processes as well
+    repository.write("web/e2e/page-two.spec.ts", "test(`shows ${name}`, async () => {});\n")
+    fresh = f"{datetime.now(UTC) - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}"
+    repository.rows = dict.fromkeys(ROWS, f"{fresh},{RUN}")
+    options = ["--commit", repository.commit(), "--url", repository.root.as_uri()]
+    verdicts = []
+    for processes in (1, 3):
+        target = repository.out / f"{processes}.json"
+        call = [sys.executable, "-I", "-c", IN_PROCESSES, str(SCRIPT), str(processes), *options, "--json", str(target)]
+        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60)
+        assert done.returncode == code, done.stderr
+        assert done.stderr == f"started {processes - 1}\n"
+        verdicts.append({**json.loads(target.read_text(encoding="utf-8")), "now": ""})
+    assert verdicts[0] == verdicts[1]
+
+
+KILLED = """
+import importlib.util, os, pathlib, sys
+spec = importlib.util.spec_from_file_location("heavy", sys.argv[1])
+heavy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(heavy)
+root = pathlib.Path(sys.argv[2])
+files, others = list(heavy.sources(root, heavy.load(root))), []
+for number in range(2):
+    others.append(heavy.started(root, files[number::2], [answer for _process, answer in others]))
+os.kill(os.getpid(), 9)
+"""
+
+
+def test_the_processes_end_when_the_one_that_reads_them_is_killed(repository: Repository) -> None:
+    """Their answers are longer than a pipe holds. They keep the output open while they run, so its end is theirs."""
+    names = "".join(f"def test_{'long' * 10}_{number}(): ...\n" for number in range(100))
+    for number in range(40):
+        repository.write(f"tests/many/test_{number}.py", names)
+    repository.save()
+    script = SCRIPT.with_name("heavy_tests.py")
+    call = [sys.executable, "-I", "-c", KILLED, str(script), str(repository.root)]
+    assert subprocess.run(call, check=False, capture_output=True, timeout=30).returncode == -9
+
+
+def test_a_file_of_two_kinds_has_the_tests_of_both(repository: Repository) -> None:
+    repository.definition["discovery"]["playwright"] = {"root": "web/tests/", "files": ["*.test.ts"]}
+    repository.write("web/tests/unit.test.ts", "it(`adds ${name}`, () => {});\n")
+    repository.save()
+    found = heavy.tests_of(repository.root, heavy.load(repository.root)).tests
+    assert [test.pattern is None for test in found if test.name.startswith("web/tests/")] == [True, False]
+
+
+def test_one_request_brings_every_file(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request of its own costs the release gate GitHub's answer, so the roots of the committed definition are
+    asked for together."""
+    roots = {f"/{place.root}" for place in heavy.load(ROOT).discovery.values()}
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **options: Any) -> object:
+        calls.append(command[3:])
+        return subprocess.run(command, check=options.pop("check"), **options)
+
+    monkeypatch.setattr(check, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
+    commit = repository.commit()
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 0
+    [first] = [call for call in calls if call[:2] == ["sparse-checkout", "set"]]
+    assert roots <= set(first)
 
 
 def test_all_calls_of_git_share_one_deadline(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:

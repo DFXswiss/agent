@@ -389,7 +389,7 @@ ORG_RECORD = "01930001-0000-7000-8000-0000000000b1"
 
 @pytest.fixture
 def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """The organization's primary record as this device's credential cache opens it (`cache.opened_header`): its header
+    """The organization's primary record as this device's credential cache opens it (`cache.opened_copy`): its header
     and body, or the reason it does not open; `asked` the owners and kinds it was asked for. No record is kept by its ID
     here and the hub knows none (`program_records.opened`; `credentials/test_program_records.py` has those)."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
@@ -400,11 +400,11 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
 
     @asynccontextmanager
-    async def opened_header(_context: Any, owner: str, kind: str) -> Any:
+    async def opened_copy(_context: Any, owner: str, kind: str) -> Any:
         state["asked"].append((owner, kind))
         if state["fails"] is not None:
             raise cache.CredentialUnavailable(state["fails"])
-        yield dict(state["header"]), dict(state["body"])
+        yield {"header": dict(state["header"])}, dict(state["body"])
 
     @asynccontextmanager
     async def store(_pool: Any) -> Any:
@@ -413,7 +413,8 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def nothing(*_args: Any) -> None:
         return None
 
-    monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(cache, "opened_copy", opened_copy)
+    monkeypatch.setattr(cache, "superseded", nothing)
     monkeypatch.setattr(program_records, "session", store)
     monkeypatch.setattr(program_records, "_known_elsewhere", nothing)
     monkeypatch.setattr(subscriptions, "cached", nothing)
@@ -425,7 +426,7 @@ def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
     provide: Any, org_cache: dict[str, Any]
 ) -> None:
     """ADR-1882 amendment of 2026-12-23: an order `shared` of the family is the organization's subscription, opened on
-    this device with the organization's credential key (`cache.opened_header` with the organization as the owner), as
+    this device with the organization's credential key (`cache.opened_copy` with the organization as the owner), as
     the organization's first-program subscriptions - no relay. Exactly the ordered record, never the owner's own; the
     stamp names the organization, so a move between the two records is a new provisioning."""
     env = Env(access.Opened(KEY, 1))
@@ -1163,26 +1164,6 @@ def test_another_own_record_of_the_same_version_reaches_the_gateway(
     # held now: the same record of the same version is kept, nothing put again
     asyncio.run(gateways.refresh(env, session))
     assert len(delivered) == 1
-
-
-@pytest.mark.parametrize(("held", "again"), [("former", True), ("present", False), (None, False)])
-def test_a_login_stored_again_at_its_version_is_another_provisioning(
-    cached: dict[str, Any], held: str | None, again: bool
-) -> None:
-    """The own record was removed and stored again under its ID, at the version the gateway holds: the signature tells
-    the two logins apart. A stamp without one, of a session whose record is not known, is kept."""
-    from agent_runner.model import gateways  # noqa: PLC0415
-
-    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
-    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
-    cached["rows"]["openai_subscription"] = (5, {"header": {"id": "own-a", "version": 5}, "sig": "present"})
-    stamp = access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a", signature=held)
-    access.provisions(env.context).stamps[session.id] = stamp
-    found = asyncio.run(gateways.owner_target(env, session, desired()))  # type: ignore[arg-type]
-    assert not isinstance(found, str)
-    assert found is not None
-    assert (found[1] is not None) is again
-    assert access.unchanged(stamp, replace(stamp, signature="present")) is not again
 
 
 @pytest.mark.parametrize(

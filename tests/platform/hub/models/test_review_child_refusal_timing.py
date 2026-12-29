@@ -75,7 +75,7 @@ def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production
             assert len(created) == 1, (kind, len(children), response.text)
             [(child, placed)] = created
             if kind == "review":
-                assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
+                assert placed == keys.issuer.id  # its parent's runner does not name its program (ADR-1882)
             keys.bill.scene.sessions[child] = (task, desk.wg)
             desk.walk(child, "vm_assigning", device=devices[placed])
             children.append((child, devices[placed]))

@@ -10,7 +10,9 @@ owner's preference walks), with prompts pending: a new main session whose first
 transition `requested` carries `model_access_unavailable` and takes over the undelivered prompts
 (`agent_hub.sessions.prompts`), exactly as the attempt after a refusal for lack of capacity (`agent_hub.sessions.retry`,
 whose rules decide: newest main session of an open task, not stopped by the user, prompts pending). The task continues
-by itself; nobody repeats the instruction.
+by itself; nobody repeats the instruction. A task whose program the hub chose while nobody had an access is continued by
+a login of either program, and the hub chooses its program again before the attempt (`agent_hub.sessions.rechoice`), on
+the scheduler's worker and never in the request of the write.
 
 - `after_credential(connection, owner, kind, now, effects)` runs in the transaction that stores the credential (the
   credential row is no lock of the tasks area; the tasks are locked one by one, oldest failure first). It creates each
@@ -335,17 +337,21 @@ def _continue(
     connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects
 ) -> tuple[int, bool, bool]:
     """Of the `IN_REQUEST` oldest failures of the owner's tasks waiting for model access lock those `kind` serves and
-    create their attempts; their number, whether a further task may wait for `kind` (one it serves is among the rest of
-    the `RETRY_BATCH + 1` read, or more wait than were read), and whether another login serves one of those read: one of
-    another kind, or for a hosted orchestrator `kind` does not serve one of its organization. The hosted orchestrators
-    of the rest are judged only when nothing else there leaves a mark already."""
+    create their attempts, except those of tasks whose program the hub chooses again; their number, whether a further
+    task may wait for `kind` (one it serves is among the rest of the `RETRY_BATCH + 1` read, or more wait than were
+    read), and whether another login serves one of those read: one of another kind, or for a hosted orchestrator `kind`
+    does not serve one of its organization. The hosted orchestrators of the rest are judged only when nothing else there
+    leaves a mark already."""
     lock_owner(connection, owner)
     started = 0
     found = connection.execute(FAILED_SQL, (owner, RETRY_BATCH + 1)).fetchall()
     served = [kind in model_kinds.accepted(facts) for _task, _session, facts in found]
-    fitting = [(row, place) for place, (row, fits) in enumerate(zip(found, served, strict=True)) if fits]
-    asked = [row for row, place in fitting if place < IN_REQUEST]
-    rest = [row for row, place in fitting if place >= IN_REQUEST]
+    # a task whose program the hub chooses again (`agent_hub.sessions.rechoice`) is the worker's: the choice reads every
+    # access of both programs, and the request makes none
+    here = [place < IN_REQUEST and not facts.get("open") for place, (_task, _session, facts) in enumerate(found)]
+    fitting = [(row, now_here) for row, fits, now_here in zip(found, served, here, strict=True) if fits]
+    asked = [row for row, now_here in fitting if now_here]
+    rest = [row for row, now_here in fitting if not now_here]
     more = len(found) > RETRY_BATCH or any(not facts.get("hosted") for _task, _session, facts in rest)
     judged = asked if more else asked + rest
     pool = model_kinds.pooled(connection, {session: facts for _task, session, facts in judged}, since_start=True)
