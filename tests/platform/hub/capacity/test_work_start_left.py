@@ -267,6 +267,40 @@ def test_a_wait_past_the_backstop_is_judged_first_after_a_gap_of_its_polls(
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_a_grant_after_a_wait_is_told_250_ms_after_the_poll_that_asked_for_it(scene: Moves, kind: str) -> None:
+    """The runner's queue may end soon. Red before: that poll sent the runner away for 2 s, and a start granted before
+    its deadline timed out."""
+    found = start(scene, kind)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, MINI_FULL)
+    found.post()
+    later.wait()
+    assert later.POLL_AFTER not in found.post().json()  # judged and not due: the runner's usual interval
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    scene.desk.online(scene.short, ROOMY)
+    scene.desk.online(scene.room, ROOMY)
+    assert found.post().json()[later.POLL_AFTER] == 250
+    later.wait()
+    assert found.post().json()["state"] == GRANTED[kind]
+
+
+def test_a_gap_of_the_polls_while_the_worker_is_held_begins_its_grace_anew(scene: Moves) -> None:
+    found = start(scene, "work")
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, MINI_FULL)
+    found.post()
+    later.wait()
+    grace = int(later.GRACE.total_seconds())
+    states = []
+    with held(scene):
+        for gap in (int(starts.BACKSTOP.total_seconds()), grace - 1, grace + 1, grace - 1, 1):
+            scene.desk.hub.clock.advance(gap)
+            states.append(found.post().json()["state"])
+    later.wait()
+    assert states == ["waiting"] * 4 + [starts.IMPOSSIBLE]
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("figures", [NEVER, MINI_FULL])
 def test_a_runner_that_polls_slower_than_an_answer_stands_hears_the_final_one(
     scene: Moves, kind: str, figures: dict[str, Any]
@@ -316,7 +350,7 @@ def test_a_poll_before_the_retry_time_names_why_the_start_waits(scene: Moves, ki
     # once the ticket is due again the answer comes from its next judgement; until that one it names the last
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
     due = found.post().json()
-    assert due[later.POLL_AFTER] == later.POLL_MS
+    assert due[later.POLL_AFTER] == later.FIRST_POLL_MS
     assert waits(due) == ("waiting", starts.DISK)
     later.wait()
 

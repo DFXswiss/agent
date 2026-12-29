@@ -17,7 +17,8 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
 - While a release request holds the caller's device closed, this answer to an open ticket whose row is free, or to the first poll that opens it, carries `rollout` as a judgement does (`PR-3021-WORK-START-ROLLOUT.md`), so a start whose polls meet a held lock is not ended for the rollout either.
 - A final answer the hub found after an answer (`impossible`) comes with one of the next polls, in its form of before.
 - A `poll` of a run ticket whose operation another ticket carries answers that ticket's attempt (`placed` with `duplicate` true) also while another transaction holds the placement lock, before the ticket's retry time as after it.
-- The hub decides the time (rule E-76): today 250 ms for a new ticket, then as long again as the ticket is old, and 2,000 ms from that age on and for every ticket that was judged and waits for room.
+- The hub decides the time (rule E-76): today 250 ms for a new ticket, then as long again as the ticket is old, and 2,000 ms from that age on.
+  A ticket that was judged before got 2,000 ms at once; since #4170 it gets 250 ms from the `poll` on that asks for its next judgement, growing in the same way.
   The runner asks the same ticket again after that time, never later than after its usual interval of 2 s and never sooner than after 50 ms.
 - **Deploy order: the hub first, then the runners.**
   An older runner ignores the field and asks again after 2 s, so it collects the grant then; a new runner with an older hub gets no field and polls as before.

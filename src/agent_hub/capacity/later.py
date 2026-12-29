@@ -5,11 +5,11 @@ order"; never the global audit lock) and the rows of its task, its session and i
 the workgroup: at production volume up to 86 statements and 102.9 ms (V23), so no request makes one, also while every
 lock is free (`starts.dispatch`). A request that is to be judged answers what is true of its ticket at that moment -
 the ticket waits (`left`) - and names in `poll_after_ms` how soon the asking runner asks again (`_poll_ms`, the hub
-decides it, rule E-76): soon while the first judgement of the ticket is about to come, growing with the ticket's age,
-and at the runner's usual interval once the ticket was judged and waits for room, so the hub gets no more calls from
-the starts that wait. Right after that answer's commit the route hands the same request to the one worker here
-(`queue`), which judges it by `starts.dispatch`. So a start is never judged only by the luck of its polls, and the next
-poll finds the grant and renews it.
+decides it, rule E-76): soon, since the judgement is about to come and the runner may have little time left for its
+grant, growing while a lock holds the judgement back. A poll that needs no judgement names no time, so the runner asks
+again at its usual interval: a start that waits for room costs one call more per judgement. Right after that answer's
+commit the route hands the same request to the one worker here (`queue`), which judges it by `starts.dispatch`. So a
+start is never judged only by the luck of its polls, and the next poll finds the grant and renews it.
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
@@ -132,10 +132,10 @@ LOG = logging.getLogger("agent_hub.capacity")
 POLL_AFTER = "poll_after_ms"
 """The added field of the answers `waiting` and `unplaced` of a request whose judgement was left to the worker."""
 FIRST_POLL_MS = 250
-"""How soon the runner asks again for a ticket that was never judged: the worker has judged it by then unless a lock is
+"""How soon the runner asks again for a ticket that is to be judged: the worker has judged it by then unless a lock is
 held that long."""
 POLL_MS = 2000
-"""The runner's usual interval (`agent_runner.workvm.manager.QUEUE_POLL`), for a ticket that was judged and waits."""
+"""The runner's usual interval (`agent_runner.workvm.manager.QUEUE_POLL`), the longest `poll_after_ms`."""
 GRACE = timedelta(seconds=10)
 """How long the polls of a ticket past `starts.BACKSTOP` still leave it to the worker before `left` ends it unjudged
 (`_graced`)."""
@@ -342,7 +342,7 @@ def _unlocked(
     cpus, memory, operation, ask, items, closed, created, retry = found
     asked = runplace.ask_of(ask)
     starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, items=items, closed=closed)
-    return waits(req, poll_ms=_poll_ms(now, created, retry))
+    return waits(req, poll_ms=_poll_ms(_key(key[2], req), now, created, retry))
 
 
 def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets answer apart
@@ -405,7 +405,7 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         return starts._end(db, seq, reason, answer, now)
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)
-    return {**waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry)), **rollout}
+    return {**waits(req, reason, held_back, poll_ms=_poll_ms(_key(device, req), now, created, retry)), **rollout}
 
 
 def _graced(key: Key, now: datetime) -> bool:
@@ -445,13 +445,17 @@ def told(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetim
     return {**answer, HELD_BACK: kept.answer[HELD_BACK]}
 
 
-def _poll_ms(now: datetime, created: datetime, retry: datetime) -> int:
-    """When the runner asks again for a ticket opened at `created` (module docstring): every judgement moves its `retry`
-    past that, then it waits for room and is asked for at the usual interval. Before the first one the time doubles: as
-    long again as the ticket is old, from `FIRST_POLL_MS` up to `POLL_MS`, so it costs three polls more at most."""
+def _poll_ms(key: Key, now: datetime, created: datetime, retry: datetime) -> int:
+    """When the runner asks again for a ticket that is to be judged (module docstring): as long again as it waits for
+    that judgement, from `FIRST_POLL_MS` up to `POLL_MS`, so a judgement costs three polls more at most and its grant is
+    told soon. The first one is waited for since the ticket was opened at `created`; each one after it, which `retry`
+    past that tells, since the worker was first asked for it (`_waiting`)."""
+    waited = now - created
     if retry > created:
-        return POLL_MS
-    return min(POLL_MS, max(FIRST_POLL_MS, int((now - created) / timedelta(milliseconds=1))))
+        with _lock:
+            wait = _waiting.get(key)
+        waited = timedelta(seconds=0.0 if wait is None else time.monotonic() - wait.since)
+    return min(POLL_MS, max(FIRST_POLL_MS, int(waited / timedelta(milliseconds=1))))
 
 
 def waits(

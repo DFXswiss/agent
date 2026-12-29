@@ -1592,7 +1592,7 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
         return None
     peek = db.execute(PEEK_SQL, (now, now, *key)).fetchone()
     if peek is None:
-        return None  # a new ticket is judged at once
+        return None  # a new ticket is to be judged
     closed, live, due, held, seq, memory, placed, started, cpus = peek
     if closed is not None:
         # a closed ticket never opens again; one whose VM started on a placement answers it, its live placement settled
@@ -1603,7 +1603,7 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
         # elsewhere"): its grant and its size are not the caller's own, so it is judged anew under the placement lock
         return None
     if due and not live and not held:
-        # due by the unlocked read: judged at once, without taking its rows first; the judged path reads them all
+        # due by the unlocked read: to be judged, without taking its rows first; the judged path reads them all
         # again under the placement lock, so a change since this read is decided there
         return None
     # whether it is due depends on its task's release mark as well (a held ticket answers `moving` whatever its retry
@@ -1723,10 +1723,10 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     key = (req.session_id, req.ticket, device, req.kind)
     peek = db.execute(RUN_PEEK, (now, *key)).fetchone()
     if peek is None:
-        return None  # a new ticket is judged at once
+        return None  # a new ticket is to be judged
     closed, early, live, seq, reason, cpus, operation, ask, items, carried = peek
     if not (closed or early or live or carried):
-        return None  # due without an attempt of its operation by the unlocked read: judged at once
+        return None  # due without an attempt of its operation by the unlocked read: to be judged
 
     def unlocked(met: Held, *, owned: bool) -> dict[str, Any]:
         """The ticket as an unlocked read finds it; `owned`: this transaction holds the task and the session."""

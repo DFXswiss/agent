@@ -424,7 +424,7 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
         writer.execute("SET LOCAL lock_timeout = '5s'")
         occupancy.lock(writer)
         polled = worker.submit(_post, scene, request(session, 2)).result(timeout=3)
-        assert polled.json() == {**LEFT, later.POLL_AFTER: later.POLL_MS}  # judged before: the usual interval
+        assert polled.json() == LEFT  # its next judgement is about to come
         _wait_for_waiter(scene)
         judged = f"UPDATE hub.work_start SET {change} WHERE session_id = %(session)s"
         writer.execute(judged, {**values, "session": session})
