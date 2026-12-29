@@ -50,7 +50,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
 from agent_hub.mergepolicy import inputs
@@ -130,6 +130,7 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
         ready_allowed=False,
         merge_allowed=False,
         holds=("draft_hold:held",) if held else (),
+        unchanged=row[facts._IN_SCOPE + 1] is True or (row[1] == row[0] and found.get(holds.NO_CHANGE_YET) is True),
     )
     # the facts say that it is no fork's, also where the view does not know it yet
     return _own(replace(pull, view=replace(pull.view, fork=False)), found_now)
@@ -174,14 +175,18 @@ def forget(now: datetime) -> None:
 
 
 def _belongs(pull: Pull, chain: routes.Chain, found: Assessment | None) -> bool:
-    """Whether a start belongs to the head: not to a run that was seen, a hold, a conflict, light checks the assessment
-    says are not missing, another route than the ordinary one, or a repository whose light checks the platform runs
-    itself (`light.PLATFORM`). Unknown facts (no assessment, `unreadable`) say nothing against it."""
+    """Whether a start belongs to the head: not to a run that was seen, a hold, a conflict, a head without a
+    change, light checks the assessment says are not missing, another route than the ordinary one, or a repository whose
+    light checks the platform runs itself (`light.PLATFORM`). Unknown facts (no assessment, `unreadable`) say
+    nothing against it."""
     view = pull.view
     if view.tied or view.state != "open" or view.conflict or pull.light_seen or light.platform_runs(view.repo):
         return False
     if found is not None and (
-        found.review1 != "clean" or found.light not in ("missing", "unreadable") or bool(found.holds)
+        found.unchanged
+        or found.review1 != "clean"
+        or found.light not in ("missing", "unreadable")
+        or bool(found.holds)
     ):
         return False
     step = routes.classify(chain, head_ref=view.head_ref, base=view.base, fork=False)

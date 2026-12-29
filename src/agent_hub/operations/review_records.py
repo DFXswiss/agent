@@ -113,11 +113,12 @@ the same order of reasons: a repository the organization lists only for the over
 (`not_core`, its own workflows read them); the facts (`store.check`); no row, held `FOR NO KEY UPDATE` after the task
 rows, or a session whose task is not the row's task (`not_core`: accepted without a record, the review stays a comment,
 and only the row's task gives records); another head than the row's (`stale_head`, refused: the hub cannot tell which
-head is newer, and the session rules bound how often it is given again); a review record of the run at the head
-(`store.review_recorded_outside`, `review_recorded`). While findings open to-dos (`review.classes`) a `task_todo`
-finding opens a to-do of the row's task by the path of "To-dos from findings": `responsible` reads the row's task
-(`review.RESPONSIBLE_OUTSIDE`, only after `review.RESPONSIBLE_LISTED` named no repository), the registration holds it
-with the session's task, the decision reads its facts before the row and a row that names another task is
+head is newer, and the session rules bound how often it is given again); a head whose last read by the hub found no
+changed file (`no_change_yet`, refused; a head the hub has not read yet is not held); a review record of the run at
+the head (`store.review_recorded_outside`, `review_recorded`). While findings open to-dos (`review.classes`) a
+`task_todo` finding opens a to-do of the row's task by the path of "To-dos from findings": `responsible` reads the row's
+task (`review.RESPONSIBLE_OUTSIDE`, only after `review.RESPONSIBLE_LISTED` named no repository), the registration
+holds it with the session's task, the decision reads its facts before the row and a row that names another task is
 `errors.busy`. An accepted record names the row (`NewRecord.outside`), and its counts go into the row in the same
 transaction (`store.insert_record`). The record decides nothing of Ready, CI or merge there: `record` calls no
 `store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
@@ -678,17 +679,20 @@ def _decide_outside(
 
 
 def _outside_refused(
-    connection: Connection, pull: tuple[UUID, str, UUID] | None, head: str, run: int, *, task: UUID
+    connection: Connection, pull: tuple[UUID, str, UUID, bool] | None, head: str, run: int, *, task: UUID
 ) -> str | None:
-    """The reason the row of a pull request outside the core repositories (`pull`: ID, head, task) takes no review
+    """The reason the row of a pull request outside the core repositories (`outside.held`) takes no review
     record of `head` and `run` from a session of `task`, in the order of the reasons (module docstring, "Outside the
     core repositories"): no row, or a session of another task than the row's, is `not_core` - the verdict is accepted
-    without a record and the review stays a comment -, another head than the row's `stale_head`, a review record of the
-    run at the head `review_recorded`; None when the row takes it."""
+    without a record and the review stays a comment -, another head than the row's `stale_head`, a head the hub read
+    without a changed file `no_change_yet`, a review record of the run at the head `review_recorded`; None when the row
+    takes it."""
     if pull is None or pull[2] != task:
         return "not_core"
     if pull[1] != head:
         return "stale_head"
+    if pull[3]:
+        return NO_CHANGE_YET
     if store.review_recorded_outside(connection, pull[0], head, run) is not None:
         return "review_recorded"
     return None

@@ -810,8 +810,8 @@ class Facts:
     """The hub read what holds the head from its Ready or its merge (`finish.hold_of`); only while the hub leads and the
     checks of the head are green."""
     hold: str | None = None
-    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN` or `QUIET_TIME`; None when
-    nothing does but the hub's own next step."""
+    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN` or `NO_CHANGE_YET` or `QUIET_TIME`;
+    None when nothing does but the hub's own next step."""
     requests: tuple[int, ...] | None = None
     """The requests for changes that stand, by GitHub's ID of the review (`finish.requests_of`); `UNNAMED` for one of a
     build that names none, None while the hub does not know."""
@@ -1779,8 +1779,8 @@ def _done_reason(facts: Facts) -> str:
     """Why a finished head waits (module docstring, "A finished pull request")."""
     if facts.held:
         return PERSON_WAIT
-    if facts.hold == EARLIER_OPEN:
-        return EARLIER_OPEN
+    if facts.hold in (EARLIER_OPEN, NO_CHANGE_YET):
+        return facts.hold
     if facts.hold in PERSON_HOLDS or facts.hold == CHANGES_REQUESTED:  # asked for already (`_finished`)
         return PERSON_MERGE
     return READY_PENDING if facts.draft else MERGE_PENDING

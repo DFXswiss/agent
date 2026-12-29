@@ -2404,7 +2404,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Für den Pull Request eines Merge-Owners – aus seinem Task oder, ohne Task, von seinem bestätigten GitHub-Konto – entfallen `not_admin`, `not_eligible` und `protected_path`, auch für `.github/`, den Guard und den Auto-Merge-Code; in einem Kern-Repository auch ohne Link zu einem Task.
   Hat ein Task einer anderen Person auf ihn gepusht, ihn rebased oder seine Konflikte gelöst, ist er niemandes, und es gilt alles wie bisher; einen Push direkt auf GitHub, ausserhalb der Plattform, sieht der Hub nicht.
   Ausserhalb der Kern-Repositories zählt nur ein Pull Request, den ein Task der Plattform erstellt hat: von jedem anderen hat der Hub dort keine Zeile und kann ihn nicht entscheiden.
-  Es bleiben die Reviews nach Einstellung, grüne Prüfungen, kein Konflikt, „Aus“, der Draft-Hold, `waits_for`, `earlier_open`, der Freeze, der Schalter der Arbeitsgruppe, ein Fork, jede Release-Basis und jede Basis ausserhalb von `auto_merge.bases`.
+  Es bleiben die Reviews nach Einstellung, grüne Prüfungen, kein Konflikt, „Aus“, der Draft-Hold, `waits_for`, `earlier_open`, `no_change_yet`, der Freeze, der Schalter der Arbeitsgruppe, ein Fork, jede Release-Basis und jede Basis ausserhalb von `auto_merge.bases`.
   Für jede andere Person, auch einen anderen Admin, gilt alles wie bisher ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-28).
 - **Supplement of 2026-12-27:** An agent has the hub merge the finished release pull request `develop` -> `staging`, under a release grant of the person it acts for.
   The sentences above that leave every release to a person no longer hold for that merge.
