@@ -38,7 +38,6 @@ the primary key, for a run every rule on the facts alone lets pass; then the pro
 
 from __future__ import annotations
 
-from collections.abc import Collection
 from typing import Annotated, Any
 
 import psycopg
@@ -98,11 +97,8 @@ def _by_place(connection: Connection, facts: RerunFacts, branch: str, *, org: ob
     return None if pullpage.coordinated(connection, org, facts.repo) is None else COORDINATED
 
 
-def decide(
-    connection: Connection, operation_type: str, facts: RerunFacts | None, *, org: object, hooks: Collection[str]
-) -> str | None:
-    """The reason of the refusal of check H4d (module docstring), None when the registration passes it; `hooks` are the
-    webhooks the hub should compare (`origin.kind`)."""
+def decide(connection: Connection, operation_type: str, facts: RerunFacts | None, *, org: object) -> str | None:
+    """The reason of the refusal of check H4d (module docstring), None when the registration passes it."""
     if operation_type != TYPE or facts is None or facts.own:
         return None
     reason = _by_facts(facts)
@@ -111,9 +107,7 @@ def decide(
     reason = _by_place(connection, facts, facts.branch, org=org)
     if reason is not None:
         return reason
-    kind = origin.kind(
-        connection, repo=facts.repo, run_id=facts.run_id, event=facts.event, branch=facts.branch, hooks=hooks
-    )
+    kind = origin.kind(connection, repo=facts.repo, run_id=facts.run_id, event=facts.event, branch=facts.branch)
     if kind == origin.BRANCH:
         return None
     return TAG if kind == origin.TAG else UNKNOWN
@@ -132,9 +126,8 @@ def replayed(
     decision: tuple[str, str | None],
     *,
     org: object,
-    hooks: Collection[str],
 ) -> dict[str, Any]:
     """`answered` for a repeated registration, whose reason is decided again (module docstring)."""
     if decision != ("rejected", CODE):
         return {}
-    return answered(decide(connection, operation_type, facts, org=org, hooks=hooks), decision)
+    return answered(decide(connection, operation_type, facts, org=org), decision)

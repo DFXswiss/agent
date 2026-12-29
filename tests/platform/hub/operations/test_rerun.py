@@ -15,7 +15,6 @@ from typing import Any
 
 import pytest
 
-from agent_hub.deliveryledger import ledger
 from agent_hub.http import timing
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
@@ -35,13 +34,6 @@ RUN, TAGGED, BESIDE, UNSEEN = 9001, 9002, 9003, 9004
 """Push runs: on `develop` and on `feature/x` (`BESIDE`), of the tag `v1.0.0`, and one the hub does not keep."""
 GITHUB = 4713
 HEAD = "d" * 40
-HOOKS = ["app:1"]
-"""The webhook the hub should compare, which `delivered` says it did."""
-
-
-@pytest.fixture(autouse=True)
-def hooks(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ledger, "expected_hooks", lambda _config: frozenset(HOOKS))
 
 
 def facts(**changes: Any) -> dict[str, Any]:
@@ -201,7 +193,7 @@ def test_a_release_after_another_run_is_refused_whatever_branch_github_names(ops
     delivered(ops)
     named = RerunFacts.model_validate(facts(event="workflow_run", workflow="deploy-prd.yml", branch=branch))
     with ops.hub.pool.connection() as connection:
-        reason = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org, hooks=HOOKS)
+        reason = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org)
     expected = {None: "unknown", "main": "release_branch", "production": "release_branch"}
     assert reason == expected.get(branch, "release_workflow")
 
@@ -229,7 +221,7 @@ def test_the_release_branches_are_the_setting_of_the_organization(
         found = {}
         for branch in expected:
             named = RerunFacts.model_validate(facts(event="pull_request", branch=branch, workflow="tests.yml"))
-            found[branch] = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org, hooks=HOOKS)
+            found[branch] = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org)
     assert found == expected
 
 
@@ -241,11 +233,15 @@ def test_the_list_of_another_organization_holds_nothing_here(ops: Ops) -> None:
     assert answer == {"state": "accepted"}
 
 
-def test_a_webhook_never_compared_refuses_the_run_and_its_repetition(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The route names the webhooks the hub should compare, not those it did. Red on the old state: accepted."""
+def test_a_webhook_never_compared_refuses_the_run_and_its_repetition(ops: Ops) -> None:
+    """The ledger took a second webhook up and has not compared it yet. Red on the old state: accepted."""
     seed(ops)
     delivered(ops)
-    monkeypatch.setattr(ledger, "expected_hooks", lambda _config: frozenset({*HOOKS, "app:2"}))
+    ops.desk.execute(
+        "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at) VALUES ('app:2', 'app', %s, %s)",
+        ops.hub.clock(),
+        ops.hub.clock(),
+    )
     body, answer = decide(ops, facts())
     refused = {"state": "rejected", "error_code": rerun.CODE, "rerun_target": {"refused": "unknown"}}
     assert answer == refused
@@ -265,7 +261,7 @@ def test_only_a_coordinated_repository_of_the_organization_holds_the_run(ops: Op
         if case == "foreign":
             org = new_id()
             connection.execute("INSERT INTO hub.org_release_branches (org_id, set_at) VALUES (%s, now())", (org,))
-        assert rerun.decide(connection, rerun.TYPE, named, org=org, hooks=HOOKS) is None, case
+        assert rerun.decide(connection, rerun.TYPE, named, org=org) is None, case
 
 
 def test_a_repetition_names_no_reason_once_the_run_would_pass(ops: Ops) -> None:
@@ -388,7 +384,7 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
     values = {"repo": OUTSIDE.lower(), "owner": OUTSIDE.lower().partition("/")[0], "github": GITHUB, "run": RUN}
     values |= {"branch": "develop", "since": since - origin.BEFORE, "until": since + origin.AFTER}
     values |= {"look": origin.LOOK, "most": origin.MOST + 1, "head": origin.HEAD, "listed": since + origin.LISTED}
-    values |= {"hooks": HOOKS, "org": ops.desk.org}
+    values |= {"org": ops.desk.org}
     names = ("REPOSITORY", "PUSH_RUN", "PUSHES", "COMPLETE")
     statements = {name: getattr(origin, name) for name in names} | {"BRANCHES": releasebranches.READ}
     over: dict[str, float] = {}
@@ -402,7 +398,7 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
             found = RerunFacts.model_validate(named)
 
             def decided(found: RerunFacts = found, reason: str | None = reason) -> None:
-                assert rerun.decide(connection, rerun.TYPE, found, org=ops.desk.org, hooks=HOOKS) == reason
+                assert rerun.decide(connection, rerun.TYPE, found, org=ops.desk.org) == reason
 
             over[f"decide {reason}"] = _longest(decided)
     print("ms max", {name: round(value, 2) for name, value in over.items()})

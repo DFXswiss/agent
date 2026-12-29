@@ -41,21 +41,6 @@ COMPARED = (
 )
 """When every webhook the ledger compares was last compared with GitHub's list, NULL without one; a former hook, a day
 behind the others, does not count. A delivery lost before then is in the ledger, one lost since may not be."""
-
-
-def every_hook(proof: str, former: str) -> str:
-    """Whether `proof`, a condition on the row `h` of `hub.gh_hook_health`, holds for every webhook the hub should
-    compare (the parameter `hooks`, `agent_hub.deliveryledger.ledger.expected_hooks`): one never compared, or without a
-    row, proves nothing, however fresh the others are, and neither does an empty list. It must also hold for every other
-    webhook the ledger compared, or took up, since `former` (an SQL expression): one that dropped out only then may have
-    missed a delivery no other one names."""
-    return (
-        "(cardinality(%(hooks)s::text[]) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(%(hooks)s::text[]) e (hook)"
-        " FULL JOIN hub.gh_hook_health h ON h.hook = e.hook WHERE (e.hook IS NOT NULL"
-        f" OR COALESCE(h.compared_at, h.updated_at) >= {former}) AND ({proof}) IS NOT TRUE))"
-    )
-
-
 CHECK_EVENTS = ("check_run", "status", "workflow_run")
 """The events a commit's checks come from."""
 

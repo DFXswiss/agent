@@ -23,8 +23,8 @@ one of the pushes cannot be read. The rows are those of the GitHub owner the rep
 the stored ones and keeps each one the hub did not hold when it looked as a gap (`hub.gh_delivery_gap`), for good. So a
 push takes the proof away when the hub refused it (for its size, its signature, its owner), never got it, or got it only
 by a redelivery after the ledger had looked, whose gap stays, closed `stored`. A gap without an event or a repository
-counts as a push of this one. The ledger must have looked: the list of every webhook the hub should compare (`hooks`,
-`ledger.expected_hooks`; none of them left out because it was never compared) compared from before the pushes on,
+counts as a push of this one. The ledger must have looked: the list of every webhook it takes up (`COMPLETE`; one never
+compared proves nothing, however fresh the others are) compared from before the pushes on,
 without a pause longer than GitHub keeps its list, and once more `LISTED` after the run was made; before that the answer
 is None.
 
@@ -32,7 +32,7 @@ What stays unseen is a push that no gap around the run names although the list w
 
 - GitHub never listed it, listed it more than `ledger.LATE_SECONDS` after it was sent, or in a form the hub does not
   read;
-- it went to a webhook the hub is not configured for, and whose list it last compared before that time or never;
+- it went to a webhook no pass of the ledger ever took up, or none has taken up for a day while it took up another one;
 - somebody redelivered it by hand before the ledger first compared it: it was stored more than `AFTER` after the run and
   so is no gap, or it failed again and its gap has the time of that later attempt;
 - GitHub sent it for the first time only after that comparison: it is seen once it is stored or a gap, but only when it
@@ -48,13 +48,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection
 from datetime import timedelta
 from typing import Any
 
 import psycopg
-
-from agent_hub.ghmirror import losses
 
 Connection = psycopg.Connection[Any]
 BRANCH, TAG = "branch", "tag"
@@ -129,12 +126,9 @@ _GAP = (
     " ORDER BY g.repository_id, g.event, g.delivered_at LIMIT 1)"
 )
 COMPLETE = (
-    "SELECT "
-    + losses.every_hook(
-        "h.compared_at >= %(listed)s AND h.first_floor <= %(since)s AND COALESCE(h.unlisted_until < %(since)s, true)",
-        "%(since)s",
-    )
-    + " AND NOT EXISTS ("
+    "SELECT COALESCE((SELECT bool_and(COALESCE(h.compared_at >= %(listed)s AND h.first_floor <= %(since)s"
+    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.updated_at >"
+    " (SELECT max(m.updated_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND NOT EXISTS ("
     + " UNION ALL ".join(
         _GAP.format(repository=repository, event=event)
         for repository in ("= %(github)s", "IS NULL")
@@ -143,9 +137,11 @@ COMPLETE = (
     + ")"
 )
 """Whether GitHub's list, as the ledger compared it, names no push of the repository around a time that the hub missed;
-what it cannot name says the module docstring. A former webhook, last compared before that time, does not count
-(`losses.every_hook`). The gaps are four entries of the index `gh_delivery_gap_push`, by its whole order and a
-limit; the webhooks are at most `ledger.store.MAX_HOOKS` rows."""
+what it cannot name says the module docstring. Every pass of the ledger writes `updated_at` of its webhook, also one
+that fails, so a webhook the ledger still takes up counts however long ago it was compared, or never. A former webhook,
+which no pass took up for a day while another one was, does not count. The gaps are
+four entries of the index `gh_delivery_gap_push`, by its whole order and a limit; the webhooks are at most
+`ledger.store.MAX_HOOKS` rows."""
 REF_RE = re.compile(rb'\s*\{\s*"ref"\s*:\s*("(?:[^"\\]|\\.)*")\s*,')
 AT_RE = re.compile(rb'(?:\s*"before"\s*:\s*"[0-9a-f]*"\s*,)?\s*"after"\s*:\s*"([0-9a-f]{40}|[0-9a-f]{64})"')
 
@@ -178,11 +174,9 @@ def _pushed(connection: Connection, values: dict[str, Any], branch: str, commit:
     return BRANCH if complete else None
 
 
-def kind(
-    connection: Connection, *, repo: str, run_id: int, event: str, branch: str, hooks: Collection[str]
-) -> str | None:
-    """`BRANCH`, `TAG` or None for the run `run_id` of `repo`, which GitHub says `event` made on `branch`; `hooks` are
-    the webhooks the hub should compare (module docstring)."""
+def kind(connection: Connection, *, repo: str, run_id: int, event: str, branch: str) -> str | None:
+    """`BRANCH`, `TAG` or None for the run `run_id` of `repo`, which GitHub says `event` made on `branch` (module
+    docstring)."""
     if event == PULL or event.startswith(f"{PULL}_"):
         return BRANCH
     if event != PUSH and event not in ON_DEFAULT:
@@ -199,5 +193,5 @@ def kind(
     if run is None:
         return None
     commit, made = run
-    values |= {"since": made - BEFORE, "until": made + AFTER, "listed": made + LISTED, "hooks": list(hooks)}
+    values |= {"since": made - BEFORE, "until": made + AFTER, "listed": made + LISTED}
     return _pushed(connection, values, branch, commit)

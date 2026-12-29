@@ -29,8 +29,6 @@ IDS = {**GITHUB, OUTSIDE: 4713}
 FORK = 9999
 LEAD = "d" * 40
 """The head of develop, staging and main."""
-HOOK = "app:1"
-"""The webhook the hub should compare."""
 SUITE = "platform-web.yml"
 ON = store.Switches(records=True, mirror=True)
 _runs = itertools.count(1000)
@@ -280,11 +278,17 @@ class Estate:
 
 
 def compared(
-    estate: Estate, hook: str = HOOK, *, ago: float | None = 0, floor: float = 86_400, unlisted: float | None = None
+    estate: Estate,
+    hook: str = "app:1",
+    *,
+    ago: float | None = 0,
+    floor: float = 86_400,
+    unlisted: float | None = None,
+    taken: float = 0,
 ) -> None:
-    """GitHub's list of `hook` was compared `ago` seconds ago and from `floor` seconds ago on; what was sent before
-    `unlisted` seconds ago can be missing without a gap. `ago` None: the hub took the webhook up and has not compared
-    it yet; a second call replaces the row."""
+    """GitHub's list of `hook` was compared `ago` seconds ago (None: never) and from `floor` seconds ago on; what was
+    sent before `unlisted` seconds ago can be missing without a gap. The ledger's last pass took the webhook up `taken`
+    seconds ago. A second call for a webhook replaces its row."""
     now = estate.hub.clock()
     estate.desk.execute(
         "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, first_floor, unlisted_until)"
@@ -293,7 +297,7 @@ def compared(
         " unlisted_until = EXCLUDED.unlisted_until",
         hook,
         now,
-        now,
+        now - timedelta(seconds=taken),
         None if ago is None else now - timedelta(seconds=ago),
         None if ago is None else now - timedelta(seconds=floor),
         None if unlisted is None else now - timedelta(seconds=unlisted),

@@ -13,7 +13,7 @@ import pytest
 from agent_hub.deliveryledger import ledger
 from agent_hub.workflowruns import origin
 
-from .support import FORK, HOOK, LEAD, OUTSIDE, Estate, compared, missed
+from .support import FORK, LEAD, OUTSIDE, Estate, compared, missed
 
 OTHER = "e" * 40
 HEADS, TAGS = "refs/heads/develop", "refs/tags/develop"
@@ -43,17 +43,9 @@ def ran(estate: Estate, **more: Any) -> int:
     return estate.run(name=OUTSIDE, **{"event": "push", **more})
 
 
-def kind(
-    estate: Estate,
-    run: int,
-    *,
-    event: str = "push",
-    branch: str = "develop",
-    repo: str = OUTSIDE,
-    hooks: tuple[str, ...] = (HOOK,),
-) -> str | None:
+def kind(estate: Estate, run: int, *, event: str = "push", branch: str = "develop", repo: str = OUTSIDE) -> str | None:
     with estate.hub.pool.connection() as connection:
-        return origin.kind(connection, repo=repo, run_id=run, event=event, branch=branch, hooks=hooks)
+        return origin.kind(connection, repo=repo, run_id=run, event=event, branch=branch)
 
 
 def test_a_push_run_is_a_branch_s_by_the_push_that_started_it(mirrored: Estate) -> None:
@@ -151,7 +143,7 @@ def test_the_ledger_must_have_looked_at_the_time_of_the_push(estate: Estate) -> 
     assert kind(estate, run) is None  # no webhook was compared
     compared(estate)
     assert kind(estate, run) == "branch"
-    compared(estate, "app:2", ago=2 * 86_400, floor=3 * 86_400)  # a former webhook
+    compared(estate, "app:2", ago=2 * 86_400, floor=3 * 86_400, taken=2 * 86_400)  # a former webhook
     assert kind(estate, run) == "branch"
     before, seen = 300 + origin.BEFORE.total_seconds(), 300 - origin.LISTED.total_seconds()
     for number, (looked, found) in enumerate(
@@ -166,36 +158,22 @@ def test_the_ledger_must_have_looked_at_the_time_of_the_push(estate: Estate) -> 
         hook = f"app:{number + 3}"
         compared(estate, hook, **looked)
         assert kind(estate, run) == found, looked
-        compared(estate, hook, ago=2 * 86_400)  # a former webhook from here on
+        compared(estate, hook, ago=2 * 86_400, taken=2 * 86_400)  # a former webhook from here on
 
 
-OTHER_HOOK = "app:2"
-
-
-@pytest.mark.parametrize("hooks", [(HOOK, OTHER_HOOK), (OTHER_HOOK, HOOK)])
-def test_every_webhook_the_hub_should_compare_must_have_looked(mirrored: Estate, hooks: tuple[str, ...]) -> None:
-    """The push of the tag may have gone to the webhook nobody compared. Red on the old state: a webhook never compared,
-    or a day behind the others, was left out, so the fresh one alone proved the branch."""
+@pytest.mark.parametrize("look", [{"ago": None}, {"ago": 2 * 86_400, "floor": 3 * 86_400}, {"ago": 299}])
+def test_every_webhook_the_ledger_takes_up_must_have_looked(mirrored: Estate, look: dict[str, Any]) -> None:
+    """The push of the tag may have gone to the webhook nobody compared. Red on the old state for the first two: a
+    webhook never compared, or compared a day before the others, was left out, so the fresh one alone proved the
+    branch."""
     pushed(mirrored, HEADS)
     run = ran(mirrored)
     assert kind(mirrored, run) == "branch"
-    assert kind(mirrored, run, hooks=()) is None  # the hub compares none, whatever rows it still has
-    assert kind(mirrored, run, hooks=hooks) is None  # no row yet
-    looks: list[dict[str, Any]] = [{"ago": None}, {"ago": 2 * 86_400, "floor": 3 * 86_400}, {"ago": 3600}]
-    for looked in looks:
-        compared(mirrored, OTHER_HOOK, **looked)
-        assert kind(mirrored, run, hooks=hooks) is None, looked
-    compared(mirrored, OTHER_HOOK)
-    assert kind(mirrored, run, hooks=hooks) == "branch"
-
-
-def test_a_webhook_that_dropped_out_after_the_push_still_counts(mirrored: Estate) -> None:
-    pushed(mirrored, HEADS)
-    run = ran(mirrored)
-    for ago in (None, 300):
-        compared(mirrored, OTHER_HOOK, ago=ago)
-        assert kind(mirrored, run) is None, ago
-    compared(mirrored, OTHER_HOOK, ago=300 + origin.BEFORE.total_seconds() + 1)
+    compared(mirrored, "app:2", **look)
+    assert kind(mirrored, run) is None
+    compared(mirrored, "app:2")
+    assert kind(mirrored, run) == "branch"
+    compared(mirrored, "app:2", **look, taken=2 * 86_400)  # a former webhook, which no pass took up for a day
     assert kind(mirrored, run) == "branch"
 
 

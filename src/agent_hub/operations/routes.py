@@ -24,7 +24,6 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.db import snapshot
-from agent_hub.deliveryledger import ledger
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -58,7 +57,6 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 online_seconds=context.config.device_online_seconds,
                 switches=context.config.features,
                 origin=context.config.public.origin,
-                hooks=ledger.expected_hooks(context.config),
             )
 
     # the registration of a type that may capture a task (ADR-906 section 3, WM-05): a deadlock after the one retry, or
