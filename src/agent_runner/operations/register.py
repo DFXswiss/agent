@@ -573,11 +573,21 @@ async def build(
             | rights.field(op.type, params, enabled=mirror_targets)
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
         )
-        if record_fields.REVIEW_READ in taken and review_record.DATA in body:
-            read = await records.pull_read(conn, op.task_id, str(params["repo"]), int(params["number"]))
-            body[review_record.DATA] = review_record.read_field(body[review_record.DATA], read)
+        body.update(await _read_field(conn, op, params, body) if record_fields.REVIEW_READ in taken else {})
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
+
+
+async def _read_field(
+    conn: AsyncConnection[Any], op: Operation, params: Mapping[str, Any], body: Mapping[str, Any]
+) -> dict[str, Any]:
+    """`review_record` of the registration `body` with the task's newest read of the pull request on this device
+    (`records.pull_read`, `review_record.read_field`, ADR-4405); empty for a registration without one."""
+    facts = body.get(review_record.DATA)
+    if facts is None:
+        return {}
+    read = await records.pull_read(conn, op.task_id, str(params["repo"]), int(params["number"]))
+    return {review_record.DATA: review_record.read_field(facts, read)}
 
 
 def hub_facts(

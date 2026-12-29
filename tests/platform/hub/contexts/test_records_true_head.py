@@ -15,7 +15,6 @@ Red on the old state: another head than the kept one was `stale_head` at once, a
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -45,11 +44,10 @@ GRACE_S = 301
 
 
 @pytest.fixture(autouse=True)
-def fresh_waits(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def fresh_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     """The verdicts and rows that wait live in the hub's memory: each test starts with none."""
     monkeypatch.setattr(awaited, "FIRST", awaited.Times())
     monkeypatch.setattr(awaited, "ROWS", awaited.Times())
-    yield
 
 
 @pytest.fixture

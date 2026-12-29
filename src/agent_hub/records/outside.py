@@ -17,7 +17,7 @@ workflows still read review comments, so its reviews stay comments and its pull 
 
 A head also moves without such a registration: another account pushes, GitHub updates the branch, or a merge of the base
 is published another way. So the row takes the head a read of GitHub names (ADR-4405, migration
-`20261229150000_pull_record_pull_head_read`): the hub's own read (`agent_hub.records.outside_read.WRITE`), and for a
+`20261229161742_pull_record_pull_head_read`): the hub's own read (`agent_hub.records.outside_read.WRITE`), and for a
 repository the hub's App may not read the `github.get_pull_request` of a session, which the registration of its review
 record names (`agent_hub.operations.review_records`, `SEEN`). A read never writes a row, a task or a workgroup, and
 never moves the head back (`MOVED`).

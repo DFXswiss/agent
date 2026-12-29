@@ -688,7 +688,7 @@ class Estate:
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
                 # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light,
-                # 20261224121328_pull_record_pull_merge and 20261229150000_pull_record_pull_head_read)
+                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
@@ -1181,7 +1181,7 @@ class Estate:
             ),
             (
                 # a refused start of heavy checks, every column filled (migrations 20261223180000_ci_start,
-                # 20261228231658_ci_start_rerun and 20261229150100_ci_start_past_review, which excludes a rerun)
+                # 20261228231658_ci_start_rerun and 20261229161843_ci_start_past_review, which excludes a rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
                 " created_at, ended_at, device_id, rerun, past_review) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s,"
                 " ARRAY['e2e'], %s, 'refused', 'unknown_check', %s, %s, %s, true, false)",

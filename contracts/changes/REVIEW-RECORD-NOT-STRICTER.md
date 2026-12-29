@@ -24,6 +24,6 @@ A runner before this change sends it again as after every such answer.
 
 ## Hub
 
-- Migration `20261229150000_pull_record_pull_head_read` adds `head_read_at` and `noted_at` to `hub.pull_record_pull`: when the newest read that named the head began, and when a registration last named it.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at` and `noted_at` to `hub.pull_record_pull`: when the newest read that named the head began, and when a registration last named it.
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.
 - Every new statement reads or writes one row by key, and no request calls GitHub.

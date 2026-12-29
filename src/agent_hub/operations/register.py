@@ -250,7 +250,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -978,8 +978,7 @@ def _replay(
         now=now,
     )
     # H3f, H3g, H3h and H3b: exactly what the registration decided, kept with its audit row (`_kept_answers`)
-    review_ended = REVIEW_ENDED in announced_now
-    body.update(readying.refused_field(readied) | _kept_answers(audited, request, announced=review_ended))
+    body.update(readying.refused_field(readied) | _kept_answers(audited, request, announced_now))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -1288,16 +1287,16 @@ def _check_kept_todo(request: RegistrationRequest, kept_todo: str | None, switch
         raise HubError("id_conflict")
 
 
-def _kept_answers(audited: tuple[Any, ...], request: RegistrationRequest, *, announced: bool) -> dict[str, Any]:
+def _kept_answers(audited: tuple[Any, ...], request: RegistrationRequest, features: Container[str]) -> dict[str, Any]:
     """The answers a repetition gives again from the replay's one audit read (`REPLAY_AUDIT`): what H3f, H3g and H3h
     decided, under the field of the record (`review_records.outcome`; the fields of `review_records.ANSWERS` in their
     order) with what its row keeps beside it (`review_records.NOTES`), and the end of a review comment as H3b decided
-    it, to a device whose parser takes the flag (`announced`, `reviews.ended_field`)."""
+    it, to a device whose parser takes the flag (its announced `features`, `reviews.ended_field`)."""
     answers = len(review_records.ANSWERS)
     kept = dict(zip(review_records.ANSWERS, (audited[1], *audited[4 : answers + 3]), strict=True))
     notes = dict(zip(review_records.NOTES, audited[answers + 4 :], strict=True))
     found = review_records.replayed(kept, notes, details=_reads_details(request))
-    return found | reviews.ended_field(audited[answers + 3] == "true", announced=announced)
+    return found | reviews.ended_field(audited[answers + 3] == "true", announced=REVIEW_ENDED in features)
 
 
 def _reads_details(request: RegistrationRequest) -> bool:
@@ -2333,9 +2332,7 @@ def _answer_decision(
     )
     _announce_executor(outcome, executor)
     refusal = (state, error_code)
-    outcome.body.update(
-        _refused_fields(refusal, dispatched, readied, record_outcome, details=_reads_details(request))
-    )
+    outcome.body.update(_refused_fields(refusal, dispatched, readied, record_outcome, details=_reads_details(request)))
     # H3b: the end of a review comment, only to a device whose parser takes the flag (`reviews.ended_field`)
     outcome.body.update(reviews.ended_field(ended, announced=REVIEW_ENDED in announced_now))
 

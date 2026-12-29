@@ -174,7 +174,7 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
     # the head pushed over: the start reads so, and its end names it, from the row
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", NEWER, row)
     assert device_open(checkpoints)[1]["starts"] == []
-    assert listed(checkpoints, writer, 544, **named)[1]["starts"][0]["state"] == "not_the_head"
+    assert listed(checkpoints, writer, 544, repo=OUTSIDE)[1]["starts"][0]["state"] == "not_the_head"
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", HEAD, row)
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)

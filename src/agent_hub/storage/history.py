@@ -938,7 +938,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
         # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
-        # nor one of the time of the newest read that named the kept head (20261229150000_pull_record_pull_head_read)
+        # nor one of the time of the newest read that named the kept head (20261229161742_pull_record_pull_head_read)
         "pull_record_pull": (
             Kept(
                 ORG,

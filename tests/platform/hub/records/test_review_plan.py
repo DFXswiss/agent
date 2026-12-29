@@ -561,6 +561,7 @@ def _sent(coordinated: bool, pull: Any, record: review_records.RecordFacts, swit
         wg=WG,
         task=TASK,
         session=SESSION,
+        operation=OPERATION,
         now=NOW,
         held=held,
     )

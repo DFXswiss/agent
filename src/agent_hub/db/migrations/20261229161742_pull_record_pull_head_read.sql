@@ -1,4 +1,4 @@
--- 20261229150000_pull_record_pull_head_read: a read of GitHub moves the kept head of a pull request outside the core repositories, so a review record of its true head is never refused as stale (ADR-4405)
+-- 20261229161742_pull_record_pull_head_read: a read of GitHub moves the kept head of a pull request outside the core repositories, so a review record of its true head is never refused as stale (ADR-4405)
 -- requires: 20261224121328_pull_record_pull_merge
 --
 -- - `head_read_at`: the start of the newest read of GitHub that named the head the row keeps (the hub's own reader, or

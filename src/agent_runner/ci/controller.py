@@ -139,8 +139,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    definition before (`_ever_ran`), as the controller knows from its runs and its ledger, never from a status of the
    head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check` (`_start_judged`).
    An **admin's start past the review rule** (ADR-4405, the runner's list `past_review`) takes the same way as a
-   member's start; once the hub confirmed it `taken`, its head is no longer held for its Review 1 (`passed`, kept in
-   the ledger, for exactly that head).
+   member's start; once the hub confirmed it `taken`, its head is no longer held for its Review 1 (`past_review`,
+   kept in the ledger, for exactly that head).
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -502,7 +502,7 @@ clean Review 1 record while the review records decide (docs/platform/pull-reques
 or a Review 1 comment - this device's record of it or GitHub's - while the comments decide."""
 BY_ADMIN = "admin"
 """What lifts the hold of a head without a Review 1: an organization admin's start past the review rule
-(`Controller.passed`, ADR-4405). It is no review and counts as none anywhere else."""
+(`Controller.past_review`, ADR-4405). It is no review and counts as none anywhere else."""
 BY_GITHUB = "github"
 """`Controller._review1` of a head the controller does not follow while the comments decide: the gate reads GitHub's
 Review 1 comment itself, as before the review records (`_gate_outcome`)."""
@@ -1610,7 +1610,7 @@ class Controller:
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
-    passed: dict[tuple[str, int], str] = field(default_factory=dict)
+    past_review: dict[tuple[str, int], str] = field(default_factory=dict)
     """`(repository key, number)` -> the one head whose missing Review 1 an admin's start passed over (`_start_end`,
     ADR-4405, at most `ORDERS_SEEN_MAX`, oldest out first); kept in the ledger, dropped by a newer head (`_pull`)."""
     orphans: list[Orphan] = field(default_factory=list)
@@ -1979,7 +1979,8 @@ class Controller:
             return
         self._load_commands(orders, pending)
         self.gated.update(dict.fromkeys(self._heads_of(data.get("gated", []))))
-        self.passed.update({(repo, number): sha for repo, number, sha in self._heads_of(data.get("passed", []))})
+        past = self._heads_of(data.get("past_review", []))
+        self.past_review.update({(repo, number): sha for repo, number, sha in past})
         self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
         self._load_left(data.get("left", []))
@@ -2011,7 +2012,7 @@ class Controller:
 
     @staticmethod
     def _heads_of(entries: object) -> list[tuple[str, int, str]]:
-        """The heads of the ledger's `gated` (`_gate`, ADR-1145) or `passed` (`_start_end`, ADR-4405); an entry that
+        """The heads of the ledger's `gated` (`_gate`, ADR-1145) or `past_review` (`_start_end`, ADR-4405); an entry that
         does not fit is left out."""
         found: list[tuple[str, int, str]] = []
         for entry in entries if isinstance(entries, list) else []:
@@ -2443,8 +2444,8 @@ class Controller:
         }
         if self.gated:  # ADR-1145 (`_gate`); absent while empty, as in a ledger of an older start
             data["gated"] = [[repo, number, sha] for repo, number, sha in self.gated]
-        if self.passed:  # ADR-4405; absent while empty, as in a ledger of an older start
-            data["passed"] = [[repo, number, sha] for (repo, number), sha in self.passed.items()]
+        if self.past_review:  # ADR-4405; absent while empty, as in a ledger of an older start
+            data["past_review"] = [[repo, number, sha] for (repo, number), sha in self.past_review.items()]
         if self.start_intents:  # step 2b (`_starts`); absent while empty, as in a ledger of an older start
             data["starts"] = [intent.entry(ident) for ident, intent in self.start_intents.items()]
         ended = self._ended_entries()
@@ -3028,9 +3029,9 @@ class Controller:
             self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
         if intent.past:
-            self.passed[(intent.repo, intent.number)] = intent.sha
-            while len(self.passed) > ORDERS_SEEN_MAX:
-                del self.passed[next(iter(self.passed))]
+            self.past_review[(intent.repo, intent.number)] = intent.sha
+            while len(self.past_review) > ORDERS_SEEN_MAX:
+                del self.past_review[next(iter(self.past_review))]
             self.log(f"ci.review_passed_over number={intent.number} sha={intent.sha[:12]}")
         self._add_pending((intent.repo, intent.number), intent.sha, intent.names, intent.served)
         named = "light" if ALL_LIGHT in intent.names else len(intent.names) or "heavy"
@@ -3172,8 +3173,8 @@ class Controller:
         if pending is not None and pending[0] != pull.head_sha:
             del self.pending[key]  # a command names exactly one head: a newer head drops it
             pending = None
-        if self.passed.get(key, pull.head_sha) != pull.head_sha:
-            del self.passed[key]  # an admin's start passed over the Review 1 of exactly one head
+        if self.past_review.get(key, pull.head_sha) != pull.head_sha:
+            del self.past_review[key]  # an admin's start passed over the Review 1 of exactly one head
         if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
         allowed = light_allowed(pull) or await self._recorded(repository, pull)
@@ -3765,7 +3766,7 @@ class Controller:
         the runner's wait (`WAIT_RUNNER`) when its answer did not come.
 
         - A head of the release rule counts as before (ADR-957) and asks nothing.
-        - A head whose missing Review 1 an admin's start passed over (`passed`, `BY_ADMIN`, ADR-4405) asks nothing
+        - A head whose missing Review 1 an admin's start passed over (`past_review`, `BY_ADMIN`, ADR-4405) asks nothing
           either: its checks start, and the review counts nowhere else, neither for Ready nor for the merge.
         - Every other head asks the runner's `review` first, every time; its answer alone names the rule
           (docs/platform/pull-request-records.md, switch `records_decide`), and no earlier answer or switch is reused.
@@ -3780,7 +3781,7 @@ class Controller:
         `Head.reviewed` is only what the last answer said (`_judged`): nothing that starts something relies on it."""
         if head is not None and head.reviewed_by == BY_RELEASE:
             return BY_RELEASE, None
-        if self.passed.get((repository.key, number)) == sha:
+        if self.past_review.get((repository.key, number)) == sha:
             return self._judged(head, BY_ADMIN), None
         try:
             answer = await self._call("review", repo=repository.repo, sha=sha, number=number)

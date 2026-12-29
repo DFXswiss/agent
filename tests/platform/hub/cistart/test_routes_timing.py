@@ -188,14 +188,6 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         hub.clock.advance(1)
         assert ok(writer.post(path, json={**BODY, "rerun": True}))["rerun"] is True
 
-    def past_review() -> Any:
-        hub.clock.advance(1)
-        assert ok(scene_.admin.browser.post(path, json={**BODY, "head_sha": BARE, "past_review": True}))["past_review"] is True
-
-    def outside() -> Any:
-        hub.clock.advance(1)
-        assert ok(writer.post(path, json=OUTSIDE))["repo"] == OUTSIDE["repo"]
-
     def duplicate() -> Any:
         hub.clock.advance(1)
         refused = writer.post(path, json=BODY, extensions=NOT_CONTRACT)
@@ -234,9 +226,25 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
         assert (answer.status_code, answer.json()["detail"]["reason"]) == (409, "not_the_head"), answer.text
 
-    asked = (create, rerun, past_review, outside, duplicate)
-    named = (*asked, listed, listed_before, listed_most, device_open, taken, superseded_end)
-    return {call.__name__: call for call in named}
+    named = (create, rerun, duplicate, listed, listed_before, listed_most, device_open, taken, superseded_end)
+    return {call.__name__: call for call in (*named, *other_starts(checkpoints))}
+
+
+def other_starts(checkpoints: Checkpoints) -> tuple[Callable[[], Any], ...]:
+    """The starts of ADR-4405: an admin's one past the missing Review 1 and one outside the core repositories."""
+    clock, scene_ = checkpoints.outbox.hub.clock, checkpoints.scene
+    path = f"/v1/workgroups/{scene_.wg}/ci-starts"
+    bare = {**BODY, "head_sha": BARE, "past_review": True}
+
+    def past_review() -> Any:
+        clock.advance(1)
+        assert ok(scene_.admin.browser.post(path, json=bare))["past_review"] is True
+
+    def outside() -> Any:
+        clock.advance(1)
+        assert ok(scene_.writer.browser.post(path, json=OUTSIDE))["repo"] == OUTSIDE["repo"]
+
+    return past_review, outside
 
 
 def resets(

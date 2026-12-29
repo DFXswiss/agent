@@ -8,8 +8,8 @@ switch `pull_records_all_repositories`, `agent_hub.records.outside`), through th
   another role is refused;
 - check H3f decides a review record of such a pull request against that row (`not_core` without a row and for an
   overview repository, `other_task` for a session of another task, `review_recorded`; #2434, ADR-4405) and stores
-  an accepted one with the row's counts, without a decision of the hub; its `task_todo` finding opens a to-do of the row's task, and a later
-  record opens it again once it is done;
+  an accepted one with the row's counts, without a decision of the hub; its `task_todo` finding opens a to-do of the
+  row's task, and a later record opens it again once it is done;
 - a to-do of the row's task is done by such a pull request at the row's head (`task.todo_done` and the route; the
   to-do names the row in `done_pull_id`), another task's to-do or another head is refused;
 - with the switch off the device is asked for no head, a `pull` with one is dropped and the review stays a comment
