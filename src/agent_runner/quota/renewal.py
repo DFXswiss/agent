@@ -101,7 +101,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import PUT_ATTEMPTS, CredentialUnavailable, RecordRefused
-from agent_runner.credentials.subscriptions import Subscription
+from agent_runner.credentials.subscriptions import Login, Subscription
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import claims, refusals
@@ -476,29 +476,29 @@ class Renewer:
     """The desired state of the poller's round: how this device asks for a renewal (`claims.allowed`)."""
     retry_at: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a failed renewal may be tried again."""
-    tried: dict[str, int] = field(default_factory=dict)
-    """Record ID -> the version whose refresh token the failed renewal of `retry_at` used; without one its record was
-    not read or written, which holds back every version."""
-    denied: dict[str, tuple[int, float]] = field(default_factory=dict)
-    """Record ID -> (version, its `retry_at`) that an answer of `REFUSALS` set."""
+    tried: dict[str, Login] = field(default_factory=dict)
+    """Record ID -> the login whose refresh token the failed renewal of `retry_at` used; without one its record was
+    not read or written, which holds back every login of the record."""
+    denied: dict[str, tuple[Login, float]] = field(default_factory=dict)
+    """Record ID -> (the login, its `retry_at`) that an answer of `REFUSALS` set."""
 
     def _held(self, item: Subscription, now: float) -> bool:
-        """A failed try holds the next one back, one at the token endpoint only for the version it was made for."""
+        """A failed try holds the next one back, one at the token endpoint only for the login it was made for."""
         if now >= self.retry_at.get(item.id, float("-inf")):
             return False
-        return self.tried.get(item.id, item.version) == item.version
+        return self.tried.get(item.id, item.login) == item.login
 
-    def _hold(self, record_id: str, now: float, version: int | None = None) -> None:
+    def _hold(self, record_id: str, now: float, login: Login | None = None) -> None:
         self.retry_at[record_id] = now + RETRY_S
-        if version is None:
+        if login is None:
             self.tried.pop(record_id, None)
         else:
-            self.tried[record_id] = version
+            self.tried[record_id] = login
 
     def waits(self, item: Subscription, now: float) -> bool:
         """The renewal of this version that just failed was not refused by the provider (module docstring, step 5a)."""
         until = self.retry_at.get(item.id, float("-inf"))
-        return not (now < until and self.denied.get(item.id) == (item.version, until))
+        return not (now < until and self.denied.get(item.id) == (item.login, until))
 
     async def pending_of(self, item: Subscription) -> Pending | None:
         """The not yet confirmed renewal of the record, also one made while it was the primary one (step 8)."""
@@ -536,7 +536,7 @@ class Renewer:
             return False
         try:
             expiry = expires(body)
-            forced = force and current.version == item.version  # the `401` says nothing about a login that replaced it
+            forced = force and current.login == item.login  # the `401` says nothing about a login that replaced it
             if expiry is None or not (forced or now >= expiry - RENEW_BEFORE_S):
                 return False
             return await self._exchange(current, body, now, forced=forced)
@@ -570,7 +570,7 @@ class Renewer:
         if not await claims.allowed(
             self.context, self.desired, owner=current.owner, record_id=current.id, version=current.version
         ):
-            self._hold(current.id, now, current.version)  # a passing failure: nothing is known of the login
+            self._hold(current.id, now, current.login)  # a passing failure: nothing is known of the login
             return False
         config = self.context.config
         request = {
@@ -608,14 +608,14 @@ class Renewer:
                 await self._give_back(current)  # a mark that was not written leaves the refusal to the next device
                 return marked
             _line(self.context, f"renew_failed id={current.id} status={status}")
-            self._hold(current.id, now, current.version)
+            self._hold(current.id, now, current.login)
             await self._give_back(current)
             if status in REFUSALS:
-                self.denied[current.id] = (current.version, self.retry_at[current.id])
+                self.denied[current.id] = (current.login, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
-            self._hold(current.id, now, current.version)
+            self._hold(current.id, now, current.login)
             await self._give_back(current)
             return False
         finally:

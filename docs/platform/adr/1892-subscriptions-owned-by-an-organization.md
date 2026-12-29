@@ -361,6 +361,11 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - Which record a report is about is said by the record the device read: `read_copy` names its ID and its signature, towards a hub whose state carries `subscriptions.read_copies`.
   Every stored version has a signature of its own, so no clock and no version decides: another ID is of the former record, the stored signature never is.
   An earlier version counts while its record was not removed since; the hub finds it in its kept rows by the signature (index `row_history_credential_sig`).
+- The hub decides this once per report: a dropped one ends no limit of the access either (`ItemContext.dropped`).
+- The readings of the model relay name the record whose token was sent as well, at most one per minute and login.
+- A device keeps nothing of a login for another one stored under the same ID after its removal, although both begin at version 1: a refusal, a need, a wait after a failed renewal, the account and the unknown address each belong to one signature (`agent_runner.quota.replaced`).
+  Only the wait the usage endpoint demanded stays, since it is about the device's requests.
+- A word that a device could not open a record (`unopened`) carries no copy, so its time decides: one from before the stored record was created is dropped.
 - Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.
 - For an older runner the time decides: a report from before the stored record was created is dropped when there was a record before it.
   A first record has none before it, and a reading that names the account of the stored login counts whatever its time.
@@ -372,6 +377,7 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - While the owner holds no record a report could be about, it changes nothing when there was one before: the hub has no row to lock, so a login stored right after would find it as its own outcome.
 - A renewal that waits for its write by ID is kept while its record is the primary one, for both programs: the hub takes no such write, and the row is the only copy of the new refresh token.
 - The question for the record before reads the index `row_history_credential_former` of the removed, moved and formerly primary records, so its cost does not grow with the renewals of a login.
+  A moved record counts only when it was the primary one before the move; a moved further record is no reason to drop a report.
 - Rejected: correcting a device's clock by the time of its signed push.
   It has a resolution of one second and says nothing about a round that began before the login was stored.
 - A reading that ends a failure while a list is read leaves no row with neither: the failures are read before the readings, and a row without both is left out.

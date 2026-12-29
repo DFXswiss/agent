@@ -1025,7 +1025,7 @@ def test_a_wait_the_endpoint_demanded_holds_for_the_login_stored_again(store_dsn
         polls = poller(env, double, Logins())
         polls.limited[record] = NOW + 60
         hub.served[record].record = make_record(login_token(NOW + 86_400), owner=ALICE, record_id=record)
-        item = polls.stored_again(hub_item(hub, record), need.facts(login_token(NOW + 86_400)))
+        item = await polls.stored_again(hub_item(hub, record), need.facts(login_token(NOW + 86_400)))
         polls.desired = OUTCOMES
         assert await records.sync_owner(env.context, ALICE)
         await polls.due(item, NOW + 59)
