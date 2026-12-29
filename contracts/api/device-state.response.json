@@ -2469,7 +2469,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "central interface version (2 since ADR-538 step P2: the function measurement and the field renewals; 3 since step P4, with limits.api 6: handover, boot_key and boot_sig of operations and the fields checks, redeliveries and transfers of the operation protocol, ADR-538 section 4b, which an older runner ignores; a central executor reports the outbox item central_channel only to a hub of 3 or more)"
+              "description": "central interface version (2 since ADR-538 step P2: the function measurement and the field renewals; 3 since step P4, with limits.api 6: handover, boot_key and boot_sig of operations and the fields checks, redeliveries and transfers of the operation protocol, ADR-538 section 4b, which an older runner ignores; a central executor reports the outbox item central_channel only to a hub of 3 or more; 4 since the renewals carry a generation: a runner trusts the confirmation of a renewal only from a hub of 4 or more)"
             },
             "functions": {
               "type": "array",
@@ -2812,6 +2812,13 @@
                     "maxLength": 262144
                   },
                   "sig": {
+                    "$ref": "../common.json#/$defs/b64u_64"
+                  },
+                  "generation": {
+                    "$ref": "../common.json#/$defs/sha256_hex",
+                    "description": "api 4: the login the renewal belongs to (04-crypto.md section 4.15c), together with generation_sig; both are absent when the sender named none"
+                  },
+                  "generation_sig": {
                     "$ref": "../common.json#/$defs/b64u_64"
                   }
                 },

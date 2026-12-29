@@ -318,9 +318,10 @@ def watched(context: Any) -> dict[str, str | None]:
 
 
 def went(context: Any, record_id: str, reason: str) -> None:
-    """Note why the pending row of a further record went, while somebody watches it (`watched`)."""
+    """Note why the pending row of a further record went, while somebody watches it (`watched`): the first reason stays,
+    since a later row of the record is a renewal of its own."""
     seen = watched(context)
-    if record_id in seen:
+    if record_id in seen and seen[record_id] is None:
         seen[record_id] = reason
 
 

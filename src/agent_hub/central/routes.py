@@ -66,6 +66,7 @@ UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 SIG_PATTERN = r"^[A-Za-z0-9_-]{85}[AQgw]$"
 SEALED_PATTERN = r"^[A-Za-z0-9_-]+$"
 SEALED_MIN, SEALED_MAX = 64, 262144
+GENERATION_PATTERN = r"^[0-9a-f]{64}$"
 Id = Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
 
 
@@ -95,14 +96,17 @@ class HandoverItem(Closed):
     seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
     sealed: Annotated[StrictStr, Field(pattern=SEALED_PATTERN, min_length=SEALED_MIN, max_length=SEALED_MAX)]
     sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
+    generation_sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)] | None = None
 
 
 class HandoverRequest(Closed):
-    """Body of `POST /v1/device/renewal-handovers`."""
+    """Body of `POST /v1/device/renewal-handovers`; `generation` with a `generation_sig` in every item, or neither (a
+    runner of an older release, `agent_hub.central.renewals`)."""
 
     subscription_id: Id
     owner_id: Id
     base_version: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+    generation: Annotated[StrictStr, Field(pattern=GENERATION_PATTERN)] | None = None
     items: Annotated[list[HandoverItem], Field(min_length=1, max_length=renewals.MAX_ITEMS)]
 
 
@@ -349,6 +353,7 @@ async def post_handover(context: Context, principal: ActiveDevice, body: Handove
             subscription=UUID(body.subscription_id),
             owner=UUID(body.owner_id),
             base_version=body.base_version,
+            generation=body.generation,
             items=items,
             now=now,
         ),

@@ -4265,6 +4265,8 @@ No confirmed executor, a refusal or a transport error: the row stays, the log sa
 so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again.
 The device never writes a
 renewal the hub did not hand back to it.
+To a hub whose `central.api` is 4 or more it names the generation of the row, the digest of the signature of the record the renewal replaces (04-crypto.md §4.15c).
+An older hub cannot tell a login from the one stored before it under the same ID, so its `confirmed: true` deletes nothing: the row stays and the log says so once (`runner.central handover_unproven … reason=hub_api`).
 A renewal of a ChatGPT login goes only to an executor that announced `central.program_renewal`: the hub stores no copy for an older one, which would keep the row as a Claude one, and answers `handed: false` while no other executor takes it.
 
 **A central executor takes them** (`central.renewals.take`, only while a valid certificate names the installation):
@@ -4281,7 +4283,9 @@ refused only once its verified copy reached the hub's head (`central.platform_he
 know yet waits for the log (`reason=sender_unknown`); a record it is itself writing a renewal for, or of which it took
 another entry not yet confirmed, is taken after that one ended.
 A refusal closes only this executor's copy at the hub.
-Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+An entry with a generation is taken only when its second signature verifies and the opened base record yields that generation; one without comes from an older runner and is taken as before.
+A kind that is no text of a known subscription kind is refused, and an entry that fails in any other way is logged by the name of its error, stays at the hub and never stops the entries after it (`take_failed`).
+Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `take_failed`, `confirm_failed`.
 
 **A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step
 `central_minted`, order 72): while `functions` names `revocation` and no valid certificate names this installation,

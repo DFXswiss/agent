@@ -125,7 +125,7 @@ def test_the_executor_reads_the_hand_over_of_its_operations(scene: Scene, ops: O
     operation, _session = scene.handed()
     boot_key, boot_sig = ops.desk.rows("SELECT boot_key, boot_sig FROM hub.operation WHERE id = %s", operation)[0]
     section = central(scene, scene.executor)
-    assert section["api"] == device_state.API == 3
+    assert section["api"] == device_state.API >= 3
     [entry] = [row for row in section["operations"] if row["operation_id"] == operation]
     assert (entry["handover"], entry["boot_key"], entry["boot_sig"]) == (
         True,

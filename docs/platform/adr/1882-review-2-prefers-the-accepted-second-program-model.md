@@ -1497,6 +1497,7 @@ The primary records are alike since the sections above; this one closes what was
    The holder a session's row keeps names it too (`owner:<owner>:<record>`); a row of a release before, without the record, counts as the owner's record until the guest took the next delivery.
 3. **A renewal of the second program is handed over too.**
    It goes to a central executor that announced `central.program_renewal`; while none did, `handed` is `false` and the device writes the renewal itself as before ([ADR-538](538-a-runner-is-only-hardware.md) section 7 step P2).
+   Since pull request #4294 the row at the hub keeps the kind it was handed over with, and a hand-over of either program names the login it belongs to.
 4. **A token of either program is entered by hand.**
    The one of the first names no account, so its address is required, and no expiry, so none is taken.
 5. **A login writes one record.**
