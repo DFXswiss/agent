@@ -1000,20 +1000,8 @@ def _settle(
             keys = read.examined.get(pull)
             gone = frozenset(through.get(pull, ()))
             of = frozenset(wgs.get(pull, set()) | {key[0] for key in keys or ()})
-            if newer:
-                # settled by a newer pass and its attempt's outcome taken here: due now, so the next pass reads whether
-                # another attempt is live, and nothing waits on this pass's older snapshot - on the newer pass's build
-                # and mark, never an older build written back (Review 1 of #4320 at 2fed9df8); a due one stays
-                if entry is not None and not _due(entry, now):
-                    old = entry.built > built
-                    WAITING[pull] = Waiting(
-                        max(built, entry.built),
-                        next(_TURNS),
-                        wgs=of,
-                        decided=frozenset() if old else gone,
-                        generation=generation,
-                        settled=entry.settled,
-                    )
+            if newer and entry is not None:
+                WAITING[pull] = _ended_after(entry, built, now, of=of, gone=gone, generation=generation)
                 continue
             done = keys is not None and keys <= gone
             if pull in ordered:
@@ -1028,22 +1016,47 @@ def _settle(
                 WAITING[pull] = Waiting(built, next(_TURNS), again=True, until=until, wgs=of, settled=stamp)
             elif entry is None or not _due(entry, now):
                 WAITING[pull] = Waiting(built, next(_TURNS), wgs=of, decided=gone, generation=generation, settled=stamp)
-            elif entry.built <= built and gone:  # keeps its turn; overtaken, the generation no longer matches: nothing
-                # skipped. Split by this pass: due now, also one that was due again (Review 2 of #4209 at ac436270)
-                WAITING[pull] = entry._replace(
-                    built=built, again=False, until=None, decided=gone, generation=generation, settled=stamp
-                )
-            elif entry.built < built and (entry.again or entry.until is not None):
-                # not reached, of a newer build a build's own pass read: due now as `_enter` makes it, and settled,
-                # so no older pass writes the older build back to wait (Review 1 of #4320 at 2fed9df8)
-                WAITING[pull] = Waiting(built, next(_TURNS), wgs=entry.wgs, settled=stamp)
-            elif entry.built <= built:
-                # taken but not reached (a lock, `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`): it stays as it was, so it
-                # never stands ahead of one a write wakes later (Review 1 of #4320 at 3eb9e02f); a newer build read
-                # keeps its place, as `_enter` keeps a due one's, and is settled like the one above
-                settled = stamp if entry.built < built else entry.settled
-                WAITING[pull] = entry._replace(built=built, decided=frozenset(), generation=generation, settled=settled)
+            else:
+                WAITING[pull] = _unfinished(entry, built, gone, generation, stamp)
         _bounded(now)
+
+
+def _ended_after(
+    entry: Waiting, built: datetime, now: datetime, *, of: frozenset[str], gone: frozenset[Key], generation: int
+) -> Waiting:
+    """A pull request a newer pass settled (`Waiting.settled`) and of which this older pass took an attempt's outcome
+    (`_settle` with `ended`): due now, so the next pass reads whether another attempt is live, and nothing waits on this
+    pass's older snapshot - on the newer pass's build and mark, never an older build written back (Review 1 of #4320 at
+    2fed9df8), with the links this pass decided only on that same build. A due one stays as it is."""
+    if _due(entry, now):
+        return entry
+    same = entry.built <= built
+    return Waiting(
+        max(built, entry.built),
+        next(_TURNS),
+        wgs=of,
+        decided=gone if same else frozenset(),
+        generation=generation,
+        settled=entry.settled,
+    )
+
+
+def _unfinished(entry: Waiting, built: datetime, gone: frozenset[Key], generation: int, stamp: int) -> Waiting:
+    """A due pull request the pass did not go through in full (`_settle`). Split by this pass: due now with its turn and
+    the links it decided, also one that was due again (Review 2 of #4209 at ac436270); overtaken, the generation no
+    longer matches, so nothing is skipped. Taken but not reached (a lock, `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`): it
+    stays as it was, so it never stands ahead of one a write wakes later (Review 1 of #4320 at 3eb9e02f) - unless the
+    pass (a build's own) read a newer build of it, which it takes as `_enter` does (due now when it was due again, its
+    place kept when it was due now) and settles, so no older pass writes the older build back to wait (Review 1 of
+    #4320 at 2fed9df8). One of a newer build than the pass read stays as it is."""
+    if entry.built > built:
+        return entry
+    if gone:
+        return entry._replace(built=built, again=False, until=None, decided=gone, generation=generation, settled=stamp)
+    if entry.built < built and (entry.again or entry.until is not None):
+        return Waiting(built, next(_TURNS), wgs=entry.wgs, settled=stamp)
+    settled = stamp if entry.built < built else entry.settled
+    return entry._replace(built=built, decided=frozenset(), generation=generation, settled=settled)
 
 
 def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = None, patient: bool = False) -> int:

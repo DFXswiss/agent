@@ -1129,7 +1129,7 @@ BUILDS = ((OLD_BUILD, OLD_BUILD), (OLD_BUILD, NEW_BUILD), (NEW_BUILD, NEW_BUILD)
 STARTS = ("none", "due now", "due again")
 
 
-def one_pass(pull: Any, outcome: str, built: Any) -> tuple[Any, set[Key], set[Any], set[Any]]:
+def one_pass(pull: Any, outcome: str, built: Any) -> tuple[Any, set[Any], set[Any], set[Any]]:
     """The read, the links decided, the pull requests ordered and those whose outcome was taken of one pass."""
     found = [(FIRST, built, pull), (SECOND, built, pull)]
     decided = {FIRST, SECOND}
@@ -1171,7 +1171,7 @@ def interleaved(start: str, older: str, newer: str, builds: Any, *, older_first:
     return before, hubdecide.WAITING.get(pull)
 
 
-def broken(start: str, older: str, newer: str, builds: Any, before: Any, entry: Any) -> list[str]:
+def broken(start: str, older: str, newer: str, builds: Any, *, before: Any, entry: Any) -> list[str]:
     """The invariants the entry breaks after both passes."""
     found, top = kind(entry), max(builds)
     held = {"live", "due now"}
@@ -1200,7 +1200,7 @@ def broken(start: str, older: str, newer: str, builds: Any, before: Any, entry: 
     return out
 
 
-def links(outcome: str) -> set[Key]:
+def links(outcome: str) -> set[Any]:
     """The links a pass with this outcome decided (`one_pass`)."""
     return {"split": {FIRST}, "not reached": set()}.get(outcome, {FIRST, SECOND})
 
@@ -1221,7 +1221,7 @@ def test_two_overlapping_passes_keep_every_invariant() -> None:
         before, entry = interleaved(start, older, newer, builds, older_first=older_first)
         if start == "due now" and builds == (OLD_BUILD, OLD_BUILD):
             table[(older_first, older, newer)] = kind(entry)
-        for invariant in broken(start, older, newer, builds, before, entry):
+        for invariant in broken(start, older, newer, builds, before=before, entry=entry):
             build = {OLD_BUILD: "same", NEW_BUILD: "both newer"}[builds[0]] if builds[0] == builds[1] else "newer"
             first = "older first" if older_first else "newer first"
             failures.append(f"{invariant}: from {start}, older {older}, newer {newer}, {build} build, {first}")
