@@ -1230,7 +1230,6 @@ def test_an_admin_opts_a_pull_request_out_before_any_task_is_linked(
     pull = pulls.new(scene_.org, desk.wg, wg_id=None)
     assert setting(checkpoints, pull, "off", scene_.writer.browser)[0] == 403
     assert setting(checkpoints, pull, "off", scene_.reader.browser)[0] == 403
-    assert setting(checkpoints, pull, "off", scene_.stranger.browser)[0] == 403
     assert desk.rows("SELECT count(*) FROM hub.pr_fix_setting") == [(0,)]
     status, body = setting(checkpoints, pull, "off", scene_.admin.browser)
     assert status == 200, body
@@ -1250,6 +1249,28 @@ def test_an_admin_opts_a_pull_request_out_before_any_task_is_linked(
     assert rows(checkpoints) == []
     assert setting(checkpoints, linked_pull, "on", scene_.reader.browser)[0] == 403
     assert setting(checkpoints, linked_pull, "on", scene_.writer.browser)[1]["effective"] is True
+
+
+def test_the_setting_never_tells_an_outsider_whether_a_pull_request_exists(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect of Review 2 of #4430: a person of another organization, and one removed from this one, got `403` for a
+    pull request the hub holds and `404` for one it does not. Both answers are the same `404` now, with a linked task
+    and without one."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    held, _task, _session = linked(checkpoints, pulls)
+    unlinked = pulls.new(scene_.org, desk.wg, wg_id=None)
+    absent = dataclasses.replace(held, number=999)
+    desk.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        scene_.org,
+        scene_.reader.id,
+    )
+    for outsider in (scene_.stranger.browser, scene_.reader.browser):
+        for pull in (held, unlinked, absent):
+            assert setting(checkpoints, pull, "off", outsider) == (404, {"error": "not_found"}), pull
+    assert desk.rows("SELECT count(*) FROM hub.pr_fix_setting") == [(0,)]
+    assert setting(checkpoints, held, "off", scene_.writer.browser)[0] == 200
 
 
 @pytest.mark.parametrize("level", ["read", None])
