@@ -136,8 +136,7 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
    JSON pointer of the problem. The file is read again on every poll for each head the controller follows
    (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
-   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one, at once
-   unless GitHub has not taken the `failure` of a heavy check yet (`_followed`). The key
+   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
    of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
    earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
    not count them.
@@ -279,10 +278,11 @@ reason=<expired|full|kind>`). A followed head that posts a status drops the one 
 (`_overtake`), and a restart loses them all. Where the same pull request is followed again on the same commit after a
 restart and reports the context itself, its earlier turn posts no last word there (`_reported`). Where
 another pull request reports the context on the same commit, a last word gives way to it and the other one's status is
-posted again (`_yields`). So that this does not lose a result the merge gate refuses an open pull request by, a head
-whose base changed the definition ends only once GitHub took the `failure` of its heavy checks or refused it for
-good, at the latest after `OUTDATED_KEEP_S` (10 min, `_followed`). The link of a last word is the head's page, as for
-every status of a check.
+posted again (`_yields`). Only the `failure` of a heavy check whose base changed the definition does not
+(`Leftover.stays`): its pull request keeps the commit and the merge gate refuses it by that result, so every other last
+word on the context gives way to it. The other pull request's status is posted again once that `failure` is dropped
+(`_drop`) or its pull request left the commit to the other one (`_left`). The link of a last word is the head's page,
+as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -501,12 +501,6 @@ def posts_check(repository: Repository, run: Run) -> bool:
     return repository.per_check or run.check.heavy
 
 
-def owes_failure(run: Run) -> bool:
-    """Whether a heavy check failed and GitHub has not taken that `failure` yet, nor refused it for good."""
-    want = run.want
-    return run.check.heavy and want is not None and want[0] == "failure" and want not in (run.posted, run.refused)
-
-
 def priority_of(pull: Pull, release: bool) -> int:
     """The rank of a head's checks when room is short (module docstring, "queued"): a release pull request, then a
     repair of the target branch, then every other. Title and labels decide only this order, never whether a check
@@ -714,9 +708,6 @@ class Run:
     """`waiting` is the runner's reason of a held check whose Review 1 read the runner did not answer
     (`Controller._hold`): once the check is released, the reason is gone at once and its next wait counts anew."""
 
-    refused: tuple[str, str] | None = None
-    """The status (`want`) GitHub refused for good (`PERMANENT`); nothing waits for it (`owes_failure`)."""
-
     @property
     def suffix(self) -> str:
         """The end of the check's key in the runner: nothing for the first attempt, `#<n>` after `n` stops."""
@@ -750,12 +741,6 @@ class Head:
     """The base's definition is invalid: the head reports the reason on `agent/ci` (`extra`, `Controller._reported`)."""
     definition: bytes | None = None
     """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
-    outdated_at: float | None = None
-    """Since when (the controller's clock) the head stays under a definition its base changed, because GitHub has not
-    taken the `failure` of a heavy check yet (`Controller._followed`)."""
-    successor: tuple[Check, ...] = ()
-    """While `outdated_at` is set: the checks of the definition that replaces the head's (none: it has none, or it is
-    invalid)."""
     reviewed: bool = False
     """The head's Review 1 counted at the last answer of `Controller._review1`; its checks, light and heavy, start only
     when the answer before the start counts it (ADR-655, ADR-902)."""
@@ -892,9 +877,6 @@ posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERM
 new status on the same commit and context (`Controller._overtake`)."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
-OUTDATED_KEEP_S = 600.0
-"""How long at most a head stays under a definition its base changed, until GitHub took the `failure` of a heavy check
-(`Controller._followed`): enough for a passing fault of GitHub, and the new checks do not wait long."""
 PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
 """Refusals that a later post does not change (the commit is gone, GitHub refuses the status for good, or the client
 refuses its text, ADR-657)."""
@@ -912,6 +894,14 @@ class Leftover:
     link: str | None
     since: float
     """When the head was superseded (the controller's clock)."""
+    stays: int | None = None
+    """The pull request whose heavy check's `failure` this is, when its turn ended because its base changed the
+    definition: the merge gate still refuses it by that result (`merge.failed_earlier`), so it does not give way to an
+    older status of another pull request (`Controller._last_word`, `_left`). None for every other last word."""
+
+    def beside(self, other: Leftover) -> bool:
+        """Whether both are statuses of the same commit and context."""
+        return (self.repository.key, self.sha, self.context) == (other.repository.key, other.sha, other.context)
 
 
 LEDGER = "open-heads.json"
@@ -1654,6 +1644,7 @@ class Controller:
             await self._starts(repository, pulls, starts)
             for pull in pulls:
                 await self._supersede(repository, pull)
+            self._left(repository, pulls)
             await self._settle(repository, pulls)
         for repository, pulls in listed:
             for pull in pulls:
@@ -2399,10 +2390,7 @@ class Controller:
     async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:
         for key, head in list(self.heads.items()):
             if head.repository.key == repository.key and head.number not in open_numbers:
-                if head.outdated_at is None:
-                    await self._end_head(head, "closed")
-                else:  # its base's change ended it but for the wait (`_followed`): the same last words, it may reopen
-                    await self._end_head(head, "superseded", NEW_DEFINITION)
+                await self._end_head(head, "closed")
                 del self.heads[key]
         for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
             del self.refused[key]
@@ -2638,14 +2626,12 @@ class Controller:
             del self.start_intents[next(iter(self.start_intents))]
 
     def _start_judged(self, intent: StartIntent) -> str | None:
-        """The end of an intent by the definition its head is followed with (`_start_end`), or by the one that replaces
-        it soon (`Head.successor`, so it never expires at the hub meanwhile), None while it waits. A
+        """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
         refusal is final, so a name no check holds waits while the start may be one the hub ordered itself."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
-        checks = head.checks if head.outdated_at is None else head.successor
-        if all(any(orders_check(check, {name}) for check in checks) for name in intent.names):
+        if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
         return None if intent.unsure else UNKNOWN_CHECK
 
@@ -2731,8 +2717,9 @@ class Controller:
         head's digest (`definition.stamped`). A check whose `error` end waits for the hub's retry decision
         (`Run.awaiting`) had ended and was audited already: nothing is cancelled, the decision is dropped (the schedule
         no longer applies to a head that is not checked any more), and its status is that of an open check. An ended
-        check of a superseded head keeps its final status, posted now when GitHub had not taken it. A status GitHub
-        refuses here is posted again on later ticks (`_last_word`)."""
+        check of a superseded head keeps its final status, posted now when GitHub had not taken it; the `failure` of a
+        heavy one stays also beside another pull request when the base changed the definition (`Leftover.stays`). A
+        status GitHub refuses here is posted again on later ticks (`_last_word`)."""
         repository = head.repository
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
@@ -2741,7 +2728,8 @@ class Controller:
             if run.state in FINAL and not waited:
                 word = run.want if run.want != run.posted else None  # the final status GitHub had not taken
                 if reason == "superseded" and word is not None and posts_check(repository, run):
-                    await self._last_word(head, run.check.context, word)
+                    stays = note == NEW_DEFINITION and run.check.heavy and word[0] == "failure"
+                    await self._last_word(head, run.check.context, word, stays=stays)
                 continue
             if not waited:
                 if run.check_id is not None:
@@ -2852,48 +2840,26 @@ class Controller:
         """True while the controller follows the pull request's current head under the base's current definition: its
         light checks may start now (`Head.light`), a pending manual command is taken, and `_grow` adds what may run. The
         head followed here is the pull request's current head (`_supersede` ended an older one); a head whose base
-        changed the definition ends (`superseded`): False, so the pull request is decided anew. It ends at once, except
-        while GitHub has not taken the `failure` of a heavy check yet: the merge gate refuses the pull request by it
-        also under the new definition (`merge.failed_earlier`), so the head stays as it is and posts it on every tick
-        (`_post`), for at most `OUTDATED_KEEP_S`, and not when GitHub refuses it for good (`owes_failure`). A command
-        waits for the new definition then, a start of the hub is judged by it at once (`Head.successor`)."""
+        changed the definition ends at once (`superseded`): False, so the pull request is decided anew."""
         head = self.heads.get(key)
         if head is None:
             return False
         read, raw = await self._definition(repository, pull.base_ref)
-        # once the change was seen, a failed read neither ends the wait nor extends it, and gives the head no command
-        if raw == head.definition if read else head.outdated_at is None:
-            head.outdated_at = None
-            await self._refresh_light(head, repository, pull)
+        if not read or raw == head.definition:
+            head.light = light_allowed(pull)
+            # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
+            # starts only while the records decide (`Head.paused`)
+            head.recorded = not head.light and await self._recorded(repository, pull)
+            head.light = head.light or head.recorded
+            await self._pause(head)
             self._take_orders(key, head)
             if await self._grow(head):
                 self.pending.pop(key, None)
                 self._log_release(head)
             return True
-        if any(owes_failure(run) for run in head.runs):
-            if head.outdated_at is None:
-                head.outdated_at = self.clock()
-            if read:
-                head.successor = ()
-                if raw is not None:
-                    with contextlib.suppress(DefinitionError):
-                        head.successor = parse(raw)
-            if self.clock() - head.outdated_at < OUTDATED_KEEP_S:
-                await self._refresh_light(head, repository, pull)
-                return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
         del self.heads[key]
         return False
-
-    async def _refresh_light(self, head: Head, repository: Repository, pull: Pull) -> None:
-        """Whether the light checks of a followed head may run now (`Head.light`), and stop those that may not
-        (`_pause`)."""
-        head.light = light_allowed(pull)
-        # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
-        # starts only while the records decide (`Head.paused`)
-        head.recorded = not head.light and await self._recorded(repository, pull)
-        head.light = head.light or head.recorded
-        await self._pause(head)
 
     async def _pause(self, head: Head) -> None:
         """ADR-889 rule 1 for a pull request that became a draft without the label `ci` again: a light check of it that
@@ -2942,6 +2908,21 @@ class Controller:
         unchanged."""
         posted = (head.repository.key, head.sha, context)
         self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
+
+    def _left(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Drop a waiting `failure` (`Leftover.stays`) whose pull request has left the commit, closed or with a newer
+        head, to another open one, whether the controller follows them or not: it says nothing about that one, whose
+        status is posted again (`_yields`). On a commit of no other open pull request it waits on: the pull request may
+        come back to it."""
+        numbers: dict[str, set[int]] = {}
+        for pull in pulls:
+            numbers.setdefault(pull.head_sha, set()).add(pull.number)
+        for item in list(self.leftovers):
+            there = numbers.get(item.sha)
+            if item.stays is None or item.repository.key != repository.key or not there or item.stays in there:
+                continue
+            self.leftovers.remove(item)
+            self._yields(item, item.stays)
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
@@ -3672,10 +3653,11 @@ class Controller:
             ):
                 head.summary_posted = summary
 
-    async def _last_word(self, head: Head, context: str, word: tuple[str, str]) -> None:
+    async def _last_word(self, head: Head, context: str, word: tuple[str, str], *, stays: bool = False) -> None:
         """Post the last status (`word`: state and description) of a superseded head on `context` (a check's own or
         the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`), unless it gives way to
-        another pull request on the commit (`_yields`)."""
+        another pull request on the commit (`_yields`). One that `stays` (`Leftover.stays`) never does, and the older
+        last words that wait on the context go, since a later post of one would hide it."""
         state, description = word
         item = Leftover(
             head.repository,
@@ -3685,8 +3667,11 @@ class Controller:
             stamped(head.version, description),
             self.target(head),
             self.clock(),
+            head.number if stays else None,
         )
-        if not self._yields(item, head.number):
+        if stays:
+            self.leftovers = [old for old in self.leftovers if old.stays is not None or not old.beside(item)]
+        if stays or not self._yields(item, head.number):
             self._leave(item)
             await self._flush(item)
 
@@ -3714,8 +3699,10 @@ class Controller:
         """Whether `item`, the last word of the pull request `number`, gives way to another followed pull request that
         reports the context on the same commit. That one posts its status there once more on the next tick (`_post`),
         since the last one GitHub took may be of `number`; an old last word would replace it, and nothing would post it
-        again. While `number` stays open on the commit, its base's change waits up to `OUTDATED_KEEP_S` for GitHub to
-        take a heavy check's `failure`, by which the merge gate refuses it, before that could give way (`_followed`)."""
+        again. It gives way to a waiting `failure` that stays (`Leftover.stays`) as well; nobody posts again then, since
+        that would drop the `failure` (`_overtake`)."""
+        if any(other.stays is not None and other.beside(item) for other in self.leftovers):
+            return True
         found = False
         for head in self.heads.values():
             if head.number == number or (head.repository.key, head.sha) != (item.repository.key, item.sha):
@@ -3728,7 +3715,10 @@ class Controller:
         return found
 
     def _drop(self, item: Leftover, reason: str) -> None:
+        """Give a leftover up; one that stayed (`Leftover.stays`) gives way to another pull request only now."""
         self.leftovers.remove(item)
+        if item.stays is not None:
+            self._yields(item, item.stays)
         self.log(f"ci.leftover_dropped reason={reason}")
 
     async def _flush(self, only: Leftover | None = None) -> None:
@@ -3845,10 +3835,6 @@ class Controller:
         except GitHubUnavailable as error:
             self.metrics.github["status"] += 1
             self.log(f"ci.github_failed call=status error={error.kind}")
-            if error.kind in PERMANENT:
-                for run in head.runs:
-                    if run.check.context == context:
-                        run.refused = run.want
             return False
         return True
 

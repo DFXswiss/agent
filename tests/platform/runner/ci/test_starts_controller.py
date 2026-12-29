@@ -211,10 +211,9 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     assert control.start_intents == {}
 
 
-def test_a_start_is_judged_by_a_changed_definition_that_waits_for_a_failure(tmp_path: Path) -> None:
-    """Reviews 1 and 2 of #4148: the head stays under the old definition until GitHub took the `failure` of its heavy
-    check. A start that names a check only the new definition has is taken at once, so it does not expire at the hub,
-    and its check runs once the new definition applies."""
+def test_a_start_runs_under_a_changed_definition_while_a_failure_waits(tmp_path: Path) -> None:
+    """Reviews of #4148: GitHub refuses the `failure` of the old definition's heavy check. That holds no start up: one
+    that names a check only the new definition has is taken and runs."""
     control, link, github, clock, _logs = _setup(tmp_path)
     link.hub.starts[START] = start(checks=("unit",))
     _ticks(control, clock, 3)
@@ -225,13 +224,10 @@ def test_a_start_is_judged_by_a_changed_definition_that_waits_for_a_failure(tmp_
     github.files["develop"] = HEAVY_DEFINITION.replace(b'"lint"', b'"lint-new"')
     _ticks(control, clock, 1)
     link.hub.starts[OTHER] = start(OTHER, checks=("lint-new",))
-    _ticks(control, clock, 2)
+    _ticks(control, clock, 3)
     assert link.ops("start_end") == [TAKEN, {**TAKEN, "start_id": OTHER}]
-    assert _started(link) == [(7, SHA, "unit")]
-    github.fail["status"] = []
-    _ticks(control, clock, 4)
-    assert len(link.ops("start_end")) == 2
     assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint-new")]
+    assert [item.state for item in control.leftovers if item.context == "agent/unit"] == ["failure"]
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["in both lists", "in automatic alone"])

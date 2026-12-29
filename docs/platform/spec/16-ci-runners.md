@@ -2189,7 +2189,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    The file is read again on every poll for each
    followed head (conditional requests); when the base changed it, the head's unfinished checks end (`superseded`,
    status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
-   definition, at once unless GitHub has not taken the `failure` of a heavy check yet (step 6).
+   definition.
    Statuses an earlier definition left on the head stay until its next head; the merge gate does not
    count them (step 7):
 
@@ -2342,10 +2342,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    that context itself, its earlier turn posts no last word there: the newer status stays.
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
    status is posted again.
-   So that this does not lose a result the merge gate refuses an open pull request by, a head whose base changed the definition
-   ends only once GitHub took the `failure` of its heavy checks or refused it for good, at the latest after 10 min.
-   Meanwhile a manual command waits for the new definition, a start of the hub is judged by it and its checks run once it
-   applies, and a pull request that closes gets the last words of a changed definition.
+   Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
+   request by that result, so every other last word on the context gives way to it.
+   Once it is dropped, or its pull request left the commit to another open one, the other one's status is posted again.
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
