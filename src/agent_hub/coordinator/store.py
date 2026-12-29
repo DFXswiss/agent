@@ -1107,7 +1107,7 @@ def _facts_of(
     from . import writes  # noqa: PLC0415 - the writes module reads this one
 
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
-    usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
+    usable = read and hubfacts.fresh((head, *pull[13:22]), now, repo=str(repo))  # p.head and p.base follow (ADR-1478)
     built = cast(dict[str, Any] | None, pull[14])
     kept = built if usable else None
     triage = switches is not None and switches.enabled(COORDINATOR_CHECK_TRIAGE)

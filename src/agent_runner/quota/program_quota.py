@@ -252,8 +252,8 @@ class RecordState(OwnerState):
     failures: int | None = None
     """The passing failures of the first reading of the version so far, None once it settled, `SPENT` once its early
     tries are used up (no new ones until a reading settles)."""
-    unopened: tuple[int, bool] | None = None
-    """The version that did not open in the last read (logged once per version), None when it opened."""
+    unopened: tuple[subscriptions.State, bool] | None = None
+    """The login that did not open in the last read (logged once per login), None when it opened."""
     ref: str | None = None
     """The account of the login the last read sent (`program_account.ref_of`), None for one that names none."""
 
@@ -382,17 +382,15 @@ class ProgramQuotaPoller:
                 account = provision.owner_account(KIND, body)
                 state.ref = program_account.ref_of(body)
         except cache.CredentialUnavailable as exc:
-            told = (item.version, self.told)  # told again once the hub takes the cause
+            told = (item.state, self.told)  # told again once the hub takes the cause
             if state.unopened != told:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
                 await self.gave_none(item, outcome.UNOPENED, now)
             state.unopened = told
-            await unopened.failed(
-                self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
-            )
+            await unopened.failed(self.context, self.desired, owner=item.owner, login=item.login, now=now)
             return None
         state.unopened = None
-        unopened.opened(self.context, item.id, item.version)
+        unopened.opened(self.context, item.login)
         if self._another(item, state):
             state.read, state.sig, state.failures = item.version, item.record.get("sig"), 0
         if token is None or account is None:
@@ -481,8 +479,8 @@ class ProgramQuotaPoller:
     ) -> None:
         """The endpoint refused the login (`refused`; module docstring, "result" and "need")."""
         became = await self._settled(item, now, status)
-        if became is Outcome.RENEWED:
-            state.next_at, state.failures = now, None  # its new version is read at the next tick
+        if became in (Outcome.RENEWED, Outcome.REPLACED):
+            state.next_at, state.failures = now, None  # its new login is read at the next tick
             return
         if became is Outcome.WAITS:
             self.line(f"program_renewal_waits owner={item.owner} id={item.id}")

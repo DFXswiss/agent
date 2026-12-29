@@ -53,11 +53,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    token after the other. One whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All
    of this belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its
    place gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before
-   its time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
-   timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) says nothing about the
-   login: no need is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
-   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round; that the reading failed
-   is told as after any other failure (`outcome`).
+   its time only when it still is the refused version. When another login stands in its place by the end of the
+   renewal, also one without a refresh token of its own, nothing is recorded of either and the new one is read next
+   (`Outcome.REPLACED`). A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any
+   other answer, a hub that is not reached) says nothing about the login: no need is reported, what was reported stays,
+   only the monitoring counts the time (`need.Watch.waits`), and the reading is tried again soon (`EARLY_RETRY_S`),
+   once per outage, then with every round; that the reading failed is told as after any other failure (`outcome`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -123,6 +124,8 @@ class Outcome(Enum):
     """A new version was written: it is read next."""
     WAITS = "waits"
     """The renewal failed, and the provider did not refuse it: nothing is known of the login yet."""
+    REPLACED = "replaced"
+    """Another login took the place of the refused one meanwhile: nothing is said of it, and it is read next."""
     SETTLED = "settled"
     """The reading counts as it is."""
 
