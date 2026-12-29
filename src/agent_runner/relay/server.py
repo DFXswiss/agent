@@ -406,6 +406,7 @@ class Relay:
                 owner_id=served.owner_id,
                 subscription_id=served.subscription_id,
                 kind=served.kind,
+                copy=None if served.secret is None else served.secret.record,
             )
         )
         self.log(f"relay.answer session_id={served.session_id} status={upstream.status}")

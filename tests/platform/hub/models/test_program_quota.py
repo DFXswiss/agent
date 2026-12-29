@@ -26,7 +26,7 @@ from agent_hub.usage import binding
 from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide, _limit, _log, _session
-from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
+from tests.platform.hub.models.test_program_limits import FAMILY, _claude, _now, _pinned, _record, _wait
 from tests.platform.hub.orgs.support import Actor
 
 FETCHED = "2026-12-16T12:00:00.000Z"
@@ -458,6 +458,51 @@ def test_only_the_elected_device_reports_with_and_without_a_central_executor(
     assert len(reads) == 1
     assert _read(keys) == ((1, 0) if family is None else (0, 1))
     assert _open(keys, key) == []  # the models area's handler took the full reading as well: the mark ended
+
+
+@pytest.mark.parametrize("used", [42, 100])
+@pytest.mark.parametrize("family", [None, FAMILY])
+def test_a_late_reading_of_the_login_before_ends_no_limit_of_the_new_one(
+    keys: Keys, family: str | None, used: int
+) -> None:
+    """The usage area drops it as one about the former login, so the models area's handler of the same item does nothing
+    either (`ItemContext.dropped`); the same reading of the new login ends what a reading ends."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    body, kind = _of_program(keys, family), "claude_subscription" if family is None else SECOND
+
+    def stored() -> dict[str, Any]:
+        [(record, sig)] = keys.rows(
+            "SELECT id::text, sig FROM hub.credential WHERE owner_id = %s AND kind = %s", writer.id, kind
+        )
+        return {"read_copy": {"id": record, "sig": b64u_encode(bytes(sig))}}
+
+    former = stored()
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", writer.id, kind)
+    _wait(keys, 1)
+    if family is None:
+        meter.subscribe(writer)
+    else:
+        _record(keys, "subscription")
+    session = _claude(keys) if family is None else _pinned(keys, "subscription")
+    key = limits.own_key(writer.id, family)
+    made = _wait(keys, 1)
+    _limit(keys, key, "exhausted", session, at=made, until=made + timedelta(hours=1))
+    _limit(keys, key, "exhausted", session, at=made, until=made + timedelta(hours=2))
+    keys.execute(
+        "UPDATE hub.access_limit SET reason = %s WHERE until = %s", limits.RETRY_AFTER, made + timedelta(hours=2)
+    )
+    _limit(keys, key, "blocked", session, at=made)
+    seeded = {("exhausted", None), ("exhausted", limits.RETRY_AFTER), ("blocked", None)}
+    assert set(_open(keys, key)) == seeded
+    now = _wait(keys, 1)
+    body |= {"windows": [_window("five_hour", used, format_time(now + timedelta(hours=3)))]}
+    body |= {"fetched_at": format_time(now)}
+    meter.desk.online(meter.low)
+    announce(keys, meter.low)
+    assert meter.status("quota", {**body, **former}, meter.low) == ("ok", None)
+    assert set(_open(keys, key)) == seeded
+    assert meter.status("quota", {**body, **stored()}, meter.low) == ("ok", None)
+    assert set(_open(keys, key)) == ({("exhausted", None)} if used == 42 else set())
 
 
 def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) -> None:
