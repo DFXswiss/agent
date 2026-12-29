@@ -375,7 +375,7 @@ class ProgramQuotaPoller:
 
     async def _login(self, item: Subscription, state: RecordState, now: float) -> Login | None:
         """The record's access token and account, opened for this read only; None when the record does not open (tried
-        again at the next tick, logged once per version) or is no login that can be read (no token or no account)."""
+        again at the next tick, logged once per login) or is no login that can be read (no token or no account)."""
         try:
             async with subscriptions.opened(self.context, item) as body:
                 token = provision.owner_secret(KIND, body)

@@ -21,7 +21,7 @@ record has its address when it is first listed:
   the provider's profile endpoint, where it has one, with its own token (`account.read_address`). The address the hub
   already holds for the owner under an older epoch is opened with that epoch's key and sealed again (`_stored`): a
   rotated key never makes a record nameless, whatever became of its login. When nothing names one, nothing is written
-  and the record is logged by its ID (`address_unknown id=…`), once per version, since the same login gets the same
+  and the record is logged by its ID (`address_unknown id=…`), once per login, since the same login gets the same
   answer: its owner logs it in again. While the hub holds no address of such a record, the readings report it with the
   need `address_unknown` (`need.unnamed`, `need.with_address`). An address the record names is stored
   whatever became of its login;
@@ -105,8 +105,9 @@ class AddressWriter:
                 self.line(f"addresses_failed owner={owner} error={type(exc).__name__}")
 
     async def _held(self, owner: str) -> dict[str, Subscription]:
-        """Every subscription record of the owner this device caches, by ID. One both caches hold at the same version is
-        taken from the primary one: the pollers read that login, and the other copy may be the one before it."""
+        """Every subscription record of the owner this device caches, by ID. One both caches hold is taken from the
+        primary one, whatever the versions: the pollers read that login, and the other copy may be the one before it,
+        also at a higher version."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
@@ -115,8 +116,7 @@ class AddressWriter:
                 if primary is not None:
                     version, record = primary
                     record_id = str(record["header"]["id"])
-                    if record_id not in found or found[record_id].version <= version:
-                        found[record_id] = Subscription(record_id, owner, True, int(version), record)
+                    found[record_id] = Subscription(record_id, owner, True, int(version), record)
         return found
 
     async def _owner(self, owner: str, now: float) -> None:
@@ -187,7 +187,7 @@ class AddressWriter:
 
     async def _address(self, item: Subscription, kept: object) -> str | None:
         """The record's address (`kept`: the one the hub holds, `_stored`); None while the provider gives no answer, and
-        for a record that names none (logged once per version, module docstring)."""
+        for a record that names none (logged once per login, module docstring)."""
         async with subscriptions.opened(self.context, item) as body:
             token, email = body.get("token"), body.get("email")
         source = source_of(item.kind)

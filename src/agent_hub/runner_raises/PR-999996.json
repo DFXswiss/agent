@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner keeps the former login of a subscription that was removed and stored again under the same ID at a lower version while it was offline, and never reads the new one."}

@@ -23,7 +23,7 @@ from agent_runner.sessions import service as session_service
 from agent_runner.sync.http import HubRefusal
 
 from .identity_kit import ORG_A
-from .kit import ALICE, BOB, Env, Stored, ck, kit_env, make_record, opened_addresses, seal_request
+from .kit import ALICE, BOB, WALL, Env, Stored, ck, kit_env, make_record, opened_addresses, seal_request
 from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
@@ -151,11 +151,71 @@ def test_a_primary_record_stored_again_at_the_same_version_is_fetched_by_its_id_
     run(store_dsn, body)
 
 
-def test_a_refused_record_is_asked_for_with_every_list_but_not_for_a_proof(store_dsn: str) -> None:
+def test_a_primary_record_stored_again_at_a_lower_version_is_fetched_by_its_id_too(store_dsn: str) -> None:
+    """The device read once that the primary record is gone, then the new one; the copy by its ID is the former login,
+    and its version does not refuse the new one, whatever time it was signed at."""
+
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
-        record = hub.add(subscription_body(), owner=ALICE)
+        record = hub.add(subscription_body(), owner=ALICE, primary=True, version=3)
+        await cache.fetch(env.context, ALICE, KIND)
         assert await subscriptions.sync_owner(env.context, ALICE) is True
+        del env.hub.records[(ALICE, KIND)]
+        assert await cache.fetch(env.context, ALICE, KIND) is None
+        hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
+        await cache.fetch(env.context, ALICE, KIND)
+        hub.asked.clear()
+        for _ in range(2):
+            assert await subscriptions.sync_owner(env.context, ALICE) is True
+            assert hub.asked == [record]
+        async with env.pool.connection() as conn:
+            found = await subscriptions.cached(conn, record)
+        assert found is not None
+        assert (found.version, found.record) == (1, hub.served[record].record)
+        assert "record_refused" not in env.log()
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+def test_only_a_record_signed_later_takes_the_place_of_a_higher_version(store_dsn: str, owner: str, kind: str) -> None:
+    """A record removed and stored again while the device was away begins at version 1 again. A former version, which a
+    hub that was set back lists too, was signed earlier and never replaces the cached login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck(owner=owner)
+        record = hub.add(subscription_body(), owner=owner, kind=kind, version=3)
+        former = hub.served[record].record
+        assert await subscriptions.sync_owner(env.context, owner, kind) is True
+        for ts in (WALL - 1, WALL, WALL + 1):
+            other = subscription_body("double-subscription-token-2")
+            hub.add(other, owner=owner, kind=kind, record_id=record, ts=ts)
+            hub.asked.clear()
+            assert await subscriptions.held_at_hub(env.context, owner, record, kind) == subscriptions.STORED
+            assert hub.asked == []  # a proof reads no record that may be refused each time
+            assert await subscriptions.sync_owner(env.context, owner, kind) is True
+            async with env.pool.connection() as conn:
+                found = await subscriptions.cached(conn, record, kind)
+            assert found is not None
+            assert found.record == (hub.served[record].record if ts > WALL else former)
+        assert env.log().count(f"record_refused id={record} code=version_conflict") == 2
+        assert f"record_stored_again id={record} version=1" in env.log()
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("held", [None, 1, 2])
+def test_a_refused_record_is_asked_for_with_every_list_but_not_for_a_proof(store_dsn: str, held: int | None) -> None:
+    """`held`: the version cached here, None for no record; the refused answer is version 2."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        if held is not None:
+            hub.add(subscription_body(), owner=ALICE, version=held, record_id=record)
+        assert await subscriptions.sync_owner(env.context, ALICE) is True
+        hub.add(subscription_body(), owner=ALICE, version=2, record_id=record)
         hub.served[record].record["sig"] = make_record({"token": "other"})["sig"]
         with pytest.raises(RecordRefused):
             await subscriptions.fetch(env.context, record)

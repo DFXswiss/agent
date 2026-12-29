@@ -8,11 +8,11 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - `fetch(context, id)`: `GET /v1/device/subscriptions/{id}` -> `{owner_id, primary, record}`, verified before it is
   cached: the header names the asked ID, the answer's owner and the kind, the author is the owner, the owner's agent
   or an eligible device (`cache.verify_record`), and no rollback (a version older than the cached one is
-  `version_conflict`). `404` purges the cached row; a refused record is not cached, logged and audited
-  (`runner.inbound_rejected`, source `credential`, target the record ID); other refusals and transport errors
-  propagate.
+  `version_conflict`, but not a record removed and stored again under its ID: `cache.stored_again`). `404` purges the
+  cached row; a refused record is not cached, logged and audited (`runner.inbound_rejected`, source `credential`,
+  target the record ID); other refusals and transport errors propagate.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
-  names in a newer version than cached are fetched, those whose last answer was refused here (`cache.refused`), and one
+  names in another version than cached are fetched, those whose last answer was refused here (`cache.refused`), and one
   of the first program the primary cache holds as another login of the same version (`_outdated`); cached ones it no
   longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
@@ -336,10 +336,17 @@ async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str,
         if primary and kind != KIND:
             await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
             return found
-        async with session(context.pool) as conn:
+        async with session(context.pool) as conn, conn.transaction():
             current = await cached(conn, record_id, kind)
             if current is not None and current.version > found.version:
-                raise RecordRefused("version_conflict")
+                if not cache.stored_again(current.record, found.record):
+                    raise RecordRefused("version_conflict")
+                # only the login compared here gives way: `_store` leaves a newer one another writer put there
+                await conn.execute(
+                    "DELETE FROM runner.subscription_cache WHERE id = %s AND record->>'sig' = %s",
+                    (record_id, current.state[1]),
+                )
+                _line(context, f"record_stored_again id={record_id} version={found.version}")
             await _store(conn, found)
     except RecordRefused as refused:
         _line(context, f"record_refused id={record_id} code={refused.code}")
@@ -432,11 +439,22 @@ def _drop_refused(context: Any, owner: str, kind: str, listed: Mapping[str, int]
 
 
 def _outdated(held: Login | None, version: int, read: Login | None) -> bool:
-    """The listed `version` of a record is not the login `held` here. The list names no signature; the login `read` as
-    the owner's primary one tells that the record was stored again at the same version."""
-    if held is None or held[1] < version:
+    """The listed `version` of a record is not the login `held` here; a lower one is a record stored again, or a list
+    older than this device's own write, which the fetch tells. The list names no signature; the login `read` as the
+    owner's primary one tells that the record was stored again at the same version."""
+    if held is None or held[1] != version:
         return True
     return read is not None and read[:2] == held[:2] and read[2] != held[2]
+
+
+async def _fetch_listed(context: Any, owner: str, record_id: str, kind: str) -> None:
+    """`fetch` of a listed record; a failure is logged and noted (`cache.read_failed`)."""
+    try:
+        await fetch(context, record_id, kind)
+    except Exception as exc:
+        detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
+        _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
+        cache.read_failed(context, owner, exc)
 
 
 async def sync_listed(
@@ -467,17 +485,16 @@ async def sync_listed(
                 await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
             continue
         # one whose last answer this device refused is asked for again, like an owner's primary record: the cached login
-        # may be a former one of the same version, which the list does not tell. Not for a proof, which only needs the
-        # list and is asked for with every try of a pending renewal
-        refused = not proof and (record_id, kind) in cache.refused(context)
-        if not refused and not _outdated(held.get(record_id), version, read):
+        # may be a former one of the same version, which the list does not tell. A proof only needs the list and is
+        # asked for with every try of a pending renewal, so it reads no record whose answer may be refused each time
+        login, refused = held.get(record_id), (record_id, kind) in cache.refused(context)
+        lower = login is not None and version < login[1]
+        if (proof and (refused or lower)) or not (refused or _outdated(login, version, read)):
             continue
-        try:
-            await fetch(context, record_id, kind)
-        except Exception as exc:
-            detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
-            _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
-            cache.read_failed(context, owner, exc)
+        if lower and read is not None and read[:2] == (record_id, version):
+            # the primary cache holds the listed login already: the copy by ID is the former one, never to refuse it
+            await _delete(context, record_id, kind)  # no purge: the record exists
+        await _fetch_listed(context, owner, record_id, kind)
     if primary and not proof:  # a proof's caller reads the primary record itself (`read_primary`)
         await _primary_replaced(context, owner, kind, primary)
     return listed, primary
