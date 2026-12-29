@@ -79,6 +79,17 @@ export class SubHub {
       return this.handle(method, id, options.body as Record<string, unknown>);
     };
     t.client.on('GET /v1/me/subscriptions', (_body, target) => firstOf(this.list(), target, 'total'));
+    // the primary record of either provider is written by its kind (`putPrimary`); without one the credential world's
+    for (const kind of ['claude_subscription', 'openai_subscription']) {
+      const put = `PUT /v1/me/credentials/${kind}`;
+      const stored = t.client.routes.get(put);
+      t.client.on(put, (sent, target) => {
+        const id = this.primaryOf(kind);
+        if (id !== undefined) return this.putPrimary(id, sent as Record<string, unknown>);
+        if (stored === undefined) throw new HubError('not_found', 404);
+        return stored(sent, target);
+      });
+    }
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
     // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
     // `assertListPair` refuses
@@ -164,6 +175,20 @@ export class SubHub {
     const row = this.rows.get(id);
     if (row === undefined || row.version !== version || (row.record as Sealed).sig !== sig)
       throw new HubError('version_conflict', 409, { compared: id });
+  }
+
+  private primaryOf(kind: string): string | undefined {
+    const own = [...this.rows].find(([, row]) => row.primary && (row.kind ?? 'claude_subscription') === kind);
+    return own?.[0];
+  }
+
+  /** `PUT /v1/me/credentials/{kind}` over the primary record: it stays the primary one, and a write that does not say
+   *  `same_login` is a new login, which names its account. */
+  private putPrimary(id: string, body: Record<string, unknown>) {
+    checkAddresses(body as unknown as AddressedWrite, body.same_login !== true, []);
+    const stored = this.handle('PUT', id, body);
+    this.rows.set(id, { ...this.rows.get(id)!, primary: true });
+    return stored;
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {

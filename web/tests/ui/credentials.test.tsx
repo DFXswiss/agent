@@ -939,6 +939,17 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
   };
   const open = async () => fireEvent.click(await screen.findByTestId(at('connect')));
 
+  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+    const t = await programWorld();
+    await seed(t, kind, { ...body, ...(own && { mailbox: MAILBOX }) });
+    credentialsPage(t);
+    await screen.findByTestId(`credentials.item.${kind}`);
+    await open();
+    const automatic = await screen.findByTestId(at('mode.automatic'));
+    if (own) expect(automatic).toBeEnabled();
+    else expect(automatic).toBeDisabled();
+  });
+
   it('offers no device that cannot run it, names the cause and starts once one can', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -1161,17 +1172,26 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
   });
 
+  // only an automatic login of a stored record is compared with the account it had
   it.each([
-    [true, 'own account'],
-    [false, 'the account you want to add'],
-  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
+    [true, 'automatic', 'own account'],
+    [true, 'manual', 'the account you want to add'],
+    [false, 'automatic', 'the account you want to add'],
+    [false, 'manual', 'the account you want to add'],
+  ] as const)('names the way after a login the device did not store (stored: %s, %s)', async (held, mode, words) => {
     const t = await programWorld();
     const d = device(t);
+    await seed(t, 'mailbox', MAILBOX);
     if (held) await seed(t, kind, body);
     credentialsPage(t);
+    await screen.findByTestId('credentials.item.mailbox');
     if (held) await screen.findByTestId(`credentials.item.${kind}`);
     await open();
-    await start();
+    fireEvent.click(await screen.findByTestId(at(`mode.${mode}`)));
+    const address = screen.queryByTestId(at('email'));
+    if (address !== null) fireEvent.change(address, { target: { value: 'seat@example.com' } });
+    fireEvent.click(await screen.findByTestId(at('start')));
+    await screen.findByTestId(at('waiting'));
     await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
     expect(await screen.findByTestId(at('failed'))).toHaveTextContent(words);
   });
@@ -1267,9 +1287,9 @@ describe('the code of a login', () => {
 });
 
 describe('the login of the ChatGPT subscription', () => {
-  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+  it('is offered only a device that keeps the mailbox of its own record', async () => {
     const t = await programWorld();
-    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, mailbox: MAILBOX });
     // a device that would store the login without a mailbox the record holds, or gets meanwhile, is not offered
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     credentialsPage(t);
@@ -1279,9 +1299,7 @@ describe('the login of the ChatGPT subscription', () => {
     expect(failed).toHaveAttribute('data-code', 'device_outdated');
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
-    const automatic = await screen.findByTestId('openai-login.mode.automatic');
-    if (own) expect(automatic).toBeEnabled();
-    else expect(automatic).toBeDisabled();
+    expect(await screen.findByTestId('openai-login.mode.automatic')).toBeEnabled();
   });
 
   it('is not shown while multi_agent is off', async () => {

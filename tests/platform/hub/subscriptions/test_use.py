@@ -7,25 +7,32 @@ them the use of a record that comes to an organization or goes back to a person.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.credentials import records
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_PERSONAL
+from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL
 from agent_hub.models import limits
+from agent_hub.models.own_quotas import own_quotas
+from agent_hub.requests.store import expire_due
 from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import store
+from agent_hub.usage import outbox
+from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions import test_org_program_manage as second_program
 from tests.platform.hub.subscriptions.outcome_support import seen
+from tests.platform.kind_cases import each_kind
 
 KIND, SECOND = "claude_subscription", "openai_subscription"
 RESET: Json = {"resets_at": None, "severity": None}
@@ -283,6 +290,130 @@ def test_an_older_client_brings_a_record_back_without_a_mirror(desk: Any, kind: 
 
 
 @both_programs
+@pytest.mark.parametrize("named", ["organizations", "pool", "person", "unnamed"])
+def test_a_record_with_a_chosen_use_comes_back_as_a_further_one(desk: Any, kind: str, named: str) -> None:
+    """ADR-1882: a chosen use ends the mark, so a record whose use names anybody is no primary one when it comes back,
+    although the person holds none: as one it would serve its owner's sessions alone (`shared.RELEASABLE`). In doubt -
+    an older client names no use - it is a further one as well."""
+    studio = second_program._studio(desk)
+    admin, elsewhere = studio.scene.admin, str(uuid7())
+    use: Json = {
+        "organizations": {"pool": False, "orgs": [studio.org, elsewhere]},
+        "pool": {"pool": True, "orgs": []},
+        "person": {"pool": False, "orgs": [admin.id]},
+        "unnamed": {"pool": False, "orgs": []},
+    }[named]
+    record_id = str(uuid7())
+    stored = second_program._put(admin, _own(studio, kind, record_id), 0, use=use)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1}), stored.text
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, use)
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3, None if named == "unnamed" else use)
+    query = "SELECT owner_id::text, is_primary FROM hub.credential WHERE id = %s"
+    assert studio.rows(query, record_id) == [(admin.id, False)]
+    if named == "unnamed":
+        return
+    [(owner, pool, orgs)] = _moved_mirror(studio, record_id)
+    assert (owner, pool, sorted(orgs)) == (admin.id, use["pool"], sorted(use["orgs"]))
+    if named == "organizations":  # the members of the organization keep it
+        seen(desk.hub)
+        shared = studio.scene.reader.browser.get("/v1/me/subscriptions").json()["shared"]
+        assert [row["id"] for row in shared] == [record_id]
+
+
+@both_programs
+def test_the_reading_and_the_used_up_marks_of_a_primary_record_move_with_it(desk: Any, kind: str) -> None:
+    """What the hub keeps under the owner of a person's primary record goes to the record's ID when it moves to the
+    organization, so no session is placed on a used-up login there, and back to the owner when it returns as the
+    primary one; a second move finds each mark once."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, nobody = studio.scene.admin, {"pool": False, "orgs": []}
+    record_id = str(uuid7())
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+    _measured(desk, admin, kind, record_id)
+    seen(desk.hub)
+    before = _row(admin, record_id)
+    assert (before["primary"], before["reading"]["windows"][0]["used_percent"]) == (True, 100)
+    own_key = limits.own_key(admin.id, None if kind == KIND else "openai")
+
+    def holding(key: str) -> int:
+        marks = (
+            "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL"
+            " AND until > %s"
+        )
+        [(count,)] = studio.rows(marks, key, studio.hub.clock())
+        return int(count)
+
+    reading = "SELECT owner_id::text, windows->0->>'used_percent' FROM hub.subscription_quota WHERE credential_id = %s"
+    for version in (2, 4):
+        _move(studio, "to_org", _orgs(studio, kind, record_id, version), version, {"pool": False, "orgs": [studio.org]})
+        [(owner, used)] = studio.rows(reading, record_id)
+        assert (owner, float(used), holding(record_id)) == (studio.org, 100, 1)
+        _move(studio, "to_user", _own(studio, kind, record_id, version + 1), version + 1, nobody)
+        assert (holding(own_key), holding(record_id)) == (1, 0)
+        seen(desk.hub)
+        after = _row(admin, record_id)
+        assert (after["primary"], after["reading"]) == (True, before["reading"])
+
+
+def _read(studio: Studio, kind: str, record_id: str, owner: str, at: datetime, *, worked: bool = False) -> None:
+    """A reading of the record at `at`, refused or one that `worked`, kept where the hub keeps it: with the person
+    (`store.by_owner`) or with the record."""
+    device, own = UUID(studio.scene.device.id), owner == studio.scene.admin.id
+    if store.by_owner(kind, own):
+        if worked:
+            studio.execute(outbox.CLEAR_UNREADABLE, owner, at)
+        else:
+            studio.execute(outbox.MARK_UNREADABLE, owner, at, device, owner, at)
+        return
+    kept: Json = {"owner": UUID(owner), "windows": [] if worked else None, "fetched_at": at, "device": device}
+    with storing(studio.hub.pool) as connection:
+        if kind in store.KIND_FAMILIES:
+            store.store_family_reading(connection, family=BY_KIND[kind].family, record=UUID(record_id), **kept)
+        else:
+            store.store_reading(connection, subscription=UUID(record_id), **kept)
+
+
+@each_kind()
+def test_a_refusal_keeps_its_start_when_its_record_moves(desk: Any, subscription_kind: str) -> None:
+    """The first refusal in a row stays its start in both directions, also after a further refusal in between; one after
+    a reading that worked starts anew, whatever the record held from an earlier move."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, record_id, now = studio.scene.admin, str(uuid7()), studio.hub.clock()
+    assert desk.put(admin, _own(studio, subscription_kind, record_id), 0).status_code == 200
+    first, second, third, worked, again = (now - timedelta(minutes=minutes) for minutes in (50, 40, 30, 20, 10))
+
+    def to_org(version: int) -> datetime:
+        use = {"pool": False, "orgs": [studio.org]}
+        _move(studio, "to_org", _orgs(studio, subscription_kind, record_id, version), version, use)
+        stored = "SELECT owner_id::text, unreadable_since FROM hub.subscription_quota WHERE credential_id = %s"
+        [(owner, since)] = studio.rows(stored, record_id)
+        assert owner == studio.org
+        return cast("datetime", since)
+
+    def to_user(version: int) -> str:
+        nobody: Json = {"pool": False, "orgs": []}
+        _move(studio, "to_user", _own(studio, subscription_kind, record_id, version), version, nobody)
+        with storing(studio.hub.pool) as connection:
+            found = own_quotas(connection, UUID(admin.id), now)
+        family = BY_KIND[subscription_kind].family
+        return str(next(entry["unreadable"]["since"] for entry in found if entry["provider"] == family))
+
+    _read(studio, subscription_kind, record_id, admin.id, first)
+    _read(studio, subscription_kind, record_id, admin.id, second)
+    assert to_org(2) == first
+    _read(studio, subscription_kind, record_id, studio.org, third)
+    assert to_user(3) == format_time(first)
+    _read(studio, subscription_kind, record_id, admin.id, worked, worked=True)
+    _read(studio, subscription_kind, record_id, admin.id, again)
+    assert to_org(4) == again
+    assert to_user(5) == format_time(again)
+
+
+@both_programs
 def test_an_older_client_moves_a_record_to_an_organization(desk: Any, kind: str) -> None:
     """Every runner opens an organization's record of the second program without a use, so it serves the organization;
     one of the first program without a use is measured only until its admin names one, as before."""
@@ -330,14 +461,25 @@ def test_a_login_of_a_new_first_program_record_is_mirrored_for_a_runner_that_sea
 @both_programs
 def test_no_login_of_the_organization_brings_back_what_a_person_removed(desk: Any, kind: str) -> None:
     """The record moved back to the person, who removed it: its deletion is in no audit of the organization, but in the
-    history of the removed rows. A login of the first program that was open all the time stores nothing; an open one of
-    the second program holds the move up (`in_use`), and a new one cannot name the record."""
+    history of the removed rows. An open login of the organization holds the move up (`in_use`) for either program
+    (`test_org_program_subscription.py`), and once it ended it stores nothing; a new one of the second program cannot
+    name the record."""
     studio = second_program._studio(desk)
     admin, device = studio.scene.admin, studio.scene.device
     record_id = _created(studio, kind)
     _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2)
     request_id = _login(studio, record_id) if kind == KIND else ""
-    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3)
+    if request_id:
+        job, started = second_program._transfer(studio, admin, "to_user", record_id)
+        assert started.status_code == 200, started.text
+        returned = _own(studio, kind, record_id, 3)
+        held = second_program._item(studio, admin, job, returned, 2)
+        assert (held.status_code, held.json()["detail"]) == (409, {"reason": "in_use"})
+        with storing(studio.hub.pool) as connection:
+            assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(admin.id)) == 1
+        assert second_program._item(studio, admin, job, returned, 2).json() == {"state": "done", "version": 3}
+    else:
+        _move(studio, "to_user", _own(studio, kind, record_id, 3), 3)
     assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     with studio.hub.pool.connection() as connection:
         assert records.removed(connection, records.Owner(UUID(studio.org), records.ORG), UUID(record_id))

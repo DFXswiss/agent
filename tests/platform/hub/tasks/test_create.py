@@ -92,15 +92,29 @@ def test_estimate_follows_the_vm_of_the_workgroup(desk: Desk, vm_state: str, est
     assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, estimate)
 
 
-@pytest.mark.parametrize("vm_state", ["running", "stopped"])
-def test_the_vm_of_the_workgroup_attracts_no_session(desk: Desk, vm_state: str) -> None:
-    """ADR-819 section 4: the workgroup's VM on a device is no key of the order. The device with the lower load score
-    takes the session with a VM from its pool, also while the other device runs or holds a VM of the workgroup."""
+def _idler_device_beside(desk: Desk) -> None:
+    """The scene's device has the lower load score, the other one the score 25."""
     desk.measure(desk.scene.device, 10, 12)
     other = desk.load(desk.scene.other_device)
     assert other is not None
     assert other[0] == 25
+
+
+@pytest.mark.parametrize(("vm_state", "estimate"), [("running", 2500), ("stopped", 6500)])
+def test_the_vm_of_the_workgroup_comes_before_a_new_one(desk: Desk, vm_state: str, estimate: int) -> None:
+    """ADR-3028 decision 7: a device that offers a VM of the workgroup, running with room or stopped, takes the session
+    before the device with the lower load score, which would have to make a new one."""
+    _idler_device_beside(desk)
     desk.vm(desk.scene.other_device, vm_state)
+    body = desk.placed(desk.create(desk.scene.writer))
+    assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.other_device.id, estimate)
+
+
+def test_a_vm_without_room_attracts_no_session(desk: Desk) -> None:
+    """ADR-3028 decision 7 with ADR-819 section 4: while no VM of the workgroup has room, the device with the lower load
+    score takes the session with a VM from its pool."""
+    _idler_device_beside(desk)
+    desk.full_vm(desk.scene.other_device)
     body = desk.placed(desk.create(desk.scene.writer))
     assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, 3000)
 

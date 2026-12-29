@@ -393,7 +393,7 @@ def test_the_kept_facts_name_a_head_without_a_change_before_the_reader_counted(
     ops: Ops, head: str, base: str, counted: str | None, empty: bool
 ) -> None:
     """The build of the facts may read GitHub's count first; facts of another head or base say nothing of this one, and
-    a count of the head itself decides alone: the base moved on, and the facts are from before."""
+    against a count of the head itself they are too old here: the base moved on since."""
     task, session = ops.session()
     repo = seed(ops, task)
     if counted is not None:
@@ -403,6 +403,30 @@ def test_the_kept_facts_name_a_head_without_a_change_before_the_reader_counted(
         " source_read_at) SELECT repo_id, number, org_id, %s, %s, '{\"no_change_yet\": true}', true, read_at, read_at"
         " FROM hub.core_pull WHERE repo_id = %s",
         head, base, repo,
+    )  # fmt: skip
+    wanted = refused("no_change_yet") if empty else ACCEPTED
+    assert told(ops.register(verdict(ops, session)).json()) == wanted
+
+
+@in_addition
+@pytest.mark.parametrize(
+    ("after", "failure", "empty"),
+    [("1 minute", None, True), ("-1 minute", None, False), ("1 minute", "unavailable", False)],
+    ids=["newer facts", "older facts", "a failed build after older facts"],
+)
+def test_the_newer_of_the_count_and_the_kept_facts_decides(
+    ops: Ops, after: str, failure: str | None, empty: bool
+) -> None:
+    """The base took the head's change in after the reader had counted it, and the build of the facts read that first;
+    a build that failed left the facts of an earlier one."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    count_files(ops, repo, 1, HEAD)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
+        " built_at, source_read_at) SELECT repo_id, number, org_id, head_sha, base, '{\"no_change_yet\": true}', true,"
+        " %s, read_at + %s::interval, read_at FROM hub.core_pull WHERE repo_id = %s",
+        failure, after, repo,
     )  # fmt: skip
     wanted = refused("no_change_yet") if empty else ACCEPTED
     assert told(ops.register(verdict(ops, session)).json()) == wanted

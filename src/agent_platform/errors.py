@@ -66,8 +66,9 @@ NEXT: dict[str, str] = {
         "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
         "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
         "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
-        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
-        "with `agent-platform subscriptions remove --id <id>`."
+        "another account. An older copy is marked `duplicate` in `agent-platform subscriptions list`: it still serves "
+        "where a device cannot open the organization's, so remove it with `agent-platform subscriptions remove --id "
+        "<id>` only when every device your sessions run on opens that one."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
@@ -827,6 +828,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "device_outdated"): (
         "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
         "platform updated the device."
+    ),
+    ("no_device", "own_words_device_outdated"): (
+        "Nothing was changed: a device of yours (`devices`) runs an older version that takes your own login for a "
+        "shared one as soon as it has a name or a note, so your sessions there would find no access. Run the command "
+        "again once the platform updated the device (`agent-platform device list`)."
     ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program of this subscription (Claude Code or Codex, at the version the "

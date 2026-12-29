@@ -156,11 +156,12 @@ export function CredentialsSection() {
   // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
   const claude = loginState(entries, 'claude_subscription', now);
   const openai = loginState(entries, 'openai_subscription', now);
-  const login = (program: Program, state: typeof claude, automatic: boolean) => (
+  // its device signs in with the mailbox its own record holds, else with the general one
+  const login = (program: Program, state: typeof claude) => (
     <ProgramLogin
       program={program}
       login={state}
-      automatic={automatic}
+      automatic={stored('mailbox') || state.mailbox}
       connected={connected[program]?.email}
       asked={asked === program}
       onOpened={opened}
@@ -187,7 +188,7 @@ export function CredentialsSection() {
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>
-        {login('claude', claude, stored('mailbox'))}
+        {login('claude', claude)}
       </div>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
       {multiAgent && (
@@ -196,8 +197,7 @@ export function CredentialsSection() {
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
           <ProgramSubscription stored={openai.stored} onSaved={load}>
-            {/* its device takes the mailbox its own record holds as well */}
-            {login('openai', openai, stored('mailbox') || openai.mailbox)}
+            {login('openai', openai)}
           </ProgramSubscription>
         </>
       )}

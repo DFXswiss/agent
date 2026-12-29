@@ -46,10 +46,11 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
     return found
 
 
-def _run(*argv: str, account: Any = None) -> dict[str, Any]:
-    args = cli.build_parser().parse_args(["program", "login", *argv])
+def _run(*argv: str, account: Any = None, program: str = "program") -> dict[str, Any]:
+    args = cli.build_parser().parse_args([program, "login", *argv])
     context = SimpleNamespace(environ={}, read_stdin=lambda: "")
-    return creds.program_login(account or SimpleNamespace(), args, context)  # type: ignore[arg-type]
+    login = creds.program_login if program == "program" else creds.claude_login
+    return login(account or SimpleNamespace(), args, context)  # type: ignore[arg-type]
 
 
 REQUEST = "0193002d-0000-7000-8000-0000000000e1"
@@ -156,10 +157,12 @@ def test_an_address_the_login_would_not_use_is_refused_before_anything_is_sent(
     assert sent == []
 
 
+@pytest.mark.parametrize("program", ["claude", "program"])
 def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
-    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, program: str
 ) -> None:
-    """The device waits for the person (`extended`), so the call ends at the check and names its command."""
+    """The device waits for the person (`extended`), so the call of either program ends at the check and names its
+    command."""
     waited: list[frozenset[str]] = []
 
     def wait(_account: Any, _prepared: Any, _wait: Any, steps: frozenset[str]) -> dict[str, Any]:
@@ -168,8 +171,9 @@ def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
 
     monkeypatch.setattr(creds, "wait", wait)
     monkeypatch.setattr(creds, "serving_device", lambda *_args, **_options: (DEVICE, ("kem", "sig"), []))
-    found = _run("--mode", "automatic")
+    found = _run("--mode", "automatic", program=program)
     assert "verify" in waited[0]
+    assert (sent[0][1]["mode"], sent[0][1]["extended"]) == ("automatic", True)
     assert (found["step"], found["frame"], "image" in found) == ("verify", 3, False)
     assert "subscriptions check --request r1 --out frame.jpg" in found["next"]
     assert len(sent) == 1

@@ -31,7 +31,7 @@ from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, wait_for
 from .fakes import onelist
-from .fakes.programs import BOTH, FIRST, SECOND, Program, runs_both
+from .fakes.programs import BOTH, FIRST, Program, runs_both
 from .fakes.relay import opened, relay, respond
 from .fakes.subscriptions import KIND, KINDS, PROGRAM_KIND, add, second, state_of
 from .hubfake import HubFake, Json, Request, User, now_ms_text
@@ -169,7 +169,8 @@ def test_only_devices_that_announced_subscriptions_are_used(tool: Tool, hub: Hub
 
 
 def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, hub: HubFake, account: User) -> None:
-    """HOT-39 (ADR-081 section 8): the hub's `duplicate` is shown with the command that removes the copy."""
+    """HOT-39 (ADR-081 section 8): the hub's `duplicate` is shown, without a removal as the next step: the own login
+    still serves on a device that cannot open the organization's (`agent_hub.subscriptions.opening`)."""
     primary = sealed(hub, account, body())
     hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     further = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
@@ -177,7 +178,7 @@ def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, h
     entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
     own = entries[primary["header"]["id"]]
     assert (own["duplicate"], own["status"], own["name"]) == (True, "logged_in", "own sessions")
-    assert own["next"] == f"agent-platform subscriptions remove --id {primary['header']['id']}"
+    assert "next" not in own
     assert "duplicate" not in entries[further]
 
 
@@ -208,7 +209,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
 ) -> None:
     """2026-12-14: a subscription the provider refuses (a `blocked` limit) was listed `logged_in` without a need; the
     hub's need `provider_refused` with the blocker `manual` makes it `login_needed` since the block, with the command
-    that logs a further one in again - the primary one is logged in with `claude login`, not by `login --id`.
+    that logs it in again, the same for a further one and the primary one.
 
     The list's `summary` comes from the summary the hub sends beside these needs (`summary_stubs`): both refused
     records are held, and its `owner_requests` names both, so the list ends with the line "Action needed"."""
@@ -236,7 +237,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
     assert {key: entries[POOL][key] for key in shown} == shown
     assert entries[POOL]["next"] == f"agent-platform subscriptions login --id {POOL}"
     assert {key: entries[PRIMARY][key] for key in shown} == shown
-    assert "next" not in entries[PRIMARY]
+    assert entries[PRIMARY]["next"] == f"agent-platform subscriptions login --id {PRIMARY}"
     # every subscription by its address (owner order of 2026-12-23; both records of this world name the same one)
     assert listed["summary"][-1] == "Action needed: 2 (team@example.com, team@example.com)"
     # the block ended: the hub names no need, holds neither and names none; the subscription is logged in again
@@ -747,9 +748,18 @@ GPT = {"token": "pasted-token", "refresh_token": "r", "kind": "oauth_login", "em
 """The user's own login of the second provider."""
 
 
-def _held(hub: HubFake, user: User) -> Json:
-    """The user's own login of the second provider as the hub holds it, opened."""
-    record = hub.credentials[(user.id, PROGRAM_KIND)]["record"]
+def own_login(hub: HubFake, user: User, kind: str, **extra: Any) -> str:
+    """Seed the user's own primary login of the provider of `kind`; its ID."""
+    if kind == PROGRAM_KIND:
+        return second(hub, user, {**GPT, **extra})
+    record = sealed(hub, user, body(email=GPT["email"], **extra))
+    hub.credentials[(user.id, KIND)] = {"record": record, "version": 1}
+    return str(record["header"]["id"])
+
+
+def held(hub: HubFake, user: User, kind: str = PROGRAM_KIND) -> Json:
+    """The user's own primary login of the provider of `kind` as the hub holds it, opened."""
+    record = hub.credentials[(user.id, kind)]["record"]
     author = record["header"]["author"]
     key = user.identity.sig_public() if author == user.id else hub.agents[author].sig
     return cast(Json, parse_json(open_credential(user.cred_keys[1], record, key)))
@@ -910,22 +920,56 @@ def test_only_a_command_that_shows_the_need_waits_for_the_figures(
     assert len(pauses) == 2
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("words", [("rename", "--name", "Seat"), ("note", "--note", "reviews")])
+def test_the_first_name_of_the_own_login_waits_for_every_device_that_would_misread_it(
+    tool: Tool, hub: HubFake, account: User, *, words: tuple[str, ...], kind: str
+) -> None:
+    """Review 1 of #4174: an older runner takes the first provider's primary record with a name or a note for a further
+    one, and the own sessions there find no access. Nothing is written while such a device is there; it never misread
+    the second provider's, whose record takes them as before."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).old_words.add(device)
+    rid = own_login(hub, account, kind)
+    before = held(hub, account, kind)
+    code, found = tool.run("subscriptions", words[0], "--id", rid, *words[1:])
+    if kind != KIND:
+        assert (code, found["version"]) == (0, 2)
+        return
+    assert (code, found["error"], found["reason"]) == (1, "no_device", "own_words_device_outdated")
+    assert found["devices"] == [device]
+    assert "Nothing was changed" in found["next"]
+    assert (held(hub, account, kind), state_of(hub).kind_puts) == (before, [])
+    # a logout gives it no name, and is never held up
+    assert tool.run("subscriptions", "logout", "--id", rid)[1]["status"] == "not_logged_in"
+    state_of(hub).old_words.clear()
+    assert tool.run("subscriptions", words[0], "--id", rid, *words[1:])[1]["version"] == 3
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("form", onelist.FORMS)
-def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
-    tool: Tool, hub: HubFake, account: User, form: str
+def test_the_own_login_of_either_provider_is_managed_by_its_id(
+    tool: Tool, hub: HubFake, account: User, *, form: str, kind: str
 ) -> None:
     """PR-3381: `rename`, `note`, `logout` and `remove` take the own login of either provider by its ID, also where the
     hub serves it by its kind alone; a login keeps its owner's words."""
     state_of(hub).older = form == "older-hub"
-    rid = second(hub, account, GPT)
+    rid = own_login(hub, account, kind)
+    login, page = held(hub, account, kind), LOGGED_OUT[kind][1]
     named = tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")[1]
     assert (named["subscription_id"], named["version"]) == (rid, 2)
     tool.run("subscriptions", "note", "--id", rid, "--note", "reviews")
-    assert _held(hub, account) == {**GPT, "name": "Seat", "note": "reviews"}
+    # the first name seals the owner's permission for the own sessions, in the body alone: a use in the request would
+    # end the mark of the primary record
+    own = {"pool": False, "orgs": [account.id]}
+    assert held(hub, account, kind) == {**login, "name": "Seat", "note": "reviews", "use": own}
+    assert not any("use" in put for put in state_of(hub).kind_puts)
     tool.run("subscriptions", "note", "--id", rid, "--clear")
     out = tool.run("subscriptions", "logout", "--id", rid)[1]
-    assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
-    assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
+    assert (out["status"], out["revoke_at"]) == ("not_logged_in", page)
+    # what each contract says of a record without a login: the first's keeps its kind, the second's why there is none
+    left = {"kind": "setup_token"} if kind == KIND else {"relogin": "logged_out"}
+    assert held(hub, account, kind) == {"name": "Seat", "email": "gpt@example.com", "use": own, **left}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
     # the owner's words are no new login, the logout is none of them; an older hub knows neither the field nor the
     # signature, and the newer one is left out first
@@ -936,28 +980,56 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
     assert ["address" in put for put in state_of(hub).kind_puts] == [*[False] * len(changed) * 3, *[True] * len(ended)]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
-    if form == "older-hub":
+    if form == "older-hub" and kind == PROGRAM_KIND:
         # it would remove whatever login is there: refused with the way until its update, and nothing is removed
         assert (removed["error"], removed["reason"]) == ("hub_refused", "removal_hub_outdated")
         assert "updated first" in removed["next"]
-        assert _held(hub, account)["name"] == "Seat"
+        assert held(hub, account)["name"] == "Seat"
         del hub.credentials[(account.id, PROGRAM_KIND)]
     else:
-        assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
-    assert (account.id, PROGRAM_KIND) not in hub.credentials
+        assert (removed["status"], removed["revoke_at"]) == ("removed", page)
+    assert (account.id, kind) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (again["status"], "revoke_at" in again) == ("removed", False)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_name_never_gives_a_record_without_a_use_the_own_sessions(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """A record that has a name and no use may be a further one its owner only measures, which the hub names as the
+    primary one: a further name or note seals no permission into it."""
+    rid = own_login(hub, account, kind, name="Seat")
+    tool.run("subscriptions", "rename", "--id", rid, "--name", "New")
+    tool.run("subscriptions", "note", "--id", rid, "--note", "reviews")
+    found = held(hub, account, kind)
+    assert (found["name"], found["note"], "use" in found) == ("New", "reviews", False)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_chosen_use_replaces_the_permission_sealed_with_a_name(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """A chosen use ends the mark of the primary record, so the permission a name sealed for it ends as well: the
+    record does not go on to say that it serves the own sessions."""
+    rid = own_login(hub, account, kind)
+    tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")
+    row = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}[rid]
+    assert row["use"] == "own_sessions"  # shown as before
+    assert tool.run("subscriptions", "use", "--id", rid, "--org", ORG)[1]["use"] == {"pool": False, "orgs": [ORG]}
+    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_logout_of_the_own_login_keeps_its_address_for_every_organization(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """The hub takes it by its kind and ends the addresses stored before; the organizations beyond the ones a single
     request names get theirs right after it."""
     monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
     for name in ("Acme", "Beta"):
         team(tool, name)
-    rid = second(hub, account, GPT)
+    rid = own_login(hub, account, kind)
     assert tool.run("subscriptions", "logout", "--id", rid)[1]["status"] == "not_logged_in"
     found = state_of(hub)
     [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
@@ -966,29 +1038,32 @@ def test_the_logout_of_the_own_login_keeps_its_address_for_every_organization(
     assert (len(members), found.sealed[rid]) == (3, members - {first})
 
 
+@BOTH
 @pytest.mark.parametrize("form", onelist.FORMS)
-def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
-    tool: Tool, hub: HubFake, account: User, form: str
+def test_the_own_login_of_either_provider_is_logged_in_again_by_its_id(
+    tool: Tool, hub: HubFake, account: User, *, form: str, program: Program
 ) -> None:
-    """The user's primary login of the second provider by its ID: the plain login of that record, for a device that
-    takes the options, because an older one drops the record's mailbox; the automatic one names its mode."""
+    """The user's primary login of either provider by its ID, for a device that takes the options, because an older one
+    drops the record's mailbox; the automatic one names its mode. The first program's names the ID, which a runner that
+    does not keep the record's words refuses; the second one's is the plain login of that record."""
     state_of(hub).older = form == "older-hub"
-    hub.features = {"multi_agent": True}
     _org, _wg, device = assign_device(tool, hub, account)
-    state_of(hub).programs.add(device)
-    relay(hub).script["program.login"] = [[(SECOND.authorize, False)]]
-    rid = second(hub, account, GPT)
+    runs_both(hub, device, side=False)
+    relay(hub).script[program.request] = [[(program.authorize, False)]]
+    rid = own_login(hub, account, program.kind)
     assert tool.run("subscriptions", "login", "--id", rid)[1]["reason"] == "device_outdated"
     runs_both(hub, device)
     code, started = tool.run("subscriptions", "login", "--id", rid, "--wait", "5")
     assert code == 0, started
     assert (started["subscription_id"], started["step"]) == (rid, "authorize")
-    assert opened(hub, started["request_id"]) == {"kind": PROGRAM_KIND}
-    relay(hub).script["program.login"] = [[({"step": "done", "email": "gpt@example.com"}, True)]]
+    plain = {"kind": PROGRAM_KIND}
+    assert opened(hub, started["request_id"]) == (program.root(rid) if program is FIRST else plain)
+    relay(hub).script[program.request] = [[({"step": "done", "email": "gpt@example.com"}, True)]]
     again = tool.run("subscriptions", "login", "--id", rid, "--automatic", "--wait", "5")[1]
     assert (again["subscription_id"], again["step"]) == (rid, "done")
     # `extended`: a check for humans waits for the user instead of ending the automatic login
-    assert opened(hub, again["request_id"]) == {"kind": PROGRAM_KIND, "mode": "automatic", "extended": True}
+    unnamed = {**plain, "mode": "automatic", "extended": True}
+    assert opened(hub, again["request_id"]) == (program.root(rid, mode="automatic") if program is FIRST else unnamed)
 
 
 def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(
@@ -1252,12 +1327,6 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
         ("rename", "--id", record_id, "--name", ""),
     ):
         assert tool.run("subscriptions", *argv)[1]["error"] == "invalid_argument", argv
-    primary = sealed(hub, account, login_of(kind), kind=kind)
-    hub.credentials[(account.id, kind)] = {"record": primary, "version": 1}
-    # the second program's primary login is renamed and logged out by its ID
-    changes: list[tuple[str, ...]] = [("logout",), ("rename", "--name", "x")] if kind == KIND else []
-    for change in changes:
-        assert tool.run("subscriptions", *change, "--id", primary["header"]["id"])[1]["reason"] == "primary", change
     assert tool.run("subscriptions", "logout", "--id", uuid7())[1]["error"] == "not_found"
     broken = add(hub, account.id, sealed(hub, account, login_of(kind), key=b"w" * 32, kind=kind))
     assert tool.run("subscriptions", "rename", "--id", broken, "--name", "x")[1]["reason"] == "decrypt_failed"
@@ -1271,14 +1340,6 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     assert tool.run("subscriptions", "remove", "--id", record_id)[1]["status"] == "removed"
     state_of(hub).refuse_delete = True
     assert tool.run("subscriptions", "remove", "--id", broken)[1]["hub_error"] == "forbidden"
-
-
-def test_the_primary_subscription_of_the_first_provider_is_not_logged_in_by_its_id(
-    tool: Tool, hub: HubFake, account: User
-) -> None:
-    primary = sealed(hub, account, login_of(KIND))
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    assert tool.run("subscriptions", "login", "--id", primary["header"]["id"])[1]["reason"] == "primary"
 
 
 @pytest.mark.parametrize("kind", KINDS)

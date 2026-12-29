@@ -23,8 +23,9 @@ those of the organizations it is served for, ADR-1907). So a further subscriptio
 where that rule releases it (`released`): one released to nobody, or only to another organization, starts no attempt,
 and the task waits for a login. The same holds for both programs; one that only some devices open
 (`agent_hub.subscriptions.shared.Release.needs`) counts while a device of the task's organization does. The record must
-verify by the hub's verdict (`agent_hub.subscriptions.verdict`), and one the operator's pool alone releases counts only
-while the organization has a platform device and the task may run on one (`_restricted`).
+verify by the hub's verdict (`agent_hub.subscriptions.verdict`) for a kind of device the organization has and the task
+may run on (`_restricted`): a platform device judges with the verified platform state and takes the operator's pool as
+well, every other device judges without it and takes the releases by name alone.
 
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
@@ -230,14 +231,14 @@ def _restricted(connection: Connection, sessions: Iterable[UUID]) -> dict[UUID, 
 def _opened(
     connection: Connection, needed: Iterable[tuple[str, str | None]], *, on_platform: bool
 ) -> set[tuple[str, str | None]]:
-    """Of the pairs of an organization and the device feature a record needs (`shared.Release.needs`) those the
-    organization has a device for, with `on_platform` a platform device; every device opens a record that needs no
-    feature. One statement for each feature asked."""
+    """Of the pairs of an organization and the device feature a record needs (`shared.Release.needs`, None: every device
+    opens it) those the organization has a device for: with `on_platform` a platform device, else one that is none, as
+    the verdict asked for counts on no other kind. One statement for each feature asked."""
     asked = set(needed)
-    found: set[tuple[str, str | None]] = {pair for pair in asked if pair[1] is None and not on_platform}
-    for feature in sorted({feature for _org, feature in asked - found}, key=str):
+    found: set[tuple[str, str | None]] = set()
+    for feature in sorted({feature for _org, feature in asked}, key=str):
         orgs = {org for org, other in asked if other == feature}
-        taking = shared.taking_further(connection, orgs, feature, platform=on_platform)
+        taking = shared.taking_further(connection, orgs, feature, platform=on_platform, elsewhere=not on_platform)
         found |= {(org, feature) for org in taking}
     return found
 
