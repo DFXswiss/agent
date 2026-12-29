@@ -358,7 +358,8 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
    `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
 3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
-   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` also posts the status `platform-static / static (workflow_dispatch)` of its static checks, `pending` in its third step and their result in its last.
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a part posts `pending` only over an earlier result of the same head; the results stay, and the hub shows the run while it goes.
+   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` also posts the status `platform-static / static (workflow_dispatch)` of its static checks, their result, in its last step.
 4. Every light job, the two parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
    This limit is a safety net against a hung job and never the budget: it is set so far above the longest measured healthy run of every job that no healthy run is cancelled by it.
    The input `extended` stays accepted and has no effect.
