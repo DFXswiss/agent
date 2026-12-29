@@ -207,17 +207,24 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
  *  organization there. Back at the user a use that names this organization alone ends, for both: it is the
  *  organization's own, and a person's record serves others only by the person's choice. One with a name or a note then
  *  holds the permission for the own sessions in its place, without which a runner may refuse it as the user's login -
- *  but not one that stays a further one (`staysFurther`): its item names nobody, and the next name of it would release
- *  it to the own sessions. */
-async function servedBy(context: RequestsContext, move: Move, body: OpenedLogin['body']): Promise<OpenedLogin['body']> {
+ *  but not one that stays a further one (`staysFurther`): the next name of it would release it to the own sessions.
+ *  `further` marks that one: its item names no use, so the hub keeps it a further one whatever changed there since it
+ *  was asked. */
+async function servedBy(
+  context: RequestsContext,
+  move: Move,
+  body: OpenedLogin['body'],
+): Promise<{ readonly body: OpenedLogin['body']; readonly further: boolean }> {
   if (move.direction === 'to_org') {
     const unnamed = move.provider === 'claude' && body.use === undefined;
-    return unnamed || isUseOf(body.use, move.userId) ? { ...body, use: soleUse(move.org) } : body;
+    const named = unnamed || isUseOf(body.use, move.userId);
+    return { body: named ? { ...body, use: soleUse(move.org) } : body, further: false };
   }
   const { use, ...rest } = body;
-  if (use !== undefined && !isUseOf(use, move.org)) return body;
-  if (!hasWords(rest) || (await staysFurther(context, move.provider))) return rest;
-  return { ...rest, use: soleUse(move.userId) };
+  if (use !== undefined && !isUseOf(use, move.org)) return { body, further: false };
+  if (!hasWords(rest)) return { body: rest, further: false };
+  if (await staysFurther(context, move.provider)) return { body: rest, further: true };
+  return { body: { ...rest, use: soleUse(move.userId) }, further: false };
 }
 
 /** Whether a record with a name or a note that comes back to the user is a further one there (`orgowned.put_item` of the
@@ -243,7 +250,8 @@ async function store(
   job: string,
   login: OpenedLogin,
 ): Promise<Stored | null> {
-  const body: Record<string, unknown> = { ...(await servedBy(context, move, login.body)), email: login.email };
+  const served = await servedBy(context, move, login.body);
+  const body: Record<string, unknown> = { ...served.body, email: login.email };
   const { epoch, key } = await targetKey(context, move);
   const toOrg = move.direction === 'to_org';
   const owner = toOrg ? move.org : move.userId;
@@ -266,10 +274,11 @@ async function store(
   const item = { record, expected_version: login.version, expected_sig: login.sig, ...address };
   // the mirror of the sealed use, as every write of a record sends it; one that comes back set to measure only names
   // none, so it stays a further one: with the empty use the hub would make it the login of the own sessions, which its
-  // sealed use refuses. One that serves the user's own sessions alone names the empty one: it may become their login
+  // sealed use refuses. So does one sealed as a further one without the permission (`servedBy`). One that serves the
+  // user's own sessions alone names the empty one: it may become their login
   const measured = !toOrg && isUse(body.use) && !body.use.pool && body.use.orgs.length === 0;
   const mirrored = !toOrg && isUseOf(body.use, move.userId) ? {} : body;
-  const use = measured ? {} : mirrorOfUse(mirrored, toOrg ? move.org : undefined);
+  const use = measured || served.further ? {} : mirrorOfUse(mirrored, toOrg ? move.org : undefined);
   const words = toOrg ? {} : { own_words: OWN_FIELDS.some((field) => field in body) };
   try {
     // a hub from before 2026-12-29 knows no `own_words`

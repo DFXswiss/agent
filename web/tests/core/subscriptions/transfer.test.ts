@@ -164,10 +164,15 @@ describe('a move to an organization', () => {
     if (provider === 'claude' && !w.devices.older)
       await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
     await compared(w.t.context, w.t.org, { provider, id: FURTHER });
+    w.before.item = async () => {
+      w.hub.rows.delete(provider === 'claude' ? SEAT : MINE);
+      w.devices.older = false;
+    };
     await moveBack(w.t.context, w.t.org, provider, FURTHER);
-    // it stays a further one that names nobody, sealed and in its item alike: the next name of it releases nothing
+    // it stays a further one that names nobody: the next name of it releases nothing. Its item names no use, so the hub
+    // keeps it one also when the reason went away between the question and the write (Review 2 of #4261)
     expect(await w.opened(FURTHER)).toEqual(login(content));
-    expect((writes(w).at(-1)!.body as { use?: unknown }).use).toEqual({ pool: false, orgs: [] });
+    expect(writes(w).at(-1)!.body).not.toHaveProperty('use');
     expect([w.owner(FURTHER), w.hub.rows.get(FURTHER)!.primary]).toEqual(['me', false]);
   });
 

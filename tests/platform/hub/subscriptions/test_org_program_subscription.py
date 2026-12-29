@@ -1734,9 +1734,8 @@ def test_a_claimed_renewal_holds_the_move_up_in_both_directions(desk: Any, kind:
     assert (held.status_code, held.json()) == IN_USE
     assert _owner(studio, record_id) == [(studio.org, "org", kind == KIND, 2)]
     studio.execute("UPDATE hub.renewal_claim SET claimed_at = %s", studio.hub.clock() - claims.FINISH)
-    # no device here announced `subscriptions.own_words`: the first program's stays a further one
-    left = {} if kind == KIND else NO_LOGIN
-    assert _item(studio, admin, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3, **left}
+    # no device here announced `subscriptions.own_words`, and the item does not say it: it stays a further one
+    assert _item(studio, admin, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3, **NO_LOGIN}
     assert _owner(studio, record_id)[0][:2] == (admin.id, "user")
 
 
@@ -1857,7 +1856,7 @@ def test_a_claim_of_an_earlier_login_holds_no_move_up(desk: Any, kind: str) -> N
         ("claude_subscription", None, False),
         (KIND, False, True),
         (KIND, True, True),
-        (KIND, None, True),
+        (KIND, None, False),
     ],
 )
 def test_the_way_back_while_a_device_of_the_person_is_older(
@@ -1866,6 +1865,8 @@ def test_the_way_back_while_a_device_of_the_person_is_older(
     """A runner without `subscriptions.own_words` takes a primary record of the first program with a name, a note or a
     use for a further one, and none of the second program. So the device counts only there, and not when the client says
     that the body holds none of them (`own_words`): the login is the one of the own sessions again, for either program.
+    An older client does not say it and names the empty use of a record that is only measured as well, so the device
+    counts for both programs then.
     Where it stays a further one the answer says that the own sessions have no login, a repeat as well.
     Red before: either program lost the login while one device was older, and nothing said so."""
     studio = Studio(desk)

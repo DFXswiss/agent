@@ -762,8 +762,9 @@ def test_a_named_record_comes_back_with_its_owners_permission(
 )
 def test_a_named_record_that_comes_back_as_a_further_one_names_nobody(account: Account, kind: str, beside: str) -> None:
     """Review 1 of #4174: beside the person's primary record, and for the first program while a device of the person is
-    older, a named record stays a further one. Its item names nobody, so its sealed body does as well: with the
-    person's permission there, the next name of it would release it to the own sessions."""
+    older, a named record stays a further one. Its sealed body names nobody: with the person's permission there, the
+    next name of it would release it to the own sessions. Its item names no use, so the hub keeps it a further one
+    also when the primary record is gone by then (Review 2 of #4261)."""
     if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
@@ -778,7 +779,7 @@ def test_a_named_record_that_comes_back_as_a_further_one_names_nobody(account: A
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     body = _opened(account, rid, account.ck[1])
     assert (body["name"], "use" in body) == ("seat", False)
-    assert account.hub.uses == {rid: {"pool": False, "orgs": []}}
+    assert account.hub.uses == {rid: None}
     assert rid in _own_ids(account)
 
 

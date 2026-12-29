@@ -4023,7 +4023,8 @@ The caller's primary `claude_subscription` record moves too and becomes a furthe
 A further one of the caller moves alike for either provider.
 While the switch `org_program_subscriptions` is off, a move to an organization that holds one is `409 conflict` with reason `exists`.
 The way back takes the primary record and a further one alike and by the same rule: the caller's primary record while there is none, else a further one (ADR-1882 as amended on 2026-12-27; before, a second one was refused with `exists`).
-It stays a further one for either provider when the item's `use` names the pool or anybody in `orgs` and when the item names no `use`; a `claude_subscription` record also while a device of the caller has not announced `subscriptions.own_words`, unless the item says `own_words` false (ADR-1882 as amended on 2026-12-29).
+It stays a further one for either provider when the item's `use` names the pool or anybody in `orgs` and when the item names no `use`.
+It does so while a device of the caller has not announced `subscriptions.own_words` as well, for either provider when the item does not say `own_words`, for a `claude_subscription` record also when it says `true` (ADR-1882 as amended on 2026-12-29).
 While a pending item of another job reserves the login: `409 conflict` with reason `duplicate` and that job's `transfer_id` (the caller goes on with it).
 A start releases a reservation that cannot finish any more - the item older than an hour (`orgowned.RESERVATION_S`), its job's starter no active admin of its organization, or its job towards another organization -: the item ends `failed` with reason `released`; audit `subscription.transfer_start` (a release `subscription.transfer_item`) |
 | `GET /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | → `{transfers}`: the 20 newest jobs without items; read log `read.org.subscription_transfers` |
@@ -4192,7 +4193,8 @@ A login of a person's further subscription, of either agent program (`PUT /v1/su
 A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}`, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
 A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login`.
 A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
-A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout (by ID without `address`, by kind with `logout`) continue nothing.
+A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout by kind (`logout`) continue nothing.
+A logout by ID says nothing that tells it from a login without `address`, so it continues them as such a login does, for either provider.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);

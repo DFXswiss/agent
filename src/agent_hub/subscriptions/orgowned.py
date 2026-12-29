@@ -297,12 +297,14 @@ def _returns_further(
     """Whether a record that comes back to a person who holds no primary one stays a further one, so that the person's
     own sessions do not use it (`without_login`). It does for both programs when its use (the pool, the organizations)
     names anybody, since a chosen use ends the mark and the mark would take the record from those it serves
-    (`shared.RELEASABLE`), and when the item names no use (an older client; the sealed body may hold one). A device of
-    the person that has not announced `subscriptions.own_words` counts only where its runner misreads the record: one
-    of `_MISREAD` whose body holds words of its owner, or may (`own_words` None: the client does not say)."""
+    (`shared.RELEASABLE`), and when the item names no use (the sealed body may hold one, or a name without the
+    person's permission). A device of the person that has not announced `subscriptions.own_words` counts where its
+    runner misreads the record, one of `_MISREAD` whose body holds words of its owner, and for both programs when the
+    client does not say whether it does (`own_words` None): such a client names the empty use of a record that is only
+    measured as well, and an older runner does not check the sealed one before it gives the login out."""
     if use is None or use[0] or use[1]:
         return True
-    if kind not in _MISREAD or own_words is False:
+    if own_words is False or (own_words and kind not in _MISREAD):
         return False
     return bool(outdated_devices(connection, map(str, eligible_device_ids(connection, user)), OWN_WORDS))
 

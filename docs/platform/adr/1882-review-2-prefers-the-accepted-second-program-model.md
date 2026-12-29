@@ -1365,6 +1365,7 @@ The owner ordered that no difference between the kinds remains.
    The first program's came back as a further one before, so a move there and back took the login away from the own sessions.
    A record with a name or a note comes back with the use that names the person alone in place of the organization's (point 1 of the section above); its item names the empty use, so it can become the primary one.
    One that stays a further one gets no such permission: beside a primary record of its kind, and for the first program while a device lacks `subscriptions.own_words`.
+   Its item names no use, so the hub keeps it a further one even when that primary record went away or the device was updated meanwhile; else it would be the login of the own sessions without the permission.
    Its sealed body then names nobody, as its item does; otherwise the next name would send the sealed use and release it to the own sessions, which its person never chose.
    The clients ask the hub for the primary record of the kind, and for the devices, right before they seal it (`_stays_further`, `staysFurther`).
    On the way there that use becomes the one that names the organization, else the record would serve nobody there.
@@ -1372,7 +1373,8 @@ The owner ordered that no difference between the kinds remains.
    A record whose item names the pool, an organization or the person stays a further one all the same: a chosen use ends the mark, and with the mark it would be taken from those it serves (`orgowned._returns_further`).
    In doubt it is a further one too, when the item names no use, as an older client's.
    A device of the person that has not announced `subscriptions.own_words` counts only where its runner misreads the record: a primary record of the first program with a name, a note or a use, which it takes for a further one.
-   The hub cannot read the sealed body, so the client says whether it holds one of them (`own_words`); without the word it may.
+   The hub cannot read the sealed body, so the client says whether it holds one of them (`own_words`).
+   Without the word an outdated device counts for both programs, as before: an older client names the empty use of a record that is only measured as well, and an older runner would give that login to the own sessions.
    No runner misread the second program's record, so its devices are not asked; before, an outdated device took either program's login away from the own sessions.
    No runner serves the own sessions from a further record yet, so the answer names it when they have no login of the kind afterwards (`own_sessions` false), and the web and the agent tool tell the person.
    The marks of a used-up quota and the newest reading that the hub keeps under the owner of a primary record go with it: to its ID when it leaves (`store.carry`), back to the owner when it returns as the primary one (`store.carry_back`).
@@ -1396,8 +1398,9 @@ The owner ordered that no difference between the kinds remains.
    The request of a Review 2 reviewer asks it as well (`review_child._verified`, `review2_fallback._released_to`): only the second program's subscriptions are judged before their reviewer exists, so one that verifies on the organization's own devices alone led to the fallback, while a first-program reviewer reached such a record.
    The model picker, the figures of the shared subscriptions and the substitutes of an own login judge both programs once with the verified platform state, in the same way, and stay as they are.
 6. **A logout is no login.**
-   The write by kind took every new version that did not say `same_login` for a login, so a logout of the primary record continued the owner's waiting tasks and ended the used-up marks, which the logout of a further record by its ID never did.
-   The clients now say `logout`, and the hub treats it like the one by ID, for both programs.
+   The write by kind took every new version that did not say `same_login` for a login, so a logout of the primary record continued the owner's waiting tasks and ended the used-up marks.
+   The clients now say `logout`, and the hub does neither, for both programs.
+   The write by ID has no such word and is not changed: a logout there ends no used-up mark, but the hub cannot tell it from a login without `address` and continues the tasks the record serves, for both programs.
    A hub from before does not know the word and is asked again without it, so the logout still brings the account's address.
 7. **"Model access" logs in only where the record keeps its own.**
    Its login names no record, so for either program it is offered on, and sent to, only a device that keeps the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`, `keepsPrimary`: for the first program `subscription_parallel` with `subscriptions.own_words`, as `claude login` of the agent tool).

@@ -65,7 +65,7 @@ class Opening:
         alone for those that have it through the operator's pool."""
         ways = ((release.named, False), (release.pooled, True))
         return frozenset(
-            cls(str(release.owner), release.needs(), pooled, frozenset(orgs)) for orgs, pooled in ways if orgs
+            cls(str(release.owner), release.needs(), pooled, orgs=frozenset(orgs)) for orgs, pooled in ways if orgs
         )
 
 
