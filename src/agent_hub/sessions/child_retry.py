@@ -107,7 +107,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -180,9 +180,9 @@ def _reviewer(own: tuple[Any, Any, Any], org: Any, owner: Any, wg: Any, task: An
 def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> tuple[Combination | None, str | None]:
     """The combination the child's attempt can run on now, or None with the reason why there is none
     (`review_child.usable`); `(None, None)` for every other child, without a statement. A subagent whose program the
-    hub chose keeps its combination: only the device feature its access kind needs and the devices that open such an
-    access are read again (`Combination.needs`, `Combination.devices`), and without a usable access it waits on that
-    program like every session whose access is used up."""
+    hub chose keeps its combination: only the device feature its access kind needs is read again
+    (`Combination.needs`) - the devices that open its access are `opening`'s to name -, and without a usable access it
+    waits on that program like every session whose access is used up."""
     if reviewer is None:
         return None, None
     known = settings.access()
@@ -197,7 +197,7 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
         admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
     )
     if reviewer.model is None:
-        return (found if found is not None and found.kind == reviewer.kind else None), None
+        return (replace(found, devices=None) if found is not None and found.kind == reviewer.kind else None), None
     return found, reason
 
 
