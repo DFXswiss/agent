@@ -3,6 +3,7 @@
 // blockers, task, person, who acts next, the total and the next page), every malformed answer refused, and the pages a
 // "Load more" or "Load all" asked for read one after the other.
 import { describe, expect, it } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { loadOpenAll, NEXT, openAllQuery, readOpenAll, STATES } from '../../../src/core/repos/openAll';
 import { taskWorld } from '../tasks/world';
 
@@ -81,7 +82,7 @@ describe('the answer of the hub', () => {
       };
     });
     const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review_missing' }, null);
-    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review_missing`]);
+    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review_missing&form=2`]);
     expect(page.total).toBe(3);
     expect(page.uncounted).toBe(1);
     expect(page.next).toBe(ROW.id);
@@ -109,10 +110,10 @@ describe('the answer of the hub', () => {
     expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
     expect(page.pulls[2]!.work).toBeNull();
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
-    expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
+    expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all?form=2`);
     // a preview asks for its rows only
     await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
-    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10`);
+    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10&form=2`);
   });
 
   it('takes every state and actor of the hub, and no total where the hub keeps no figure', async () => {
@@ -172,6 +173,55 @@ describe('the answer of the hub', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => answers[index]);
     for (index = 0; index < answers.length; index += 1) {
       await expect(loadOpenAll(t.context, t.org, { kind: 'feature' }, null), String(index)).rejects.toThrow();
+    }
+  });
+});
+
+describe('a hub from before the present form of the answer', () => {
+  /** That hub: it refuses a parameter it does not know without a pointer and a state it does not know with one, and
+   *  answers its own words. */
+  function former(t: Awaited<ReturnType<typeof taskWorld>>): URLSearchParams[] {
+    const asked: URLSearchParams[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      asked.push(query);
+      if (query.has('form') || query.has('wg')) throw new HubError('request_invalid', 400);
+      if (query.get('state')?.startsWith('review_'))
+        throw new HubError('request_invalid', 400, { pointers: ['/state'] });
+      return { total: 1, uncounted: 0, pulls: [{ ...ROW, state: 'review' }], more: false, next: null };
+    });
+    return asked;
+  }
+
+  it('is asked once more in its own words, and its state of a review is read', async () => {
+    const t = await taskWorld();
+    const asked = former(t);
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature', person: 'p', wg: 'w' }, null, 10);
+    expect([page.total, page.pulls.map((pull) => pull.state)]).toEqual([1, ['review']]);
+    expect(asked.map(String)).toEqual(['person=p&wg=w&limit=10&form=2', 'person=p&limit=10']);
+    for (const state of ['review_defects', 'review_missing', 'review']) {
+      await loadOpenAll(t.context, t.org, { kind: 'feature', state }, null);
+      expect(asked.at(-1)!.toString()).toBe('state=review');
+    }
+    await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
+    expect(asked.at(-1)!.toString()).toBe('');
+  });
+
+  it('is not suspected where the hub refuses a value or fails otherwise', async () => {
+    const t = await taskWorld();
+    for (const refusal of [
+      new HubError('request_invalid', 400, { pointers: ['/state'] }),
+      new HubError('not_found', 404),
+      new HubError('request_invalid', 200, { pointers: [] }),
+      new Error('down'),
+    ]) {
+      let reads = 0;
+      t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => {
+        reads += 1;
+        throw refusal;
+      });
+      await expect(loadOpenAll(t.context, t.org, { kind: 'feature' }, null)).rejects.toBe(refusal);
+      expect(reads).toBe(1);
     }
   });
 });

@@ -471,12 +471,14 @@ async def get_open_all(
     sort: str | None = None,
     after: str | None = None,
     limit: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
     10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
     filter at the top (`every.PAGE_AGES`: `24h`, `3d`, `7d`) while the feature `pulls_age_filter` is on, else the list's
     own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
-    section 11). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task."""
+    section 11). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task. Without
+    `form` the answer has the words of a client from before #4386 (`every.FORM`)."""
     ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
     group, no_task = _id("wg", wg), person == every.NONE
     wanted = None if no_task else _id("person", person)
@@ -485,13 +487,14 @@ async def get_open_all(
     found = every.Filter(
         kind=_choice("kind", kind, every.KINDS) or "feature",
         repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
-        state=_choice("state", state, shown.STATES),
+        state=_choice("state", state, every.STATES),
         actor=_choice("next", actor, shown.NEXT),
         no_task=no_task,
         age=_choice("age", age, tuple(ages)),
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
         limit=_limit(limit, every.OPEN_ALL_MAX),
+        former=_choice("form", form, (every.FORM,)) is None,
     )
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:

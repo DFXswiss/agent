@@ -21,6 +21,7 @@ from agent_hub.coordinator.machine import State
 from agent_hub.coordinator.nextstep import Around, Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
 from agent_hub.openpulls import store as openpulls
+from agent_hub.pulls import every
 from agent_hub.pulls import shown as facts
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator import test_machine as cases
@@ -82,11 +83,13 @@ def test_the_words_are_those_of_the_contract() -> None:
 
 def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> None:
     row = json.loads(CONTRACT.read_text())["properties"]["pulls"]["items"]["properties"]
-    assert tuple(row["state"]["enum"]) == facts.STATES
+    # beside them the former state of both reviews, for a client from before they were split (`every.FORM`)
+    assert tuple(row["state"]["enum"]) == (*facts.STATES, facts.REVIEW)
     assert tuple(row["blockers"]["items"]["enum"]) == facts.BLOCKERS
     assert tuple(row["next"]["enum"]) == facts.NEXT
     asked = json.loads(CONTRACT.with_name("pulls-open-all.request.json").read_text())["properties"]
-    assert tuple(asked["state"]["enum"]) == facts.STATES
+    assert tuple(asked["state"]["enum"]) == every.STATES
+    assert asked["form"]["enum"] == [every.FORM]
     assert tuple(asked["next"]["enum"]) == facts.NEXT
 
 
@@ -148,11 +151,11 @@ def test_what_the_hub_reads_by_itself_is_awaited_and_no_rest() -> None:
 
 def test_the_finish_of_the_machine_holds_only_while_the_head_is_finished() -> None:
     """The machine called the head finished, and since then its base moved into a conflict, a check turned red or runs
-    again: neither the person nor the merge is next."""
+    again, or it has no check at all: neither the person nor the merge is next."""
     for reason in ("person_wait", "person_merge", "merge_pending", None):
         kept = state("done", ago(minutes=5), wait_reason=reason)
         for held in (True, False):
-            found = derive(Pull(HEAD, held=held, broken=True), kept, None, NOW)
+            found = derive(Pull(HEAD, held=held, finished=False), kept, None, NOW)
             assert shown(found) == ("waiting", "head_unread", "hub", None, None)
             again = derive(Pull(HEAD, held=held, awaits="checks"), kept, None, NOW)
             assert shown(again) == ("waiting", "checks_pending", "checks", None, None)
@@ -175,10 +178,25 @@ def every_head() -> list[facts.Facts]:
         item = {"draft": draft, "mergeable": mergeable, "mergeable_current": current, "ci": ci, "release": release}
         item |= {"review1_result": one, "review1_on_head": one is not None}
         item |= {"review2_result": two, "review2_on_head": two is not None}
-        item |= {"class": "release" if release else "superseded" if superseded else "other"}
+        item |= {"title": "Superseded by #8" if superseded else "Change", "labels": []}
         item |= {"merge_ready": clean and not draft}
         found.append(facts.facts_of((MAIN, MAIN, MAIN, 7, NOW, NOW, release, None, None, None, item)))
     return found
+
+
+def test_a_superseded_release_is_never_ready() -> None:
+    """Red before: the class of a release is `release` whatever its title or label says, so a clean superseded one was
+    `ready` with no blocker of its own (both reviews of #4386)."""
+    clean = {"draft": False, "mergeable": "clean", "mergeable_current": True, "ci": "success", "merge_ready": True}
+    clean |= {f"review{run}_result": "no_defect" for run in (1, 2)} | {f"review{run}_on_head": True for run in (1, 2)}
+    for title, labels, state_, blockers in (
+        ("Release", [], "ready", ("release",)),
+        ("Release", ["superseded"], "waiting", ("superseded", "release")),
+        ("Release (superseded by #8)", [], "waiting", ("superseded", "release")),
+    ):
+        item = {**clean, "release": True, "title": title, "labels": labels}
+        found = facts.facts_of((MAIN, MAIN, MAIN, 7, NOW, NOW, True, None, None, None, item))
+        assert (found.state, found.blockers) == (state_, blockers), title
 
 
 def test_the_state_the_blockers_and_what_a_head_waits_for_agree_for_every_head() -> None:
@@ -220,14 +238,24 @@ def agree(head: facts.Facts, work: dict[str, Any], actor: str, task: bool, *, le
     nobody = "merge" if head.ready else "session" if task and step != "no_task" else "author"
     named = {None: nobody, "hub": "hub", "checks": "ci", "github": "ci"}.get(by, "session")
     assert actor == ("person" if person else "merge" if merge else named), said
-    if step == "person_wait":  # only a finished head waits for a person
-        assert not head.broken, said
-        assert "checks_running" not in head.blockers, said
+    if step == "person_wait":  # only a finished head waits for a person: its checks passed and both reviews hold
+        assert head.finished, said
     if head.awaits is not None and kind == "idle":  # the hub reads the result itself, so the row names what else rests
         assert step not in nextstep._NOBODY, said
     if by in ("checks", "github") and not led:  # the machine may wait for a run no stored fact of the head names
         assert head.awaits == by, said
         assert ("checks_running" if by == "checks" else "merge_state") in head.blockers, said
+
+
+def outside(pull: Pull, work: Next, actor: str) -> None:
+    """The answer for a reader outside the workgroups of the row: hidden, or the owner's merge, which `next` names too.
+    Red before: with a live merge request it was the owner's merge beside the next actor `merge` (Review 1 of #4386)."""
+    found = nextstep._shown({MAIN}, pull, work, NOW)
+    assert found.work == work.json(NOW)
+    if found.outside["kind"] != "hidden":
+        assert (found.outside["kind"], found.outside["step"]) == ("owner", "merge"), (pull, found)
+        assert actor in ("person", "release"), (pull, found)
+        assert found.outside == found.work, (pull, found)
 
 
 def test_no_row_contradicts_itself_without_a_leading_machine() -> None:
@@ -242,17 +270,21 @@ def test_no_row_contradicts_itself_without_a_leading_machine() -> None:
         for task, owned, held, verdict, live, request in states:
             pull = Pull(HEAD, release=head.release, ready=head.ready, task=task, leads=False, held=held)
             pull = replace(pull, verdict=verdict, request=request, changed=ago(minutes=5))
-            pull = replace(pull, finished=head.finished, broken=head.broken, awaits=head.awaits)
-            work = derive(pull, None, live, NOW).json(NOW)
+            pull = replace(pull, finished=head.finished, awaits=head.awaits)
+            answer = derive(pull, None, live, NOW)
+            work = answer.json(NOW)
             actor = nextstep.actor(work, ready=head.ready, release=head.release, task=owned)
             agree(head, work, actor, owned, led=False)
+            outside(pull, answer, actor)
 
 
 def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
     """Every step of the machine with every reason of its waits, its jobs before and after their delivery and its
     reader's reasons, before and after their time ran out, with a wait for a person and with running work, for one head
-    of each kind the derivation tells apart (`Pull.ready`, `finished`, `broken`, `awaits`, `release`)."""
+    of each kind the derivation tells apart (`Pull.ready`, `finished`, `awaits`, `release`), one with work
+    missing and one without any check among them."""
     kinds = {(h.ready, h.finished, h.broken, h.awaits, h.release): h for h in every_head()}
+    assert any(not (h.finished or h.broken or h.awaits) for h in kinds.values())
     kept: list[dict[str, Any] | None] = [None, *(state("start", start_reason=reason) for reason in reads.READ_REASONS)]
     for since in (ago(minutes=5), ago(days=2)):
         for step, reason in itertools.product(machine.STEPS, (None, "new_wait", *machine.WAITS)):
@@ -262,11 +294,14 @@ def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
     kept += [{**state("done", ago(minutes=5)), "head": OTHER_HEAD}]
     for head, value, held, live in itertools.product(kinds.values(), kept, (False, True), (None, LIVE)):
         pull = Pull(HEAD, release=head.release, ready=head.ready, held=held)
-        pull = replace(pull, finished=head.finished, broken=head.broken, awaits=head.awaits)
-        work = derive(pull, value, live, NOW).json(NOW)
+        pull = replace(pull, finished=head.finished, awaits=head.awaits)
+        answer = derive(pull, value, live, NOW)
+        work = answer.json(NOW)
         actor = nextstep.actor(work, ready=head.ready, release=head.release, task=True)
         agree(head, work, actor, True, led=True)
-        if value is not None and value["step"] == machine.DONE and head.broken:
+        outside(pull, answer, actor)
+        # red before with no check on the head: it waited for the person (Review 2 of #4386)
+        if value is not None and value["step"] == machine.DONE and not head.finished:
             assert actor not in ("person", "merge"), (head.blockers, value, work)
 
 
@@ -646,7 +681,7 @@ def test_a_pull_request_that_waits_for_a_person_says_so_by_the_hubs_row() -> Non
     # the same without the machine: only a finished head waits for the person. Red before for an unfinished one, which
     # then named the person though a review had found defects (defect 8 of ADR-1516 section 13)
     for task, step in ((False, "no_task"), (True, "not_led")):
-        held = Pull(HEAD, held=True, task=task, leads=False)
+        held = Pull(HEAD, held=True, task=task, leads=False, finished=False)
         assert derive(replace(held, finished=True), None, None, NOW).step == "person_wait"
         assert derive(held, None, None, NOW).step == step
     # what runs or is on its way goes on, and the hub's merge and the owner's stay what they are

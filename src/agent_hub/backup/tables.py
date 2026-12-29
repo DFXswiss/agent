@@ -912,12 +912,13 @@ EXCLUDED: Mapping[str, str] = {
         " trigger of subscription_usage fills them again from the restored rows"
     ),
     "core_pull_next": (
-        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
-        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+        "the next step of every open pull request as a hub from before core_pull_shown held it writes and reads it"
+        " (migration 20261228113748_core_pull_next), derived: the job coordinator.next_steps works it out again"
     ),
     "core_pull_shown": (
-        "what a list shows of every open pull request (migration 20261229140500_pull_figures), derived: the restored"
-        " hub's job coordinator.next_steps works it out again within seconds"
+        "what a list shows of every open pull request, its next step included (migration"
+        " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
+        " again within seconds"
     ),
     "core_pull_counted": (
         "which repositories of the overview setting have a current read (migration 20261229140500_pull_figures),"

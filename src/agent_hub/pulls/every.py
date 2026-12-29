@@ -19,15 +19,21 @@ KONZEPT E-101) and works out nothing:
   (`agent_hub.coordinator.nextstep`, ADR-3368): the full answer for a caller who reads the workgroups it names, else the
   one without them.
 
+`form` (`FORM`) asks for this answer. A request without it comes from a client from before #4386 - a page that was open
+during the deployment - and gets the words that client knows until it is loaded again (`_former`): one state `review`
+for `shown.REVIEWS`, no actor `session` or `hub`, and a number for every total. It is the one place where a list is
+counted in the request, over the stored rows and only where no figure is stored. The filter `state=review` of a kept
+address means both states of `shown.REVIEWS` with either form, with a stored figure of its own.
+
 `total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a
-kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters and while no
-repository has a current count, when a page goes on by `more` and `next` alone. `uncounted` names the repositories of
-the setting without a current read, whose pull requests no row holds. The filters are the hub's, checked by the route:
-`kind`, `repo` (an entry of the setting, any case, else `404 not_found`), `state`, `next`, the scope `wg` and `person`
-(`overview.scope`), `person=none` (without a responsible task), `age` (`AGES`: open for longer than a day, a week or
-30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at the top, ADR-1516
-section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest
-change, `state` by the order of precedence of `state`, then newest first).
+kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters, for a `repo`
+without a current read and while no repository has a current count, when a page goes on by `more` and `next` alone.
+`uncounted` names the repositories of the setting without a current read, whose pull requests no row holds. The filters
+are the hub's, checked by the route: `kind`, `repo` (an entry of the setting, any case, else `404 not_found`), `state`,
+`next`, the scope `wg` and `person` (`overview.scope`), `person=none` (without a responsible task), `age` (`AGES`: open
+for longer than a day, a week or 30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age
+filter at the top, ADR-1516 section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time,
+`changed` by the newest change, `state` by the order of precedence of `state`, then newest first).
 
 A page holds at most `OPEN_ALL_MAX` rows, or the `limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page
 reads 10, contracts/changes/LISTS-OPEN-PULLS.md); `after` is the ID of the last row of the page before (keyset
@@ -66,6 +72,10 @@ HOURS = {**AGES, **PAGE_AGES}
 SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
+FORM = "2"
+"""`form` of a client that knows the present words (module docstring)."""
+STATES = (*shown.STATES, shown.REVIEW)
+"""The filter `state`: each state, and the former one of both `shown.REVIEWS`."""
 
 _ORDERS: Mapping[str, tuple[LiteralString, LiteralString]] = {
     "newest": ("s.created_at DESC, s.pull_id DESC", "(s.created_at, s.pull_id) < (a.created_at, a.pull_id)"),
@@ -97,24 +107,32 @@ class Filter:
     after: UUID | None = None
     limit: int | None = None
     """The rows of the page, 1 to `OPEN_ALL_MAX` (the route checks it); None: `OPEN_ALL_MAX`."""
+    former: bool = False
+    """The answer is for a client that knows the former words only (module docstring)."""
 
 
-def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
-    """The one statement of a page (module docstring) for the filters that are set."""
-    order, keyset = _ORDERS[found.sort]
+def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
+    """The condition on the counted rows of `hub.core_pull_shown` `s` for the filters that are set."""
     conditions = scope.rows("s")
     if found.kind != shown.ALL:
         conditions += " AND s.release = %(release)s"
     if found.repo is not None:
         conditions += " AND s.repo_id = %(repo)s"
     if found.state is not None:
-        conditions += " AND s.state = %(state)s"
+        conditions += " AND s.state = ANY(%(states)s)"
     if found.actor is not None:
         conditions += " AND s.next = %(actor)s"
     if found.no_task:
         conditions += " AND s.task_id IS NULL"
     if found.age is not None:
         conditions += " AND s.age_hours >= %(hours)s"
+    return " WHERE s.org_id = %(org)s AND s.counted" + conditions
+
+
+def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
+    """The one statement of a page (module docstring) for the filters that are set."""
+    order, keyset = _ORDERS[found.sort]
+    conditions = _conditions(found, scope)
     source: LiteralString = "hub.core_pull_shown s"
     if found.after is not None:
         source += " JOIN hub.core_pull_shown a ON a.pull_id = %(after)s"
@@ -122,10 +140,8 @@ def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
     return (
         "SELECT s.pull_id, s.repo_id, s.number, p.title, p.author, p.base, s.release, s.created_at, p.updated_at,"
         " s.changed_at, s.state, s.blockers, s.next, s.age_hours, s.task_id, s.wg_id, s.person_id, t.number,"
-        " (SELECT CASE WHEN n.wgs <@ %(readable)s::uuid[] THEN n.work ELSE n.outside END"
-        " FROM hub.core_pull_next n WHERE n.pull_id = s.pull_id) FROM (SELECT s.* FROM "
+        " CASE WHEN s.wgs <@ %(readable)s::uuid[] THEN s.work ELSE s.outside END FROM (SELECT s.* FROM "
         + source
-        + " WHERE s.org_id = %(org)s AND s.counted"
         + conditions
         + " ORDER BY "
         + order
@@ -160,6 +176,17 @@ def _row(row: Sequence[Any], names: Mapping[str, str], wgs: frozenset[UUID]) -> 
         "age": age.name(hours),
         "work": work,
     }
+
+
+def _former(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A row in the words of a client from before #4386 (module docstring): for the actors it does not know the one it
+    was told then, the responsible person, or the author where the caller sees none."""
+    state, actor = row["state"], row["next"]
+    if state in shown.REVIEWS:
+        state = shown.REVIEW
+    if actor in ("session", "hub"):
+        actor = "author" if row["person_id"] is None else "person"
+    return {**row, "state": state, "next": actor}
 
 
 def _total(connection: Connection, org_id: UUID, found: Filter, scope: shown.Scope, repo: str | None) -> int | None:
@@ -200,7 +227,7 @@ def open_all(
         "org": org_id,
         "release": found.kind == "release",
         "repo": repo,
-        "state": found.state,
+        "states": list(shown.REVIEWS) if found.state == shown.REVIEW else [found.state],
         "actor": found.actor,
         "hours": None if found.age is None else HOURS[found.age],
         "after": found.after,
@@ -213,10 +240,17 @@ def open_all(
     if counted.known:
         connection.execute(overview.NO_JIT)
         rows = connection.execute(_statement(found, scope), params, prepare=False).fetchall()
-        # a repository without a listed row has no figure, so 0: its pull requests are `uncounted`
-        total = _total(connection, org_id, found, scope, "" if entry is not None and repo is None else repo)
+        if entry is None or entry["current"]:  # the pull requests of any other repository are `uncounted`
+            total = _total(connection, org_id, found, scope, repo)
+        if total is None and found.former:
+            count: LiteralString = "SELECT count(*) FROM hub.core_pull_shown s" + _conditions(found, scope)
+            [(total,)] = connection.execute(count, params, prepare=False).fetchall()
+    if total is None and found.former:
+        total = 0  # as before: no repository is counted, and `uncounted` says so
     names = {one["id"]: one["name"] for one in counted.repos}
     page = [_row(row, names, frozenset(wgs)) for row in rows[:size]]
+    if found.former:
+        page = [_former(row) for row in page]
     more = len(rows) > size
     return {
         "total": total,

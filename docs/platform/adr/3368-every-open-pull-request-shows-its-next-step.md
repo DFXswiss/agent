@@ -54,7 +54,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    A step or reason the module does not know is shown as `unknown` with the machine's word, and the read never fails for it.
 7. A task of a workgroup the caller does not read shows `hidden`, as the list already hides that task.
    For that the hub stores two answers, one for a caller who reads every workgroup the answer names and one for every other.
-8. The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) works the answer out for every open pull request every five seconds and stores it in `hub.core_pull_next` when it changed ([KONZEPT E-101](../KONZEPT.md#e-101)).
+8. The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) works the answer out for every open pull request every five seconds and stores it when it changed, since #4386 in the row of `hub.core_pull_shown` that holds the facts of the same snapshot ([KONZEPT E-101](../KONZEPT.md#e-101)).
    The request reads the stored row and computes nothing of it.
    `work` is null until the job stored the first answer of a new pull request.
    A pull request whose answer cannot be worked out keeps its last one and holds back no other.

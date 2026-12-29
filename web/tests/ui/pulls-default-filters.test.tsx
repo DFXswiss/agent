@@ -135,8 +135,9 @@ async function allRead(t: TaskWorld) {
 
 const person = () => screen.getByTestId('open-pulls.filter.select');
 const age = () => screen.getByTestId('open-pulls.age.choice').dataset.age;
+/** The query of a link, without the section its fragment names. */
 const searchOf = (element: HTMLElement) =>
-  Object.fromEntries(new URLSearchParams(element.getAttribute('href')!.split('?')[1] ?? ''));
+  Object.fromEntries(new URL(element.getAttribute('href')!, 'https://hub.example').searchParams);
 
 describe('the page without a choice in the address', () => {
   it('shows "Mine" and "> 24h" as chosen, reads nothing without them and leaves the address as it is', async () => {

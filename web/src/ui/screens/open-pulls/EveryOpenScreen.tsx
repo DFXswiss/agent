@@ -26,7 +26,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { AgeFilter } from './age';
-import { EVERY_FILTER_KEYS, Head, KIND_KEY, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
+import { EVERY_FILTER_KEYS, EVERY_KEYS, Head, KIND_KEY, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
 import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 import { onePageAddress } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
@@ -83,7 +83,7 @@ export function EveryOpenScreen() {
   const more = next && (pages < MAX_PAGES || short);
   const capped = next && !more;
   const personFilter = usePersonFilter(org);
-  const own = useEveryFilters(org, person, !aged);
+  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state]);
   const filters = useMemo(() => [personFilter, ...own], [personFilter, own]);
   const sorts = useMemo(
     // the hub orders the list: a stable sort that compares nothing keeps its order

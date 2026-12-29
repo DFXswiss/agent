@@ -2574,25 +2574,27 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a core pull request a person ignores in their own reads (hub migration `20261214222314_core_pull_ignore`): at most 500 active per person and organization; the reads of ADR-1137 section 7 leave it out of that person's counts, list and feed; a removal is a mark (E-66).
 - Table: `core_pull_next` **(new, ADR-3368)**
   - Columns: `pull_id` PK → `core_pull`, `org_id`, `wgs` uuid[] (the workgroups `work` names: of the task and of the merge request), `work` jsonb, `outside` jsonb, `changed_at` timestamptz; writer grants SELECT, INSERT, UPDATE
-  - Notes: what happens next on each open pull request, exactly as `GET /v1/orgs/{org}/pulls/open-all` answers it (hub migration `20261228113748_core_pull_next`, [KONZEPT E-101](../KONZEPT.md#e-101)): `work` for a caller who reads all of `wgs`, `outside` for every other one.
-    Written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) when the answer changed, `changed_at` the time of that; a pull request that is no longer open keeps its last row.
+  - Notes: what happens next on each open pull request, as a hub from before `core_pull_shown` held it writes and answers it (hub migration `20261228113748_core_pull_next`, [KONZEPT E-101](../KONZEPT.md#e-101)): `work` for a caller who reads all of `wgs`, `outside` for every other one.
+    Since `20261229140500_pull_figures` the hub neither writes nor reads it; it stays for the hub of the release before, during a deployment and after a rollback.
     Derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it: a restored hub works it out again.
 - Table: `core_pull_shown` **(new, ADR-1516 section 13)**
-  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `stored_at`
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `wgs` uuid[], `work` jsonb, `outside` jsonb, `stored_at`
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
-  - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as the next five tables), written by the job `coordinator.next_steps` (`agent_hub.pulls.shown`) in the transaction that writes `core_pull_next`.
+  - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as the next five tables), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
+    `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
     `counted`: open, of a repository of the overview setting whose read is current; an ended pull request keeps its last row, no longer counted.
     This table and the next five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
-  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current}]` in the setting's order), `size`, `uncounted`, `known`, `settled_at` NULL, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
+  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current}]` in the setting's order), `size`, `uncounted`, `uncovered`, `known`, `settled_at` NULL, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
   - Notes: the repositories of the setting and whether the read of each is current; `size` is their number, `uncounted` the number of those without a current read, and `known` says that at least one has one, so the totals are known.
+    `uncovered` is how many open pull requests of repositories with a current read have no row in `core_pull_shown` yet: a repository that was not counted becomes current only without one, and no snapshot of the chart is complete while there is one.
     `settled_at` is when a pass last checked the figures against the rows, `counted_at` when one did that worked out every pull request of the organization.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
 - Table: `core_pull_figure` **(new, ADR-1516 section 13)**
   - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`), `age` (`all`, `24h`, `3d`, `7d`), `kind` (`all`, `feature`, `release`), `name` (`open`, `state`, `next`, `repo`, `no_task`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `age`, `kind`, `name`, `key`) (`core_pull_figure_once`)
-  - Notes: how many counted rows of `core_pull_shown` a scope holds; `wg_id` null is the whole setting, and `key` the state, the next actor or the repository's ID.
+  - Notes: how many counted rows of `core_pull_shown` a scope holds; `wg_id` null is the whole setting, and `key` the state (also `review`, both states of a review), the next actor or the repository's ID.
     A figure without a row is 0.
 - Table: `core_pull_open_slot` **(new, ADR-1516 section 13)**
   - Columns: PK (`org_id`, `slot`), `state` (`complete`, `partial`, `missing`), `state_aged` (the same for the figures by age, `absent` for a complete slot from before them); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
@@ -2603,7 +2605,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the chart's points per scope; a complete slot without a point of the scope is 0.
 - Table: `core_pull_open_window` **(new, ADR-1516 section 13)**
   - Columns: PK (`org_id`, `days`, `age`), `first_at`, `latest_at`, `begins`, `ends`, `slots`, `complete`, `gaps`, `absent`, `stale`, `age_since` NULL; writer grants SELECT, INSERT, UPDATE
-  - Notes: what the page says beside the chart of a window of 1, 7 or 30 days and an age, written when it changed.
+  - Notes: what the page says beside the chart of a window of 1, 7 or 30 days and an age, written by the job `pulls.open_history` alone when it changed.
 - Table: `core_pull_overview` **(new, ADR-1516)**
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).

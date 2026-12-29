@@ -10,8 +10,12 @@
 //   the one before - the rows the end of the list asked for. With the answer of the pages before (`held`) only the ones
 //   that follow it are read; every other read of the page reads all of them anew. The total and the next page are those
 //   of the last page read.
+// - The query `form` asks the hub for the states, actors and totals below; a client from before #4386 sends none and
+//   gets its former words. A hub from before does not know the parameter and refuses it (`400 request_invalid`): the
+//   page is then asked for once more as that hub knows it, and its one state `review` is read as it is.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
+import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { setPerson } from './openCounts';
@@ -22,7 +26,10 @@ export const KINDS = ['feature', 'release'] as const;
 export type OpenKind = (typeof KINDS)[number];
 /** The states of a row in the order `sort=state` orders them (ADR-1516 sections 10 and 13). */
 export const STATES = ['draft', 'conflict', 'red', 'review_defects', 'review_missing', 'waiting', 'ready'] as const;
-export type OpenState = (typeof STATES)[number];
+/** The former state of both `review_defects` and `review_missing`: the filter of a kept address, which the hub answers
+ *  with both, and the state of a row of a hub from before they were split. */
+export const REVIEW = 'review';
+export type OpenState = (typeof STATES)[number] | typeof REVIEW;
 /** What keeps a pull request from its merge, as the hub names it. */
 export const BLOCKERS = [
   'draft',
@@ -110,6 +117,8 @@ export const AGES = ['day', 'week', 'month'] as const;
 export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;
 /** `person=none`: the open pull requests without a responsible task. */
 export const NO_TASK = 'none';
+/** The form of the answer this client reads (`agent_hub.pulls.every.FORM`). */
+export const FORM = '2';
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
 
@@ -238,7 +247,7 @@ function pull(value: unknown): OpenAllPull {
     !isText(value.created_at) ||
     !isText(value.updated_at) ||
     !isText(value.changed_at) ||
-    !oneOf(STATES, value.state) ||
+    !oneOf<OpenState>([...STATES, REVIEW], value.state) ||
     !Array.isArray(value.blockers) ||
     !value.blockers.every((blocker: unknown) => oneOf(BLOCKERS, blocker)) ||
     typeof value.task_hidden !== 'boolean' ||
@@ -286,6 +295,19 @@ export function openAllQuery(query: OpenAllQuery, after: string | null, limit: n
   return found;
 }
 
+/** Whether a hub from before `form` refused the query: it names no pointer for a parameter it does not know, while each
+ *  refusal of a value of this route names one. */
+function unknownForm(error: unknown): boolean {
+  if (!(error instanceof HubError) || error.code !== 'request_invalid') return false;
+  return !isRecord(error.detail) || error.detail.pointers === undefined;
+}
+
+/** `query` as a hub from before `form` knows it: no `wg` beside a person, and its one state of a review. */
+function formerQuery(query: OpenAllQuery): OpenAllQuery {
+  const review = query.state === 'review_defects' || query.state === 'review_missing';
+  return { ...query, wg: null, ...(review && { state: REVIEW }) };
+}
+
 /** One page of the list after the pull request `after` (null: the first page). */
 export async function loadOpenAll(
   context: TasksContext,
@@ -294,9 +316,14 @@ export async function loadOpenAll(
   after: string | null,
   limit: number | null = null,
 ): Promise<OpenAll> {
-  const search = openAllQuery(query, after, limit).toString();
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
-  const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
+  const search = openAllQuery(query, after, limit);
+  search.set('form', FORM);
+  const body = await context.client.request('GET', `${route}?${search.toString()}`).catch((error: unknown) => {
+    if (!unknownForm(error)) throw error;
+    const former = openAllQuery(formerQuery(query), after, limit).toString();
+    return context.client.request('GET', former === '' ? route : `${route}?${former}`);
+  });
   if (
     !isRecord(body) ||
     !(body.total === null || isCount(body.total)) ||

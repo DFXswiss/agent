@@ -4,6 +4,7 @@
     ["repos", "jsonb"],
     ["size", "integer"],
     ["uncounted", "integer"],
+    ["uncovered", "integer"],
     ["known", "boolean"],
     ["settled_at", "timestamp with time zone"],
     ["counted_at", "timestamp with time zone"]

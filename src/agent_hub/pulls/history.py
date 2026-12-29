@@ -14,15 +14,17 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
   (`hub.core_pull_figure`, `agent_hub.pulls.shown`), so a complete row equals the page's total at the same database
   state, and a later change of a task's person never rewrites a point. The person is a user; a row from before migration
   `20261229140500_pull_figures` may name one of the user's agents. The pull requests without a responsible task are
-  `unattributed`. A row is `complete` when the setting names a repository, the hub held a current count of every one and
-  checked the figures against the rows within `FRESH_SECONDS`; else it is partial. One pull request the hub cannot work
-  out makes no slot partial: it keeps its last row, which the figures count.
+  `unattributed`. A row is `complete` when the setting names a repository, the hub held a current count of every one,
+  no open pull request of theirs was still without its first row (`shown.Counted.uncovered`) and the figures were
+  checked against the rows within `FRESH_SECONDS`; else it is partial. One pull request the hub cannot work out again
+  makes no slot partial: it keeps its last row, which the figures count.
 - `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each
   slot up to the newest settled one as `complete`, `partial` or `missing`, and as the age filter shows it, which has no
   figures of an older snapshot (`absent`; `hub.core_pull_open_slot`), the points of a complete slot per scope
   (`hub.core_pull_open_point`: the setting, each workgroup, each person in it), and per window of `DAYS` and age what
   the chart says beside its line (`hub.core_pull_open_window`): its slots, those with a count, its gaps, those older
-  than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots.
+  than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots. This job alone writes
+  that last one, so it does not tell that the job itself stands still: `latest_at` does.
 
 `history(connection, org, scope, days, older)` is `GET /v1/orgs/{org}/pulls/open-history` (a member): one point per
 slot of the stored window: `complete` with its count, `partial` (some count was missing) or `missing` (the hub took no
@@ -110,7 +112,7 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     if taken is not None or not counted.repos:
         return False
     checked = counted.settled_at is not None and counted.settled_at >= now - timedelta(seconds=FRESH_SECONDS)
-    complete = checked and counted.uncounted == 0
+    complete = checked and counted.uncounted == 0 and counted.uncovered == 0
     if not complete and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
         return False  # a count may come back within the slot: a partial row only from its last passes
     figures: dict[tuple[UUID | None, UUID | None], dict[str, int]] = {}

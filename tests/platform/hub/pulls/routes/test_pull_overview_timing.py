@@ -22,6 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub import github_access
+from agent_hub.coordinator import nextstep
 from agent_hub.http import limits
 from agent_hub.pulls import handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
@@ -93,7 +94,9 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
         pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
         for start in range(0, len(pulls), BATCH):
             facts = shown.facts(owner, pulls[start : start + BATCH], records=True)
-            shown.store(owner, facts, dict.fromkeys(facts, "author"), now)
+            work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
+            step = shown.Step(actor="author", work=work, outside=work, wgs=())
+            shown.store(owner, facts, dict.fromkeys(facts, step), now)
         shown.settle(owner, ident, now, checked=True)
     quiet(database, *FACTS)
 

@@ -1341,9 +1341,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_next": (
             "3c",
-            "what happens next on an open pull request, replaced when the job coordinator.next_steps works out another"
-            " answer (coordinator.nextstore, 20261228113748_core_pull_next); derived from tables that keep their"
-            " own history",
+            "what happens next on an open pull request (20261228113748_core_pull_next), replaced by a hub from before"
+            " core_pull_shown holds it (20261229140500_pull_figures); derived from tables that keep their own history",
         ),
         "core_pull_shown": (
             "3c",

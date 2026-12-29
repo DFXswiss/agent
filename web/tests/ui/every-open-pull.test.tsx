@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { NEXT, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
+import { FORM, NEXT, REVIEW, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -98,6 +98,9 @@ function serve(t: TaskWorld, answer: (query: URLSearchParams) => unknown): Serve
   );
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
     const query = new URL(target, 'https://hub.example').searchParams;
+    // every read asks for the present form of the answer; the tests name the rest of the query
+    expect(query.get('form')).toBe(FORM);
+    query.delete('form');
     targets.push(query);
     return answer(query);
   });
@@ -292,7 +295,7 @@ describe('every open pull request on the one page', () => {
       import('../../src/core/i18n/lazy/pulls.de.json'),
     ]);
     const keys = [
-      ...STATES.map((state) => `every.state.${state}`),
+      ...[...STATES, REVIEW].map((state) => `every.state.${state}`),
       ...NEXT.map((next) => `every.next.${next}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
@@ -390,6 +393,31 @@ describe('every open pull request on the one page', () => {
     expect(within(second).getByTestId('pulls.every.next')).toHaveTextContent('The hub');
   });
 
+  it('reads a kept address with the former state "review" as both states of a review', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const served = serve(t, () => ({
+      total: 2,
+      uncounted: 0,
+      pulls: [row(1, { state: 'review_defects' }), row(2, { state: 'review_missing' })],
+      more: false,
+      next: null,
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=review`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
+    expect(reads(served).at(-1)!.get('state')).toBe('review');
+    const section = screen.getByTestId('pulls.every');
+    const chip = within(section).getByTestId('pulls.every.filter.chip');
+    expect(chip).toHaveTextContent('Review missing or with defects');
+    const state = section.querySelector('select[data-key="ostate"]')!;
+    expect(state).toHaveValue('review');
+    // it is a choice only while the address names it
+    await act(() => router.navigate(`/o/${t.org}/pulls?person=all&ostate=red`));
+    await waitFor(() => expect(state).toHaveValue('red'));
+    expect([...state.querySelectorAll('option')].map((option) => option.value)).toEqual(['', ...STATES]);
+  });
+
   it('says so when a list is empty', async () => {
     const t = await taskWorld();
     switches(t);
@@ -475,6 +503,7 @@ describe('the parts of the list', () => {
   it('builds the hub query from the address and gives every state a tone', () => {
     expect(queryOf({}, 'newest', null, 'feature')).toEqual({
       kind: 'feature',
+      wg: null,
       repo: '',
       state: '',
       age: '',
@@ -483,6 +512,6 @@ describe('the parts of the list', () => {
     });
     expect(queryOf({ otask: 'none' }, 'state', null, 'release').person).toBe('none');
     expect(queryOf({ otask: 'none' }, 'state', OTHER, 'release').person).toBe(OTHER);
-    expect(Object.keys(STATE_TONE)).toEqual([...STATES]);
+    expect(Object.keys(STATE_TONE).sort()).toEqual([...STATES, REVIEW].sort());
   });
 });

@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.pulls import history, overview, shown
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -257,11 +258,80 @@ def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_i
         assert (answer["slots"], answer["complete"], answer["gaps"]) == (1, 0, 1)
 
 
+def last_minute(desk: Desk) -> None:
+    """The hub's clock a minute before the end of the slot."""
+    end = history.slot_of(now(desk)) + timedelta(seconds=SLOT - 60)
+    desk.hub.clock.advance((end - now(desk)).total_seconds())
+
+
+def test_a_first_fill_that_failed_is_no_complete_count(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first pass cannot work out one page, so the open pull requests of that page have no row at all. Red before:
+    the pass still marked the repositories current, and the chart kept a complete 0 for good (Review 2 of #4386). It is
+    no count until every one of them has its row: a later pass of the slot takes the whole one."""
+    real = nextstep.read
+
+    def fail(*_args: Any) -> Any:
+        raise ValueError("invented")
+
+    monkeypatch.setattr(nextstep, "read", fail)
+    scene = scene_of(desk)
+    assert (counts(desk)["total"], counts(desk)["uncounted"]) == (None, 2)
+    assert (job(desk), rows(desk)) == (0, [])
+    monkeypatch.setattr(nextstep, "read", real)
+    assert run(desk) == 1
+    assert [row[1:] for row in rows(desk)] == [(True, 4, 0, 1)]
+    assert values(get(desk, "?days=1")) == [(4, "complete")]
+    # one pull request alone without its first row, to the end of the slot: partial, never a complete 4
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    new = UUID(scene.seed.pull(scene.app, 6))
+
+    def fail_new(connection: Any, pulls: Any, at: Any) -> Any:
+        return fail() if new in pulls else real(connection, pulls, at)
+
+    monkeypatch.setattr(nextstep, "read", fail_new)
+    assert run(desk) == 0
+    last_minute(desk)
+    read_all(desk, scene.app, scene.docs)
+    assert run(desk) == 1
+    assert [row[1:] for row in rows(desk)][1:] == [(False, 4, 0, None)]
+    assert values(get(desk, "?days=1")) == [(4, "complete"), (None, "partial")]
+    # and complete again with the slot after its recovery
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    monkeypatch.setattr(nextstep, "read", real)
+    assert run(desk) == 1
+    assert values(get(desk, "?days=1"))[-1] == (5, "complete")
+
+
+def test_a_pull_request_that_came_during_the_pass_makes_no_complete_count_without_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is stored after the pass listed the open ones and before it settles the figures. Red before: the snapshot was
+    a complete 4 with five open ones (Review 2 of #4386)."""
+    scene = scene_of(desk)
+    settle = nextstore._settle
+    came: list[str] = []
+
+    def come(*args: Any, **named: Any) -> None:
+        if not came:
+            came.append(scene.seed.pull(scene.app, 6))
+        settle(*args, **named)
+
+    monkeypatch.setattr(nextstore, "_settle", come)
+    before = counts(desk)["counted_at"]
+    desk.hub.clock.advance(5)
+    assert (run(desk), rows(desk)) == (0, [])
+    # the page keeps the four it can show and says that they were not checked
+    assert (counts(desk)["total"], counts(desk)["uncounted"], counts(desk)["counted_at"]) == (4, 0, before)
+    assert run(desk) == 1
+    assert [row[1:] for row in rows(desk)] == [(True, 5, 0, 2)]
+
+
 def test_figures_nobody_checked_within_a_minute_are_no_complete_count(desk: Desk) -> None:
     """The job that stores the figures stands still: they are the last ones, not those of this slot."""
     scene_of(desk)
-    end = history.slot_of(now(desk)) + timedelta(seconds=SLOT - 60)
-    desk.hub.clock.advance((end - now(desk)).total_seconds())
+    last_minute(desk)
     assert job(desk) == 1
     assert [row[1:] for row in rows(desk)] == [(False, 4, 0, None)]
     assert values(get(desk, "?days=1")) == [(None, "partial")]

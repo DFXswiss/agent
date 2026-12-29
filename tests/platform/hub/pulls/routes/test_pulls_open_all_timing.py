@@ -13,7 +13,8 @@ each person in the workgroup and `none`, and each repository - every single requ
 through the hub app as a member's signed request, from the client's call to its answer. Every request and every
 statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
 pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the
-feature list is read once more while each page of that pass is written and not committed (`beside_the_job`) - no
+feature list is read once more while each page of that pass is written and not committed (`beside_the_job`), and two
+passes run at once, as two hubs of a deployment do, over empty tables and with every answer changed (`competing`) - no
 percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request names: the requests,
 the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: it runs
 only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
@@ -190,7 +191,7 @@ SEEDED = (
 ANALYZE = "ANALYZE " + ", ".join(SEEDED)
 """The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
-STORED = ("hub.core_pull_next", "hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
 """What the job stores and the list reads."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
@@ -232,8 +233,15 @@ Pages = tuple[list[dict[str, Any]], int, list[float]]
 """One list read to its end: its rows, its total and the time of each request in ms."""
 
 
+FORMER = {"former": "true"}
+"""Marks a list of `lists` a client from before `form` reads: without a stored total its rows are counted."""
+
+
 def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
     """Every page of one list."""
+    asked = {name: value for name, value in query.items() if name not in FORMER}
+    if asked == query:
+        asked["form"] = every.FORM
     scene = desk.scene
     path = f"/v1/orgs/{scene.org}/pulls/open-all"
     rows: list[dict[str, Any]] = []
@@ -241,7 +249,7 @@ def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
     after: str | None = None
     while True:
         start = time.perf_counter()
-        response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
+        response = scene.reader.browser.get(path, params={**asked, **({"after": after} if after else {})})
         took.append((time.perf_counter() - start) * 1000)
         assert response.status_code == 200, response.text
         answer = response.json()
@@ -287,8 +295,52 @@ def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[
             took += times
             reads += 1
         assert passed.result() == REPOS * OPEN
+    monkeypatch.setattr(nextstore, "keep", keep)
     assert reads == REPOS * OPEN // nextstore.PAGE
     return took
+
+
+def outdated(owner: psycopg.Connection[Any], desk: Desk) -> None:
+    """An older answer of every row, as valid as the new one: the next pass writes each of them."""
+    owner.execute(
+        "UPDATE hub.core_pull_shown SET work = work || jsonb_build_object('since', %s::text)",
+        (format_time(desk.hub.clock() - timedelta(days=1)),),
+    )
+
+
+def competing(desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two passes at once, as two hubs of a deployment: at the first fill, over empty tables, and in ordinary operation
+    with every answer changed. No statement of either waits for the other, so all of them stay within the bound the test
+    holds for the job; a page one of them left to the other is written by the next pass at the latest."""
+    waited: list[float] = []
+
+    def pause() -> None:
+        waited.append(nextstore.PAUSE_SECONDS)
+        time.sleep(nextstore.PAUSE_SECONDS)
+
+    monkeypatch.setattr(nextstore, "_pause", pause)
+    for name in ("first fill", "ordinary operation"):
+        if name == "first fill":
+            for table in STORED:
+                owner.execute(f"DELETE FROM {table}")
+        else:
+            outdated(owner, desk)
+        both = threading.Barrier(2)
+
+        def one(met: threading.Barrier = both) -> int:
+            met.wait(30)
+            return stored(desk)
+
+        started = time.perf_counter()
+        with ThreadPoolExecutor(2) as pool:
+            written = [pool.submit(one) for _ in range(2)]
+            counts = [run.result() for run in written]
+        took = (time.perf_counter() - started) * 1000
+        stored(desk)
+        print(f"two passes at once, {name}: {counts} answers written, {len(waited)} pauses, {took:.0f} ms for both")
+        rows, total, _took = pages_of(desk, {"kind": "all"})
+        assert len(rows) == total == REPOS * OPEN
+        waited.clear()
 
 
 def by_age(asked: list[tuple[dict[str, str], list[float]]]) -> str:
@@ -343,7 +395,8 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
     # every page of 10 is read here, the deepest one included
     queries += [{"limit": "10"}, {"limit": "10", "kind": "release"}]
     queries += [{"limit": "10", **whose} for whose in persons]
-    queries += [{"state": state} for state in shown.STATES]
+    queries += [{"state": state} for state in every.STATES]
+    queries += [{**FORMER, "state": shown.REVIEW}, {**FORMER, "state": shown.REVIEW, "person": "none"}]
     queries += [{"next": actor} for actor in shown.NEXT]
     # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
     # alone and with each person and `none`
@@ -384,14 +437,11 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     monkeypatch.setattr(timing, "TIMINGS", figures)
     asked = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
     took = [ms for _query, times in asked for ms in times]
-    # an older answer of every row, as valid as the new one
-    owner.execute(
-        "UPDATE hub.core_pull_next SET work = work || jsonb_build_object('since', %s::text)",
-        (format_time(desk.hub.clock() - timedelta(days=1)),),
-    )
+    outdated(owner, desk)
     beside = beside_the_job(desk, monkeypatch, lambda: pages({}))
     took += beside
     print(f"{len(beside)} of the requests while a page of the job was written: slowest {max(beside):.1f} ms")
+    competing(desk, owner, monkeypatch)
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)

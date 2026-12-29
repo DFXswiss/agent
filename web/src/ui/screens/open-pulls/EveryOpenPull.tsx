@@ -39,6 +39,7 @@ import {
   type OpenKind,
   type OpenState,
   type OpenWork,
+  REVIEW,
   SORTS,
   STATES,
   type WorkKind,
@@ -77,6 +78,7 @@ export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
   red: 'bad',
   review_defects: 'bad',
   review_missing: 'warn',
+  review: 'warn',
   waiting: 'busy',
   ready: 'good',
 };
@@ -130,17 +132,25 @@ export function queryOf(
 }
 
 /** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are the
- *  entries of the organization's setting; `own` adds the lists' own age, `person` (chosen) leaves "No task" out. */
-export function useEveryFilters(org: string, person: string | null, own: boolean): readonly FilterDef[] {
+ *  entries of the organization's setting; `own` adds the lists' own age, `person` (chosen) leaves "No task" out. The
+ *  former state `REVIEW` is a choice only while it is chosen (`state`), by a kept address. */
+export function useEveryFilters(
+  org: string,
+  person: string | null,
+  own: boolean,
+  state: string | undefined,
+): readonly FilterDef[] {
   const { t } = useI18n();
   const load = useCallback((tasks: TasksContext) => loadOverviewSetting(tasks, org), [org]);
   const setting = useOrgRead<OverviewSetting>(org, 'pull-overview', load).answer;
+  const former = state === REVIEW;
   return useMemo((): FilterDef[] => {
+    const states = former ? [...STATES, REVIEW] : STATES;
     const found: FilterDef[] = [
       {
         key: EVERY_KEYS.state,
         label: t('pulls.every.filter.state'),
-        options: STATES.map((value) => ({ value, label: t(`pulls.every.state.${value}`) })),
+        options: states.map((value) => ({ value, label: t(`pulls.every.state.${value}`) })),
       },
       {
         key: EVERY_KEYS.repo,
@@ -163,7 +173,7 @@ export function useEveryFilters(org: string, person: string | null, own: boolean
       });
     }
     return found;
-  }, [t, setting, person, own]);
+  }, [t, setting, person, own, former]);
 }
 
 /** The section `#open` (module comment). `person` is the user ID of the filter at the top of the page (null: everyone),
@@ -184,7 +194,7 @@ export function EveryOpenPull({
   const { values, set, write } = useUrlFilters(EVERY_FILTER_KEYS);
   const [sortValue, setSort] = useQueryParam(EVERY_KEYS.sort);
   const sort = SORTS.find((found) => found === sortValue) ?? SORTS[0];
-  const filters = useEveryFilters(org, person, top === undefined);
+  const filters = useEveryFilters(org, person, top === undefined, values[EVERY_KEYS.state]);
   const wg = useWgChoice();
   const preview = (kind: OpenKind) => (
     <Preview org={org} query={queryOf(values, sort, person, kind, top, wg)} values={values} ready={ready} />

@@ -125,7 +125,7 @@ describe('the list page', () => {
     await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1));
     expect(screen.getByTestId('pulls.open.total')).toHaveAttribute('data-total', '100');
     // no default: an address without a person and an age asks for everyone and every age
-    expect(asked[0]!.toString()).toBe('');
+    expect(asked[0]!.toString()).toBe('form=2');
     for (let pages = 2; pages <= MAX_PAGES; pages += 1) {
       readOn('pulls.open.rows');
       await waitFor(() => expect(screen.getByTestId('pulls.open.rows')).toHaveAttribute('data-total', String(pages)));

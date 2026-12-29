@@ -22,8 +22,9 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 | `wg` (new) | all four | a workgroup ID the caller reads; any other is `404 not_found` |
 | `person` | all four | as before; now always within one workgroup |
 | `kind` | `open-all` | `feature` (default), `release`, new `all` |
-| `state` | `open-all` | the states below |
+| `state` | `open-all` | the states below, and the former `review`: `review_defects` and `review_missing` together |
 | `next` (new) | `open-all` | the next actors below |
+| `form` (new) | `open-all` | `2`: the answer below; without it the former words (section "Clients from before") |
 
 - `person` without `wg` means the default workgroup of the organization, as the page's address does; a caller who does not read it gets `404 not_found`.
 - `person=none` (`open-all`) is not combined with `wg`: `400 request_invalid` at `/person`.
@@ -32,8 +33,8 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 ## `GET /v1/orgs/{org}/pulls/open-all`
 
 - `pulls[].state`: `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready`, in this order of precedence, which is also the order of `sort=state`.
-  `review` is gone: `review_defects` says that Review 1 or Review 2 found defects at the head, `review_missing` that none did and one is missing.
-  A superseded pull request is never `ready`: with everything else done it is `waiting` with the blocker `superseded`.
+  They replace `review`: `review_defects` says that Review 1 or Review 2 found defects at the head, `review_missing` that none did and one is missing.
+  A superseded pull request, a release one as well, is never `ready`: with everything else done it is `waiting` with the blocker `superseded`.
 - `pulls[].blockers`: the same words as before, now stored.
 - `pulls[].next`: `session`, `person`, `author`, `merge`, `ci`, `hub` or `release`; the hub derives it together with `state` and `work`, so the three cannot contradict each other.
   - `session` (new): the responsible task has the work, for example a missing review, defects, red checks or a conflict.
@@ -44,12 +45,16 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
   - `hub` (new): the hub has the step itself, for example the auto-fix of a conflict or its next look at a new head.
   - `release`: an agent merges it into `staging`, a person into `main`.
   - It is the same for every reader, also where `work` is `hidden`, and names no session, task, person or workgroup.
+- `pulls[].work` for a caller who does not read its workgroups: the owner's merge is shown only while no merge request for it is live, else `hidden`.
 - `pulls[].age` (new): `24h`, `3d`, `7d` or null, the age class.
 - `total`: integer or null.
-  It is the stored figure with exactly the filters of the request, and null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, and while no repository of the setting has a current count, as before the first pass ended.
+  It is the stored figure with exactly the filters of the request, and null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, with a `repo` that has no current count, and while no repository of the setting has one, as before the first pass ended.
+  `state=review` has a stored figure of its own.
   A page without a total goes on by `more` and `next`.
 - `uncounted`: integer, stored; before the first pass ended, the number of repositories of the setting.
 - `counted_at` (new): time or null, when the hub last checked the figures against its rows after it worked out every pull request of the organization; null until it did.
+- A repository that had no current count gets one only once the hub worked out every open pull request of it; until then it stays one of `uncounted`.
+  A new pull request of a counted repository joins the list, the figures and `counted_at` with its first row, some seconds later.
 
 A total is stored for each scope, each age (none, `24h`, `3d`, `7d`; `day` and `week` read those of `24h` and `7d`) and each kind, alone or with one of `state`, `next`, `repo` and `person=none`.
 
@@ -78,13 +83,30 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 - `gaps` (new): integer, the slots without one.
 - `absent` (new): integer, those of the gaps that are older than the figures by age; 0 without an age.
 - `stale` (new): boolean, the newest snapshot is older than two slots.
+  Only the job `pulls.open_history` writes it, so while that job itself stands still the last value stays; `latest_at` is the time of the newest snapshot in any case.
+- A snapshot is complete only while every open pull request of the setting's repositories has its stored row; the hub tries again within the slot and else keeps it as partial.
 - `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap; a slot without one counts as a gap from 60 seconds after its end on.
 - For up to about a minute after the deploy the job has settled no window yet: `points` is empty and `first_at` null, as without a snapshot.
 - `person`, `age`, `age_since`, `first_at`, `latest_at` stay.
 
+## Clients from before
+
+A page that was open during the deployment keeps its client until it is loaded again, and that client refuses the whole list for one word it does not know.
+It sends no `form`, so `open-all` answers it in its own words:
+
+- `state` is `review` for `review_defects` and `review_missing`.
+- `next` is `person` for `session` and `hub`, or `author` where the caller sees no responsible person.
+- `total` is always a number: where the hub stores none it counts the stored rows of the list in the request, and it is 0 while no repository has a current count, as before.
+  This is the one place where a request counts; no client that sends `form=2` reaches it.
+
+`age` and `counted_at` are in both answers; that client ignores them.
+A hub from before answers `form` with `400 request_invalid` without a pointer.
+The web client then asks once more without `form` and without `wg`, with `state=review` for either state of a review, and reads that hub's `review` as it is.
+
 ## Clients
 
-- The web client of this change reads the new states and actors and a null `total`; it shows no new figure.
+- The web client of this change sends `form=2` and reads the new states and actors and a null `total`; it shows no new figure.
+- A kept address with the former state `review` shows both states of a review; the filter offers it only while the address names it.
+- Any other caller of `open-all` sends `form=2` for the states, actors and totals above.
 - With a chosen person it sends `wg`, the workgroup of the page's address, in all four reads, and its links to the lists carry it; an address without `wg` means the default workgroup, in the client as in the hub, and is sent without it.
 - The page itself is rebuilt on these fields by pull requests of its own.
-- A page open during the deploy may show a read error in its list until it is loaded again, because the words of `state` and `next` changed; the hub refuses the former state `review` of a kept address, and the list then shows a failed read until the filter is reset.

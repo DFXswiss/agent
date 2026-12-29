@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -17,6 +18,7 @@ from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.pulls import every, frames, history, shown
 from agent_hub.tasks import people
@@ -46,6 +48,12 @@ def path(desk: Desk) -> str:
 
 
 def read(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
+    """The answer to a client that knows the present words (`every.FORM`)."""
+    return former(desk, status, actor, **{"form": every.FORM, **params})
+
+
+def former(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
+    """The answer to a client from before them, which sends no `form`."""
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.reader).browser.get(path(desk), params=params, extensions=extensions)
     assert response.status_code == status, response.text
@@ -186,6 +194,9 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     states_world(seed)
     put(desk, ["Example-Org/App", "example-org/unread"])
     states = {"draft": [1], "conflict": [2], "red": [3], "review_defects": [4], "review_missing": [7], "waiting": [5]}
+    # the former state of a kept address means both states of a review. Red before: it was refused, and the page showed
+    # a failed read (Review 2 of #4386)
+    states["review"] = [4, 7]
     for state, expected in {**states, "ready": [6]}.items():
         found = read(desk, state=state)
         assert (numbers(found), found["total"]) == (expected, len(expected)), state
@@ -196,6 +207,7 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     for several, expected in (
         ({"state": "red", "next": "author"}, [3]),
         ({"state": "red", "repo": "example-org/app"}, [3]),
+        ({"state": "review", "next": "author"}, [4, 7]),
         ({"next": "ci", "person": "none"}, [5]),
     ):
         found = read(desk, status=200, **several)
@@ -205,13 +217,16 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     assert numbers(read(desk, age="3d")) == [3, 5]
     assert numbers(read(desk, age="7d")) == [3, 5]
     assert numbers(read(desk, repo="EXAMPLE-ORG/APP", state="conflict")) == [2]
-    # a repository of the setting without a current read holds no row; one the setting does not name is not found
-    assert read(desk, repo="example-org/unread")["total"] == 0
+    # a repository of the setting without a current read has no count, never a 0; one the setting does not name is not
+    # found
+    unread = read(desk, repo="example-org/unread")
+    assert (unread["total"], unread["uncounted"], unread["pulls"]) == (None, 1, [])
     read(desk, status=404, repo="example-org/elsewhere")
     for name, value in (
         ("kind", "other"),
         ("state", "merged"),
-        ("state", "review"),
+        ("form", "1"),
+        ("form", ""),
         ("next", "nobody"),
         ("wg", "x"),
         ("age", "year"),
@@ -238,6 +253,47 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     elsewhere = seed.repo("example-org/other", org=other)
     stranger = seed.pull(elsewhere, 1, org_id=other)
     assert read(desk, status=400, after=stranger) == {"error": "request_invalid", "detail": {"pointers": ["/after"]}}
+
+
+def test_a_client_from_before_the_present_words_gets_an_answer_it_can_read(desk: Desk, seed: Seed) -> None:
+    """The decoder of the release before knows one state `review`, five actors and a number for every total, and refuses
+    the whole list for one row of another form. A page open during the deployment sends no `form`. Red before: it got
+    the new words and showed a failed read (Review 2 of #4386)."""
+    known = {"draft", "conflict", "red", "review", "waiting", "ready"}
+    actors = {"person", "author", "merge", "ci", "release"}
+    put(desk, ["Example-Org/App", "example-org/unread"], counted=False)
+    nothing = former(desk)
+    assert (nothing["total"], nothing["uncounted"], nothing["pulls"]) == (0, 2, [])
+    states_world(seed)
+    store(desk)
+    rows = {item["number"]: item for item in former(desk, kind="all")["pulls"]}
+    assert {item["state"] for item in rows.values()} == known
+    assert {item["next"] for item in rows.values()} <= actors
+    assert [number for number, item in rows.items() if item["state"] == "review"] == [4, 7]
+    for asked, expected in (
+        ({}, 7),
+        ({"state": "review"}, 2),
+        ({"state": "red", "repo": "example-org/app"}, 1),
+        ({"state": "review", "person": "none"}, 2),
+        ({"repo": "example-org/unread"}, 0),
+    ):
+        found = former(desk, status=200, **asked)
+        assert (found["total"], len(found["pulls"])) == (expected, expected), asked
+    # a list without a stored total counts all of its rows, not those of the page
+    page = former(desk, person="none", repo="example-org/app", limit="2")
+    assert (page["total"], len(page["pulls"]), page["more"]) == (7, 2, True)
+    rest = former(desk, person="none", repo="example-org/app", after=page["next"])
+    assert (rest["total"], len(rest["pulls"])) == (7, 5)
+
+
+def test_a_client_from_before_names_the_person_where_a_session_or_the_hub_acts(desk: Desk, seed: Seed) -> None:
+    w = people_world(desk, seed)
+    new = {(item["repo"], item["number"]): item for item in read(desk)["pulls"]}
+    old = {(item["repo"], item["number"]): item for item in former(desk)["pulls"]}
+    assert {item["next"] for item in new.values()} <= {"session", "author"}
+    mine, hidden = ("example-org/app", 1), ("example-org/app", 3)
+    assert (old[mine]["next"], old[mine]["person_id"]) == ("person", w["writer"])
+    assert (old[hidden]["next"], old[hidden]["person_id"], old[hidden]["task_hidden"]) == ("author", None, True)
 
 
 def test_the_orders_and_the_keyset_pages(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -530,6 +586,52 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
     assert read(desk, state="draft")["total"] == 1
 
 
+def test_a_hub_never_waits_in_a_statement_for_another_one(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another hub holds the figures of the organization in an open transaction, here on the same thread: a statement
+    that waited for it would wait for ever. Red before: the lock waited for the other's whole transaction (Review 2 of
+    #4386). The pass tries `ATTEMPTS` times and leaves the page to the next one; released in time, the same pass goes on
+    with a snapshot of after the other's commit."""
+    work_world(desk, seed)
+    before = read(desk)
+    seed.run("UPDATE hub.core_pull SET draft = true WHERE number = 4", {})
+    desk.hub.clock.advance(5)
+    pauses: list[int] = []
+    monkeypatch.setattr(nextstore, "_pause", lambda: pauses.append(1))
+    with transaction(desk.hub.pool) as other:
+        shown.lock(other, [UUID(seed.org)])
+        assert store(desk) == 0
+        # the page and the end of the pass, each with a pause before every further try
+        assert len(pauses) == 2 * (nextstore.ATTEMPTS - 1)
+    assert read(desk) == before
+    assert "coordinator.next_steps" not in caplog.text
+    with desk.hub.pool.connection() as other:
+        other.execute("BEGIN")
+        shown.lock(other, [UUID(seed.org)])
+        other.execute("UPDATE hub.core_pull SET draft = true WHERE number = 6")
+        monkeypatch.setattr(nextstore, "_pause", lambda: other.execute("COMMIT"))
+        assert store(desk) == 2
+    assert sorted(numbers(read(desk, state="draft"))) == [4, 6]
+    assert read(desk)["counted_at"] == format_time(desk.hub.clock())
+
+
+def test_the_step_a_hub_of_the_release_before_writes_stands_beside_no_facts(desk: Desk, seed: Seed) -> None:
+    """During a deployment that hub still stores its own step of every pull request in `hub.core_pull_next`. Red before:
+    the list read it there, so a wait for a person stood beside the next actor `session` (Review 2 of #4386)."""
+    work_world(desk, seed)
+    before = read(desk)
+    step = json.dumps({**works(desk, stored=False)[4], "step": "person_wait"})
+    seed.run(
+        "INSERT INTO hub.core_pull_next (pull_id, org_id, wgs, work, outside, changed_at)"
+        " SELECT id, org_id, '{}', %(step)s, %(step)s, %(now)s FROM hub.core_pull",
+        {"step": step, "now": seed.now},
+    )
+    assert read(desk) == before
+    assert store(desk) == 0
+    assert read(desk) == before
+
+
 def test_a_writer_that_is_overtaken_every_time_leaves_its_page_to_the_next_pass(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -595,11 +697,11 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     assert {str(org) for org in told} == {seed.org}
     before = works(desk, stored=False)
     assert (before[3]["kind"], before[4]["step"], before[5]["kind"]) == ("running", "not_led", "hidden")
-    times = desk.fleet.rows("SELECT max(changed_at) FROM hub.core_pull_next")
+    times = desk.fleet.rows("SELECT max(stored_at) FROM hub.core_pull_shown")
     desk.hub.clock.advance(10)
     told.clear()
     assert (store(desk), told) == (0, [])
-    assert desk.fleet.rows("SELECT max(changed_at) FROM hub.core_pull_next") == times
+    assert desk.fleet.rows("SELECT max(stored_at) FROM hub.core_pull_shown") == times
     desk.fleet.rows("UPDATE hub.session SET state = 'working' WHERE task_id = %s RETURNING id", world["plain"])
     assert works(desk, stored=False) == before
     assert store(desk) == 1
@@ -636,9 +738,10 @@ def test_the_list_is_read_whole_while_a_page_of_the_job_is_written_and_not_commi
 def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Such a one is missing in the list and its total alike until it was worked out once, and keeps its last answer
-    after that; `counted_at` moves only with a pass that worked out every pull request."""
-    work_world(desk, seed, counted=False)
+    """A repository is counted once every open pull request of it was worked out. After that a new one that cannot be
+    worked out is missing in the list and its total alike, and one that was keeps its last answer; `counted_at` moves
+    only with a pass that worked out every pull request."""
+    world = work_world(desk, seed, counted=False)
     [(broken,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 2")
     real = nextstep.read
 
@@ -650,7 +753,8 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     monkeypatch.setattr(nextstep, "read", read_but_one)
     assert store(desk) == 7
     found = read(desk)
-    assert (found["total"], sorted(numbers(found)), found["counted_at"]) == (7, [1, 3, 4, 5, 6, 7, 8], None)
+    # red before: the first fill without number 2 was a total of 7 (Review 2 of #4386)
+    assert (found["total"], found["uncounted"], numbers(found), found["counted_at"]) == (None, 1, [], None)
     assert f"coordinator.next_steps failed for 1 pull requests from {broken} on" in caplog.text
     monkeypatch.setattr(nextstep, "read", real)
     assert store(desk) == 1
@@ -660,6 +764,14 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     desk.hub.clock.advance(5)
     assert store(desk) == 0
     assert read(desk) == whole
+    # a new one of a counted repository that fails in its first pass hides none of the others
+    new = seed.pull(world["app"], 9)
+    broken = type(broken)(new)
+    assert store(desk) == 0
+    assert read(desk) == whole
+    monkeypatch.setattr(nextstep, "read", real)
+    assert store(desk) == 1
+    assert (read(desk)["total"], read(desk)["counted_at"]) == (9, format_time(desk.hub.clock()))
 
     def lost(*_args: Any) -> Any:
         raise psycopg.OperationalError("invented")
@@ -730,8 +842,9 @@ def test_an_organization_whose_figures_cannot_be_settled_keeps_its_last_ones(
 
 
 def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(desk: Desk, seed: Seed) -> None:
-    """The answer for a caller who does not read a workgroup of the full one: no word of its merge request, but a merge
-    that lies with the owner is shown to everybody."""
+    """The answer for a caller who does not read a workgroup of the full one: no word of its merge request. A merge that
+    lies with the owner is shown to everybody, but not while a merge request is live: then the hub merges it, as `next`
+    says. Red before: the owner's merge stood beside the next actor `merge` (Review 1 of #4386)."""
     now = seed.now
     work_world(desk, seed)
     [(hidden,)] = desk.fleet.rows(
@@ -744,9 +857,17 @@ def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(des
         seed.insert("merge_request", {**merge, **made_by, **key})
     found = works(desk)
     assert (found[6]["kind"], found[6]["step"]) == ("hidden", None)
-    assert (found[7]["kind"], found[7]["step"]) == ("owner", "merge")
+    assert (found[7]["kind"], found[7]["step"]) == ("hidden", None)
     whole = works(desk, desk.scene.admin, stored=False)
     assert {whole[number]["step"] for number in (6, 7)} == {"merge_queued"}
+
+    def actors() -> dict[int, str]:
+        return {item["number"]: item["next"] for item in read(desk)["pulls"] if item["number"] in (6, 7)}
+
+    assert actors() == {6: "merge", 7: "merge"}
+    desk.fleet.rows("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now() WHERE number = 7 RETURNING id")
+    found = works(desk)
+    assert (found[7]["kind"], found[7]["step"], actors()[7]) == ("owner", "merge", "person")
 
 
 def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, seed: Seed) -> None:

@@ -9,11 +9,16 @@
 -- `core_pull_shown`: one row per open pull request with what a list shows of it and selects it by. `counted`: open, of a
 -- repository of the overview setting whose read is current; a list holds exactly the counted rows and a figure counts
 -- exactly them. `age_hours`: the largest bound (24, 72, 168 or 720 hours) it is open for longer than, else 0. A pull
--- request that ended keeps its last row, no longer counted.
+-- request that ended keeps its last row, no longer counted. `work`, `outside` and `wgs` are what happens next on it for a
+-- caller who reads all of `wgs` and for every other one (ADR-3368): in this row and no longer in `core_pull_next`, which
+-- a hub of the release before still writes during the deployment, so its step never stands beside the facts of this row.
+-- `core_pull_next` stays for that hub, and for one that is rolled back.
 --
 -- `core_pull_counted`: one row per organization with a setting. `repos`: its repositories in order, each with its name,
 -- the ID of its listed row and whether its read is current; `size`: how many they are; `uncounted`: how many of them
--- have no current read; `known`: at least one has, so the totals are known. `settled_at`: when a pass last checked the
+-- have no current read; `uncovered`: how many open pull requests of the others have no row in `core_pull_shown` yet, and
+-- while there is one no snapshot of the chart is complete; `known`: at least one repository is counted, so the totals
+-- are known. `settled_at`: when a pass last checked the
 -- rows and the figures against each other; `counted_at`: when one did that worked out every pull request of the
 -- organization; both null until the first one.
 --
@@ -53,6 +58,9 @@ CREATE TABLE hub.core_pull_shown (
   person_id  uuid,
   created_at timestamptz NOT NULL,
   changed_at timestamptz NOT NULL,
+  wgs        uuid[]      NOT NULL,
+  work       jsonb       NOT NULL,
+  outside    jsonb       NOT NULL,
   stored_at  timestamptz NOT NULL,
   CHECK ((task_id IS NULL) = (wg_id IS NULL) AND (task_id IS NULL) = (person_id IS NULL))
 );
@@ -63,6 +71,7 @@ CREATE TABLE hub.core_pull_counted (
   repos      jsonb   NOT NULL,
   size       integer NOT NULL CHECK (size >= 0),
   uncounted  integer NOT NULL CHECK (uncounted BETWEEN 0 AND size),
+  uncovered  integer NOT NULL DEFAULT 0 CHECK (uncovered >= 0),
   known      boolean NOT NULL,
   settled_at timestamptz,
   counted_at timestamptz

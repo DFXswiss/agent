@@ -34,6 +34,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits, timing
+from agent_hub.pulls import every as every_open
 from agent_hub.pulls import sync
 from agent_hub.pulls import tasks as pull_tasks
 from tests.platform.hub.conftest import HubDatabase
@@ -201,6 +202,7 @@ def test_every_request_and_maintenance_of_the_person_read_stays_below_100_ms(
     counts, listed = f"/v1/orgs/{org}/pulls/open-counts", f"/v1/orgs/{org}/pulls/open-list"
     every = f"/v1/orgs/{org}/pulls/open-all"
     mine = {"wg": tasks["wg"], "person": tasks["reader"]}
+    form = {"form": every_open.FORM}
     half = PULLS // 2 - PULLS // 10
 
     def answered() -> list[int | None]:
@@ -210,14 +212,14 @@ def test_every_request_and_maintenance_of_the_person_read_stays_below_100_ms(
     # the warm-up, not measured: the person's even numbers in the claimed repositories, none elsewhere
     assert answered() == [half] * CLAIMED + [0] * (REPOS - CLAIMED)
     assert reader.get(listed, params={"repo": "example-org/repo-1", **mine}).json()["open"] == half
-    assert reader.get(every, params=mine).json()["total"] == half * CLAIMED
+    assert reader.get(every, params={**mine, **form}).json()["total"] == half * CLAIMED
     recorded = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", recorded)
     took = {
         "open-counts by person": measure(lambda: reader.get(counts, params=mine)),
         "open-counts by person, age 24h": measure(lambda: reader.get(counts, params={**mine, "age": "24h"})),
         "open-list by person": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1", **mine})),
-        "open-all by person": measure(lambda: reader.get(every, params=mine)),
+        "open-all by person": measure(lambda: reader.get(every, params={**mine, **form})),
     }
     snapshot = recorded.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner in ROUTES]
