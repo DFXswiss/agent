@@ -1,5 +1,5 @@
-"""U-HUB-contexts (LISTS-TOOK-PART, LISTS-CI-RUNS, timing; ADR-1191 section 6): one page of the tasks that took part in
-a pull request and one page of the CI runs of a task answer within 100 ms at a volume above production's
+"""U-HUB-contexts (LISTS-TOOK-PART, LISTS-TOOK-PART-MADE, LISTS-CI-RUNS, timing; ADR-1191 section 6): one page of the
+tasks that took part in a pull request, also of one with more reviews than the hub numbers, and one page of the CI runs of a task answer within 100 ms at a volume above production's
 (`tests/platform/hub/contexts/lists_volume.py`), every single call of them and every statement: the bound is the slowest
 call, not a percentile. Each call is a member's signed request through the hub app; the client's contract validation is
 not part of the measured time."""
@@ -12,7 +12,8 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.contexts import ci_runs, took_part
+from agent_hub.contexts import ci_runs, took_part, who
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts import lists_volume as volume
@@ -32,20 +33,25 @@ BOUND_MS = 100.0
 def measure(
     ops: Ops,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
-    paths: dict[str, str],
+    paths: dict[str, str | dict[str, Any]],
     owner: str,
 ) -> dict[str, Any]:
-    """The answer of each path; every call and every statement of the route `owner` is held to the bound."""
+    """The answer of each path, or of `ROUTE` for a body; every call and every statement of the route `owner` is held to
+    the bound."""
     # the test measures the reads, not the rate limit of one browser session (`agent_hub.http.limits`)
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100 * CALLS)
     answers, slow = {}, {}
+    browser = ops.scene.reader.browser
     for name, path in paths.items():
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         took = []
         for _ in range(CALLS):
             started = time.perf_counter()
-            response = ops.scene.reader.browser.get(path, extensions=NOT_CONTRACT)
+            if isinstance(path, str):
+                response = browser.get(path, extensions=NOT_CONTRACT)
+            else:
+                response = browser.post(ROUTE, json=path, extensions=NOT_CONTRACT)
             took.append((time.perf_counter() - started) * 1000)
             assert response.status_code == 200, response.text
         answers[name] = response.json()
@@ -96,6 +102,49 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_100_ms(
     ).fetchall()
     pages = [item["task_id"] for name in ("the largest page", "the next page") for item in found[name]["tasks"]]
     assert pages == [row[0] for row in exact]
+
+
+@pytest.mark.timing
+def test_a_pull_request_of_many_reviews_and_epochs_stays_below_100_ms(
+    ops: Ops,  # noqa: F811
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, _session = ops.session()
+    volume.took_part(owner, source)
+    quiet(migrated_db, "hub.task", "hub.session", "hub.pr_involvement")
+    wg, limit = ops.scene.wg, took_part.PAGE_MAX
+    one = f"/v1/workgroups/{wg}/pr-involvement/1/{volume.REVIEWED_TAG}?limit={limit}"
+    every = [f"{wg}.{epoch}.{volume.REVIEWED_TAG}" for epoch in range(1, who.PLACES_POSTED + 1)]
+    counted = [f"{wg}.{epoch}.{volume.COUNTED_TAG}" for epoch in range(1, who.PLACES_POSTED + 1)]
+    named = "&".join(f"at={place}" for place in every[: who.PLACES_MAX])
+    found = measure(
+        ops,
+        monkeypatch,
+        {
+            "the reviews of one epoch": one,
+            "the reviews of every epoch": f"{ROUTE}?{named}&limit={limit}&made=1",
+            "the reviews among a thousand epochs": {"at": every, "limit": limit, "made": True},
+            "the most tasks among a thousand epochs": {"at": counted, "limit": limit, "made": True},
+        },
+        "pr-involvement",
+    )
+    assert [answer["total"] for answer in found.values()] == [*[volume.REVIEWING] * 3, volume.COUNTED]
+    # the reviews of one tag are more than the hub reads of it
+    (most,) = owner.execute(
+        "SELECT count(*) FROM hub.pr_involvement WHERE wg_id = %s AND epoch = 1 AND tag = %s AND role = 'reviewed'",
+        (wg, volume.REVIEWED_TAG),
+    ).fetchall()[0]
+    assert most == volume.REVIEWS > took_part.REVIEWS_READ
+    asked, posted = found["the reviews of every epoch"], found["the reviews among a thousand epochs"]
+    assert asked == posted
+    assert [item["epoch"] for item in posted["made"]] == list(range(1, volume.REVIEW_EPOCHS + 1))
+    first = owner.execute(
+        "SELECT min(at) FROM hub.pr_involvement WHERE wg_id = %s AND tag = %s AND role = 'reviewed'",
+        (wg, volume.REVIEWED_TAG),
+    ).fetchall()[0][0]
+    assert posted["first_review_at"] == format_time(first)
 
 
 @pytest.mark.timing

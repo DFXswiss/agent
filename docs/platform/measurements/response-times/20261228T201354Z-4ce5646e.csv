@@ -1,3 +1,0 @@
-4ce5646e,2026-12-28T20:12:00.421Z,2.0,,GET /v1/orgs/{org}/merge-rules
-4ce5646e,2026-12-28T20:12:26.304Z,18.9,,GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions
-4ce5646e,2026-12-28T20:12:15.707Z,4.1,,PUT /v1/orgs/{org}/merge-rules
