@@ -542,18 +542,21 @@ def test_a_later_refusal_does_not_replace_the_final_state(harness: Harness, subs
 
 @each_kind()
 @pytest.mark.parametrize("moved", [False, True], ids=["same-state", "moved-on"])
+@pytest.mark.parametrize("takes_null", [True, False], ids=["null-taken", "older-hub"])
 def test_a_refusal_by_the_state_machine_keeps_the_resets_and_takes_the_present_version(
-    harness: Harness, subscription_kind: str, moved: bool
+    harness: Harness, subscription_kind: str, moved: bool, takes_null: bool
 ) -> None:
     """The hub names its state, so it read the body: null stays "none any more". The refused transition still named a
-    model and a version the session no longer has; the report names what the session has now."""
-    present, _known = fields_of(subscription_kind)
+    model and a version the session no longer has; the report names what the session has now, and to a hub that takes no
+    null it leaves out what the session has none of instead of repeating the old one."""
+    named, known = fields_of(subscription_kind)
+    present = named if takes_null else known
     old = {"model_access": "subscription", "model_id": "model-before", "agent_version": "0.9.0"}
 
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
-            env.sync.take({resync.RESETS: True})
+            env.sync.take({resync.RESETS: takes_null})
             refuse_transitions(env)
             session_id = await on_its_golden(env, subscription_kind, "idle" if moved else "suspended")
             await env.enqueue("session_transition", transition(session_id, "suspended", "credit_exhausted", **old))

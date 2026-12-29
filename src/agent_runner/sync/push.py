@@ -44,7 +44,8 @@ Answer handling:
   and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
   `session_transition` the session's full current state follows as a new item, or a refused final one without its nulls
   (`sync.resync`), so a refusal never leaves the hub's state wrong for good. The same follows a `replayed` one that
-  names a null: the answer that got lost may have been a refusal.
+  names a null: the answer that got lost may have been a refusal. The exception is a live state without a null whose
+  refusal is lost and that is sent again: the hub keeps its state until the session's next change of state.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's

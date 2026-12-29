@@ -7592,6 +7592,7 @@ before ADR-818 sends it, above; it goes with a primary record that becomes a fur
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values
 `subscription`, `operator`, `api_key`, `platform`); the hub then notifies the task's owner with the notification kind
 `model.switched` (`ref` = `<from>:<to>:<until or empty>`, the same access values).
+The wait of a pause reported again is stored only while the hub's own did not change after the item's `at` (`session.wait_at`), as with `session_wait`.
 HOT-26 adds the cause `renewed`
 (a refused access continued on its renewal; `until` null; sent only to a hub with `model_fallback.api >= 2`), for
 which the hub creates no notification, and the cause `model_unavailable` (a session waits because no subscription

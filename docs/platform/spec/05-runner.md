@@ -644,7 +644,10 @@ Steps (each idempotent):
   A `stopped` or `failed` goes again as the same body without the null fields and without `resync`, since nothing else would report it again; a hub that had taken it is told the state it has, which changes nothing.
   The `stopping` of a session cut for a move (`cut`, ADR-631) goes again in the same way.
   For a live session the full current state goes; while the reported transition still names that state, its time, reason and wait stay as reported.
+  The hub takes such a wait only while its own did not change after that time (`session.wait_at`), so a repeated report never brings back a wait the hub changed or cleared since.
   Model, access and version are always the present ones of the session and its golden image, never those of the refused transition when the session knows them.
+  A model or version the session no longer has is left out for a hub that takes no null, so a reset that an older hub refused stays visible there until the session's next real change of state.
+  A live state without a null whose refusal is lost and that is sent again is answered `replayed` and followed by nothing: the hub keeps its state until the session's next change of state.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item

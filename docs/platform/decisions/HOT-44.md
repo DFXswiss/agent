@@ -48,6 +48,7 @@ Contract changes:
    state that has not ended) or for an unknown session; one report per session and push.
    Amended on 2026-12-29 for a transition that names null for its model or version (`contracts/changes/TRANSITION-RESETS.md`): a final one goes again without the null after a refusal that names no `state` and after `replayed`, and the acknowledgement and the item that follows are stored in one transaction.
    The report takes model, access and version from the session and its golden image, not from the refused body.
+   One exception stays: a live state without a null whose refusal is lost and that is sent again stays wrong at the hub until the session's next change of state.
    Chosen over a record of open outcomes, because the repeated end is no change at a hub that has it, works with every released hub and needs no new table.
 4. **Reason in the log, without content.**
    The hub names its state of the session in the rejected result (`state`) and

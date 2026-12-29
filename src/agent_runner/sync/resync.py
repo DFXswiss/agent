@@ -4,7 +4,9 @@ A `session_transition` the hub refuses (`rejected`, for example `request_invalid
 allow the step) leaves the hub with a state the session no longer has: the web shows a wrong state and the task looks
 stuck. The runner therefore reports the session's **full current state** once more, as a `session_transition` with
 `resync: true` behind the items already written. The hub takes it from every state that has not begun to end
-(`agent_hub.sessions.derive.resync_step`), so a refused transition never leaves the hub's state wrong for good.
+(`agent_hub.sessions.derive.resync_step`), so a refused transition never leaves the hub's state wrong for good - with
+one exception: a live state without a null whose refusal is lost and that is sent again is answered `replayed` and
+followed by nothing, so the hub keeps its state until the session's next change of state.
 
 A hub answers a resent item `replayed`, whatever it answered the first time. For a transition that names null for one
 of `RESET_FIELDS` that may hide a refusal: a hub rolled back to one that takes no null refuses such a transition as a
@@ -26,10 +28,11 @@ with its next device state.
 - **a full-state report** that was refused or is `replayed` with a null: once more without it. Any other one: nothing
   (no loop: the hub refused the full state itself, for example because it ends the session);
 - **any other transition**: the session's current state from its row, with `resync`. While the reported body still names
-  that state its time, reason and wait stay as reported (a hub that has the same wait changes nothing); otherwise it
-  goes with the device time now and no reason. Model, access, version, conversation and VM are the present ones
-  (`sessions.records.state_body`), never those of the refused body when the session knows them. Nothing for a session
-  unknown or ended here: its final transition is in the outbox already.
+  that state its time, reason and wait stay as reported (a hub that has the same wait or a later one changes nothing;
+  without the wait the hub would clear its own); otherwise it goes with the device time now and no reason. Model,
+  access, version, conversation and VM are the present ones (`sessions.records.state_body`), never those of the
+  refused body when the session knows them, also when it knows that there is none and null may not be named. Nothing
+  for a session unknown or ended here: its final transition is in the outbox already.
 
 Null is named only to a hub that takes it (`RESETS`), and never in answer to a transition whose null may be the reason.
 So one transition is followed by at most two reports, the second without a null, and the answers end.
@@ -115,9 +118,10 @@ async def body(
     if sent.get("cut") is True:
         return without_nulls(sent) if doubt else None
     now = time_text(wall)
-    found = await records.state_body(conn, session, session.state, None, at=now, resets=resets and not doubt)
+    present = await records.state_body(conn, session, session.state, None, at=now, resets=True)
+    found = dict(present) if resets and not doubt else without_nulls(present)
     if sent.get("state") == session.state:
-        reported = {name: value for name, value in without_nulls(sent).items() if name not in found}
+        reported = {name: value for name, value in without_nulls(sent).items() if name not in present}
         found |= {**reported, "at": sent.get("at", now), "reason": sent.get("reason")}
     found["resync"] = True
     return found
