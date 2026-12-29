@@ -1704,10 +1704,10 @@ def _held_move(
     rollout, counted_from = _rollout(db, seq, created, now)
     if now - counted_from >= BACKSTOP:
         answer = waited(source_max(db, device), disk_need, req.cpus, now - counted_from, MOVING)
-        return _end(db, seq, MOVING, answer, now)
+        return _end(db, seq, MOVING, answer, now, told=True)
     db.execute(
-        f"UPDATE hub.work_start SET retry_at=%s,reason=%s,held=NULL,{COUNTED_SQL} WHERE seq=%s",
-        (now + RETRY, MOVING, counted_from, seq),
+        f"UPDATE hub.work_start SET retry_at=%s,reason=%s,{KEPT_SQL},{COUNTED_SQL} WHERE seq=%s",
+        (now + RETRY, MOVING, MOVING, counted_from, seq),
     )
     return {"state": "moving", **rollout}
 
@@ -2157,8 +2157,10 @@ HELD_SQL = "held=%s::jsonb"
 """The figures of a judgement without a grant (`agent_hub.capacity.held.kept`), written with its reason and without a
 statement more; None (a grant, an end that judged nothing) clears them, as every other statement that writes a reason
 does, so no figures of an earlier judgement stand beside the same reason when it comes again."""
-TOLD_SQL = "held=COALESCE(held, %s::jsonb)"
-"""In the place of `HELD_SQL` where an end only tells the judgement the ticket holds already (`_end`, `told`)."""
+KEPT_SQL = "held=CASE WHEN reason=%s THEN held END"
+"""In the place of `HELD_SQL` where a statement writes the reason of its parameter without a judgement of its own and
+that may be the one the ticket has already (`_held_move`, `_end` with `told`): the figures of that reason stay, with
+their own time, and those of another one go."""
 
 
 _UNTOLD: ContextVar[bool] = ContextVar("work_start_untold", default=False)
@@ -2172,6 +2174,8 @@ due at once, its reason, its record of room elsewhere, its figures (`HELD_SQL`),
 That stays only when the judgement before named a bounded reason too (`BOUNDED`; `reason` in the `CASE` is still that
 one), else the wait began with this judgement, as `_rollout` counts it: a hub that lost the answer never ends the start
 for a wait that was none."""
+UNTOLD_KEPT_SQL = UNTOLD_SQL.replace(HELD_SQL, KEPT_SQL)
+"""The same where the end judged nothing (`_end`, `told`)."""
 
 
 @contextmanager
@@ -2198,17 +2202,19 @@ def _end(
     told: bool = False,
 ) -> dict[str, Any]:
     """A final answer: the ticket is closed, so no poll waits for it and the monitoring no longer counts it; a judgement
-    that ended it records room elsewhere (`elsewhere`, module docstring) and its figures (`held`, `HELD_SQL`); an end
-    that judged nothing, as that of a held move, clears the figures. `told`: `reason` is the one the ticket's last
-    judgement wrote (`agent_hub.capacity.later`), so its figures stay (`TOLD_SQL`). The worker's `impossible` leaves
-    the ticket open for the request that tells it (`untold`)."""
+    that ended it records room elsewhere (`elsewhere`, module docstring) and its figures (`held`, `HELD_SQL`).
+    `told`: the end judges nothing, so the figures stay only while `reason` is the one they belong to (`KEPT_SQL`: an
+    answer the ticket holds already, `agent_hub.capacity.later`; a held move). The worker's `impossible` leaves the
+    ticket open for the request that tells it (`untold`)."""
     if answer["state"] == IMPOSSIBLE and _UNTOLD.get():
-        db.execute(UNTOLD_SQL, (now, reason, elsewhere, elsewhere, held, sorted(BOUNDED), now, seq))
+        kept = reason if told else held
+        statement = UNTOLD_KEPT_SQL if told else UNTOLD_SQL
+        db.execute(statement, (now, reason, elsewhere, elsewhere, kept, sorted(BOUNDED), now, seq))
         return answer
     db.execute(
-        f"UPDATE hub.work_start SET closed_at=%s,reason=%s,{ELSEWHERE_SQL},{TOLD_SQL if told else HELD_SQL}"
+        f"UPDATE hub.work_start SET closed_at=%s,reason=%s,{ELSEWHERE_SQL},{KEPT_SQL if told else HELD_SQL}"
         " WHERE seq=%s",
-        (now, reason, elsewhere, elsewhere, held, seq),
+        (now, reason, elsewhere, elsewhere, reason if told else held, seq),
     )
     return answer
 

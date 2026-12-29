@@ -540,8 +540,7 @@
    "MAX_POINTS": "page"
   },
   "src/agent_hub/analysis/starts.py": {
-   "DEVICES_MAX": "page",
-   "SEQ_MAX": "integer"
+   "DEVICES_MAX": "page"
   },
   "src/agent_hub/analysis/request.py": {
    "MAX_DAYS": "page",

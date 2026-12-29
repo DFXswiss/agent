@@ -22,7 +22,8 @@ and the hub's device routes `GET /v1/device/workgroups/{wg}/usage|audit|operatio
   hub answering more rows than asked (or more points than the period has) breaks the contract and the read is
   `unavailable`: the hub's cursor marks its own last row, so keeping it after cutting the page would skip the cut rows,
   and dropping it would end the paging early - both a silent cut. A usage or metrics frame that is not the one asked
-  for (another workgroup, grouping, period or entity) is `unavailable` too.
+  for (another workgroup, grouping, period or entity) is `unavailable` too, and so is a view of the operations that
+  names another workgroup or none.
 - **Refusals.** A hub refusal `403`/`404 not_found` on a list is a workgroup without rows (the device's assignment may
   lag behind the log); on metrics it is `not_found` (the entity is not of the workgroup). A `404` without the hub's
   error body is a hub without the route (`NO_ROUTE`, an update is needed). The hub's own router answers an unknown
@@ -368,6 +369,11 @@ def _cores(value: object) -> bool:
     return type(value) is int and 1 <= value <= MAX_CORES
 
 
+def _sizes(value: object) -> bool:
+    """Core counts, each named once."""
+    return isinstance(value, list) and all(map(_cores, value)) and len(set(value)) == len(value)
+
+
 ROOM_CHECKS: dict[str, Check] = {"need_mib": _count, "free_mib": _or_null(_count)}
 CORES_CHECKS: dict[str, Check] = {"need": _positive, "device": _or_null(_count)}
 REFUSED_START_CHECKS: dict[str, Check] = {
@@ -398,10 +404,10 @@ DEVICE_CHECKS: dict[str, Check] = {
     "device_id": _uuid,
     "device_name": _anything,
     "vm_class": _or_null(pattern(VM_CLASS_RE)),
-    "test_vm_cpus": lambda value: isinstance(value, list) and len(value) <= MAX_CORES and all(map(_cores, value)),
+    "test_vm_cpus": _sizes,
     "online": _flag,
     "session_device": _flag,
-    "takes_test_vms": _flag,
+    "takes_test_vms": _or_null(_flag),
 }
 DEVICE_FIXES: dict[str, Fix] = {"device_name": _known_or_null(_device_name)}
 
@@ -539,6 +545,8 @@ async def starts_view(context: Any, wg_id: str, view: str, *, query: Mapping[str
     answer = await _fetch(context, wg_id, "operations", {**query, "view": view, "limit": str(limit)})
     if answer is not None and view not in answer:
         raise NO_ROUTE.at(wg_id)
+    if answer is not None and answer.get("workgroup_id") != wg_id:
+        raise HUB_INVALID.at(wg_id)
     if view == REFUSED_STARTS:
         return _page(answer or {}, REFUSED_STARTS, _refused_start, limit, wg_id)
     if answer is None or not _flag(answer.get("own_device_only")):

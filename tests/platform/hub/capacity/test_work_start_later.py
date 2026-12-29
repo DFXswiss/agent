@@ -268,9 +268,10 @@ def test_two_starts_of_one_task_are_both_answered_while_the_first_is_left(scene:
 def test_a_refused_grant_is_given_back_at_once_and_the_refusal_is_judged(scene: Moves) -> None:
     found = start(scene, "work")
     assert found.post().json() == {"state": "grant"}
+    scene.desk.execute("UPDATE hub.work_start SET held = '{}'")  # figures of an earlier judgement
     with held(scene):
         assert found.post("refuse").json() == LEFT | USUAL
-        assert found.row("target, granted_at, reason") == (None, None, starts.REFUSED)
+        assert found.row("target, granted_at, reason, held") == (None, None, starts.REFUSED, None)
         # a poll of the refused ticket before its retry time judges nothing, so it needs no lock
         assert found.post().json() == {"state": "waiting"}
     later.wait()

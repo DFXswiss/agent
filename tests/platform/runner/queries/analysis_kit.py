@@ -152,11 +152,11 @@ def vm_device(**changes: Any) -> Json:
     return {**row, **changes}
 
 
-def operations(_wg: str, query: dict[str, str]) -> Json:
+def operations(wg: str, query: dict[str, str]) -> Json:
     if query.get("view") == "refused_starts":
-        return {"refused_starts": [refused_start()], "next_before": CURSOR}
+        return {"workgroup_id": wg, "refused_starts": [refused_start()], "next_before": CURSOR}
     if query.get("view") == "devices":
-        return {"own_device_only": True, "devices": [vm_device()], "truncated": False}
+        return {"workgroup_id": wg, "own_device_only": True, "devices": [vm_device()], "truncated": False}
     if "group_by" in query:
         groups = [
             {"type": "github.push", "state": "failed", "error_code": "non_fast_forward", "count": 3},

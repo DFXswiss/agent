@@ -4960,7 +4960,7 @@
               "type": "null"
             }
           ],
-          "description": "the name of the device while it serves the workgroup now; null once it left, or without a name"
+          "description": "the name of the device while it serves the workgroup now; null once it does not (it left, or the organization lost the platform access it joined by), or without a name"
         },
         "created_at": {
           "$ref": "#/$defs/time"
@@ -5007,7 +5007,7 @@
               "type": "null"
             }
           ],
-          "description": "when the figures were read; null without kept figures, as where the reason came from no judgement (a device refused the VM)"
+          "description": "when the figures were read; they stay while the reason stays and are cleared with it, so null where the reason came from no judgement (a grant, a placement or a refusal by a device cleared them)"
         },
         "disk": {
           "anyOf": [
@@ -5176,8 +5176,15 @@
           "description": "the device of the asking session"
         },
         "takes_test_vms": {
-          "type": "boolean",
-          "description": "the device may take a test VM now, whatever room it has; with own_device_only only of its own sessions"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the device may take a test VM now, whatever room it has; with own_device_only only of its own sessions; null in a truncated list for a device with repeated start failures that takes one only while no other device can, which the cut leaves unknown"
         }
       },
       "required": [

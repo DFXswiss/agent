@@ -18,6 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import disk, held, room, starts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -644,6 +645,44 @@ def test_a_held_move_ends_at_the_backstop(scene: Moves) -> None:
     assert (answer["state"], answer["reason"]) == ("impossible", "wait")
     assert "the move of its task" in answer["message"]
     assert ticket(scene, session)[0][1:] == ("moving", 1 * 15 * GIB, True)
+
+
+def test_a_held_move_keeps_the_figures_of_the_judgement_that_asked_for_it(scene: Moves) -> None:
+    """The polls of a held move judge nothing: the figures of the judgement that asked for the move stay with its reason
+    and its time, at the next poll and at the backstop that ends the start."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    client = scene.fleet.client(scene.short)
+    asked = format_time(scene.now())
+    for wait, state in ((4, "moving"), (4, "moving"), (BACKSTOP_S, "moving"), (0, "impossible")):
+        assert client.post(PATH, json=sized(session, 1, 1)).json()["state"] == state
+        [(reason, kept)] = scene.desk.rows("SELECT reason, held FROM hub.work_start")
+        assert (reason, kept["reason"], kept["at"]) == ("moving", "moving", asked)
+        assert kept["disk"] == {"need_mib": 15 * GIB, "free_mib": 8 * GIB}
+        scene.desk.hub.clock.advance(wait)
+
+
+@pytest.mark.parametrize(("wait", "state"), [(4, "moving"), (BACKSTOP_S + 1, "impossible")])
+def test_a_held_move_drops_the_figures_of_another_reason(scene: Moves, wait: int, state: str) -> None:
+    """A start waits for the disk, then a release of its task is open: `moving` is no reason those figures belong to."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, MINI_FULL)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json()["state"] == "waiting"
+    [(reason, kept)] = scene.desk.rows("SELECT reason, held FROM hub.work_start")
+    assert (reason, kept["reason"]) == ("disk", "disk")
+    scene.desk.execute(
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_closed_at = NULL,"
+        " release_cut = false, release_need_mib = 4096 WHERE id = %s",
+        scene.room.id,
+        scene.now(),
+        session,
+    )
+    scene.desk.hub.clock.advance(wait)
+    assert client.post(PATH, json=sized(session, 1, 1)).json()["state"] == state
+    assert scene.desk.rows("SELECT reason, held FROM hub.work_start") == [("moving", None)]
 
 
 def test_a_move_during_a_rollout_is_not_ended_and_says_so(scene: Moves) -> None:

@@ -600,6 +600,26 @@ def test_a_refusal_hands_the_start_to_the_next_device(scene: Moves) -> None:
     assert task
 
 
+def test_a_placement_and_its_refusal_clear_the_figures_of_the_wait_before(scene: Moves) -> None:
+    """A start waited for the disk and was placed: the figures of the wait go with its reason; the refusal of the target
+    is no judgement, so it leaves none beside its own reason either."""
+    _, session = scene.task(state="working")
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, FULL)
+    row = "SELECT reason, held FROM hub.work_start"
+    assert poll(scene, session)["state"] == "waiting"
+    [(reason, kept)] = scene.desk.rows(row)
+    assert (reason, kept["reason"]) == ("disk", "disk")
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.room, ROOMY)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    assert scene.desk.rows(row) == [(None, None)]
+    scene.desk.execute("UPDATE hub.work_start SET held = '{}'")
+    assert report(scene, scene.room, answer["placement_id"], "refused", "no_room").json() == {"state": "refused"}
+    assert scene.desk.rows(row) == [("refused", None)]
+
+
 def test_a_silent_target_loses_its_placement_and_the_start_is_placed_again(scene: Moves) -> None:
     """`B` never reports: after its lease the placement ends `lost` and the source's next poll places the start again
     (here on `B` once more, the only device with room after the hold)."""

@@ -518,8 +518,28 @@ def test_a_hub_that_does_not_know_the_views_is_unavailable_never_empty(rig: Rig)
         assert found == {"refused_starts": [], "next_before": None}
         # which devices take a test VM is never guessed
         assert await k.error(sid, "list_workgroup_operations", {"view": "devices"}) == "unavailable"
-        hub.raw["operations"] = (200, {"devices": [vm_device()], "truncated": False})
+        hub.raw["operations"] = (200, {"workgroup_id": WG, "devices": [vm_device()], "truncated": False})
         assert await k.error(sid, "list_workgroup_operations", {"view": "devices"}) == "unavailable"
+
+    analysis(rig, body)
+
+
+@pytest.mark.parametrize("named", [{}, {"workgroup_id": None}, {"workgroup_id": WG_TWO}])
+def test_an_answer_of_another_workgroup_or_of_none_is_refused(rig: Rig, named: Json) -> None:
+    """Both views name the workgroup they belong to: a well-formed page of another one, or one that names none, never
+    reaches the session as that of the workgroup it asked for."""
+    answers: dict[str, Json] = {
+        "refused_starts": {"refused_starts": [refused_start()], "next_before": None},
+        "devices": {"own_device_only": True, "devices": [vm_device()], "truncated": False},
+    }
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        for view, answer in answers.items():
+            hub.raw["operations"] = (200, {**answer, "workgroup_id": WG})
+            assert await k.ok(sid, "list_workgroup_operations", {"view": view}) == answer
+            hub.raw["operations"] = (200, {**answer, **named})
+            assert await k.error(sid, "list_workgroup_operations", {"view": view}) == "unavailable"
 
     analysis(rig, body)
 
@@ -547,7 +567,7 @@ def test_the_views_of_a_hostile_hub(rig: Rig) -> None:
             {key: value for key, value in good.items() if key != "reason"},
             None,
         ]
-        hub.raw["operations"] = (200, {"refused_starts": rows, "next_before": None})
+        hub.raw["operations"] = (200, {"workgroup_id": WG, "refused_starts": rows, "next_before": None})
         assert await k.ok(sid, "list_workgroup_operations", {"view": "refused_starts"}) == {
             "refused_starts": [{**good, "device_name": None}, good, {**bare, "cores": None}],
             "next_before": None,
@@ -558,12 +578,19 @@ def test_the_views_of_a_hostile_hub(rig: Rig) -> None:
             {**device, "vm_class": None, "test_vm_cpus": []},
             {**device, "vm_class": "m6"},
             {**device, "test_vm_cpus": [0]},
+            {**device, "test_vm_cpus": [2, 2]},
+            {**device, "takes_test_vms": None},
             {**device, "online": "yes"},
         ]
-        hub.raw["operations"] = (200, {"own_device_only": False, "devices": listed, "truncated": False})
+        page = {"workgroup_id": WG, "own_device_only": False, "devices": listed, "truncated": False}
+        hub.raw["operations"] = (200, page)
         assert await k.ok(sid, "list_workgroup_operations", {"view": "devices"}) == {
             "own_device_only": False,
-            "devices": [{**device, "device_name": None}, {**device, "vm_class": None, "test_vm_cpus": []}],
+            "devices": [
+                {**device, "device_name": None},
+                {**device, "vm_class": None, "test_vm_cpus": []},
+                {**device, "takes_test_vms": None},
+            ],
             "truncated": True,
         }
 
