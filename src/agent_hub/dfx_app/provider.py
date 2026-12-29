@@ -50,7 +50,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   before a withdrawal is never kept after the drop. A failed or unanswered verification of the provider's own or a
   further installation drops nothing and proves nothing: then `VERIFY_SECONDS` bounds every use; but a further
   installation's check takes a withdrawal GitHub showed before a listing that fails after it (`_withdraw_further`),
-  and any failed verification of the head read installation ends it and drops its tokens (`_refuse_head`). So a kept token is dropped at the first passing verification whose
+  and any failed verification of the head read installation ends it and drops its tokens (`_refuse_head`).
+  So a kept token is dropped at the first passing verification whose
   read of the installation came after the withdrawal (normally within one interval of the job, 300 seconds, and that
   pass), and it is never handed out later than `VERIFY_SECONDS` (600 seconds) after the withdrawal, whatever
   GitHub answers meanwhile; a request it was handed to before runs to its end. It costs no request to GitHub: the
@@ -110,7 +111,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`TRANSIENT`) keeps the last verification, whose tokens are refused (`unavailable`) once it is older than
   `VERIFY_SECONDS`. A withdrawal GitHub showed for the installation is taken before its repositories are listed: the
   kept verification keeps only the smaller permissions and every token beyond them is dropped, so a listing that
-  fails after it never brings the larger grant back (`_withdraw_further`, Review 2 of #4357). Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
+  fails after it never brings the larger grant back (`_withdraw_further`, Review 2 of #4357).
+  Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
   provider's own binding ends them all.
 - **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
   which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
