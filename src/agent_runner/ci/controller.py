@@ -499,6 +499,12 @@ def posts_check(repository: Repository, run: Run) -> bool:
     return repository.per_check or run.check.heavy
 
 
+def owes_failure(run: Run) -> bool:
+    """Whether a heavy check failed and GitHub has not taken that `failure` yet, nor refused it for good."""
+    want = run.want
+    return run.check.heavy and want is not None and want[0] == "failure" and want not in (run.posted, run.refused)
+
+
 def priority_of(pull: Pull, release: bool) -> int:
     """The rank of a head's checks when room is short (module docstring, "queued"): a release pull request, then a
     repair of the target branch, then every other. Title and labels decide only this order, never whether a check
@@ -705,6 +711,9 @@ class Run:
     held_wait: bool = False
     """`waiting` is the runner's reason of a held check whose Review 1 read the runner did not answer
     (`Controller._hold`): once the check is released, the reason is gone at once and its next wait counts anew."""
+
+    refused: tuple[str, str] | None = None
+    """The status (`want`) GitHub refused for good (`PERMANENT`); nothing waits for it (`owes_failure`)."""
 
     @property
     def suffix(self) -> str:
@@ -2621,7 +2630,7 @@ class Controller:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
         refusal is final, so a name no check holds waits while the start may be one the hub ordered itself."""
         head = self.heads.get((intent.repo, intent.number))
-        if head is None or head.sha != intent.sha:
+        if head is None or head.sha != intent.sha or head.outdated_at is not None:
             return None
         if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
@@ -2709,8 +2718,10 @@ class Controller:
         head's digest (`definition.stamped`). A check whose `error` end waits for the hub's retry decision
         (`Run.awaiting`) had ended and was audited already: nothing is cancelled, the decision is dropped (the schedule
         no longer applies to a head that is not checked any more), and its status is that of an open check. An ended
-        check of a superseded head keeps its final status, posted now when GitHub had not taken it. A status GitHub
-        refuses here is posted again on later ticks (`_last_word`)."""
+        check of a superseded head keeps its final status, posted now when GitHub had not taken it. A closed head posts
+        nothing more, except the `failure` of a heavy check it waited with under a changed definition (`_followed`):
+        the pull request may be reopened on the same commit. A status GitHub refuses here is posted again on later
+        ticks (`_last_word`)."""
         repository = head.repository
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
@@ -2718,7 +2729,8 @@ class Controller:
             waited, run.awaiting = run.awaiting is not None, None
             if run.state in FINAL and not waited:
                 word = run.want if run.want != run.posted else None  # the final status GitHub had not taken
-                if reason == "superseded" and word is not None and posts_check(repository, run):
+                kept = reason == "superseded" or (head.outdated_at is not None and owes_failure(run))
+                if kept and word is not None and posts_check(repository, run):
                     await self._last_word(head, run.check.context, word)
                 continue
             if not waited:
@@ -2833,13 +2845,16 @@ class Controller:
         changed the definition ends (`superseded`): False, so the pull request is decided anew. It ends at once, except
         while GitHub has not taken the `failure` of a heavy check yet: the merge gate refuses the pull request by it
         also under the new definition (`merge.failed_earlier`), so the head stays as it is and posts it on every tick
-        (`_post`), for at most `LEFTOVER_KEEP_S`."""
+        (`_post`), for at most `LEFTOVER_KEEP_S`, and not when GitHub refuses it for good (`owes_failure`). Commands and
+        starts wait for the new definition then."""
         head = self.heads.get(key)
         if head is None:
             return False
         read, raw = await self._definition(repository, pull.base_ref)
+        if not read and head.outdated_at is not None:
+            return True  # a pending command waits for the new definition
         if not read or raw == head.definition:
-            head.outdated_at = head.outdated_at if not read else None
+            head.outdated_at = None
             head.light = light_allowed(pull)
             # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
             # starts only while the records decide (`Head.paused`)
@@ -2851,10 +2866,7 @@ class Controller:
                 self.pending.pop(key, None)
                 self._log_release(head)
             return True
-        if any(
-            run.check.heavy and run.want is not None and run.want[0] == "failure" and run.want != run.posted
-            for run in head.runs
-        ):
+        if any(owes_failure(run) for run in head.runs):
             if head.outdated_at is None:
                 head.outdated_at = self.clock()
             if self.clock() - head.outdated_at < LEFTOVER_KEEP_S:
@@ -3813,6 +3825,10 @@ class Controller:
         except GitHubUnavailable as error:
             self.metrics.github["status"] += 1
             self.log(f"ci.github_failed call=status error={error.kind}")
+            if error.kind in PERMANENT:
+                for run in head.runs:
+                    if run.check.context == context:
+                        run.refused = run.want
             return False
         return True
 

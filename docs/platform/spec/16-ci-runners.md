@@ -2343,7 +2343,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
    status is posted again.
    So that this never loses a result the merge gate refuses a pull request by, a head whose base changed the definition
-   ends only once GitHub took the `failure` of its heavy checks, at the latest after 1 h.
+   ends only once GitHub took the `failure` of its heavy checks or refused it for good, at the latest after 1 h.
+   Manual commands and the hub's starts wait for the new definition meanwhile, and a pull request that closes in that
+   time leaves such a `failure` as its last word.
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).

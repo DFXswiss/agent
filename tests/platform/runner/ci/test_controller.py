@@ -1709,9 +1709,9 @@ def test_a_restart_keeps_the_reason_of_an_invalid_definition(tmp_path: Path, ref
         _tick(control)
     assert control.orphans == []
     assert control.leftovers == []
-    reasons = {(state, text) for state, text in _statuses(github, "agent/ci")}
-    assert [state for state, _text in reasons] == ["error"]
-    assert not any(text.startswith("superseded") for _state, text in reasons)
+    [(state, text)] = _statuses(github, "agent/ci")  # once
+    assert state == "error"
+    assert not text.startswith("superseded")
     for context in ("agent/unit", "agent/lint"):  # no followed head reports these
         assert _statuses(github, context)[-1] == ("error", "superseded by a changed .agent/ci.json on the base")
 

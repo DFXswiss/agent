@@ -211,6 +211,27 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     assert control.start_intents == {}
 
 
+def test_a_start_waits_for_a_changed_definition_that_waits_for_a_failure(tmp_path: Path) -> None:
+    """Review 1 of #4148: the head stays under the old definition until GitHub took the `failure` of its heavy check. A
+    start that names a check only the new definition has is judged by that one, not refused by the old one."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("unit",))
+    _ticks(control, clock, 3)
+    assert _started(link) == [(7, SHA, "unit")]
+    link.finish("ck-000000000001", "failed")
+    github.fail["status"] = ["server_error"] * 100
+    _tick(control, poll=False)
+    github.files["develop"] = HEAVY_DEFINITION.replace(b'"lint"', b'"lint-new"')
+    _ticks(control, clock, 1)
+    link.hub.starts[OTHER] = start(OTHER, checks=("lint-new",))
+    _ticks(control, clock, 2)
+    assert link.ops("start_end") == [TAKEN]
+    github.fail["status"] = []
+    _ticks(control, clock, 4)
+    assert link.ops("start_end") == [TAKEN, {**TAKEN, "start_id": OTHER}]
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint-new")]
+
+
 @pytest.mark.parametrize("named", [True, False], ids=["in both lists", "in automatic alone"])
 @pytest.mark.parametrize(
     ("definition", "started"), [(MIXED, ["unit"]), (DEFINITION, ["unit", "lint"])], ids=["mixed", "light"]

@@ -933,6 +933,61 @@ def test_a_changed_definition_waits_for_the_failure_of_a_heavy_check(tmp_path: P
     assert owed == ([] if taken else ["failure"])
 
 
+def _failure_waits(
+    tmp_path: Path, refusal: str = "server_error"
+) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[Order]]:
+    """The heavy check `unit` failed, GitHub refuses every status (`refusal`), and a poll saw a changed definition."""
+    control, link, github, clock, orders = _ordered(tmp_path)
+    link.finish("ck-000000000001", "failed")
+    link.finish("ck-000000000002")
+    github.fail["status"] = [refusal] * 100
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    asyncio.run(control.poll())
+    clock[0] += 10.0
+    return control, link, github, clock, orders
+
+
+def test_a_failure_github_refuses_for_good_holds_no_changed_definition(tmp_path: Path) -> None:
+    """Review 1 of #4148: no later post can succeed, so the new turn begins in the poll that sees the change."""
+    control, _link, github, _clock, _orders = _failure_waits(tmp_path, "unprocessable")
+    assert control.heads[(REPO, 7)].definition == github.files["develop"]
+    assert control.leftovers == []
+
+
+def test_a_failure_outlives_a_close_while_a_changed_definition_waits_for_it(tmp_path: Path) -> None:
+    """Review 1 of #4148: the pull request closes in the wait and is reopened on the same commit. The handled command
+    does not run `unit` again, so its `failure` is still posted: the merge gate refuses the pull request by it."""
+    control, _link, github, _clock, _orders = _failure_waits(tmp_path)
+    assert control.heads[(REPO, 7)].outdated_at is not None
+    github.open = []
+    asyncio.run(control.poll())
+    assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
+    github.open = [Pull(7, SHA, "develop")]
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    assert _of(github, SHA, "agent/unit")[-1][0] == "failure"
+
+
+def test_a_command_in_the_wait_runs_under_the_changed_definition(tmp_path: Path) -> None:
+    """Review 1 of #4148: a command given while the changed definition waits is not lost to the old one, also when the
+    definition cannot be read once: it runs `unit` again in the new turn."""
+    control, link, github, clock, orders = _failure_waits(tmp_path)
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    github.fail["definition"] = ["unavailable"]
+    asyncio.run(control.poll())
+    assert control.heads[(REPO, 7)].definition == ONE_HEAVY
+    assert (REPO, 7) in control.pending
+    github.fail["status"] = []
+    for _ in range(3):
+        _tick(control)
+        clock[0] += 10.0
+    assert [body["check"]["name"] for body in link.ops("check")].count("unit") == 2
+    assert _of(github, SHA, "agent/unit")[-1] == ("pending", "running")
+
+
 def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_commit(tmp_path: Path) -> None:
     """Review 2 of #4134: pull requests 7 and 8 share a commit on two bases, and `unit` passed for 8. For 7 it is heavy
     and failed, GitHub refused that `failure`, and the base of 7 changes its definition, so nothing runs `unit` for 7
