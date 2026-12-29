@@ -221,6 +221,7 @@ from agent_platform.credentials import (
     OAUTH_FIELDS,
     OAUTH_OPTIONAL,
     PROGRAM_SUBSCRIPTION_FIELDS,
+    serves_own,
     valid_mailbox,
     valid_program_subscription,
     valid_use,
@@ -2081,7 +2082,9 @@ def _explain_write(error: PlatformError) -> None:
 
 
 def _mark_as_use(account: Account, body: dict[str, Any], *, marked: bool) -> None:
-    """The body of the user's `marked` primary record gets the use its mark stands for, the own sessions."""
+    """The body of the user's `marked` primary record gets the use its mark stands for, the own sessions. One that
+    leaves them out (`serves_own`) is none: no runner gives it to them, so the edit starts from the use it holds,
+    and only `--own` gives them."""
     if marked:
         body["use"] = own_use(account.user_id)
 
@@ -2141,11 +2144,13 @@ def change(
             raise unverified(error.code) from None
         version, sig = int(str(header["version"])), str(answer["record"]["sig"])
         opened = _continued(opened, read_record(kind, (version, sig), body), body)
-        if released and org is None and answer.get("primary") is True and body.get("use") == own_use(account.user_id):
+        first = released and org is None and answer.get("primary") is True
+        marked = first and serves_own(kind, account.user_id, body)
+        if marked and body.get("use") == own_use(account.user_id):
             del body["use"]  # sealed with a name for the mark a chosen use ends, no choice of the owner
         before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
-        _mark_as_use(account, body, marked=released and org is None and answer.get("primary") is True)
+        _mark_as_use(account, body, marked=marked)
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()

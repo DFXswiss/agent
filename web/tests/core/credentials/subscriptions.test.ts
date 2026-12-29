@@ -658,9 +658,9 @@ describe('changes', () => {
   it.each(KINDS)('of a $kind keep the own sessions they serve when released to an organization', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;
-    await hub.add(A, one.login({ name: 'First' }), { kind, primary: true });
-    const login = await hub.opened(A);
     const me = t.me.id;
+    await hub.add(A, one.login({ name: 'First', use: { pool: false, orgs: [me] } }), { kind, primary: true });
+    const login = await hub.opened(A);
     const use = { pool: false, orgs: [me, t.org].sort() };
     // "only measure" of somebody who did not see the own sessions is refused, and nothing is written
     const unseen = setSubscriptionUse(t.context, A, NOBODY, null);
@@ -841,10 +841,38 @@ describe('changes', () => {
       [B, { pool: false, orgs: [t.org] }],
     ] as const) {
       hub.rows.clear();
-      await hub.add(id, one.login({ name: 'First' }), { kind, primary: true });
+      await hub.add(id, one.login({ name: 'First', use: own }), { kind, primary: true });
       expect(await setSubscriptionUse(t.context, id, own, wanted)).toEqual(wanted ?? NOBODY);
       expect((await hub.opened(id)).use).toEqual(wanted ?? NOBODY);
       expect(hub.puts.at(-1)!.body.use).toEqual(wanted ?? NOBODY);
+    }
+  });
+
+  it.each([
+    ...KINDS.flatMap((one) => [
+      { ...one, words: { use: NOBODY }, held: NOBODY },
+      { ...one, words: { use: { pool: true, orgs: [] } }, held: { pool: true, orgs: [] } },
+    ]),
+    // a runner takes one of the first provider with a name and no use for one that is only measured
+    ...KINDS.filter(({ kind }) => kind === 'claude_subscription').map((one) => ({
+      ...one,
+      words: { name: 'Team' },
+      held: NOBODY,
+    })),
+  ])('of a marked $kind with $words give the own sessions only when chosen', async ({ kind, login, words, held }) => {
+    const { t, hub } = await world();
+    const own = { pool: held.pool, orgs: [t.me.id] };
+    const org = { pool: held.pool, orgs: [t.org] };
+    for (const [wanted, sent] of [
+      [org, org],
+      [own, { ...own, own: true }],
+    ] as const) {
+      hub.rows.clear();
+      await hub.add(A, login(words), { kind, primary: true });
+      expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: held });
+      expect(await setSubscriptionUse(t.context, A, held, wanted)).toEqual(wanted);
+      expect((await hub.opened(A)).use).toEqual(wanted);
+      expect(hub.puts.at(-1)!.body.use).toEqual(sent);
     }
   });
 

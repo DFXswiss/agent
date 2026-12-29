@@ -196,6 +196,11 @@ def test_a_request_is_charged_by_the_use_of_its_time(bill: Bill, subscription_ki
     assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
 
 
+def _added(parts: list[dict[str, Any]]) -> dict[str, int]:
+    """Every counter of a merged item, as the runner adds up its `parts`."""
+    return {name: sum(part["delta"][name] for part in parts) for name in parts[0]["delta"]}
+
+
 def _changed_twice(bill: Bill, record: str, first: list[str], second: list[str]) -> list[str]:
     """The owner gives the `record` the use `first` and then `second`; times before, between and after the two changes,
     by the clock of the history the hub keeps."""
@@ -236,8 +241,7 @@ def test_each_request_around_two_changes_is_charged_by_its_own_use(
         parts = [
             {"at": at, "delta": usage_body(session, **tokens)["delta"]} for at, tokens in zip(times, used, strict=True)
         ]
-        total = {name: sum(tokens[name] for tokens in used) for name in TOKENS}
-        assert bill.usage(session, at=times[2], tokens=total, parts=parts, **fields) == ("ok", None)
+        assert bill.usage(session, at=times[2], tokens=_added(parts), parts=parts, **fields) == ("ok", None)
         # sonnet: 1M input x 2 and 0.1M output x 10 USD per request and place
         expected = [sum(2_000_000 + 1_000_000 * (times.index(at) + 1) for at in paid)]
     else:
@@ -250,13 +254,41 @@ def test_each_request_around_two_changes_is_charged_by_its_own_use(
 
 
 @each_kind()
+@pytest.mark.parametrize("wrong", ["more", "less", "one-counter", "time", "no-time"])
+def test_parts_that_are_not_the_item_are_refused_and_charge_nothing(
+    bill: Bill, subscription_kind: str, wrong: str
+) -> None:
+    """What is charged comes from the parts and what is counted from the item, so they must be the same."""
+    session = _scene(bill, "subscription")
+    record = _record(bill, session, subscription_kind, [bill.org])
+    now = bill.hub.clock()
+    at, before = format_time(now), format_time(now - timedelta(seconds=1))
+    used = usage_body(session, **TOKENS)["delta"]
+    parts = [{"at": before, "delta": used}, {"at": at, "delta": used}]
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "subscription_id": record}
+    given: dict[str, Any] = {"at": at, "tokens": _added(parts), "parts": parts}
+    changed: dict[str, dict[str, Any]] = {
+        "more": {"tokens": TOKENS},
+        "less": {"parts": [parts[0], {"at": at, "delta": {**used, "input_tokens": 0}}]},
+        "one-counter": {"parts": [parts[0], {"at": at, "delta": {**used, "thinking_tokens": 1}}]},
+        "time": {"parts": parts[::-1]},
+        "no-time": {"at": None},
+    }
+    refused = {name: value for name, value in {**given, **changed[wrong]}.items() if value is not None}
+    assert bill.usage(session, **fields, **refused) == ("rejected", "request_invalid")
+    assert bill.charges() == []
+    assert bill.usage(session, **fields, **given) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [6_000_000]
+
+
+@each_kind()
 def test_a_merged_item_whose_requests_are_all_own_or_all_lent(bill: Bill, subscription_kind: str) -> None:
     session = _scene(bill, "subscription")
     [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
     now = format_time(bill.hub.clock())
     part = {"at": now, "delta": usage_body(session, **TOKENS)["delta"]}
     fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "at": now}
-    double = {name: 2 * count for name, count in TOKENS.items()}
+    double = _added([part, part])
     for orgs in ([owner], [bill.org]):
         record = _record(bill, session, subscription_kind, orgs)
         assert bill.usage(session, subscription_id=record, tokens=double, parts=[part, part], **fields) == ("ok", None)

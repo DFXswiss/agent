@@ -56,8 +56,15 @@ def test_a_merged_item_names_each_request_the_hub_judges_on_its_own() -> None:
     found = merge.merged(old, new)
     assert (found["at"], found["delta"]) == (second, {"requests": 2, "input_tokens": 12})
     assert found["parts"] == [_part(first, 5), _part(second, 7)]
-    assert merge._written(found) == found
-    assert merge._written(old) == {**_part(first, 5), "session_id": "s", "subscription_id": "r"}  # one request
+    plain = {name: value for name, value in found.items() if name != "parts"}
+    for state, written in (
+        (None, found),  # before the first device state
+        ({"subscriptions": {"usage_parts": True}}, found),
+        ({"subscriptions": {}}, plain),  # a hub from before them, for example after its way back
+    ):
+        env = SimpleNamespace(desired=state)
+        assert merge._written(env, found) == written
+        assert merge._written(env, old) == {**_part(first, 5), "session_id": "s", "subscription_id": "r"}  # one request
 
 
 def test_an_item_with_parts_merges_only_with_its_like_and_has_a_bound() -> None:

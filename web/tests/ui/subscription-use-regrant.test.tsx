@@ -46,9 +46,10 @@ const FURTHER = [
   { provider: 'openai', id: SECOND, login: programBody, program: true },
 ] as const;
 type One = (typeof FURTHER)[number];
-/** Stores the subscription with `use`; null: nobody chose its use yet, so it serves the person's own sessions. */
+/** Stores the subscription with `use`; null: nobody chose its use yet and it has no name, so it serves the person's own
+ *  sessions, of either provider. */
 const store = (w: ManageWorld, { id, login, program }: One, use: Use | null) =>
-  w.put(id, login({ name: 'Shared', email: 'shared@example.com', ...(use !== null && { use }) }), {
+  w.put(id, login({ email: 'shared@example.com', ...(use !== null && { name: 'Shared', use }) }), {
     own: true,
     program,
     primary: use === null,

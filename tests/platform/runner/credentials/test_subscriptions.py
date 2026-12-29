@@ -1742,6 +1742,71 @@ def test_a_new_record_that_cannot_be_read_again_stays_away_until_the_owner_is_re
 
 @EVERY_KIND
 @EITHER_CACHE
+def test_a_withdrawal_that_leaves_with_a_cancelled_read_lets_no_older_release_serve(
+    store_dsn: str, *, kind: str, primary: bool
+) -> None:
+    """Version 6 withdrew the release, signed by a clock that is behind; the other cache holds version 5 with it. The
+    read of version 6 is cancelled while an empty list waits for its proof, so version 6 leaves: version 5, which only
+    its presence kept from serving, leaves too."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+
+        async def cut_short() -> None:
+            async with cache.storing(env.context) as held:
+                asked = cache.asking(env.context)
+                held.append((await _take_login(env, hub, record, kind, WITHDRAWN, at=(6, 5, primary)), asked))
+                cache.listed(env.context, ALICE, kind, [], proven=False)
+                raise asyncio.CancelledError
+
+        await _take_login(env, hub, record, kind, RELEASED, at=(5, 10, not primary))
+        with pytest.raises(asyncio.CancelledError):
+            await cut_short()
+        for own in (True, False):
+            assert await _held(env, record, kind, primary=own) is None
+        assert ALICE in cache.unread(env.context)
+        await _take_login(env, hub, record, kind, WITHDRAWN, at=(6, 5, primary))
+        assert (await _serving(env, record, kind, primary=primary))["header"]["version"] == 6
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("proof", ["later", "never"])
+def test_an_answer_confirms_no_login_while_an_empty_list_waits_for_its_proof(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, proof: str
+) -> None:
+    """The hub still answers the owner's login, and before that answer is here an empty list asked for earlier says that
+    it is gone, which nobody proved yet. The login stays then. Once the proof is there and acting on the list is cut
+    short, the login leaves: the older answer does not count against it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, client = uuid7(), cache._sync(env.context).client
+        await _take_login(env, hub, record, kind, RELEASED, at=(5, 0, True))
+        request, asked, came = client.request, cache.asking(env.context), list[int]()
+
+        async def answered_late(*args: Any, **options: Any) -> Any:
+            answer = await request(*args, **options)
+            came.append(cache.listed(env.context, ALICE, kind, [], proven=False))
+            return answer
+
+        monkeypatch.setattr(client, "request", answered_late)
+        await subscriptions._gone_at_owner(env.context, record, kind, owners=[ALICE], proven=False)
+        assert await _held(env, record, kind, primary=True) == 5
+        assert ALICE in cache.unread(env.context)
+        assert not cache.wrote_after(env.context, ALICE, kind, asked)
+        if proof == "later":
+            cache.proved(env.context, ALICE, kind, came[0])
+            await subscriptions._cut_list(env.context, ALICE, kind, {}, asked)
+            assert await _held(env, record, kind, primary=True) is None
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
 def test_a_failure_at_one_cache_keeps_no_deleted_login_in_the_other(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool
 ) -> None:

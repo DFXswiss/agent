@@ -172,6 +172,66 @@ def test_other_rejected_items_raise_their_own_alert(harness: Harness) -> None:
     run(body)
 
 
+def usage_with_parts() -> dict[str, Any]:
+    counts = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    one = {**dict.fromkeys(counts, 1), "thinking_tokens": 0, "cost_micro_usd": 0}
+    return {
+        "session_id": uuid(),
+        "delta": {name: 2 * count for name, count in one.items()},
+        "cost_basis": "subscription_equivalent",
+        "context_used_tokens": 1,
+        "context_window_tokens": 2,
+        "last_provider": None,
+        "access_origin": "operator",
+        "subscription_id": uuid(),
+        "at": AT,
+        "parts": [{"at": AT, "delta": one}, {"at": AT, "delta": one}],
+    }
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["stored", "store-fails-once"])
+def test_usage_a_rolled_back_hub_refuses_for_its_parts_goes_once_more_without_them(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The refused item counted nothing, so nothing is counted twice, and the position never goes without it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.hub.reject = lambda item: "request_invalid" if "parts" in item["body"] else None
+            used, enqueue, tries = usage_with_parts(), outbox.enqueue, list[int]()
+
+            async def failing(*args: Any) -> int:
+                tries.append(1)
+                if fails and len(tries) == 1:
+                    raise psycopg.OperationalError("the store is away")
+                return await enqueue(*args)
+
+            await env.enqueue("usage", used)
+            monkeypatch.setattr(outbox, "enqueue", failing)
+            if fails:
+                with pytest.raises(psycopg.OperationalError):
+                    await env.sync.pusher.drain()
+                assert await position(env) == 0
+            await env.sync.pusher.drain()
+            plain = {name: value for name, value in used.items() if name != "parts"}
+            assert [item["body"] for item in env.hub.items()] == [used, plain]
+            assert (await position(env), env.sync.pusher.rejected) == (2, 1)
+            assert env.log().count("runner.sync usage_again ") == 1
+
+    run(body)
+
+
+def test_only_a_refusal_for_its_form_sends_usage_again() -> None:
+    used = usage_with_parts()
+    plain = {name: value for name, value in used.items() if name != "parts"}
+    assert resync.without_parts("usage", used, REFUSED) == plain
+    assert resync.without_parts("usage", plain, REFUSED) is None  # so the answers end
+    assert resync.without_parts("metrics", used, REFUSED) is None
+    for other in ({"status": "ok"}, {"status": "replayed"}, {"status": "rejected", "error": "forbidden"}):
+        assert resync.without_parts("usage", used, other) is None
+
+
 def test_states_in_log_lines_come_from_the_closed_list() -> None:
     assert push._state("resuming") == "resuming"
     assert push._state("dancing") == "unknown"

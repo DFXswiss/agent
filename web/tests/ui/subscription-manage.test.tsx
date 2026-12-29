@@ -289,6 +289,29 @@ describe.each([
     expect(own().getByTestId('subcard.edit')).toBeVisible();
   });
 
+  it('is only measured where it leaves the own sessions out, and gets them alone when chosen', async () => {
+    const { t, hub } = await page('/subscriptions/manage', async (hub) => {
+      const login = { token: 'own-not-real', kind: 'oauth_login', refresh_token: 'not-real-either' };
+      const words = { email: 'own@example.com', use: { pool: false, orgs: [] } };
+      await hub.add(id(0), provider === 'claude' ? body(words) : { ...login, ...words }, {
+        primary: true,
+        ...(provider === 'openai' && { kind: 'openai_subscription' }),
+      });
+    });
+    const own = () => within(screen.getByTestId(`subcard.${id(0)}`));
+    await counted(1);
+    expect(own().getByTestId('subcard.use-kind')).toHaveAttribute('data-use', 'measure');
+    fireEvent.click(own().getByTestId('subcard.actions.more'));
+    fireEvent.click(own().getByTestId('subcard.use'));
+    expect(own().getByTestId('subuse.measure')).toBeChecked();
+    fireEvent.click(own().getByTestId('subuse.shared'));
+    expect(own().getByTestId('subuse.own-sessions')).not.toBeChecked();
+    fireEvent.click(own().getByTestId('subuse.own-sessions'));
+    fireEvent.click(own().getByTestId('subuse.save'));
+    expect(await screen.findByTestId('subuse.saved')).toBeVisible();
+    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [t.me.id], own: true });
+  });
+
   it('can be released to the pool of an operator alone, which is a place like an organization', async () => {
     const { hub } = await page('/subscriptions/manage', async (hub) => {
       await ownSessions(provider, false)(hub);

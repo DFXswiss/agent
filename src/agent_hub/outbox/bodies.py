@@ -532,11 +532,24 @@ class UsageBody(Strict):
     parts: list[UsagePart] | None = Field(default=None, min_length=2, max_length=MAX_PARTS)
     """The requests `delta` adds up, each with its time (only towards a hub with `subscriptions.usage_parts`): whether a
     subscription was its owner's own is judged for each of them. Absent for a single request, where nothing is charged
-    by the subscription, and from an older runner."""
+    by the subscription, and from an older runner. They are exactly the item: their counters add up to `delta`, capped
+    as the runner caps it, and the last one was made at `at`; else what is charged would not be what is counted."""
 
     @model_validator(mode="after")
     def _optional_not_null(self) -> UsageBody:
         _absent_not_null(self, ("subscription_unknown", "parts"))
+        return self
+
+    @model_validator(mode="after")
+    def _parts_are_the_item(self) -> UsageBody:
+        if self.parts is None:
+            return self
+        if self.at != self.parts[-1].at:
+            raise ValueError("the item was made at the time of its last part")
+        for name in UsageDelta.model_fields:
+            total = sum(getattr(part.delta, name) for part in self.parts)
+            if getattr(self.delta, name) != min(total, MAX_SAFE_INTEGER):
+                raise ValueError("the parts do not add up to delta")
         return self
 
 

@@ -108,7 +108,7 @@ export function cardRow(item: Subscription): SubscriptionRow {
     email: item.email,
     status: broken ? 'unverifiable' : 'measured',
     code: broken ? item.code : unchecked ? 'unchecked' : null,
-    use: own && item.primary ? 'own' : item.use,
+    use: own && item.primary && item.use === null ? 'own' : item.use,
     reading: null,
     changedAt: null,
     need: null,
@@ -214,7 +214,8 @@ export function SubscriptionCard({
   }, [form]);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
   // unless it opened and only what it needs is not known (`needCode`)
-  const ownSessions = owned === undefined && item.primary;
+  // the marked record serves the own sessions, unless it says a use that leaves them out (`Subscription.use`)
+  const ownSessions = owned === undefined && item.primary && item.use === null;
   const changeable = isOpened(item);
   // every own subscription that opened has a use to choose, the one of the own sessions too
   const usable = changeable && (ownSessions || item.use !== null);
@@ -223,7 +224,8 @@ export function SubscriptionCard({
   const [lastRead, setLastRead] = useState(item);
   if (item !== lastRead && isOpened(item)) setLastRead(item);
   // the mark of the own sessions counts as the use that names them, as a save writes it (`setSubscriptionUse`)
-  const marked = owned === undefined && lastRead.primary && user !== null ? { pool: false, orgs: [user] } : null;
+  const servesMark = owned === undefined && lastRead.primary && lastRead.use === null;
+  const marked = servesMark && user !== null ? { pool: false, orgs: [user] } : null;
   const edit = () => {
     setForm(form + 1);
     setFrom(writes.startLabels(item));

@@ -1912,6 +1912,29 @@ def test_the_own_id_is_no_organization_to_release_a_subscription_to(
     assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": [ORG]}
 
 
+@pytest.mark.parametrize(
+    ("kind", "words"),
+    [
+        *((kind, {"use": {"pool": pool, "orgs": []}}) for kind in KINDS for pool in (False, True)),
+        ("claude_subscription", {"name": "Team"}),  # a runner takes one with a name and no use for one that is measured
+    ],
+)
+def test_a_first_record_that_leaves_the_own_sessions_out_gets_them_only_when_named(
+    tool: Tool, hub: HubFake, account: User, kind: str, words: dict[str, Any]
+) -> None:
+    """The mark stands for the own sessions only where the record serves them (`credentials.serves_own`)."""
+    record = sealed(hub, account, login_of(kind, **words), kind=kind)
+    record_id = record["header"]["id"]
+    for argv, own in (([], False), (["--own"], True)):
+        state_of(hub).records.pop(record_id, None)
+        hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+        done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG, *argv)[1]
+        assert done["use"] == {"pool": False, **({"own": True} if own else {}), "orgs": [ORG]}
+        use = {"pool": False, "orgs": sorted([ORG, account.id]) if own else [ORG]}
+        assert state_of(hub).puts[-1]["use"] == {**use, **({"own": True} if own else {})}
+        assert stored(hub, account, record_id)["use"] == use
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_first_record_gets_its_use_like_every_other_one(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
     """No record of a person is excepted from its use (ADR-1882, amendment of 2026-12-28): the one stored first is

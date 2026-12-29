@@ -44,13 +44,12 @@ export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>
 /** What a subscription is used for: `own` one of the user's own sessions alone (the marked record, or a use that names
  *  only the user), `own-shared` one of the own sessions that the pool or organizations may use as well, `shared` one
  *  only they may use, `measure` one that is only measured; null where the page cannot read it (a record that does not
- *  open). */
+ *  open). A marked record that leaves the own sessions out (`Subscription.use`) is what its use says. */
 export type UseKind = 'own' | 'own-shared' | 'shared' | 'measure';
 export const USE_KINDS: readonly UseKind[] = ['own', 'own-shared', 'shared', 'measure'];
 
 export function kindOfUse(item: Pick<Subscription, 'primary' | 'use'>, user: string | null): UseKind | null {
-  if (item.primary) return 'own';
-  if (item.use === null) return null;
+  if (item.use === null) return item.primary ? 'own' : null;
   const own = servesOwn(item.use, user);
   if (item.use.pool || orgsOf(item.use, user).length > 0) return own ? 'own-shared' : 'shared';
   return own ? 'own' : 'measure';
