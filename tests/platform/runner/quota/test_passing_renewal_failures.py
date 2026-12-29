@@ -1330,6 +1330,34 @@ def test_a_stop_during_the_request_keeps_the_new_login(
 
 
 @EVERY_LOGIN
+def test_a_refusal_marks_no_login_from_before_a_reset_during_the_request(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """While the provider is asked the record is removed and stored again, and then the hub serves the former login once
+    more. A mark over that one would keep every release its owner withdrew."""
+    asked, answers = held_requests(monkeypatch)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        task = asyncio.create_task(scene.tick(NOW))
+        await asked.wait()
+        former = scene.hub.served[scene.id].record
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        scene.hub.served[scene.id].record = former
+        if scene.primary:
+            scene.env.hub.records[(owner, scene.record_kind)] = former
+        answers.set()
+        await task
+        assert provider.asked == 1
+        assert scene.hub.served[scene.id].record == former
+        assert "relogin_failed" in scene.env.log()
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
 @pytest.mark.parametrize("begun_by", ["limit", "login"])
 def test_the_stop_waits_for_a_renewal_of_a_round_begun_at_once(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, begun_by: str

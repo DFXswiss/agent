@@ -253,6 +253,8 @@ describe.each([
     fireEvent.click(own().getByTestId('subcard.use'));
     // nothing is chosen yet: the form says what it is used for now and saves nothing
     expect(own().getByTestId('subuse.own')).toHaveTextContent('Your own sessions use it now.');
+    // with "Automatic" an API key of the person's own comes before a subscription released to organizations alone
+    expect(own().getByTestId('subuse.own')).toHaveTextContent('use an API key of your own first');
     expect(own().getByTestId('subuse.measure')).not.toBeChecked();
     expect(own().getByTestId('subuse.shared')).not.toBeChecked();
     expect(own().getByTestId('subuse.save')).toBeDisabled();
