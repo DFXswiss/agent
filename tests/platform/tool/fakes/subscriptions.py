@@ -84,6 +84,8 @@ class Subscriptions:
     options: set[str] = field(default_factory=set)
     """Devices that announce `login.program_options`: they take the options of that login; one outside `programs` lacks
     its login program."""
+    old_words: set[str] = field(default_factory=set)
+    """Devices whose runner is from before `subscriptions.own_words`; every other current one announces it."""
     puts: list[Json] = field(default_factory=list)
     kind_puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
@@ -401,6 +403,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         if device in found.cli_missing
                         else ["subscriptions", "subscriptions.addresses"]
                     )
+                    if device not in found.outdated | found.old_words:
+                        row["features"].append("subscriptions.own_words")
                     if device in found.parallel and device not in found.cli_missing:
                         row["features"].append("subscriptions.parallel")
                     if device in found.screens:

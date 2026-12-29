@@ -352,9 +352,9 @@ class Hub:
             if self.further.pop(rid, None) is None:
                 self.own_program = None
         else:
-            if self.own_program is None:
+            if self.own_program is None and body.get("use") == {"pool": False, "orgs": []}:
                 self.own_program = record
-            else:  # beside the user's own login it becomes a further one
+            else:  # beside the user's own login, or with a use that names somebody, it becomes a further one
                 self.further[rid] = record
             del self.program[item["subscription_id"]]
         self.program_rows = [{"kind": PROGRAM, "record": found} for found in self.program.values()]
@@ -676,14 +676,15 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     # no job is left behind
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
-    assert _opened(account, rid, account.ck[1]).get("use") == use
+    # the record has a name, so back at the person it holds the permission for the own sessions where it held no use
+    assert _opened(account, rid, account.ck[1]).get("use") == (use or {"pool": False, "orgs": [account.user_id]})
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("pool", [True, False])
 def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Account, kind: str, pool: bool) -> None:
     """A sealed use that names the organization alone is the organization's, for either program: back at the person the
-    record serves nobody else. Any other use is the person's choice and stays."""
+    named record holds the permission for the own sessions alone. Any other use is the person's choice and stays."""
     if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
@@ -694,7 +695,8 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert account.hub.uses == {rid: use}
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
-    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
+    own = {"pool": False, "orgs": [account.user_id]}
+    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else own)
 
 
 def _beyond(account: Account, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -793,6 +795,30 @@ def test_a_move_back_names_every_incomplete_record_with_its_cause_and_the_failed
     assert _own_ids(account) == {forbidden, stale, *([] if ending == "stopped" else [last])}
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("words", [{"name": "Seat"}, {"note": "reviews"}])
+@pytest.mark.parametrize("sealed", [True, False])
+def test_a_named_record_comes_back_with_its_owners_permission(
+    account: Account, kind: str, words: Json, sealed: bool
+) -> None:
+    """The permission for the own sessions becomes the organization's use on the way there, else the record would serve
+    nobody there. Back at the person a named record holds the permission in place of the organization's use, and the
+    item names the empty use, with which the hub may make it the login of the own sessions again."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    own, theirs = ({"pool": False, "orgs": [owner]} for owner in (account.user_id, account.org))
+    rid = account.own("seat@example.com", kind, **words, **({"use": own} if sealed else {}))
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+    served = theirs if sealed or kind == KIND else None
+    assert (_open_org(account, held).get("use"), account.hub.uses) == (served, {rid: served})
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert _opened(account, rid, account.ck[1])["use"] == own
+    assert account.hub.uses == {rid: {"pool": False, "orgs": []}}
+
+
 def test_a_move_back_stores_the_address_for_every_organization_of_the_person(
     account: Account, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -872,15 +898,55 @@ def test_a_further_record_is_opened_by_its_own_kind_where_it_lies(account: Accou
         assert refused.value.code == "not_found"
 
 
-def test_a_further_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
-    if account.hub.older:
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_further_login_whose_renewal_is_due_is_not_moved(account: Account, kind: str) -> None:
+    """Either program: the provider rotates the refresh token with the renewal. A login without one is never renewed,
+    so it moves whatever its expiry is."""
+    if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
-    login = {name: value for name, value in _login(expires_in=60).items() if name not in ("kind", "email")}
-    rid = account.own("seat@example.com", PROGRAM, **login)
+    soon = _expiry(60)
+    renewed: Json = {"refresh_token": "r1", "expires_at": soon}
+    rid = account.own("seat@example.com", kind, **renewed)
+    [planned] = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)["subscriptions"]  # type: ignore[arg-type]
+    assert (planned["renewal_due"], isinstance(planned["retry_after"], str)) == (True, True)
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert (refused.value.fields["reason"], account.hub.jobs) == ("renewal_due", {})
+    kept = account.own("kept@example.com", kind, expires_at=soon)
+    moved = orgsubs.transfer(account, _one_args(account, kept), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(kept, "done")]
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_the_login_of_the_own_sessions_moves_by_its_id_and_back(
+    account: Account, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """ADR-1882 as amended on 2026-12-29: `--id` of the primary record is no refusal for either program."""
+    _with_key(account)
+    if kind == PROGRAM:
+        account.hub.own_program = _own_program(account, _login())
+        rid = str(account.hub.own_program["header"]["id"])
+    else:
+        rid = account.own("mine@example.com")
+    call = account.hub.call
+
+    def primary(method: str, path: str, body: Any = None) -> Json:
+        answer = call(method, path, body)
+        mine = path == f"/v1/subscriptions/{rid}" and answer["owner_id"] == account.user_id
+        return {**answer, "primary": True} if mine else answer
+
+    monkeypatch.setattr(account.hub, "call", primary)
+    planned = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)  # type: ignore[arg-type]
+    assert ([item["id"] for item in planned["subscriptions"]], account.hub.jobs) == ([rid], {})
+    moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
+    assert (_held(account), rid in _own_ids(account)) == (None, False)
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
+    held = account.hub.own_program if kind == PROGRAM else account.hub.records[rid]
+    assert held is not None
+    assert (held["header"]["owner"], held["header"]["version"]) == (account.user_id, 3)
 
 
 def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -893,15 +959,6 @@ def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypat
         orgsubs.transfer(account, _one_args(account, uuid7()), None)  # type: ignore[arg-type]
     assert gone.value.code == "not_found"
     call = account.hub.call
-
-    def primary(method: str, path: str, body: Any = None) -> Json:
-        answer = call(method, path, body)
-        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
-
-    monkeypatch.setattr(account.hub, "call", primary)
-    with pytest.raises(PlatformError) as own:
-        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
-    assert own.value.fields["reason"] == "primary"
 
     def refusing(method: str, path: str, body: Any = None) -> Json:
         if method != "POST":
@@ -1590,13 +1647,15 @@ def test_the_expiry_of_a_login_that_names_none_or_a_malformed_one_is_no_renewal_
     expires_at: Any, due: str | None
 ) -> None:
     """`_expires` / `_renewal_due`: an absent, non-text or malformed `expires_at` names no expiry, so nothing is due; a
-    past expiry is due with that time."""
+    past expiry is due with that time, but only of a login with a refresh token: no other one is renewed."""
     from datetime import datetime  # noqa: PLC0415
 
     body: Json = {} if expires_at is None else {"expires_at": expires_at}
     now = datetime.fromisoformat("2026-12-21T12:00:00+00:00").timestamp()
     expected = None if due is None else datetime.fromisoformat(due).timestamp()
-    assert orgsubs._renewal_due(body, now) == expected
+    assert orgsubs._renewal_due({**body, "refresh_token": "r1"}, now) == expected
+    for unrenewed in (body, {**body, "refresh_token": None}):
+        assert orgsubs._renewal_due(unrenewed, now) is None
 
 
 def _sealed_own(
@@ -1855,26 +1914,28 @@ def test_a_move_compares_no_record_without_a_login(account: Account, kind: str) 
 
 
 def test_a_transfer_by_domain_leaves_out_a_login_whose_renewal_is_due(account: Account) -> None:
-    """Only a login of the second provider is renewed with a new refresh token: a match whose renewal is due stays with
-    the time after which it moves, instead of stopping the job, and the others move."""
+    """A match of either provider whose renewal is due stays with the time after which it moves, instead of stopping the
+    job, and the others move; a login without a refresh token is never renewed and moves."""
     if account.hub.older:
         return
     _with_key(account)
     soon = _expiry(orgsubs.RENEW_BEFORE_S + 60)
-    due = account.own("due@example.com", PROGRAM, expires_at=soon)
-    ready = account.own("ready@example.com", PROGRAM, expires_at=_expiry(6 * 3600))
-    first = account.own("first@example.com", expires_at=soon)
+    renewed: Json = {"refresh_token": "r1"}
+    due, ready, kept = set(), set(), set()
+    for kind in (KIND, PROGRAM):
+        due.add(account.own("due@example.com", kind, expires_at=soon, **renewed))
+        ready.add(account.own("ready@example.com", kind, expires_at=_expiry(6 * 3600), **renewed))
+        kept.add(account.own("kept@example.com", kind, expires_at=soon))
     planned = orgsubs.transfer(account, _domain_args(account, dry_run=True), None)  # type: ignore[arg-type]
     assert {item["id"]: item.get("renewal_due") for item in planned["subscriptions"]} == {
-        due: True,
-        ready: None,
-        first: None,
+        **dict.fromkeys(due, True),
+        **dict.fromkeys(ready | kept),
     }
     moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
-    assert {item["id"]: item["state"] for item in moved["moved"]} == {ready: "done", first: "done"}
-    [left] = moved["left_out"]
-    assert (left["id"], left["reason"], isinstance(left["retry_after"], str)) == (due, "renewal_due", True)
-    assert _own_ids(account) == {due}
+    assert {item["id"]: item["state"] for item in moved["moved"]} == dict.fromkeys(ready | kept, "done")
+    left = {item["id"]: (item["reason"], isinstance(item["retry_after"], str)) for item in moved["left_out"]}
+    assert left == dict.fromkeys(due, ("renewal_due", True))
+    assert _own_ids(account) == due
 
 
 def test_a_transfer_by_domain_of_more_than_one_job_holds_names_every_job(account: Account) -> None:
@@ -1927,18 +1988,20 @@ def test_a_stopped_transfer_of_several_jobs_goes_on(account: Account, monkeypatc
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 def test_a_subscription_set_to_measure_only_serves_nobody_at_the_organization(account: Account, kind: str) -> None:
     """`use --measure` seals the empty use, which a move to the organization and back keeps, for both providers: only
-    a record without any use serves the organization it moves to."""
+    a record without any use serves the organization it moves to. Back at a person without a login of the own sessions
+    it does not become that login, which its sealed use would refuse: the item names no use, so it stays a further
+    one."""
     if account.hub.older and kind == PROGRAM:
         return
     _with_key(account)
     nobody = {"pool": False, "orgs": []}
-    account.hub.own_program = _own_program(account, _login())
     rid = account.own("seat@example.com", kind, use=nobody)
     orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
     assert (_open_org(account, held)["use"], account.hub.uses) == (nobody, {rid: nobody})
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
-    assert (_opened(account, rid, account.ck[1])["use"], account.hub.uses) == (nobody, {rid: nobody})
+    assert (_opened(account, rid, account.ck[1])["use"], account.hub.uses) == (nobody, {rid: None})
+    assert (_own_ids(account), account.hub.own_program) == ({rid}, None)
 
 
 def _started(account: Account, body: Json | None = None) -> tuple[str, str]:

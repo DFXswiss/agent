@@ -64,6 +64,7 @@ from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
     SUBSCRIPTION_KINDS,
+    USER,
     Identity,
     identity_of,
     load_identity,
@@ -385,8 +386,11 @@ def store_reading(
     )
 
 
-def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
-    """A person's record of `kind` is no primary one any more (`records.unmark`): what is kept by its owner is kept with
+def carry(
+    connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime, *, holder: UUID | None = None
+) -> None:
+    """A person's record of `kind` is no primary one any more (`records.unmark`), or left its owner in a transfer for
+    `holder`, who owns it now: what is kept by its owner is kept with
     the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
     that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading."""
     limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
@@ -395,11 +399,37 @@ def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: 
         store_reading(
             connection,
             subscription=record_id,
-            owner=owner,
+            owner=holder or owner,
             windows=None if reading["unreadable"] else reading["windows"],
             fetched_at=datetime.fromisoformat(reading["fetched_at"]),
             device=UUID(reading["device_id"]),
         )
+
+
+_READ_BACK = (
+    'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+    " SELECT %(owner)s, w.value->>'window', (w.value->>'used_percent')::real, (w.value->>'resets_at')::timestamptz,"
+    " w.value->>'severity', q.fetched_at, q.device_id FROM hub.subscription_quota q"
+    " CROSS JOIN LATERAL jsonb_array_elements(q.windows) w WHERE q.credential_id = %(id)s AND NOT q.unreadable"
+    " ON CONFLICT DO NOTHING"
+)
+_UNREADABLE_BACK = (
+    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %(owner)s, q.fetched_at, q.device_id"
+    " FROM hub.subscription_quota q WHERE q.credential_id = %(id)s AND q.unreadable ON CONFLICT DO NOTHING"
+)
+"""The newest reading of a record, kept by its owner from now on (`carry_back`)."""
+
+
+def carry_back(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
+    """The other way of `carry`: a record of `kind` came back to the person `owner` as the primary one. The marks of a
+    used-up quota that hold (`limits.carry_back`) and, where the owner keeps the reading (`by_owner`), the newest
+    reading of the record take the place of what an earlier primary record left with the owner."""
+    limits.carry_back(connection, record_id, limits.own_key(owner, KIND_FAMILIES.get(kind)), now)
+    if by_owner(kind, True):
+        outcomes.forget(connection, owner=owner, kind=kind)
+        names = {"owner": owner, "id": record_id}
+        connection.execute(_READ_BACK, names)
+        connection.execute(_UNREADABLE_BACK, names)
 
 
 _UPSERT_PROGRAM_READING = (
@@ -533,6 +563,17 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
         family = KIND_FAMILIES[identity.kind]
         found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found
+
+
+def releases_further(connection: Connection, found: Identity, *, pool: bool, orgs: Sequence[str]) -> bool:
+    """Whether a use releases the record `found` to someone the stored mirror does not name: the pool, an organization
+    or the person. A person's primary record serves the person already. Read before `set_use` replaces the mirror."""
+    stored = "SELECT pool, orgs FROM hub.subscription_use WHERE credential_id = %s"
+    row = connection.execute(stored, (found.id,)).fetchone()
+    pooled, before = (False, set[str]()) if row is None else (bool(row[0]), {str(org) for org in row[1]})
+    if found.primary and found.owner.kind == USER:
+        before.add(str(found.owner.id))
+    return (pool and not pooled) or not before.issuperset(orgs)
 
 
 def set_use(

@@ -118,6 +118,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 ### 4. Transfer
 
 - `POST /v1/orgs/{org}/subscription-transfers` (admin of `org`, switch on) records a job with the IDs of the caller's own further subscriptions it moves and the filter text, for example `domain=dfx.ag`; it moves nothing itself.
+  *Amended 2026-12-29 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "The login of the own sessions moves for both programs (2026-12-29)"): the caller's primary record of either program moves by its ID and comes back the same way.*
 - The caller's client (`agent-platform subscriptions transfer --org <org> --domain dfx.ag`) opens each of its own further subscriptions, keeps those whose address ends in the domain, and for each one seals the same body again under the organization's current `OCK` epoch with the same record ID and the next version.
 - `PUT /v1/orgs/{org}/subscription-transfers/{job}/items/{id}` stores one such record in one transaction: the row of `hub.credential` changes owner and kind of owner, the mirrors that name the owner change with it, the item becomes `done`, and the change notices reach the organization's holders.
 - No new login is needed: the tokens and the mailbox are the same bytes under another key.
@@ -450,7 +451,7 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
   Each pass of the job first ends the kept reports that count no more, also those an earlier hub kept, since a device tells only once that such a need ended.
   A report about a record whose ID was removed before changes nothing whatever its time, by the history row every removal leaves: a runner that does not read the record again before each report may judge its copy of the one before, also after a restart.
   A login that never completes under such an ID is therefore never removed by the platform; it stays listed as a record without a login until its owner logs it in or removes it.
-- A device that finds such a login in place of the record it judged reads its quota in the same round and reports no missing login for it.
+- A device that finds such a login in place of the record it judged reports no missing login for it and reads its quota once the address round judged it.
   A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s, since each try of a refused record leaves an audit row.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 

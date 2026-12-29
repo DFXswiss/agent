@@ -4,15 +4,16 @@
 // below that line. The actions are one group (`ActionGroup`): one primary action – "Log in now" for a subscription that
 // needs a login –, the harmless ones in the quiet menu (log in again, label and note, use, mailbox) and the destructive
 // ones in its separated last group (log out, remove; remove asks for confirmation as before). The own subscription of
-// the own sessions (one per provider) links to "Model access", where it is logged in; the first provider's is changed
-// there only. No token is ever shown.
+// the own sessions (one per provider) links to "Model access"; it is changed here like every other one. No token
+// is ever shown.
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
 // automatically from it. Every form opens below the row and works as before. One whose newest measurement
 // failed says why below its line. ADR-1882 as amended on 2026-12-25 and 2026-12-27: the same card is every subscription
 // of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it: no "Use" (its use
 // mirror says whom it serves, by default its organization; an admin changes it with the agent tool) and "Move back to
 // me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
-// provider beside the state.
+// provider beside the state. The own subscription of the own sessions has the same actions, whichever its provider
+// (ADR-1882 amendment of 2026-12-29).
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -25,7 +26,7 @@ import {
 import { isLabel } from '../../core/requests/bodies';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
 import { labelManaged, logoutManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
-import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { loginPath, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
@@ -114,8 +115,9 @@ export function cardRow(item: Subscription): SubscriptionRow {
 }
 
 /** The login of the card's subscription, of either provider: by its ID, so the device fills that record and keeps what
- *  it holds, but an own primary one of the second provider and an organization's that holds nothing to keep by the plain
- *  login (`agent_platform.subscriptions.login`). */
+ *  it holds, but an own primary one of the second provider and an organization's that holds nothing to keep by the
+ *  plain login (`agent_platform.subscriptions.login`): the form of `program.login` every device takes. `claude.login`
+ *  names the ID, because without it the login is another one, which no device renews. */
 function CardLogin({
   item,
   provider,
@@ -211,10 +213,9 @@ export function SubscriptionCard({
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
   // unless it opened and only what it needs is not known (`needCode`)
   const ownSessions = owned === undefined && item.primary;
-  const locked = ownSessions && item.provider !== 'openai';
-  const changeable = !locked && isOpened(item);
+  const changeable = isOpened(item);
   // every own subscription that opened has a use to choose, the one of the own sessions too
-  const usable = isOpened(item) && (ownSessions || item.use !== null);
+  const usable = changeable && (ownSessions || item.use !== null);
   // the record as it last opened: a read that fails below the open form "Use" leaves the form and what the person chose
   // there, also below a subscription of the own sessions, which had no use to read before its first save
   const [lastRead, setLastRead] = useState(item);
@@ -273,7 +274,7 @@ export function SubscriptionCard({
   const row = cardRow(item);
   const title = names.title(row);
   const detail = names.detail(row);
-  const removable = !locked && item.status === 'unverifiable';
+  const removable = item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
   const use = owned === undefined ? kindOfUse(item, user) : null;
   // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
@@ -355,16 +356,15 @@ export function SubscriptionCard({
           </Disclosure>
         )}
         {owned === undefined && item.primary && (
-          // logged in on "Model access"; one without actions of its own here starts a login it needs there at once
           <Link
             className="ml-auto inline-flex min-h-11 items-center text-blue-700 underline"
-            to={locked && asksLogin ? startLoginPath(row) : loginPath(row)}
+            to={loginPath(row)}
             data-testid="subcard.access"
           >
-            {t(locked && asksLogin ? 'subscription-login.login-now' : 'shell.page.access')}
+            {t('shell.page.access')}
           </Link>
         )}
-        {open === 'none' && (changeable || removable || usable) && (
+        {open === 'none' && (changeable || removable) && (
           // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
           <span className={`${owned === undefined && item.primary ? '' : 'ml-auto '}flex min-w-0`}>
             <ActionGroup
@@ -384,12 +384,10 @@ export function SubscriptionCard({
                           ? [action('move', t('subscription-login.move.to-org'))]
                           : []),
                     ]
-                  : usable
-                    ? [chooseUse]
-                    : []
+                  : []
               }
               // apart, at the end of the menu: what signs out or removes
-              destructive={locked ? [] : changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
+              destructive={changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
               label={t('subscription-login.actions', { name: title })}
               testId="subcard.actions"
             />

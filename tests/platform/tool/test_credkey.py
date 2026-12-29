@@ -72,9 +72,9 @@ def seal(
 
 
 def primary_body(kind: str) -> dict[str, Any]:
-    """A body the tool accepts for the user's primary record of `kind`: that of `claude_subscription` holds a pasted
-    token (`ORIGINS`, 04-crypto.md), never the login a further record has."""
-    body = {"claude_subscription": SUBSCRIPTION}.get(kind) or body_of(kind)
+    """A login of the provider with its own mailbox, a name and a note, as the user's primary record of either kind may
+    hold them."""
+    body = {**body_of(kind), **body_of(kind, "own-mailbox"), "name": "Mine", "note": "for my sessions"}
     assert credentials.valid_body(kind, body)
     return body
 
@@ -131,6 +131,12 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("claude_subscription", {**SUBSCRIPTION, "kind": "other"}, False),
         ("claude_subscription", {**SUBSCRIPTION, "email": "x"}, False),
         ("claude_subscription", {"token": "t", "kind": "setup_token"}, False),
+        ("claude_subscription", {**SUBSCRIPTION, "extra": 1}, False),
+        # a full login of a device, its record after a refused renewal, and the owner's words for it
+        ("claude_subscription", {**SUBSCRIPTION, "kind": "oauth_login", "refresh_token": "r"}, True),
+        ("claude_subscription", {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, True),
+        ("claude_subscription", {**SUBSCRIPTION, "name": "Mine", "note": "n", "mailbox": MAILBOX}, True),
+        ("claude_subscription", {**SUBSCRIPTION, "mailbox": {**MAILBOX, "imap_port": 0}}, False),
         # the second agent program's records under `CK` (the owner decision of 2026-12-14)
         ("openai_api_key", API_KEY, True),
         ("openai_api_key", {"key": "has space"}, False),
@@ -201,12 +207,8 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert set(listed) == {"openai_api_key", "openai_subscription"}
     login = listed["openai_subscription"]
     assert login["status"] == "verified"
-    assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {
-        "email",
-        "origin",
-        "expires_at",
-    }
-    assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
+    shown = {name: login[name] for name in set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"}}
+    assert shown == {"email": "gpt@example.com", "origin": "pasted_token", "expires_at": "2026-12-31T12:00:00.000Z"}
     assert STORED_TOKEN not in json.dumps(listing)
 
     def stored() -> dict[str, str]:
@@ -305,6 +307,27 @@ def test_every_replaced_agent_handled_is_kept() -> None:
     assert saved == [account.state]
     account.state["resigned_for"] = "x"
     assert credkey.resigned_for(account) == []
+
+
+@each_kind()
+def test_the_list_shows_the_login_of_either_program_alike(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """A full login with a mailbox of its own, a name and a note opens, and is shown by its address, origin and expiry
+    without a secret; one that ended keeps its address."""
+    login = {**primary_body(subscription_kind), "email": "mine@example.com", "expires_at": "2026-12-31T12:00:00.000Z"}
+    seal(hub, account, subscription_kind, login)
+    code, listing = tool.run("credentials", "list")
+    assert code == 0, listing
+    [row] = listing["credentials"]
+    assert (row["kind"], row["status"]) == (subscription_kind, "verified")
+    assert (row["email"], row["origin"], row["expires_at"]) == ("mine@example.com", "oauth_login", login["expires_at"])
+    for secret in (login["token"], login["refresh_token"], login["mailbox"]["imap_password"]):
+        assert secret not in json.dumps(listing)
+    ended = {name: value for name, value in login.items() if name not in {"token", "refresh_token", "expires_at"}}
+    seal(hub, account, subscription_kind, {**ended, "relogin": "renewal_refused"})
+    [row] = tool.run("credentials", "list")[1]["credentials"]
+    assert (row["status"], row["email"], row["expires_at"]) == ("verified", "mine@example.com", None)
 
 
 @each_kind()

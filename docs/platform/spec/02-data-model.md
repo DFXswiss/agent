@@ -439,7 +439,8 @@ Size limits from `04-crypto.md` E8.
   - Six indexes, one per order of the task list: `wg_id`, the figure descending (one never measured as -1), `task_id` descending.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
   - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
-    A statement takes at most 25 tasks and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    A statement takes at most 25 tasks with together at most 250 sessions (a task with more is alone) and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    A task with more than 25 of them is read in parts of 25, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
@@ -1808,6 +1809,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
   - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed for want of an access for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
     The write (`agent_hub.sessions.model_retry.after_credential`) continues at most two such tasks itself and, under the owner's advisory lock in its own transaction, upserts the row exactly when a further task waits (`written_at` the newest write, `writes` one higher, `done_at` NULL); a write that leaves none marks an open row done.
+    A login of a person's own subscription, written by its ID (`after_own_record`), and one of an organization's subscription (`after_org_credential`, for each member with a waiting hosted orchestrator) only upsert the row, while such a task waits.
     `kinds` names each credential kind written since the mark opened with the time of its newest write, so a pass continues only the tasks a written kind serves (`agent_hub.sessions.model_kinds`).
     The newest write's kind carries `written_at`, so a `written_at` that is the time of no kind is the write of a hub from before the column and stands for the first program's kinds at that time.
     The object is empty once the row is done.
@@ -3022,7 +3024,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
+    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer).
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
+    The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer
 - Table: `quota_unopened`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `failed_at`
@@ -3035,7 +3039,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Since then, against the newer naming winning below: a measurement of the account an upload named leaves that row, a measurement of another account replaces it, and an upload replaces a stored naming also when its `seen_at` is ahead of the hub's time.
   - Since 2026-12-28, for both kinds: a record other than a person's primary one makes an own login a duplicate only while its naming is of its current version (`version` 1, or `seen_at` not before the record's `updated_at`), so a logged-out record blocks nobody (`agent_hub.subscriptions.accounts.NAMED_NOW`, ADR-081 §8).
   - A measurement that names the copy it read (`quota.read_copy`) names the record only while the stored record is that copy, with the version's time as `seen_at` whatever the device's clock says; it replaces every naming but an upload's of the same account of a person's primary record.
-  - One without it (an older runner) names such a record only from one minute after a new version on; both also over an upload's naming of the same account.
+  - One without it (an older runner) names a record that can be an organization's subscription (every one but a person's primary one, of either kind) only from one minute after a new version on, its first version at once; both also over an upload's naming of the same account.
+  - A person's primary record, of either kind, knows no such minute: there the newer naming wins, and a measurement of the account its upload named leaves the upload's naming as it is.
   - A device's renewal or re-seal, a transfer and a key rotation keep the login, so `seen_at` of a naming of the current version moves on with the new version (`accounts.login_renewed`, `accounts.logins_kept`).
   - Notes: the account behind each subscription record, Claude or ChatGPT, as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
 - Table: `subscription_transfer`

@@ -29,7 +29,8 @@ like the attempt of a main session:
   the rule of its request (`usable`, `agent_hub.agents.review_child.usable`): the attempt takes the combination found
   now with the device feature it needs and the devices that open it (`agent_hub.agents.combinations.Combination.needs`
   and `devices`: for a record of the operator's pool alone the platform devices), and when none is usable it
-  falls back at once with that reason, `quota` or `credential` (`Plan.unusable`). A task that has read production
+  falls back at once with that reason, `quota`, `credential` or `no_device` (`Plan.unusable`). A task that has read
+  production
   logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
   child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS`, like the first
   program's `claude`). While the devices
@@ -204,17 +205,24 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
 def needed(connection: Connection, reviewer: Reviewer | None, now: datetime) -> Combination | None:
     """The combination of a waiting attempt whose access names what its device needs now besides its program's runtime,
     for the sweep: a feature (`Combination.needs`: `model.program_records` while only a further subscription of the
-    organization is usable) and the devices that open it (`Combination.devices`), read anew in every pass. None
+    organization is usable) and the devices that open it (`Combination.devices`), read anew in every pass: no device
+    while a usable one has none that takes it (`no_device`), so the attempt waits instead of starting where its access
+    is refused. None
     for every other child, for one on an API key, which needs no record of the organization, without a statement, and
     for one no combination of which is usable any more: it goes to a device of its program, whose access decision then
     judges it, as that of every session whose access ends while it waits."""
     if reviewer is None or reviewer.kind != combinations.SUBSCRIPTION:
         return None
-    found, _reason = usable(connection, reviewer, now)
+    found, reason = usable(connection, reviewer, now)
+    if found is None and reason == review2_fallback.NO_DEVICE:
+        family = review_child.FAMILY_OF[reviewer.program]
+        kept = combinations.find(reviewer.program, family, combinations.SUBSCRIPTION)
+        assert kept is not None  # `usable` judged it
+        return replace(kept, devices=frozenset())
     return found
 
 
-def _able(connection: Connection, reviewer: Reviewer, among: Collection[str] | None, now: datetime) -> frozenset[str]:
+def _able(connection: Connection, reviewer: Reviewer, among: Collection[str], now: datetime) -> frozenset[str]:
     """`choice.again` for the attempt of a subagent the hub chose the program for."""
     known = settings.access()
     assert known is not None  # the hub chose its program by them
@@ -252,14 +260,23 @@ def _placeable(
     return found
 
 
+TAKES_SQL = (
+    "SELECT a.device_id::text FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
+    " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND d.state = 'active' AND %(retry)s = ANY(d.features)"
+    " AND (a.device_id <> %(parent)s OR %(beside)s = ANY(d.features))"
+)
+"""The devices of a workgroup whose runner takes an attempt (`taking`), online or not: one statement over the
+workgroup's own devices, as `agent_hub.device.features.other_announced`."""
+
+
 def _ever(connection: Connection, reviewer: Reviewer, parent_device: str, now: datetime) -> bool:
     """Whether a device of the workgroup, online or not, with room or not, could ever start the attempt of a subagent
-    the hub chose the program for: it uses the access that wins among all of them and takes an attempt (`taking`)."""
-    able = _able(connection, reviewer, None, now)
-    able -= frozenset(outdated_devices(connection, able, SUBAGENT_RETRY))
-    return bool(able - {parent_device}) or (
-        parent_device in able and announced(connection, parent_device, SUBAGENT_BESIDE)
-    )
+    the hub chose the program for: of the devices that take an attempt (`TAKES_SQL`) one uses the access that wins
+    among them. An access only another device opens takes no part: it would never serve the attempt (ADR-1027 section
+    5)."""
+    values = {"wg": reviewer.wg, "retry": SUBAGENT_RETRY, "parent": parent_device, "beside": SUBAGENT_BESIDE}
+    takes = [str(row[0]) for row in connection.execute(TAKES_SQL, values).fetchall()]
+    return bool(takes) and bool(_able(connection, reviewer, takes, now))
 
 
 @dataclass(frozen=True)
@@ -290,7 +307,8 @@ class Plan:
     """The device that refused the child, or never gave it a VM (`agent_hub.failover.watchdog`): the attempt goes to
     another one while one has room (ADR-2928)."""
     unusable: str | None = None
-    """Why no combination is usable now (`quota`, `credential`): the attempt falls back with this reason (`start`)."""
+    """Why no combination is usable now (`quota`, `credential`, `no_device`): the attempt falls back with this
+    reason (`start`)."""
     reason: str = REASON
     """Why the child before it ended, the reason of the attempt's first transition: the refusal, or `stalled`."""
 
@@ -371,6 +389,7 @@ def of_task(connection: Connection, task: TaskRow, now: datetime, *, own: bool =
             task=task.id,
             reserved_now=False,
             own=own,
+            child=True,
         ),
         load.task_model(connection, task.id),
     ).candidates

@@ -113,9 +113,10 @@ async def run(context: Any) -> None:
             await context.host.sleep(TICK_S)
     finally:
         await renewal.to_end(context, after_limit.end(context))
+    await subscriptions.stop()  # the platform's own logins end with the daemon
     further = getattr(context, FURTHER, None)
     if isinstance(further, FurtherPoller):
-        await further.stop()  # the platform's own logins end with the daemon
+        await further.stop()
     await program_renewal.renewer(context).stop()
 
 

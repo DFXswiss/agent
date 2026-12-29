@@ -7,8 +7,9 @@ task, the same for both:
 - Of each program the subscriptions of the first organization by ID take part whose records some device of the workgroup
   that acts in that organization can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`,
   `acting_orgs`), and only those the hub verified
-  (`agent_hub.subscriptions.verdict`): the walk places no session on another one, of either program. While no
-  device can run one of either program, the first organization that holds any counts, so the task waits for a device
+  (`agent_hub.subscriptions.verdict`) for the kind of that device, a platform device with the verified platform state
+  and every other one without it (`verdict.where`): the walk places no session on another one, of either program. While
+  no device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for. One the operator's pool alone releases counts, for either program, only
   with a platform device, as the walk takes it.
 - The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
@@ -21,7 +22,7 @@ task, the same for both:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -41,7 +42,7 @@ from agent_hub.scheduler import load
 from agent_hub.subscription_kinds import BY_PROGRAM
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.subscriptions.store import readings_of
-from agent_hub.subscriptions.verdict import VERIFIED
+from agent_hub.subscriptions.verdict import ANYWHERE, VERIFIED, Where
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -83,7 +84,8 @@ class Device:
     """What it announced of the features for logins of the second program besides an organization's primary one
     (`shared.Release.needs`, ADR-1882)."""
     platform: bool
-    """It is a platform device, the only one the operator's pool reaches (`shared.Release.only_pooled`)."""
+    """It is a platform device: the operator's pool reaches it alone, and it judges a record with the verified platform
+    state (`verdict.where`)."""
 
 
 @dataclass(frozen=True)
@@ -98,8 +100,8 @@ class Access:
     """The other keys the hub keeps limits of it under: the family key of an organization's primary login."""
     needs: str | None = None
     """The feature a device needs to run a session on it (`shared.Release.needs`)."""
-    pooled: bool = False
-    """The operator's pool alone releases it (`shared.Release.only_pooled`), so only a platform device serves it."""
+    where: Where = ANYWHERE
+    """The kinds of devices its record verifies on; one the operator's pool alone releases on platform devices only."""
     devices: frozenset[UUID] = frozenset()
     """The devices a session on it could run on."""
 
@@ -115,7 +117,7 @@ class Access:
                 device.id
                 for device in devices
                 if (self.program == FIRST or (device.second and (self.needs is None or self.needs in device.opens)))
-                and (device.platform or not self.pooled)
+                and self.where.on(device.platform)
                 and str(self.owner) in opened.get(str(device.id), ())
             ),
         )
@@ -141,8 +143,8 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
     acting = access.acting_orgs(connection, NOBODY, user, [device.id for device in devices])
     on = [(org, [device for device in devices if org in acting.get(str(device.id), ())]) for org in orgs]
     pools = {
-        FIRST: _pool(connection, ((there, _first(connection, org, platform)) for org, there in on)),
-        SECOND: _pool(connection, ((there, _second(connection, org, platform)) for org, there in on)),
+        FIRST: _pool(connection, ((there, _first(connection, org, there, platform)) for org, there in on)),
+        SECOND: _pool(connection, ((there, _second(connection, org, there, platform)) for org, there in on)),
     }
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
@@ -182,12 +184,9 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
 
 def _pool(connection: Connection, pools: Iterable[tuple[Sequence[Device], Pool]]) -> Pool:
     """The first of `pools`, each with the devices that act in its organization, one of those can run a session on, with
-    only what it can run; without one the first that holds any. What the operator's pool alone releases takes no part,
-    for either program, while none of those devices is a platform device: no other one ever runs it."""
+    only what it can run; without one the first that holds any."""
     held = Pool()
-    for devices, given in pools:
-        on_platform = any(device.platform for device in devices)
-        pool = given if on_platform else Pool([item for item in given.items if not item.pooled])
+    for devices, pool in pools:
         if not pool:
             continue
         opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in pool.items})
@@ -198,20 +197,33 @@ def _pool(connection: Connection, pools: Iterable[tuple[Sequence[Device], Pool]]
     return held
 
 
-def _first(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
+def _where(
+    verified: Callable[[PlatformState | None], list[Access]], devices: Sequence[Device], platform: PlatformState | None
+) -> list[Access]:
+    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`), each with where it verifies.
+    Without a device they are judged as for one that is no platform device: what the operator's pool alone releases
+    takes no part then, for either program."""
+    kinds = {device.platform for device in devices} or {False}
+    found = verdict.where(lambda state: {item.record: item for item in verified(state)}, platform, kinds)
+    return [replace(item, where=on) for item, on in found.values()]
+
+
+def _first(connection: Connection, org: UUID, devices: Sequence[Device], platform: PlatformState | None) -> Pool:
     """The first program's: the releases for the organization the hub verified, the operator's pool included while the
     verified platform log grants it. A token file of a device is no subscription (ADR-538)."""
-    found = candidate_rows.current(connection, org, platform)
-    return Pool(
-        [
-            Access(FIRST, release.owner, release.id, found.readings.get(release.id), pooled=release.only_pooled())
+
+    def verified(state: PlatformState | None) -> list[Access]:
+        found = candidate_rows.current(connection, org, state)
+        return [
+            Access(FIRST, release.owner, release.id, found.readings.get(release.id))
             for release, judged in zip(found.releases, found.verdicts, strict=True)
             if judged == VERIFIED
         ]
-    )
+
+    return Pool(_where(verified, devices, platform))
 
 
-def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
+def _second(connection: Connection, org: UUID, devices: Sequence[Device], platform: PlatformState | None) -> Pool:
     """The second program's: the organization's primary login and its further ones, each while its use names the
     organization, as the walk reads them (`access.org_record`, `shared.org_further`), and those persons released for
     it, the operator's pool included as for the first program (`shared.lent`); of all those the hub verified."""
@@ -222,14 +234,16 @@ def _second(connection: Connection, org: UUID, platform: PlatformState | None) -
         Access(SECOND, org, record, None, needs=PROGRAM_RECORDS)
         for record in shared.org_further(connection, org, entry.kind)
     ]
-    held += [
-        Access(SECOND, item.owner, item.id, None, needs=item.needs(), pooled=item.only_pooled())
-        for item in shared.lent(connection, [org], platform, entry.kind)
-    ]
-    judged = verdict.of_records(connection, ((i.record, i.owner) for i in held), platform, kinds=(entry.kind,))
-    held = [item for item in held if judged[item.record] == VERIFIED]
-    readings = readings_of(connection, [item.record for item in held])
-    return Pool([replace(item, reading=readings.get(item.record)) for item in held])
+
+    def verified(state: PlatformState | None) -> list[Access]:
+        lent = shared.lent(connection, [org], state, entry.kind)
+        asked = [*held, *(Access(SECOND, item.owner, item.id, None, needs=item.needs()) for item in lent)]
+        judged = verdict.of_records(connection, ((i.record, i.owner) for i in asked), state, kinds=(entry.kind,))
+        return [item for item in asked if judged[item.record] == VERIFIED]
+
+    items = _where(verified, devices, platform)
+    readings = readings_of(connection, [item.record for item in items])
+    return Pool([replace(item, reading=readings.get(item.record)) for item in items])
 
 
 def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> list[tuple[str, access.Candidate]]:

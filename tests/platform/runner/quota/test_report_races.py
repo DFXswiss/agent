@@ -6,39 +6,52 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session
-from agent_runner.quota import addresses, need, refusals
+from agent_runner.quota import addresses, need, refusals, unopened
 from agent_runner.quota.own_logins import RETRY_S
 from agent_runner.quota.renewal import RETRY_S as PAUSE_S
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sync.runtime import SyncRuntime
 
-from ..credentials.subscription_kit import KIND
+from ..credentials.kit import ALICE
 from .test_addresses import AddressHub, state_of
 from .test_login_refusals import DENIED, EDITED, OWN_LOGIN, login_ticks, own_login, own_logins, ticks
 from .test_need import MAILBOX, settled
-from .test_passing_renewal_failures import EVERY_LOGIN, NOW, USAGE_URL, Provider, Scene, login_of, run
+from .test_passing_renewal_failures import (
+    EVERY_LOGIN,
+    NOW,
+    PRIMARY,
+    USAGE_URL,
+    Provider,
+    Scene,
+    login_of,
+    refuse,
+    reported,
+    run,
+)
 from .test_program_quota import quota_items
 
 WAITING = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
 
 
 @EVERY_LOGIN
+@pytest.mark.parametrize("version", [2, 1], ids=["next-version", "created-again"])
 @pytest.mark.parametrize("answer", ["401", "windows"])
 def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_stored(
-    store_dsn: str, kind: str, owner: str, answer: str
+    store_dsn: str, kind: str, owner: str, answer: str, version: int
 ) -> None:
     """The owner logs in again after the login was compared with the cache and before its item is in the outbox: the
-    device caches the new login only after the transaction of the item, and reads it at the next tick."""
+    device caches the new login only after the transaction of the item, and reads it at the next tick - also one that
+    was removed and stored again under the ID and the version of the reported one."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         stores = SyncRuntime.enqueue
@@ -47,7 +60,7 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
 
         async def storing(sync: SyncRuntime, conn: Any, item_kind: str, item: Mapping[str, object]) -> int:
             if item_kind == "quota" and not caching:
-                scene.store_login(login_of(kind, "new"), 2)
+                scene.store_login(login_of(kind, "new"), version)
                 caching.append(asyncio.create_task(scene.notice()))
                 while not caching[0].done() and not await scene.env.rows(WAITING):
                     await asyncio.sleep(0.01)
@@ -64,7 +77,8 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
         first = (await quota_items(scene.env))[0]
         assert ("windows" in first, "need" in first) == (answer == "windows", answer == "401")
         async with session(scene.env.pool) as conn:
-            assert await subscriptions.stands(conn, owner, (scene.id, 2, scene.hub.served[scene.id].record["sig"]))
+            newest = scene.hub.served[scene.id].record["sig"]
+            assert await subscriptions.stands(conn, owner, (scene.id, version, newest))
         await scene.tick(NOW + 1)
         assert provider.reads == ["access-0", "access-new"]
 
@@ -76,7 +90,8 @@ def test_the_address_nobody_names_is_never_said_of_the_login_stored_again_before
     store_dsn: str, kind: str, owner: str
 ) -> None:
     """The address round judges the login of a record nobody names, and before the readings of the same round the device
-    caches another one with an address, under the same ID and version. It waits for the address round of its own."""
+    caches another one with an address, under the same ID and version. It waits for the address round of its own, for
+    either program."""
     takes = {"subscriptions": {"api": need.API, "outcomes": True, "addresses": True}}
 
     def client() -> httpx.AsyncClient:
@@ -95,13 +110,106 @@ def test_the_address_nobody_names_is_never_said_of_the_login_stored_again_before
         await scene.notice()
         await scene.tick(NOW)
         assert await scene.causes() == []
-        if scene.record_kind == KIND:  # its readings carry the need; the second program's never do and wait for nothing
-            assert (provider.reads, await scene.items()) == ([], [])
+        assert (provider.reads, await scene.items()) == ([], [])
         await writer.tick(takes, [owner], NOW + 30)
         assert need.unnamed(context) == {owner: {}}
         await scene.tick(NOW + 30)
         assert provider.reads == ["access-new"]
         assert (await scene.causes(), (True, None) in await scene.items()) == ([], True)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("silent", [False, True], ids=["hub-answers", "hub-silent"])
+def test_a_new_login_is_judged_and_measured_in_one_round(
+    store_dsn: str, kind: str, owner: str, *, silent: bool
+) -> None:
+    """The wait for the address round costs a new login no time, also while the hub gives no list of the addresses."""
+    takes = {"subscriptions": {"api": need.API, "outcomes": True, "addresses": True}}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context, routes = scene.env.context, AddressHub(scene.hub)
+        provider.refused, scene.addresses = set(), True
+        routes.due[scene.id] = []
+        writer = addresses.AddressWriter(context, usage_url=USAGE_URL)
+        await scene.notice()
+        await writer.tick(takes, [owner], NOW)
+        await scene.tick(NOW)
+        assert provider.reads == ["access-0"]
+        scene.store_login(login_of(kind, "new"), 2)
+        await scene.notice()
+        if silent:
+            routes.listing = lambda _owner: (503, {"error": "unavailable"})  # type: ignore[assignment, method-assign]
+        await writer.tick(takes, [owner], NOW + 5)
+        await scene.tick(NOW + 5)
+        assert provider.reads == ["access-0", "access-new"]
+
+    run(store_dsn, kind, owner, body)
+
+
+def test_a_replacement_that_does_not_open_never_inherits_the_failures_of_the_login_before_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's cache changes after the round chose the login and before it is opened: another one of the same
+    version, sealed for a key this device does not hold. The former one had failed for long enough to be reported."""
+    begins = SubscriptionPoller._begin
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context = scene.env.context
+        failing = unopened._failing(context)
+        provider.refused, scene.claims = set(), True
+        failing[scene.id] = unopened.Failing(state_of(scene.hub, scene.id), NOW - unopened.AFTER_S)
+
+        async def begin(poller: SubscriptionPoller, polled: str) -> subscriptions.Subscription | None:
+            if scene.hub.served[scene.id].record["header"]["epoch"] == 1:
+                scene.store_login(login_of(PRIMARY, "new"), 1, epoch=2)
+                await scene.notice()
+            return await begins(poller, polled)
+
+        monkeypatch.setattr(SubscriptionPoller, "_begin", begin)
+        await scene.tick(NOW)
+        assert (provider.reads, await reported(scene)) == ([], [])
+        assert failing == {scene.id: unopened.Failing(state_of(scene.hub, scene.id), NOW)}
+        await scene.tick(NOW + POLL_S)
+        assert [(item["subscription_id"], item["unopened"]) for item in await reported(scene)] == [(scene.id, 1)]
+
+    run(store_dsn, PRIMARY, ALICE, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("why", ["refused", "closed"])
+def test_a_failure_that_ended_before_its_report_is_stored_is_not_sent(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, why: str
+) -> None:
+    """The report is due, and before it is stored this device reads another login of the record."""
+    stores = session
+
+    async def body(scene: Scene, _provider: Provider) -> None:
+        context, desired = scene.env.context, {"subscriptions": {"api": scene.api, "renewal_claims": True}}
+        scene.store_login(login_of(kind, "1"), 2, epoch=1 if why == "refused" else 2)
+        if why == "refused":
+            refuse(scene, "signature_invalid")
+        with contextlib.suppress(cache.RecordRefused):
+            await scene.notice()
+        login = (scene.id, *state_of(scene.hub, scene.id))
+        failing = unopened._failing(context)
+        failing[scene.id] = unopened.Failing(login[1:], NOW - unopened.AFTER_S)
+
+        @contextlib.asynccontextmanager
+        async def meanwhile(pool: Any) -> AsyncIterator[Any]:
+            scene.store_login(login_of(kind, "new"), 3)
+            await scene.notice()
+            async with stores(pool) as conn:
+                yield conn
+
+        monkeypatch.setattr(unopened, "store_session", meanwhile)
+        if why == "refused":
+            await unopened.refused(context, desired, {owner}, NOW)
+        else:
+            await unopened.failed(context, desired, owner=owner, login=login, now=NOW)
+        assert (await reported(scene), failing, cache.refused(context)) == ([], {}, {})
+        assert scene.hub.served[scene.id].record["header"]["version"] == 3  # the report was due
 
     run(store_dsn, kind, owner, body)
 

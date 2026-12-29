@@ -19,7 +19,8 @@
 // - `removeAccount`: the stored record opened, the account left out and sealed again as the next version; nothing is
 //   written when the stored record does not name the account (no new version for nothing).
 // - Disconnecting is `deleteCredential` of `records.ts` with this kind, as for every record.
-// - A write that meets a concurrent one (`version_conflict`, `epoch_stale`) is built once more on the stored record.
+// - A write that meets a concurrent one (`version_conflict`, `epoch_stale`) is built once more on the stored record; a
+//   new token only over the record that was read first (`ReadFirst`).
 // - `loadTelegramStatus`: `GET /v1/me/telegram` - the state the hub keeps of the bot, shown as it is (E-58).
 // - The link of a Telegram account (`telegram.link`, a device request to the device of the hosted orchestrator's main
 //   session): `linkDevice` names that device from the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
@@ -54,7 +55,7 @@ import {
   submitRequest,
 } from '../requests/client';
 import { B64U_32_RE, keysAre, matches, registerKind } from '../requests/bodies';
-import { currentKey, listOwnKeys } from './records';
+import { currentKey, listOwnKeys, ReadFirst } from './records';
 import { botIdOf, isTelegramBotBody, type TelegramBotBody, USERNAME_RE } from './telegram-body';
 
 // the request: the hash of the link code the user sends to the bot; its one follow-up `{cancel: true}` (`cancelLink`),
@@ -237,11 +238,13 @@ export async function connectTelegram(context: RequestsContext, input: ConnectIn
   const parsed = parseToken(input.token) ?? refuse('invalid_token');
   const username = parseUsername(input.username);
   if (username === false) refuse('invalid_username');
+  const read = new ReadFirst();
   await retried(async () => {
     const record = await fetchStored(context);
     // a stored record (also one that does not open) is replaced: its ID and version are read from its header, which
     // `newHeader` checks again; the hub refuses a version that is not its stored one
     const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : null;
+    read.hold(record === null ? null : (header?.id ?? ''));
     await put(context, header, {
       token: parsed.token,
       bot_id: parsed.botId,
