@@ -72,7 +72,7 @@ from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
 
@@ -255,7 +255,8 @@ def usable(
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
     """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
     organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
-    the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
+    the family - its subscription and its API key (`access.has_record`; of the subscription's kind also a further
+    record of the own sessions). The one source of that reason for the live read
     of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
@@ -277,15 +278,16 @@ def _access(
     only: str | None = None,
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): by the walk of
-    every session (`agent_hub.models.access.walk`), asked before the reviewer exists - the owner's own subscription of
-    the family, else the organization's where the crossing rules allow it, else the owner's API key of the family, which
-    is never used up. An own subscription its provider refused or that needs a login bars nothing
-    (`access.own_refusal`), and one whose account an organization of the owner holds is skipped where every device of
-    the organization that opens it opens that record as well (`opening.yields_in`). A free one serves on the devices
-    that open it and leaves the others to the subscriptions below; one that is only used up leaves the
-    organization's to an owner with the setting `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as
-    a session of the owner would wait for it otherwise - without them only on the devices where it gives way. Which
-    subscription serves, by the selection figure, the access decision says when the reviewer starts.
+    every session (`agent_hub.models.access.walk`), asked before the reviewer exists - an own subscription of the owner
+    of the family, the marked one or one whose use names the own sessions (`_further_own`), else the organization's
+    where the crossing rules allow it, else the owner's API key of the family, which is never used up. An own
+    subscription its provider refused or that needs a login bars nothing (`access.own_refusal`), and a marked one whose
+    account an organization of the owner holds is skipped where every device of the organization that opens it opens
+    that record as well (`opening.yields_in`). A free one serves on the devices that open it and leaves the others to
+    the subscriptions below; one that is only used up leaves the organization's to an owner with the setting
+    `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as a session of the owner would wait for it
+    otherwise - without them only on the devices where no own one bars it. Which subscription serves, by the selection
+    figure, the access decision says when the reviewer starts.
     `credential` when neither the organization nor the owner holds a record of the family that works, `quota` when one
     is there and none can be used now. `no_device` when one is free and no device of the organization can run the
     reviewer on it. A record the session's device cannot open is the access decision's to judge: a
@@ -311,6 +313,10 @@ def _access(
     reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
     a platform device (`shared.startable`): read only while a device opens nothing an organization holds.
 
+    The owner's further records of the own sessions are own ones like the marked one, whether there is one or not
+    (`_further_own`); they are read only while a device opens nothing of the marked one, and serve and bar only on the
+    devices that take such records (`OWN_RECORDS`).
+
     `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
@@ -325,6 +331,8 @@ def _access(
     placed, own = _Placed(connection, org, family, owner=owner, admin_on=admin_on), _Own()
     if subscribed and access.has_record(connection, owner, kind):
         own = _own_login(connection, placed, task=task, owner=owner, kind=kind, model=model, now=now, admin_on=admin_on)
+    if subscribed and org is not None and now is not None and not placed.everywhere():
+        own = _further_own(connection, placed, own, task=task, owner=owner, kind=kind, model=model, now=now)
     quota = own.quota
 
     @cache
@@ -440,14 +448,14 @@ class _Placed:
 
 @dataclass(frozen=True)
 class _Own:
-    """What the own login of the reviewer's owner leaves to the other subscriptions (`_own_login`)."""
+    """What the owner's own subscriptions leave to the other ones (`_own_login`, `_further_own`)."""
 
     quota: bool = False
-    """It works and is used up."""
+    """One works and is used up."""
     barred: bool = False
-    """It keeps the organization's away on every device."""
+    """They keep the organization's away on every device."""
     within: frozenset[str] | None = None
-    """The only devices an organization's records may serve on, those where it gives way; None: every one."""
+    """The only devices an organization's records may serve on, those where no own one bars them; None: every one."""
 
 
 def _own_login(
@@ -491,6 +499,41 @@ def _own_login(
     if access.crosses(connection, owner, task):
         return _Own(quota=used_up)
     return _Own(quota=used_up, barred=not yields.devices, within=yields.devices or None)
+
+
+def _further_own(
+    connection: Connection,
+    placed: _Placed,
+    left: _Own,
+    *,
+    task: UUID,
+    owner: UUID,
+    kind: str,
+    model: str | None,
+    now: datetime,
+) -> _Own:
+    """The further records `owner` uses for the own sessions (`access.own_serving`, ADR-1882) in the reviewer's request
+    (`_access`), beside what the marked one leaves (`left`): on the devices that take such records (`shared.takes_own`)
+    a free one serves, and is added to `placed`, and without the crossing they bar the organization's there, used up or
+    not; on every other device they are none."""
+    from agent_hub.models import access, limits  # noqa: PLC0415 - as in `_access`
+    from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
+
+    mine = access.own_serving(connection, owner, kind, platform=_platform(connection), now=now)
+    every = frozenset(machine.id for machine in placed.machines) if mine else frozenset()
+    taking = frozenset(shared.takes_own(connection, every)) if every else frozenset()
+    if not taking:
+        return left
+    # none of them is dead (`own_serving`), so one that is not free is used up
+    records, key = [release.id for release in mine], limits.own_key(owner, placed.family)
+    free, used_up = review2_fallback.judged(connection, records, None, key, model=model, now=now)
+    if free:
+        placed.add({opening.Opening(str(owner))}, OWN_RECORDS, without=every - taking)
+    quota = left.quota or used_up
+    if left.barred or access.crosses(connection, owner, task):
+        return replace(left, quota=quota)
+    within = (every if left.within is None else left.within) - taking
+    return _Own(quota=quota, barred=not within, within=within)
 
 
 def _holders(

@@ -25,7 +25,9 @@ and the task waits for a login. The same holds for both programs; one that only 
 (`agent_hub.subscriptions.shared.Release.needs`) counts while a device of the task's organization does. The record must
 verify by the hub's verdict (`agent_hub.subscriptions.verdict`) for a kind of device the organization has and the task
 may run on (`_restricted`): a platform device judges with the verified platform state and takes the operator's pool as
-well, every other device judges without it and takes the releases by name alone.
+well, every other device judges without it and takes the releases by name alone. A record its owner uses for the own
+sessions (`agent_hub.subscriptions.shared.own_used`, ADR-1882) serves whatever the organization is, while a device of it
+takes such records (`_own_used`); it is judged in the same way.
 
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
@@ -243,14 +245,27 @@ def _opened(
     return found
 
 
+def _own_used(
+    connection: Connection, asked: Mapping[UUID, Waiting], given: Iterable[tuple[UUID, UUID]], *, on_platform: bool
+) -> list[tuple[UUID, UUID]]:
+    """Of `given`, the sessions `asked` with a record its owner uses for the own sessions, those the task's organization
+    has a device for that takes such records (`shared.taking_own`): with `on_platform` a platform device, else one that
+    is none (as `_opened`). One statement, none without such a record."""
+    pairs = list(given)
+    orgs = {asked[session].org for session, _record in pairs}
+    taking = shared.taking_own(connection, orgs, platform=on_platform, elsewhere=not on_platform)
+    return [(session, record) for session, record in pairs if str(asked[session].org) in taking]
+
+
 def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_start: bool = False) -> set[UUID]:
     """The sessions of `waiting` whose task's owner holds a subscription that the release rule gives the task's
-    organization (module docstring) and the hub's verdict verifies; with `since_start` one stored after the session was
-    created. As the access decision reads it (`access.Facts.platform`), a platform device takes the operator's pool and
-    judges a record with the verified platform state, any other device takes the releases that name the organization and
-    judges without it: a session counts when a device its task may run on (`_restricted`) takes one the organization has
-    a device for (`_opened`). A few statements for all of them, one while no owner holds a subscription that serves the
-    session, none while no session takes a subscription."""
+    organization, or that the owner uses for the own sessions (`shared.own_used`), and that the hub's verdict verifies;
+    with `since_start` one stored after the session was created. As the access decision reads it
+    (`access.Facts.platform`), a platform device takes the operator's pool and judges a record with the verified
+    platform state, any other device takes the releases that name the organization and judges without it: a session
+    counts when a device its task may run on (`_restricted`) takes one the organization has a device for (`_opened`,
+    `_own_used`). A few statements for all of them, one while no owner holds a subscription of the asked kinds, none
+    while no session takes a subscription."""
     asked = {session: item for session, item in waiting.items() if item.kinds & SUBSCRIPTION_KINDS}
     if not asked:
         return set()
@@ -268,20 +283,26 @@ def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_s
     platform = None if known is None else platform_state(connection, known.root_key)
     orgs_asked = sorted({org for orgs in served.values() for org in orgs})
     releases = {item.id: item for item in shared.released_in(connection, orgs_asked, platform, kinds=kinds)}
-    only = _restricted(connection, asked) if releases else {}
+    used = {item.id for item in shared.own_used(connection, {asked[session].owner for session, _record in held}, kinds)}
+    only = _restricted(connection, asked) if releases or used else {}
     found: set[UUID] = set()
     for on_platform, state in ((False, None), (True, platform)):
         to = {key: item.orgs() if on_platform else item.named for key, item in releases.items()}
-        given = [
+        there = [
             (session, record)
             for session, record in held
-            if session not in found
-            and only.get(session, on_platform) is on_platform
-            and not set(served[str(asked[session].org)]).isdisjoint(to.get(record, ()))
+            if session not in found and only.get(session, on_platform) is on_platform
+        ]
+        mine = [(session, record) for session, record in there if record in used]
+        given = [
+            (session, record)
+            for session, record in there
+            if not set(served[str(asked[session].org)]).isdisjoint(to.get(record, ()))
         ]
         needed = [(str(asked[session].org), releases[record].needs()) for session, record in given]
         opened = _opened(connection, needed, on_platform=on_platform)
         given = [pair for pair, need in zip(given, needed, strict=True) if need in opened]
+        given += _own_used(connection, asked, mine, on_platform=on_platform)
         records = {(record, asked[session].owner) for session, record in given}
         judged = verdict.of_records(connection, records, state, kinds=kinds) if records else {}
         found |= {session for session, record in given if judged[record] == verdict.VERIFIED}

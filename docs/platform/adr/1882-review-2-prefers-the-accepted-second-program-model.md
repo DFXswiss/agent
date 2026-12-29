@@ -261,6 +261,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
    Such a task is one whose organization holds no record of the program family's subscription and whose owner holds no own record of the family: the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`).
    An organization that holds further records alone counts as one without a record while none of its devices opens them (amendment of 2026-12-24 below, `review2_fallback._unstartable`).
+   An owner who holds no marked record but uses a further one for the own sessions counts as one with a record once a device of the organization takes it (amendment of 2026-12-28 below).
    It is read live from the records (`agent_hub.agents.review2_fallback.NO_ACCESS`) and kept nowhere: the moment the organization or the owner holds such a record, the preferred model applies again without a change of code.
 2. **Every gate counts it.**
    `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
@@ -1043,6 +1044,17 @@ A person with several subscriptions could not say that a second one serves the o
 9. The marked record and the others ask one thing of the sealed use: it names the owner.
    The runner checks it of the marked one with `operator.serves_owner` (section "The primary record of the first program is one like the second's (2026-12-29)") and of every other one as in point 6.
    The use a client seals with the first name or note of the marked record is no choice of the owner: the mirror does not name it, and the record keeps its mark.
+10. The choice of a program takes any of these records, not only the marked one, for both programs by the same code.
+    - A new task and a subagent (`agent_hub.agents.choice`): each verified record is an own subscription of its program, judged by its limits, its reading and its need of a login and counted by its placements.
+      It counts only while a device of the workgroup takes such records, and a subagent that needs one goes only to such a device.
+      Once it is used up it keeps the organization's away without the crossing on the devices that take such records alone, as a marked one does where it does not give way.
+      The choice names the devices that take the record (`Combination.devices`), judged as the order judges them (`shared.TAKES_OWN`), so no subagent, reviewer or repeated attempt goes to a device behind a relay with an older executor.
+    - The Review 2 reviewer (`agent_hub.agents.review_child`): they are asked after the marked record and before the organization's, while a device of the organization takes them.
+      A free one serves on the devices that take such records.
+      Without the crossing they keep the organization's away there, free or used up, and leave it every other device; a dead one bars nothing.
+    - What the hub names before a reviewer is asked for (`agent_hub.agents.review2_fallback`): a task whose owner uses such a record can start the preferred model once a device of the organization takes it.
+    - The hosted orchestrator's choice (`agent_hub.agents.hosted_choice`) compares subscriptions of organizations alone, as before, because it runs on no own record while an organization serves it (point 2).
+11. A login stored in such a record continues the tasks of its owner that wait for an access, like one in the marked record, while a device of the task's organization takes such records (`agent_hub.sessions.model_kinds.released`).
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
 An older hub refuses `use.own` and changes nothing.
@@ -1050,8 +1062,6 @@ An older client never sends the field, and a write of it that carries the use al
 Only a client older than those of the section above shows the person as an organization without a name, and a new use with such a tool ends this use.
 
 This closes "the own sessions as a use of any number of records", which the section "Built: every subscription of a person takes a use (2026-12-28)" names as still open.
-
-Still open here: the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
 
 ### Built: one list and one shape
 
