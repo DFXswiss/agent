@@ -14,7 +14,8 @@
     ["freeze_revision", "bigint"],
     ["repo_revision", "bigint"],
     ["rules", "jsonb"],
-    ["ready_sha", "text"]
+    ["ready_sha", "text"],
+    ["blockers_total", "integer"]
   ],
   "primary_key": ["repo_id", "number"],
   "indexes": [
@@ -25,13 +26,21 @@
     "repo_revision"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_pull_decision_blockers_total", "O", ["row", "before", "insert", "update"], "core_pull_decision_blockers_total"]
+  ],
   "notes": {
     "columns": [
       "the stored decision of a pull request (E-93, ADR-1869 part 1, migration 20261222132748_e93_pull_decision)",
       "and the freeze revision it was computed on (ADR-2363 point 5, migration 20261223215905_merge_freeze_revision)",
       "and the repository's revision it was computed on (#2383, migration 20261223230115_core_repo_decision_revision)",
       "and the outcome of every rule as codes, never a name or a text (#2505, migration 20261224120000_pull_decision_rules)",
-      "and the head it last found ready, a commit (migration 20261227045200_pull_decision_ready)"
+      "and the head it last found ready, a commit (migration 20261227045200_pull_decision_ready)",
+      "and how many blockers it holds (KONZEPT E-101, migration 20261229125830_decision_blockers_total)"
+    ],
+    "triggers": [
+      "the number of the blockers, counted when they are written, for every writer (migration",
+      "20261229125830_decision_blockers_total; 1 = row, 2 = before, 4 = insert, 16 = update of blockers or the number)"
     ],
     "primary_key": [
       "E-93, ADR-1869 part 1"

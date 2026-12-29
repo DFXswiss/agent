@@ -1181,6 +1181,7 @@ Ready for review requires all of:
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
 8. The hub's executor merges, only with every check of the head green and a Review 2 without any defect (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905); a person merges by hand only what the hub may not merge.
+   An admin's own request into a base that is no release branch needs no merge grant ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-29).
    On the pull request's page a person may merge past open conditions (**A person's own act** above).
    This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.

@@ -34,11 +34,12 @@ tags a link or a task of the page names.
 `made=1` asks for that page and for what decides who answers for the pull request, whatever the page: `made`, the oldest
 rows in which a session created or adopted it, each with its place, and `made_tasks`, the tasks (as in `tasks`) of the
 first `took_part.MADE_MAX` candidates in the order the client weighs them - those rows, then the links of devices, then
-the links of persons, the oldest first. The links themselves stand on every page.
+the links of persons, the oldest first. The links themselves stand on every page. With it `limit=0` asks for that alone,
+without a task of the page. `sort=oldest` asks for the page in the order the other way round.
 
-`POST /v1/me/pr-involvement` with a body `{at, before, limit, made}` answers the same page for up to `PLACES_POSTED`
-tags: an address carries no more than the `PLACES_MAX` of the `GET`, and a pull request read in several requests has no
-order and no total. It writes nothing but its audit row.
+`POST /v1/me/pr-involvement` with a body `{at, before, limit, made, sort}` answers the same page for up to
+`PLACES_POSTED` tags: an address carries no more than the `PLACES_MAX` of the `GET`, and a pull request read in several
+requests has no order and no total. It writes nothing but its audit row.
 """
 
 from __future__ import annotations
@@ -121,10 +122,11 @@ def lookup(
     online_seconds: int,
     page: paging.Window | None = None,
     made: bool = False,
+    oldest: bool = False,
 ) -> dict[str, Any]:
     """The answer of the route for the named places (module docstring); `now` is the hub's time of the links'
-    `watch` and `untold` (with the devices' `online_seconds`, ADR-608); with `page` that page of the tasks, and with
-    `made` beside it what decides who answers for the pull request."""
+    `watch` and `untold` (with the devices' `online_seconds`, ADR-608); with `page` that page of the tasks (`oldest`:
+    in the order `sort=oldest`), and with `made` beside it what decides who answers for the pull request."""
     wgs = list(dict.fromkeys(place[0] for place in places))
     readable = rights.readable_wgs(connection, user, wgs)
     wanted = [place for place in dict.fromkeys(places) if place[0] in readable]
@@ -134,7 +136,9 @@ def lookup(
     if page is None:
         answers = involvement.read_places(connection, wanted, now=now, online_seconds=online_seconds, named_only=True)
     else:
-        part = took_part.read(connection, wanted, page, now=now, online_seconds=online_seconds, made=made)
+        part = took_part.read(
+            connection, wanted, page, now=now, online_seconds=online_seconds, made=made, oldest=oldest
+        )
         answers, extra = part.answers, part.extra()
         order.extend(str(task) for task in part.tasks)
         if part.made is not None:

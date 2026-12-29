@@ -10,7 +10,8 @@ mode_needs_instruction`); a grant is revoked, never deleted (rule E-66), and bot
 
 An active admin of the organization needs no grant for their own request into a base that is no release branch
 (`admin_merges`, ADR-1660, amendment of 2026-12-29): an admin could always give themself every grant, so the grant
-added two steps and no protection. A session acting for an admin keeps asking under a grant (`requests.for_task`).
+added two steps and no protection. For the same reason they need no `wg:write` of their own in the workgroup
+(`may_ask`). A session acting for an admin keeps asking under a grant (`requests.for_task`).
 """
 
 from __future__ import annotations
@@ -227,6 +228,26 @@ def admin_merges(connection: Connection, org: UUID, person: UUID, base: str) -> 
     if is_release(base) or not rights.can(connection, person, rights.ORG_ADMIN, org_id=org):
         return False
     return not releasebranches.held(connection, org, base)
+
+
+def may_ask(connection: Connection, wg: UUID, person: UUID) -> bool:
+    """`person` asks for and cancels merges in the workgroup and sets auto-merge of its linked pull requests
+    (`agent_hub.automerge.store.set_link`): `wg:write`, or an active admin of its organization while the workgroup is
+    not archived (ADR-1660, amendment of 2026-12-29). An admin can give themself write access at any time,
+    so the role gains no power here. At most four probes by primary keys beside those of `wg:write`; the executor asks
+    it again right before the write of a merge."""
+    if rights.can(connection, person, rights.WG_WRITE, wg_id=wg):
+        return True
+    org = rights.wg_org(connection, wg)
+    if org is None or not rights.can(connection, person, rights.ORG_ADMIN, org_id=org):
+        return False
+    return not rights.wg_archived(connection, wg)
+
+
+def require_ask(connection: Connection, wg: UUID, person: UUID) -> None:
+    """`may_ask`, else the refusal of a write on the workgroup: `403 forbidden`, `404 not_found` for an unknown one."""
+    if not may_ask(connection, wg, person):
+        raise HubError("not_found" if rights.wg_org(connection, wg) is None else "forbidden")
 
 
 def covering(connection: Connection, wg: UUID, *, person: UUID, repo: str, base: str, now: datetime) -> UUID | None:

@@ -8,7 +8,10 @@
   subscription, ADR-052) are charged with the factor of that name, `own` is free. An older runner omits it: then the
   session's `model_access = platform` (or an unknown access with the provider cost basis, as
   `agent_hub.usage.outbox.platform_work`) counts as `platform`, anything else as `own` - operator subscriptions are
-  charged once the runner is updated. The model is the item's `model`, else the session's.
+  charged once the runner is updated. The model is the item's `model`, else the session's. An item that names a
+  record of the session's owner used for that person's own sessions (`subscriptions.shared.is_own`) is free whatever
+  origin it reports: a runner holds such a record like an organization's, and only the record says whose it is. Its use
+  at the request time counts, not the one it has when the item arrives.
 - Tokens are charged only for items of a **platform device** (ADR-062 section 1: the hub decides, an org device can
   neither cause nor avoid a charge).
 - `run_usage` (ADR-2970, an extension after the usage area's base handler): what a placed test run used through its own
@@ -64,6 +67,7 @@ from agent_hub.errors import HubError
 from agent_hub.outbox import runtime
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
 from agent_hub.outbox.bodies import RuntimeBody, RunUsageBody, UsageBody, UsageDelta
+from agent_hub.subscriptions.shared import is_own
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
 
@@ -203,6 +207,8 @@ def book_tokens(item: ItemContext, body: UsageBody) -> None:
     if origin == "own":
         return
     at = max(measured(item, body.at), facts.created_at)  # a request is never older than its session
+    if body.subscription_id and is_own(item.connection, body.subscription_id, facts.owner_id, at):
+        return  # the owner's own subscription then: free, whatever else its use names (module docstring)
     model = body.model or facts.model_id
     _charge_tokens(item, ids, origin=origin, at=at, model=model, delta=body.delta, triggered_by=body.triggered_by)
 

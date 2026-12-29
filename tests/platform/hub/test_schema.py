@@ -270,6 +270,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
+            # how many blockers a stored decision holds (KONZEPT E-101, migration
+            # 20261229125830_decision_blockers_total)
+            ("core_pull_decision_blockers_total",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
@@ -785,6 +788,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "deploy_target_ask_total",  # migration 20261228124942_deploy_target_ask_total
         "person_act_passed_over_total",  # migration 20261229050500_condition_totals
         "release_own_conditions_total",
+        "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened

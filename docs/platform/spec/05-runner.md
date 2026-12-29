@@ -2953,10 +2953,13 @@ Deltas of different subscriptions are not merged.
   pull request to be tied to its head; its `succeeded` transition names `written` (`involvement.written`,
   `operations.pipeline`): the repository, branch, head and the head the branch was at before for a listed core
   repository of the core organization, `{}` for any other repository or an up-to-date rebase.
+  The repository is the one the write moved: the fork a push or a creation of a branch was routed to (the result's
+  `fork`) and the fork a rebase rewrote (its `repo`), never the repository the fork belongs to; the branch is cut to
+  255 characters, as the hub keeps it.
   The pipeline reads the hub's list for it whenever the list of the process is older than `CORE_FRESH_S` (five
   minutes), also right after a restart before any round (`involvement.core_known`), so no write waits for a round with
-  work; only without any list and without the hub's answer the field is left out, with one log line
-  (`pr_involvement_written_list`).
+  work; without the hub's answer the field is left out, with one log line (`pr_involvement_written_list`), and an older
+  list is never taken, so a repository the hub unlisted meanwhile is not named in the clear.
   The head before is `before` of `github.push` (null for a branch it created, the commit itself when the branch was at
   it already; a repeated attempt of the same operation in the process names the head the first attempt read), `old_sha`
   of `github.rebase`, and null for `github.create_branch`.
@@ -4016,6 +4019,9 @@ Otherwise the runner provisions the direct form:
   The elected device also logs a record in again by itself (§11.7), an organization's and a person's, the primary one too.
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
+  A use that names the person who owns the record serves every session of that person as well, in whatever organization and nobody else's (`operator.own`, ADR-1882 as amended on 2026-12-28): the row of `subscriptions.shared` must name the person, and without a stated `use` a record never serves so.
+  The relay of a central executor checks the same (`relay.resolver`).
+  A runner that does this announces `subscriptions.own`, and only then the hub lists and orders such a record there.
   A login that creates an organization's Claude record seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
   A runner that does this for ChatGPT records announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
   Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records on its change notice.
@@ -4255,6 +4261,15 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A `404` for a record by its ID also ends the copy under its owner: the owner is read again, and without an answer the copy goes all the same (`subscriptions._gone_at_owner`).
   An answer that does not verify counts as none, whatever ID it names, and only the copy of that record goes, never one that replaced it meanwhile.
   No read of the record that began before the device learnt of the deletion, by its ID or by its owner, enters a cache any more (`cache.dropped`).
+  A list of the owner's records that no longer names a record says the same as a `404`: its copy by the ID goes, the copy under the owner goes as above, and an answer to a read that began before the list is refused, also of a record this device did not hold yet (`cache.unlisted`).
+  What each list left out counts for every read that began before it came, also when an older list that still names the record arrives later (`cache.Lists`).
+  When the list comes while such an answer is being stored, the copy is purged right after, and the sessions that hold it lose it (`cache.left_out`).
+  An empty list of the second program counts only once the hub says that it serves that kind: until then it refuses such an answer and purges nothing.
+  A copy this device wrote after it asked for the list, by the ID or under the owner, is maybe newer than the list: it is read again once every copy the list proves gone has left and the other records of the list are up to date, and only an answer to that read removes it.
+  Each of the two copies has its own time of writing (`cache.wrote`): a later login under the owner keeps no old copy by the ID, and the other way round.
+  While that read brings no answer the copy stays, and the owner is read with the next reconcile.
+  When any of these reads is cancelled after the deletion is proven, the copies leave and the sessions hear of it before the cancellation goes on (`cache.finished`), and the owner is read with the next reconcile.
+  An entry of the pool whose login is no longer the present one leaves the pool before the record is read again, and one whose newer login is held here already gives way once that one is opened, or leaves when the opening fails or is cancelled (`model.operator._shared_entry`).
   Before an opened login serves, and before an entry of the pool is kept on, the device asks once more whether a cache still holds this very login and none newer is known (`cache.serves`).
   The locks of the reads by an ID are never those of an owner (`cache._record_lock`), so no record holds a read up by an ID it was given.
   Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.

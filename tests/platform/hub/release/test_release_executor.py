@@ -8,11 +8,12 @@ Red on the old state: a person's request into `main` under a release grant was w
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import executor
+from agent_hub.merging import executor, grants
 from agent_hub.release import gate
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import VERSION, Engine, Writer, grant
@@ -133,6 +134,21 @@ def test_moved_facts_and_expiry_are_refused_right_before_the_write(checkpoints: 
     facts(checkpoints, main="1" * 40)  # main moved after the order
     assert _run(checkpoints).calls == []
     assert _state(checkpoints) == [("refused", "release_stale")]
+
+
+def test_a_release_of_an_admin_who_only_reads_the_workgroup_is_never_written(checkpoints: Checkpoints) -> None:
+    """A release asks `wg:write` alone, as its approval does: the role of an admin, which is enough for any other merge
+    request (`grants.may_ask`, ADR-1660, amendment of 2026-12-29), does not carry it."""
+    _ordered(checkpoints)
+    gate.relying(checkpoints.outbox.hub.config)
+    desk, person = checkpoints.outbox.desk, checkpoints.scene.writer.id
+    desk.execute("UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s", desk.org, person)
+    desk.execute("UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %s AND user_id = %s", desk.wg, person)
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert grants.may_ask(connection, UUID(str(desk.wg)), UUID(str(person)))
+    writer = _run(checkpoints)
+    assert writer.calls == []
+    assert _state(checkpoints) == [("refused", "rights_lost")]
 
 
 def test_an_expired_release_is_refused(checkpoints: Checkpoints) -> None:

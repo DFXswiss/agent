@@ -402,12 +402,12 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   `hub.merge_grant` (`M/20261218170000_merge_requests.sql:19-38`): workgroup, person, `repo text`, `base text`, `release boolean`, `until`, clear.
   The repository was limited to a fixed list at first and is any name of the form `owner/name` since `M/20261219110644_merge_repo_scope.sql`.
 - **Who writes.**
-  A merge manager of the organization, no session (`H/merging/managers.py:82-90`); an admin who is no merge manager gets `not_merge_manager`.
+  An admin or a merge manager of the organization, no session (`H/merging/managers.py`, `require`); a member who is neither gets `not_merge_manager` (ADR-1660, amendment of 2026-12-29).
 - **Read by.**
   Merge requests and the executor, only for a pull request linked to a task of the same workgroup (`H/merging/requests.py:200-205`, `H/merging/executor.py:295-315`).
 - **Does the description hold?**
   Yes: the grant is per workgroup.
-  The right to set one lies with a merge manager, not with every admin.
+  The right to set one lies with every admin and with a merge manager.
 - **Target.**
   The same table with `repository_id`; `wg_id` stays as the place of origin and no longer decides.
   The person needs the grant and must be allowed to write to the repository ("When a person may write"); reading it is not enough.
@@ -1152,14 +1152,14 @@ These write routes answer with the stored object, which names a repository or sh
 
 | Route | Handler in `H/` | Right today | What the answer reveals | Target | Package |
 |---|---|---|---|---|---|
-| `POST /workgroups/{wg}/merge-grants` | `merging/routes.py:132` | merge manager | person, repository, base | Row | RA-06 |
-| `POST /workgroups/{wg}/merge-grants/{grant}/revoke` | `merging/routes.py:147` | merge manager | the same, of a stored grant | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-grants` | `merging/routes.py:132` | `org:admin` or merge manager | person, repository, base | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-grants/{grant}/revoke` | `merging/routes.py:147` | `org:admin` or merge manager | the same, of a stored grant | Row | RA-06 |
 | `POST /workgroups/{wg}/merge-orders` | `automerge/routes.py:133` | `org:admin` | person, repository, base | Row | RA-06 |
 | `POST /workgroups/{wg}/merge-orders/{order}/end` | `automerge/routes.py:147` | `org:admin` | the same, of a stored order | Row | RA-06 |
-| `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:216` | `wg:write` | repository, number, base, head, state | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:218` | `wg:write` or `org:admin` | repository, number, base, head, state | Row | RA-06 |
 | `POST /workgroups/{wg}/release-approvals` | `release/routes.py:150` | `wg:write`, release grant or own act | repository, number, head, merge request | Row | RA-06, RA-09 |
 | `POST /workgroups/{wg}/pr-links` | `contexts/routes.py:860` | `wg:write` | watch state, checks and outcome of a link | Task | RA-06 |
-| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:192` | `wg:write` | checks, conditions and merge order | Task | RA-06 |
+| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:261` | `wg:write` or `org:admin` | checks, conditions and merge order | Task | RA-06 |
 | `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
 | `POST /tasks/{task}/todos` | `records/routes.py:282` | `task:write` | repository, number and head | Task | RA-07 |
 | `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:130` | admin or operator | the owner | none | none |

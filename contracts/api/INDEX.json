@@ -1448,7 +1448,8 @@
       "section": "4.6",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "wg": "uuid",
@@ -4127,7 +4128,8 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "wg": "uuid"
@@ -4146,7 +4148,8 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "wg": "uuid",
