@@ -39,10 +39,10 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 
 The cache never goes back to an older version of a record (the upsert keeps a newer row); the exceptions are
 `replace`, where another record - another ID, also at a lower version - takes the place of the cached one, and only
-under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind a
-transfer moves between owners (`ORG_KINDS`), a fetched or written record of another ID than the cached one, which takes
-its place under the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
-an older version of the same one. A fetch whose caller names the cached record as `gone` replaces it by the same step.
+under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind
+of `CHANGED_KINDS`, a fetched or written record of another ID than the cached one, which takes its place under the
+cached row's lock (`fetch`, `_written`; ADR-1882 amendment, ADR-3819): another record of the owner's kind, not an older
+version of the same one. A fetch whose caller names the cached record as `gone` replaces it by the same step.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
 the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
@@ -309,11 +309,11 @@ async def send_expecting(
 
 
 async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
-    """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `ORG_KINDS` a cached
-    record under another ID (one this device missed the move or deletion of) gives way to it in the same transaction,
-    as a fetched one does (`fetch`); else the upsert's guard by version."""
+    """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `CHANGED_KINDS` a
+    cached record under another ID (one this device missed the move or deletion of) gives way to it in the same
+    transaction, as a fetched one does (`fetch`); else the upsert's guard by version."""
     async with session(context.pool) as conn, conn.transaction():
-        if kind in ORG_KINDS:
+        if kind in CHANGED_KINDS:
             await conn.execute(
                 "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
                 " AND record->'header'->>'id' IS DISTINCT FROM %s",
@@ -415,11 +415,13 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
     The version guard holds for one record: a fetched record of the cached record's ID that is older is refused
-    (`version_conflict`, no rollback). For a kind a transfer moves between owners (`ORG_KINDS`, the subscription login
-    of the second program), a verified record under **another ID** is another record of the owner's kind - the cached
-    one was moved away or deleted and this device missed its `404` (a move of the organization's login back and another
-    login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
-    under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
+    (`version_conflict`, no rollback). For a kind of `CHANGED_KINDS` a verified record under **another ID** is another
+    record of the owner's kind - the cached one was moved away or deleted and this device missed its `404` (a move of
+    the organization's login back and another login moved to it, ADR-1882 amendment; a person who disconnected GitHub
+    and connected it again, ADR-3819) - and takes the cached one's place whatever its version, in one transaction
+    under the cached row's lock (`_take`, the step of `replace`). That takes no protection away: the guard by version
+    never kept a hub from serving a deleted record, because a `404` before it empties the cache. Every other kind keeps
+    the guard by version alone (the
     Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
     owner's list proved that the hub holds that record no more (`subscriptions.sync_owner`; `quota.renewal`, step 7).
     The fetches of one record run one after the other on this device (`_fetch_lock`: the read of the hub and the
@@ -461,7 +463,7 @@ async def _fetched(
                 (owner, kind),
             )
             current = await cur.fetchone()
-            if current is not None and current[1] != header["id"] and (kind in ORG_KINDS or current[1] == gone):
+            if current is not None and current[1] != header["id"] and (kind in CHANGED_KINDS or current[1] == gone):
                 await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
                 _line(context, f"record_changed owner={owner} kind={kind} version={version}")
             elif current is not None and int(current[0]) > version:
@@ -490,6 +492,8 @@ ORG_KINDS = ("openai_subscription",)
 `records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
 under the organization's credential key. Its further records of the kind are kept by record ID
 (`subscriptions.PROGRAM_KIND`, `program_records`)."""
+CHANGED_KINDS = (*ORG_KINDS, "github")
+"""The kinds whose record gives way to one of another ID, also at a lower version (`fetch`, `_written`)."""
 
 
 REFUSED = "credentials_refused"

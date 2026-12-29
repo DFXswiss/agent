@@ -16,7 +16,7 @@
     "columns": [
       "the GitHub account of a person's own record (ADR-3726, migration 20261228123000_person_acts)",
       "proven_account: the account GitHub named for the person's own token (ADR-3819, migration",
-      "20261228191500_person_acts_any_repository); read no more since",
+      "20261228191500_person_acts_any_repository); read no more since, only cleared",
       "proof_account and proof_sig: that account and the signature of the record GitHub was asked with (migration",
       "20261228231500_person_proof_record)"
     ],

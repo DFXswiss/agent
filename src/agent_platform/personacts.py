@@ -10,8 +10,10 @@ The tool never calls GitHub, signs no act and decides nothing (KONZEPT E-58):
   `POST /v1/orgs/{org}/person-pulls`; the tool waits for that read at most `READ_WAIT_S`.
 - **The account.** While the hub does not know the person's GitHub account, the tool names its number from the person's
   own sealed record (`PUT /v1/me/github-account`); the operator's account kept there is not theirs, so it is not named,
-  the person is told to connect their own, and no act is ordered, also where the hub still holds a number. The number
-  gives no right and proves nothing. For a repository the hub does not keep it reads and shows nothing until GitHub
+  the person is told to connect their own, and no act is ordered, also where the hub still holds a number. A record
+  this tool cannot open is still a connected account: the tool names nothing then, and goes on with the account the hub
+  holds or has GitHub name to the central executor, which opens the record itself. The number gives no right and proves
+  nothing. For a repository the hub does not keep it reads and shows nothing until GitHub
   itself named the account for the record connected now: the tool then asks the central executor to check the connection
   (`credential.check` of the kind `github`), which hands the hub GitHub's answer (`prove`), and names the pull request
   again.
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
@@ -76,6 +79,10 @@ TEXTS = {
     ),
     "release_approval_required": "A release of this repository goes with its own approval, on the pull request's page.",
     "account_unknown": "Connect your GitHub account first (agent-platform github connect, or Settings).",
+    "account_unopened": (
+        "Your GitHub account is connected, but this tool cannot open its record, so it cannot name the account. Run the"
+        " command again, or connect your account anew (agent-platform github connect)."
+    ),
     "account_unconfirmed": (
         "The platform could not have GitHub confirm that the connected account is yours: its central executor is not"
         " reachable, or GitHub refuses the stored sign-in. Run the command again, or connect your account anew"
@@ -171,9 +178,16 @@ def _until(
     return page
 
 
-def own_number(account: Account) -> int | None:
-    """The number of the person's GitHub account in their sealed record, None without a record of an account they
-    connected themselves: the operator's account is not theirs, and the executor opens it for no act
+@dataclass(frozen=True)
+class Own:
+    """The person's own connected GitHub account; `number` None when this tool cannot open its record."""
+
+    number: int | None
+
+
+def own_account(account: Account) -> Own | None:
+    """The GitHub account of the person's sealed record, None without a record of an account they connected
+    themselves: the operator's account is not theirs, and the executor opens it for no act
     (`credentials.acting.opened_for_approval`)."""
     record = creds.fetch_record(account, "github")
     if record is None:
@@ -181,19 +195,19 @@ def own_number(account: Account) -> int | None:
     try:
         _version, _header, body = creds.opened_body(account, "github", record)
     except creds.Unverifiable:
-        return None
+        return Own(None)
     if body.get("source") == "operator":
         return None
     number = body.get("user_id")
-    return number if isinstance(number, int) and not isinstance(number, bool) else None
+    return Own(number if isinstance(number, int) and not isinstance(number, bool) else None)
 
 
-def name_account(account: Account) -> int | None:
-    """Tell the hub that number (`own_number`); None where there is none, and nothing is named."""
-    number = own_number(account)
-    if number is not None:
-        account.call("PUT", ACCOUNT, {"account_id": number})
-    return number
+def name_account(account: Account) -> Own | None:
+    """Tell the hub its number (`own_account`); nothing is named where there is none."""
+    own = own_account(account)
+    if own is not None and own.number is not None:
+        account.call("PUT", ACCOUNT, {"account_id": own.number})
+    return own
 
 
 def prove(account: Account) -> bool:
@@ -210,15 +224,20 @@ def prove(account: Account) -> bool:
     return ended.get("valid") is True
 
 
+def _because(found: dict[str, Any], reason: str) -> dict[str, Any]:
+    """The page with why no right of the person is known."""
+    return {**found, "right": {**found["right"], "reason": reason}}
+
+
 def _proven(account: Account, asked: list[tuple[str, dict[str, Any]]]) -> tuple[bool, list[tuple[str, dict[str, Any]]]]:
     """Whether the hub reads for this person, and the pages after the proof where it needed one: each pull request is
     named again then, so it waits for its read at once."""
     if not any(item["right"].get("reason") in UNPROVEN for _org, item in asked):
         return True, asked
     if name_account(account) is None:
-        return False, [(org, {**item, "right": {**item["right"], "reason": "account_unknown"}}) for org, item in asked]
+        return False, [(org, _because(item, "account_unknown")) for org, item in asked]
     if not prove(account):
-        return False, asked
+        return False, [(org, _because(item, "account_unconfirmed")) for org, item in asked]
     return True, [(org, _ask_read(account, org, str(item["repo"]), int(item["number"])) or item) for org, item in asked]
 
 
@@ -242,16 +261,26 @@ def page(account: Account, orgs: Iterable[str], repo: str, number: int) -> tuple
     return next((item for item in found if item[1]["outside"].get("outcome") == "read"), found[0])
 
 
+def _refused(found: dict[str, Any], reason: str) -> dict[str, Any]:
+    """The page with every act refused for `reason`."""
+    acts = [{**item, "refusal": reason} for item in found["acts"] if isinstance(item, dict)]
+    return {**_because(found, reason), "acts": acts}
+
+
 def _with_right(account: Account, org: str, found: dict[str, Any]) -> dict[str, Any]:
     """The page of a kept pull request once the hub knows the person's account and its right, as far as that comes in
     time. Without an account of their own every act is refused here, whatever number the hub still holds: the executor
-    would refuse it after the person confirmed it."""
-    number = own_number(account)
-    if number is None:
-        acts = [{**item, "refusal": "account_unknown"} for item in found["acts"] if isinstance(item, dict)]
-        return {**found, "right": {**found["right"], "reason": "account_unknown"}, "acts": acts}
-    if found["right"].get("account_id") != number:
-        account.call("PUT", ACCOUNT, {"account_id": number})
+    would refuse it after the person confirmed it. One whose record this tool cannot open is the one the hub holds;
+    while it holds none, the central executor names it (`prove`)."""
+    own = own_account(account)
+    if own is None:
+        return _refused(found, "account_unknown")
+    held = found["right"].get("account_id")
+    if held is None or own.number not in (None, held):
+        if own.number is not None:
+            account.call("PUT", ACCOUNT, {"account_id": own.number})
+        elif not prove(account):
+            return _refused(found, "account_unconfirmed")
         found = _read(account, org, str(found["repo"]), int(found["number"])) or found
     return _until(account, org, found, lambda now: now["right"].get("reason") != "right_unread", RIGHT_WAIT_S)
 
@@ -415,11 +444,13 @@ def rerun(account: Account, org: str, repo: str, run: int, *, every: bool, kept:
         blockers = [{"code": code, "text": text_of(code)} for code in codes] or None
         return _shown({"pull": f"{repo} run {run}", **shown, "outcome": outcome, "blockers": blockers, **fields})
 
-    number = name_account(account)
-    if number is None:
+    own = name_account(account)
+    if own is None:
         return answer("blocked", "account_unknown")
+    if own.number is None:  # the hub shows no account beside a run, and the person confirms the act for exactly one
+        return answer("blocked", "account_unopened")
     try:
-        made, given = _ordered_run(account, org, {**body, "account_id": number}, [] if kept else [RUN_UNREAD])
+        made, given = _ordered_run(account, org, {**body, "account_id": own.number}, [] if kept else [RUN_UNREAD])
     except PlatformError as error:
         return answer("blocked", _refusal(error))
     path = ACT.format(org=segment(org), act=segment(str(made["id"])))

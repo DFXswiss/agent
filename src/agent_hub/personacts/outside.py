@@ -233,12 +233,16 @@ def keeps(connection: Connection, org: UUID, repo: str) -> bool:
 
 
 def right(named: Named | None, account: rights.Right, now: datetime) -> rights.Right:
-    """The right of the person's account (`account`, as `rights.of` names it) in the repository of the read."""
+    """The right of the person's account (`account`, as `rights.of` names it) in the repository of the read, which
+    counts for no other account than the one it was made for."""
     if account.account is None:
         return account
     if not account.confirmed:
         return rights.Right(account.account, reason=rights.UNCONFIRMED)
-    if named is None or named.role is None or named.read_at is None or named.read_at < now - rights.MAX_AGE:
+    theirs = named is not None and named.account_id == account.account
+    if named is None or not theirs or named.role is None or named.read_at is None:
+        return rights.Right(account.account, account.confirmed, reason=rights.UNREAD)
+    if named.read_at < now - rights.MAX_AGE:
         return rights.Right(account.account, account.confirmed, reason=rights.UNREAD)
     return rights.Right(account.account, account.confirmed, named.role, named.read_at, None)
 

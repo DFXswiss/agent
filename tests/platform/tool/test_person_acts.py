@@ -115,10 +115,14 @@ def codes(found: dict[str, Any]) -> list[str]:
     return [item["code"] for item in found["blockers"] or []]
 
 
-def connected(hub: HubFake, account: User, *, number: int = 42, source: str | None = None) -> None:
-    """The person's sealed record names the account `number`; with `source` "operator" one an operator installed."""
+def connected(
+    hub: HubFake, account: User, *, number: int = 42, source: str | None = None, opens: bool = True
+) -> None:
+    """The person's sealed record names the account `number`; with `source` "operator" one an operator installed. One
+    that does not open here (`opens`) is sealed under a key this tool does not hold."""
     body = {"token": "gho_invented", "login": "octo-user", "user_id": number, "scopes": [], "created_at": SHOWN}
-    seal(hub, account, "github", body if source is None else {**body, "source": source})
+    key = None if opens else b"\x02" * 32
+    seal(hub, account, "github", body if source is None else {**body, "source": source}, key=key)
 
 
 def test_a_method_only_a_rule_excludes_is_a_condition_more(tool: Tool, page: Page) -> None:
@@ -287,6 +291,61 @@ def test_the_operators_account_is_not_the_persons_own(
         assert "Connect your GitHub account" in found["blockers"][0]["text"]
     assert not [request for request in hub.requests if request.path == "/v1/me/github-account"]
     assert (executor, page.asked()) == ([], [])
+
+
+def _puts(hub: HubFake) -> list[Any]:
+    return [request for request in hub.requests if request.path == "/v1/me/github-account"]
+
+
+def test_a_record_the_tool_cannot_open_is_named_by_github(
+    tool: Tool, account: User, page: Page, executor: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red on the old state: `account_unknown`, although the person has an account connected."""
+    connected(page.hub, account, opens=False)
+    whole = unproven(page, "account_unknown")
+    wait = devicereq.wait
+    monkeypatch.setattr(devicereq, "wait", lambda *_args: {"step": "failed", "code": "upstream_error"})
+    assert codes(tool.run("pr", "merge", PULL)[1]) == ["account_unconfirmed"]
+
+    def checked(*args: Any) -> Any:
+        page.answer = whole
+        return wait(*args)
+
+    monkeypatch.setattr(devicereq, "wait", checked)
+    assert tool.run("pr", "merge", PULL)[1]["outcome"] == "merged"
+    assert page.asked()[0]["account_id"] == 42  # the one GitHub named to the hub
+    assert (len(executor), _puts(page.hub)) == (2, [])
+
+
+@pytest.mark.parametrize("held", [42, None])
+def test_such_a_record_acts_in_a_kept_repository_with_the_account_the_hub_holds(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    executor: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    held: int | None,
+) -> None:
+    connected(hub, account, opens=False)
+    Scene(hub, account).keep(row())
+    page = Page(hub, account, repo="dfxswiss/agent", number=42, kept=True)
+    whole, wait = page.answer, devicereq.wait
+    command = ("pr", "merge", f"{REPO}#42", "--own-account")
+    if held is None:
+        right = {"account_id": None, "role": None, "read_at": None, "reason": "account_unknown"}
+        page.answer = {**whole, "right": right}
+        monkeypatch.setattr(devicereq, "wait", lambda *_args: {"step": "failed", "code": "upstream_error"})
+        assert codes(tool.run(*command)[1]) == ["account_unconfirmed"]
+        assert page.asked() == []
+
+        def checked(*args: Any) -> Any:
+            page.answer = whole
+            return wait(*args)
+
+        monkeypatch.setattr(devicereq, "wait", checked)
+    assert tool.run(*command)[1]["outcome"] == "merged"
+    assert page.asked()[0]["account_id"] == 42
+    assert (len(executor), _puts(hub)) == (0 if held else 2, [])
 
 
 def test_an_account_github_does_not_confirm_orders_nothing(
@@ -513,6 +572,15 @@ def test_what_github_said_to_the_rerun_is_said_as_it_is(
     found = tool.run(*RUN)[1]
     assert (found["outcome"], codes(found)) == (outcome, code)
     assert len(runs.asked()) == 1
+
+
+def test_a_rerun_says_that_the_record_does_not_open(tool: Tool, runs: Runs, account: User) -> None:
+    """The person confirms the re-run for one account, and no page of the hub names it. Red on the old state:
+    `account_unknown`."""
+    connected(runs.hub, account, opens=False)
+    found = tool.run(*RUN)[1]
+    assert (found["outcome"], codes(found)) == ("blocked", ["account_unopened"])
+    assert (runs.asked(), _puts(runs.hub)) == ([], [])
 
 
 def test_a_refused_rerun_and_a_key_order_nothing(tool: Tool, runs: Runs) -> None:

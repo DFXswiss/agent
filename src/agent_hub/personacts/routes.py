@@ -15,7 +15,7 @@
 - `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
   GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write
-  of a `github.person_act` (`PROVES`). It writes that account with the record and its audit row in one commit, and
+  of a `github.person_act` (`store.PROVES`). It writes that account with the record and its audit row in one commit, and
   refuses a record that is not the person's present one; the job `personacts.pulls` reads what the person named lately
   with it.
 
@@ -60,8 +60,6 @@ ACCOUNT = "/v1/me/github-account"
 ACT = "/v1/orgs/{org}/person-acts/{act}"
 ASK = "/v1/device/requests/{id}/person-act"
 PROVE = "/v1/device/requests/{id}/github-account"
-PROVES = ("credential.check", store.KIND)
-"""The requests whose executor hands in a proof: the check the person asks for, and the act it writes next."""
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
@@ -195,7 +193,7 @@ def _prove(context: HubContext, principal: Principal, request: UUID, body: Proof
         at=now,
     )
     with context.pool.connection() as connection, connection.transaction():
-        row = device_requests.asked_write(connection, device, request, now, kinds=PROVES, root_key=root)
+        row = device_requests.asked_write(connection, device, request, now, kinds=store.PROVES, root_key=root)
         if not central.is_executor(connection, device, root):
             raise HubError("forbidden")
         rights.prove(connection, row.user_id, body.account_id, b64u_decode(body.record_sig, 64), now)

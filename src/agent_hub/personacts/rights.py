@@ -10,6 +10,14 @@
   record is refused (`RECORD_CHANGED`) and takes nobody's place. Before a write the executor names the record again
   (`proven`). An executor from before names none: the number it finds in the record takes the place of the named one
   (`confirm`), proves nothing and lets nothing be written outside the kept repositories (`store.ask`).
+- **Held** (`hold`, `proven`): whoever decides a write by a proof, an account or a right keeps the person's present
+  record and their account locked until the transaction ends, so the right that is read is the proven account's. One
+  order for everybody: the person's row (`requests.store.lock_user`, `credentials.records.lock_owner`), their device
+  requests, the act, the record, the account, the audit. Who needs none of the first ones begins further on, and nobody
+  goes back.
+- **An older hub** counts `proven_account`, which names no record. This one never fills it: each statement here clears
+  it, and the database does with every write of the record (the triggers `credential_ends_proof_*`), whichever hub
+  writes. So a hub that is rolled back has GitHub name the account again.
 - **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
   of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
   GitHub does not list has none (`none`). A failed read leaves the rights to age out. A pass takes the repositories
@@ -58,14 +66,14 @@ LIVE = (
 _NAME = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at) VALUES (%(user)s, %(account)s, %(now)s)"
     " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at = EXCLUDED.named_at,"
-    " confirmed_at = NULL, proof_account = NULL, proof_sig = NULL"
+    " confirmed_at = NULL, proof_account = NULL, proof_sig = NULL, proven_account = NULL"
     " WHERE hub.github_account.account_id <> EXCLUDED.account_id RETURNING account_id"
 )
 _CONFIRM = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%(user)s, %(account)s,"
     " %(now)s, %(now)s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at ="
     " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.named_at"
-    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at"
+    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at, proven_account = NULL"
 )
 """The proof stays as it is: it holds for its own account alone (`LIVE`)."""
 _PRESENT = f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND {_RECORD} AND c.sig = %(record)s FOR SHARE"
@@ -75,11 +83,17 @@ _PROVE = (
     " (%(user)s, %(account)s, %(now)s, %(now)s, %(account)s, %(record)s) ON CONFLICT (user_id) DO UPDATE SET"
     " account_id = EXCLUDED.account_id, named_at = CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN"
     " hub.github_account.named_at ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at,"
-    " proof_account = EXCLUDED.proof_account, proof_sig = EXCLUDED.proof_sig"
+    " proof_account = EXCLUDED.proof_account, proof_sig = EXCLUDED.proof_sig, proven_account = NULL"
 )
 _PROVEN = (
-    f"SELECT a.account_id FROM hub.github_account a WHERE a.user_id = %(user)s AND a.proof_sig = %(record)s AND {LIVE}"
+    "SELECT a.account_id FROM hub.github_account a WHERE a.user_id = %(user)s AND a.proof_sig = %(record)s"
+    f" AND {LIVE} FOR SHARE OF a"
 )
+_HOLD = (
+    f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND {_RECORD} FOR SHARE",
+    "SELECT 1 FROM hub.github_account a WHERE a.user_id = %(user)s FOR SHARE",
+)
+"""The person's present record, then their account (module docstring, "Held")."""
 _OF = (
     f"SELECT a.account_id, {LIVE}, g.role, g.read_at"
     " FROM hub.github_account a LEFT JOIN hub.github_right g ON g.account_id = a.account_id"
@@ -155,9 +169,20 @@ def prove(connection: Connection, user: UUID, account: int, record: bytes, now: 
 
 
 def proven(connection: Connection, user: UUID, record: bytes) -> int | None:
-    """The person's account while it is proven with exactly the record `record` (its signature), else None."""
-    row = connection.execute(_PROVEN, {"user": user, "record": record}).fetchone()
+    """The person's account while it is proven with exactly the record `record` (its signature), else None. Both stay
+    locked until the transaction ends (module docstring, "Held")."""
+    params = {"user": user, "record": record}
+    if connection.execute(_PRESENT, params).fetchone() is None:
+        return None
+    row = connection.execute(_PROVEN, params).fetchone()  # a statement of its own: it sees what the first waited for
     return None if row is None else int(row[0])
+
+
+def hold(connection: Connection, user: UUID) -> None:
+    """Keep the person's present record and their account as they are until the transaction ends (module docstring,
+    "Held"). The caller holds the person's row, without which no record of theirs is written either."""
+    for statement in _HOLD:
+        connection.execute(statement, {"user": user})
 
 
 def of(connection: Connection, user: UUID, org: UUID, repo: str, now: datetime) -> Right:

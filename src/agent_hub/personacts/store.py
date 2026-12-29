@@ -29,7 +29,9 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   signature, and the account that record names. Only while GitHub named an account for exactly this record
   (`rights.proven`) anything is written; else the executor has GitHub name it first and asks again (`UNCONFIRMED`).
   Another account than that one, or than the act was ordered for, writes nothing (`ACCOUNT_CHANGED`): the person
-  confirmed the act for the account the page named. An executor from before names no record (`_older`): it writes
+  confirmed the act for the account the page named. The record and the account stay locked from there to the end of the
+  transaction (`rights`, "Held"), so the right is judged for exactly the proven account; an order (`create`) and the
+  approval of a release hold them too (`hold`). An executor from before names no record (`_older`): it writes
   nothing outside the kept repositories, and in a kept one what it could before, by the number the record names.
   The hub judges everything again, the person's membership included, and answers the stored act, which the executor
   compares with the sealed one. A check that moved since the order holds nothing (`uncovered`). `written_at` is set in
@@ -74,6 +76,8 @@ from agent_hub.workflowruns import target
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.person_act"
 KIND = store.PERSON_ACT
+PROVES = ("credential.check", KIND)
+"""The requests whose executor hands in a proof: the check the person asks for, and the act it writes next."""
 MERGE, READY, APPROVE, CLOSE, REOPEN, RERUN, DISPATCH = (
     "merge",
     "ready",
@@ -174,6 +178,12 @@ _NEWEST = (
 )
 _ONE = f"SELECT {_COLUMNS}, state FROM hub.person_act WHERE id = %s AND org_id = %s AND person_id = %s"
 _TARGET = "SELECT wg_id FROM hub.deploy_target WHERE id = %s AND org_id = %s AND retired_at IS NULL"
+_OPEN = (
+    "SELECT 1 FROM hub.device_request WHERE user_id = %s AND created_at > %s AND kind = ANY(%s)"
+    " AND state IN ('pending', 'delivered') ORDER BY created_at, id FOR UPDATE"
+)
+"""The person's open requests whose executor may prove their account or ask for a write (index
+`device_request_user`)."""
 _BEFORE = (
     "SELECT id, request_id FROM hub.person_act WHERE person_id = %s AND act = %s AND repo = %s AND release_id IS NULL"
     " AND outcome IS NULL AND number IS NOT DISTINCT FROM %s AND run_id IS NOT DISTINCT FROM %s"
@@ -531,6 +541,15 @@ def same_account(right: rights.Right, account: int | None) -> None:
         raise HubError("conflict", detail={"reason": ACCOUNT_CHANGED})
 
 
+def hold(connection: Connection, person: UUID, now: datetime) -> None:
+    """Keep the person's record and account as they are until the transaction ends, before an order is judged by them.
+    First the person's row and their open requests, one of which the order may replace: an executor that holds such a
+    request may wait for the account (`rights`, "Held")."""
+    store.lock_user(connection, person)
+    connection.execute(_OPEN, (person, now - ANSWER_WITHIN, list(PROVES)))
+    rights.hold(connection, person)
+
+
 def _superseded(connection: Connection, scope: Scope, asked: Asked) -> list[tuple[Any, ...]]:
     """End the acts `asked` takes the place of (module docstring), on every executor; their rows for the audit, which
     the caller writes after its own locks. Each request is locked before its act, as `ask` locks them."""
@@ -561,6 +580,7 @@ def create(
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     if asked.act == MERGE and release_text.governs(asked.repo, str(asked.base)):
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
+    hold(connection, scope.person, scope.now)
     right = right_of(connection, scope, asked.repo, asked.number)
     same_account(right, account)
     judged, found = judge(connection, scope, asked, right)
@@ -751,7 +771,8 @@ def _older(connection: Connection, scope: Scope, asked: Asked, account: int) -> 
 
 
 def _unproven(connection: Connection, scope: Scope, account: int, record: bytes) -> str | None:
-    """Why the record an executor opened writes nothing, None when GitHub named exactly its account for it."""
+    """Why the record an executor opened writes nothing, None when GitHub named exactly its account for it; the record
+    and the account then stay as they are until the transaction ends (`rights.proven`)."""
     proven = rights.proven(connection, scope.person, record)
     if proven is None:
         return rights.UNCONFIRMED
@@ -789,8 +810,8 @@ def ask(
     right = right_of(connection, scope, asked.repo, asked.number)
     judged, found = judge(connection, scope, asked, right)
     reason = judged.refusal
-    if act["account_id"] != account:
-        reason = ACCOUNT_CHANGED
+    if {act["account_id"], right.account} != {account}:
+        reason = ACCOUNT_CHANGED  # the ordered, the judged and the proven account are one
     if not org_rights.can(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org):
         reason = RIGHTS_LOST
     if reason is None and act["release_id"] is not None:

@@ -66,14 +66,18 @@ class GitHub:
 
     def __init__(self, found: Any = None, people: Any = None, settings: Any = None, rules: Any = ()) -> None:
         self.found, self.people = pull() if found is None else found, ADMIN if people is None else people
-        self.settings, self.rules = SETTINGS if settings is None else settings, list(rules)
+        self.settings, self.rules = SETTINGS if settings is None else settings, rules
         self.asked: list[str] = []
         self.meanwhile: Callable[[], Any] = lambda: None
         """What happens while GitHub answers."""
 
     async def get(self, path: str, params: Any = None) -> Any:
         self.asked.append(path)
-        return self.rules if "/rules/" in path else self.settings
+        if "/rules/" not in path:
+            return self.settings
+        if isinstance(self.rules, Exception):
+            raise self.rules
+        return list(self.rules)
 
     async def fresh(self, path: str) -> Any:
         self.asked.append(path)
@@ -828,6 +832,8 @@ SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": 
         (dict.fromkeys(SETTINGS, False) | {"allow_rebase_merge": True}, [], ["rebase"], "rebase", []),
         (SETTINGS, SQUASH_ONLY, ["merge", "squash"], "squash", ["merge"]),
         (SETTINGS, [{"type": "merge_queue"}], ["merge", "squash"], "merge", ["merge", "squash"]),
+        (SETTINGS, GitHubAppError("server"), ["merge", "squash"], "merge", ["merge", "squash"]),
+        ({}, SQUASH_ONLY, ["merge", "squash", "rebase"], "squash", ["merge", "rebase"]),
         ({}, [], None, None, []),
         (dict.fromkeys(SETTINGS, False), [], None, None, []),
     ],
@@ -837,6 +843,8 @@ SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": 
         "rebase alone",
         "a rule of the base",
         "a merge queue",
+        "rules that did not read",
+        "a rule without settings",
         "not said",
         "none",
     ],
@@ -848,7 +856,11 @@ def test_the_methods_github_allows_are_read_with_the_pull_request(
     assert (read["methods"], read["method"], read["ruled"]) == (allowed, chosen, ruled)
 
 
-@pytest.mark.parametrize("rules", [SQUASH_ONLY, [{"type": "merge_queue"}]], ids=["a rule", "a merge queue"])
+@pytest.mark.parametrize(
+    "rules",
+    [SQUASH_ONLY, [{"type": "merge_queue"}], GitHubAppError("server")],
+    ids=["a rule", "a merge queue", "unread rules"],
+)
 def test_a_method_only_a_rule_excludes_is_a_condition_github_judges(checkpoints: Checkpoints, rules: Any) -> None:
     """Rule E-102: who may pass the rule merges with such a method on github.com. Red before: `method_not_allowed`."""
     acts = Outside(checkpoints)
@@ -864,13 +876,16 @@ def test_a_method_only_a_rule_excludes_is_a_condition_github_judges(checkpoints:
     assert reason(acts.merge(store.METHOD_RULED, method="rebase")) == (409, "conflict", store.METHOD_REFUSED)
 
 
-def test_a_rule_that_came_up_after_the_order_ends_it(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize("rules", [SQUASH_ONLY, GitHubAppError("server")], ids=["a rule", "unread rules"])
+def test_a_rule_that_came_up_after_the_order_ends_it(checkpoints: Checkpoints, rules: Any) -> None:
+    """So do rules that do not read in the new read right before the write: nobody knows what they say."""
     acts = Outside(checkpoints)
     acts.seen()
     request = acts.ordered_merge(method="merge")
     acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
-    acts.seen(GitHub(rules=SQUASH_ONLY))
+    acts.seen(GitHub(rules=rules))
     assert acts.may(request)[1]["reason"] == "conditions_changed"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
 
 
 def test_a_method_github_does_not_allow_is_refused_with_the_ones_it_does(checkpoints: Checkpoints) -> None:

@@ -59,6 +59,8 @@ So neither a named number (`PUT /v1/me/github-account`) nor the number in the re
 6. Before a write the central executor names the record it opened with its account, in every repository (`POST /v1/device/requests/{id}/person-act`).
    Without a proof of exactly this record the hub gives no permission; the executor then asks GitHub whose token it is, hands that over and asks the hub again.
    When GitHub names another account than the record does, the act ends before any permission to write (`act_not_connected`).
+   The hub keeps the record and the account locked from the proof to the permission, and judges the right of exactly the proven account; an order and the approval of a release hold them the same way.
+   Every writer takes these locks in one order: the person, their device requests, the act, the record, the account, the audit.
 7. The page and the command line start the check by themselves, once, when the hub asks for it.
    A person whose account was proven before the proof named a record is checked once more.
 8. The rollout of a release merged on GitHub without a merge grant asks for the same proof.
@@ -150,7 +152,7 @@ Three limits stay beside those of ADR-3726:
 - The base can move within the time named under "The base and the head at the write".
 - An agent paired before [ADR-082](082-agent-own-identity.md) may still hold a copy of the person's identity key, and with it could sign as the person, as it could before this decision.
 - In a kept repository a person who names an account that is not theirs sees that account's role, as since ADR-3726.
-  It gives no right: the executor names the real account before every write.
+  It gives no right: an updated executor names the real account before every write (for one from before see the consequences).
 
 The names of the repository, base and head of such a pull request are stored in clear, as `hub.pull_record_pull` stores them, because the hub has to judge them.
 
@@ -161,7 +163,12 @@ The names of the repository, base and head of such a pull request are stored in 
 - The one read of the central executor for the proof is a check of a credential, as `credential.check` makes for every other kind, and no read of a repository (rule E-93).
 - The migration comes before the hub, the hub before the central executor.
   Until the central executor is updated it answers the proof `failed`, so no repository outside the kept ones opens and nothing is written there, and it refuses a re-run of the failed jobs alone (`act_invalid`, nothing written).
-  In a kept repository an executor that names no record writes as ADR-3726 decided, by the number the record holds.
+  In a kept repository an executor from before this change names no record and writes as ADR-3726 decided, by the number the record holds.
+  The token it writes with may then belong to another account than the record names: the hub judges the named account, and GitHub judges the token's.
+  An updated central executor ends that.
+- A hub from before this change counts a proof without a record (`proven_account`).
+  The migration clears those proofs, this hub writes none, and the database clears one with every write of the person's record, so a hub that is rolled back has GitHub name the account again.
+  While an older hub runs beside this one it still accepts, for itself alone, the answer of an older executor: also a late one about a record the person replaced meanwhile, until the record changes again or another account is named.
   An updated executor with an older hub writes nothing (`act_invalid`).
 
 ## Alternatives
