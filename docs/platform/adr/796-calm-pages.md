@@ -633,7 +633,7 @@ It widens C3 from the landing pages to every page and changes C4:
 - A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
 - The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
 
-`/o/:org/pulls` has no exception to C3 any more while the feature `pulls_one_page` is on: each of its lists gets at most ten entries and a list page, and the page is no full-list page.
+`/o/:org/pulls` has no exception to C3 any more while the feature `pulls_one_page` is on: it is an overview of figures that shows no single pull request (ADR-1516 section 15), and the page is no full-list page.
 Its exceptions to C6 and C14 stay, and it may be higher than C2 allows.
 The list pages and the entry in `C2_ACCEPTED` of `web/e2e/volume/calm.ts` come with the pull request of that area.
 Where a section above or an older decision gives a list on a page with other content more entries, or names a control for more, this section holds.
