@@ -6,8 +6,9 @@ The hub merges, by itself or because a session asked; no session merges by hand.
 Finished means, on exactly the current head: the reviews hold (topic `reviews`), all checks are green, there is no
 conflict, and no pull request it is stacked on is still open.
 The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the merge need; it wins.
-What the platform refuses to you or leaves to a person you never wait for: say in your last answer that you did not do
-it, and why.
+What the platform refuses to you or leaves to a person you never wait for: name it in your last answer, with why.
+A merge owner's pull request (`repo merge-owner`, ADR-695) the hub merges once finished, also without class or, in a
+core repository, a task, unless another person's task pushed to it; off, draft hold, `waits_for`, freeze hold it.
 
 <!-- switch: hub_self_merge -->
 ## Into `develop` of a core repository
@@ -38,10 +39,9 @@ it, and why.
 ## What stays with a person
 
 - A release into `main` (one into `staging` a local agent or the hosted orchestrator merges, never you), a pull request
-  from a fork, a change of a file in `.github/` or of the merge rules (`.agent/ci.json`, the guard, auto-merge code).
+  from a fork, a change in `.github/` or of merge rules (`.agent/ci.json`, guard, auto-merge code) but a merge owner's.
 - Holding a finished pull request open: a draft alone does not hold it.
-  When an instruction says draft only or no merge and the hub would merge it by itself, only a person's opt-out holds
-  it.
+  When an instruction says draft only or no merge and the hub would merge it itself, only a person's opt-out holds it.
   No session can set that hold: set the pull request back to draft right away and say so in your last answer.
 - On the pull request's page a person may merge past open conditions with their own GitHub account; you may not.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->

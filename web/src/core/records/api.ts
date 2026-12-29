@@ -15,13 +15,13 @@
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
 //   before (`{records, next, total}`); with `heads=earlier` only those of the earlier heads, with `limit` fewer a page.
 // - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
-//   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
+//   outside the core repositories (`404` of `readPull`) through `GET …/records?limit=1`, which then names the
 //   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
 //   `HEAD_RECORDS`, also when they lie beyond the first page), and why the hub does not merge it and who can (`hold`);
 //   it has no state and no stored decision. Without the row the page rejects as `not_found`.
-// - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
-//   position (`{record, findings, total}`); `readFirstFindings` the first ones with merge blockers first
-//   (`limit`, `order=class`); `readRecord` takes only the record of the same answer.
+// - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, in the
+//   hub's `order` (`class`, `position`; `{record, findings, total}`); `readFirstFindings` the first ones with
+//   merge blockers first (`limit`, `order=class`); `readRecord` takes only the record of the same answer.
 //
 // The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
 // - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
@@ -205,7 +205,8 @@ export async function readOutside(
   ref: PullRef,
   wgOf: (task: string | null) => string | null = () => null,
 ): Promise<PullView> {
-  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records`);
+  // the page shows the records of the head alone: no more of the history than the one the hub answers at least
+  const answer = await context.client.request('GET', `${pullPath(org, ref)}/records?limit=1`);
   if (!isRecord(answer) || !Array.isArray(answer.records) || answer.records.length > PAGE) return invalid();
   if (!answer.records.every(isPullRecord) || answer.records.some((record) => record.number !== ref.number))
     return invalid();
@@ -282,9 +283,17 @@ function findingsOf(found: unknown, record: string, most: number): Finding[] {
 export const readRecord = async (context: Pick<Client, 'client'>, org: string, record: string): Promise<PullRecord> =>
   (await recordAnswer(context, org, record)).record;
 
-/** The findings of one record in their order, at most 50 (module comment). */
-export async function readFindings(context: Pick<Client, 'client'>, org: string, record: string): Promise<Finding[]> {
-  return findingsOf((await recordAnswer(context, org, record)).findings, record, MAX_FINDINGS);
+/** The orders of the findings the hub makes: merge blockers first, or the order of the review. */
+export type FindingOrder = 'class' | 'position';
+
+/** The findings of one record in the hub's `order`, at most 50 (module comment). */
+export async function readFindings(
+  context: Pick<Client, 'client'>,
+  org: string,
+  record: string,
+  order: FindingOrder,
+): Promise<Finding[]> {
+  return findingsOf((await recordAnswer(context, org, record, `?order=${order}`)).findings, record, MAX_FINDINGS);
 }
 
 /** The first `limit` findings of one record, merge blockers first, with the hub's number of all of them. */

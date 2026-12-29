@@ -74,6 +74,11 @@ describe('production logs of a workgroup', () => {
     expect(await screen.findByTestId('wg-settings.logs.state')).toHaveTextContent('Not released');
     expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(1);
     expect(screen.getByTestId('wg-settings.logs.query')).toHaveTextContent('{app="api"} |= "error"');
+    // the task by words and a link, never by its ID
+    const asked = screen.getByTestId('wg-settings.logs.query.task');
+    expect(asked).toHaveTextContent('Untitled task');
+    expect(asked).toHaveAttribute('href', `/o/${t.org}/t/${QUERY.task_id}`);
+    expect(screen.getByTestId('wg-settings.logs.query')).not.toHaveTextContent(QUERY.task_id);
     // the settings ask for ten and lead to every one with the hub's number
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/logs`)[0]!.target).toContain('limit=10');
     const all = screen.getByTestId('wg-settings.logs.newest.show-all');
@@ -139,7 +144,8 @@ describe('production logs of a workgroup', () => {
     open(t);
     expect(await screen.findByTestId('wg-settings.logs.none')).toBeVisible();
     fireEvent.click(screen.getByTestId('wg-settings.logs.toggle'));
-    expect((await screen.findByTestId('wg-settings.logs.failed')).textContent).not.toContain('forbidden');
+    expect((await screen.findByTestId('wg-settings.logs.toggle.failed')).textContent).not.toContain('forbidden');
+    expect(screen.queryByTestId('wg-settings.logs.failed')).toBeNull();
   });
 
   it('keeps the loaded queries when an older page fails', async () => {
@@ -196,9 +202,14 @@ describe('production logs of a workgroup', () => {
   it('says when the record cannot be loaded at all', async () => {
     const t = await taskWorld();
     serveSettings(t);
-    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => ({ released: 'yes' }));
+    let answer: unknown = { released: 'yes' };
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => answer);
     open(t);
     expect((await screen.findByTestId('wg-settings.logs.failed')).textContent).not.toBe('');
     expect(screen.queryByTestId('wg-settings.logs.state')).toBeNull();
+    answer = { released: true, set_by: null, set_at: null, configured: true, queries: [QUERY], next_before: null };
+    fireEvent.click(screen.getByTestId('wg-settings.logs.failed.retry'));
+    expect(await screen.findByTestId('wg-settings.logs.query')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.logs.failed')).toBeNull();
   });
 });

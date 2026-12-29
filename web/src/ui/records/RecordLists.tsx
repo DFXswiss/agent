@@ -2,19 +2,20 @@
 // page"; calm pages C4), on the sub-page of its page (`/github/:owner/:repo/pull/:number/all`), whose section shows the
 // first ten of each (`PullRecords.tsx`):
 //
-// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first or oldest first, read from the
-//   hub in pages while scrolling, with a search over the kind and the head.
+// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first (the one order of the hub), read
+//   from the hub in pages while scrolling, with a search over the kind and the head.
 // - `FindingsAll` (`?list=findings&org=&record=`): every finding of one review (at most 50), merge blockers first or in
-//   the order of the review, with a search over the class, the harm and the position.
+//   the order of the review, both made by the hub (`order`), with a search over the class, the harm and the position.
 //
 // An address without a valid organization or record says that there is none and reads nothing.
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
 import { useCallback, useMemo } from 'react';
+import { SORT_KEY } from '../../core/calm/query';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
-import { readFindings, readRecords, type RecordRow } from '../../core/records/api';
-import { blockersFirst, type Finding, isUuid } from '../../core/records/model';
+import { type FindingOrder, readFindings, readRecords, type RecordRow } from '../../core/records/api';
+import { type Finding, isUuid } from '../../core/records/model';
 import { ColumnRow } from '../calm/ColumnRow';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { asGiven } from '../calm/orders';
@@ -23,7 +24,6 @@ import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
-import { useListSorts } from '../screens/task/work/sorts';
 import { useAppEnv } from '../shell/context';
 import {
   findingAttributes,
@@ -58,7 +58,6 @@ export function RecordsAll({ pull }: { readonly pull: PullRef }) {
       : null,
   );
   const items = useMemo(() => read.pages.flatMap((page) => page.rows.map((row) => ({ org, row }))), [read.pages, org]);
-  const sorts = useListSorts(items, recordKey, { given: 'newest', back: true }, read);
   const name = pullLabel(pull);
   return (
     <FullListPage<RecordItem>
@@ -72,7 +71,6 @@ export function RecordsAll({ pull }: { readonly pull: PullRef }) {
       text={({ row }) => `${kind(row)} ${row.record.head_sha}`}
       searchLabel={t('records.earlier.all.search')}
       searchPlaceholder={t('records.earlier.all.search')}
-      sorts={sorts}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
       loading={read.loading}
@@ -101,23 +99,22 @@ export function FindingsAll({ pull }: { readonly pull: PullRef }) {
   const { t } = useI18n();
   const [org] = useQueryParam('org');
   const [record] = useQueryParam('record');
+  const [sort] = useQueryParam(SORT_KEY);
+  const order: FindingOrder = sort === 'position' ? 'position' : 'class';
   const known = isUuid(org) && isUuid(record);
   const read = useHubPages<{ readonly findings: readonly Finding[]; readonly next: null }>(
-    `findings ${org} ${record}`,
-    known ? async () => ({ findings: blockersFirst(await readFindings(app.tasks, org, record)), next: null }) : null,
+    `findings ${org} ${record} ${order}`,
+    known ? async () => ({ findings: await readFindings(app.tasks, org, record, order), next: null }) : null,
   );
   const items = useMemo(
     () => read.pages.flatMap((page) => page.findings.map((finding): FindingItem => ({ finding }))),
     [read.pages],
   );
+  // the hub makes both orders: the rows stay as it answered them
   const sorts = useMemo<readonly SortDef<FindingItem>[]>(
     () => [
       { id: 'class', label: t('records.findings.all.sort.class'), compare: asGiven },
-      {
-        id: 'position',
-        label: t('records.findings.all.sort.position'),
-        compare: (a, b) => a.finding.position - b.finding.position,
-      },
+      { id: 'position', label: t('records.findings.all.sort.position'), compare: asGiven },
     ],
     [t],
   );

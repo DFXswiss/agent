@@ -33,6 +33,10 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   or the overrun (ADR-3374), never for `main`. `--verified-rows on` holds every head of the repository, whatever its
   base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`. Without
   its option each value stays.
+- `repo merge-owner list|set --org ORG` (ADR-695, addendum of 2026-12-28): whose finished pull requests the hub merges
+  at once (`GET` and `PUT /v1/orgs/{org}/merge-owners`): for such a person neither a protected path, nor the class,
+  nor the author's role holds the merge; every other condition stays. `list` names the persons and whether each counts
+  now (an active admin); `set --person ID --merges on|off` names one or ends it (org admins, never a session).
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -502,6 +506,28 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
+def _owners_of(answer: dict[str, Any]) -> dict[str, Any]:
+    owners, total = answer.get("owners"), answer.get("total")
+    if not isinstance(owners, list) or not all(isinstance(row, dict) for row in owners) or type(total) is not int:
+        raise unverified("response_invalid")
+    return {"owners": owners, "total": total}
+
+
+def merge_owners(account: Account, org: str) -> dict[str, Any]:
+    """`repo merge-owner list` (module docstring)."""
+    org = member_org(account, org)
+    return _owners_of(account.call("GET", f"/v1/orgs/{segment(org)}/merge-owners"))
+
+
+def merge_owner_set(account: Account, args: Any) -> dict[str, Any]:
+    """`repo merge-owner set` (module docstring); the hub checks the person and the right."""
+    org = member_org(account, args.org)
+    if not is_uuid7(args.person):
+        raise PlatformError("invalid_argument", argument="person")
+    body = {"person_id": args.person, "merges": args.merges == "on"}
+    return _owners_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-owners", body))
+
+
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return overview(account, args)
 
@@ -643,4 +669,33 @@ def register(tree: Tree) -> None:
         "--verified-rows",
         choices=("on", "off"),
         help="whether every head of the repository needs its light checks' own verdict on its test rows (as stored)",
+    )
+    owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)
+    sub = tree.command(
+        owners,
+        "list",
+        lambda account, args, context: merge_owners(account, args.org),
+        "the persons whose finished pull requests the hub merges at once, and whether each counts now",
+        example="agent-platform repo merge-owner list --org <org_id>",
+        words="merge owner sofort mergen eigentümer schutzpfade protected path admin owner at once",
+        then="agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges on|off",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        owners,
+        "set",
+        lambda account, args, context: merge_owner_set(account, args),
+        "name a person whose finished pull requests the hub merges at once, or end it (org admins, never a session)",
+        writes=True,
+        example="agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges on|off",
+        words="merge owner setzen sofort mergen eigentümer owner set at once",
+        then="agent-platform repo merge-owner list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--person", required=True, help="the person's ID; only an active admin of the organization")
+    sub.add_argument(
+        "--merges",
+        required=True,
+        choices=("on", "off"),
+        help="on: no hold for a protected path, the class or the author's role; every other condition stays",
     )

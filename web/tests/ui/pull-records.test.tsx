@@ -51,6 +51,7 @@ import {
 import todosEmpty from '../core/records/contract/todos-empty.json';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 import { held } from './task-page/kit';
 import { explained } from './explained';
 
@@ -276,7 +277,7 @@ describe('the records of the head', () => {
     features(t, { pull_records: true, pull_records_all_repositories: false });
     show(t);
     expect(await screen.findByTestId('records.not_kept')).toBeVisible();
-    expect(t.client.calls.filter((call) => call.target.endsWith('/records'))).toEqual([]);
+    expect(t.client.calls.filter((call) => call.target.includes('/records'))).toEqual([]);
   });
 
   it('shows the reviews of the head with models, passes and counts, and the findings with merge blockers first', async () => {
@@ -285,9 +286,10 @@ describe('the records of the head', () => {
     t.client.on(PULL_ROUTE(t), () => answer);
     t.client.on(FINDINGS(t, R1), () =>
       findingsAnswer(reviewRecord(R1, 1, { merge_blocker: 1, task_todo: 1, hint: 1 }), [
-        { record_id: R1, position: 1, class: 'hint', harm: null, todo_id: null },
-        { record_id: R1, position: 2, class: 'task_todo', harm: null, todo_id: TODO2 },
+        // the order the hub was asked for (`order=class`)
         { record_id: R1, position: 3, class: 'merge_blocker', harm: 'regression', todo_id: null },
+        { record_id: R1, position: 2, class: 'task_todo', harm: null, todo_id: TODO2 },
+        { record_id: R1, position: 1, class: 'hint', harm: null, todo_id: null },
       ]),
     );
     features(t, { pull_records: true });
@@ -878,21 +880,24 @@ describe('the list pages of the records', () => {
       `${PAGE_OF}/all?${query}`,
     );
 
-  it('reads every record of the earlier heads in pages, with a search and "Oldest first"', async () => {
+  it('reads the records of the earlier heads in pages in the order of the hub alone, with a search', async () => {
     const t = await taskWorld();
     t.client.on(RECORDS(t), (_body, target) =>
       target.includes('before=')
         ? { records: [otherRecord(R4, 'local_ci', { head_sha: OLD })], next: null }
         : { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: NEXT },
     );
+    // an order the hub does not make is not offered, and an old address that names one shows the hub's
     const { router } = page(t, `list=records&org=${t.org}&sort=oldest`);
-    // an order other than the hub's needs every page: they are read without a press of a button
+    await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(1));
+    expect(screen.queryByTestId('records.earlier.all.sort')).toBeNull();
+    readOn('records.earlier.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(2));
     const targets = t.client.of(RECORDS(t)).map((call) => call.target);
     expect(targets[0]).toBe(`${pullPath(t.org, PULL)}/records?heads=earlier`);
     expect(targets[1]).toContain(`before=${encodeURIComponent(NEXT)}`);
     expect(targets).toHaveLength(2);
-    expect(screen.getAllByTestId('records.record').map((row) => row.dataset.kind)).toEqual(['local_ci', 'review']);
+    expect(screen.getAllByTestId('records.record').map((row) => row.dataset.kind)).toEqual(['review', 'local_ci']);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'local ci' } });
     await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('records.earlier.all.back'));
@@ -928,7 +933,13 @@ describe('the list pages of the records', () => {
       harm: index === 11 ? 'data' : null,
       todo_id: null,
     }));
-    t.client.on(FINDINGS(t, R1), () => findingsAnswer(reviewRecord(R1, 1, { merge_blocker: 1, hint: 11 }), findings));
+    // the hub makes both orders
+    t.client.on(FINDINGS(t, R1), (_body, target) =>
+      findingsAnswer(
+        reviewRecord(R1, 1, { merge_blocker: 1, hint: 11 }),
+        target.endsWith('?order=class') ? [findings[11]!, ...findings.slice(0, 11)] : findings,
+      ),
+    );
     page(t, `list=findings&org=${t.org}&record=${R1}`);
     await waitFor(() => expect(screen.getAllByTestId('records.finding')).toHaveLength(12));
     const first = () => screen.getAllByTestId('records.finding')[0]!.dataset.position;
@@ -937,6 +948,7 @@ describe('the list pages of the records', () => {
     page(t, `list=findings&org=${t.org}&record=${R1}&sort=position`);
     await screen.findAllByTestId('records.finding');
     expect(first()).toBe('1');
+    expect(t.client.of(FINDINGS(t, R1)).at(-1)!.target).toContain('?order=position');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'merge blocker' } });
     await waitFor(() => expect(screen.getAllByTestId('records.finding')).toHaveLength(1));
   });

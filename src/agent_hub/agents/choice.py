@@ -61,7 +61,9 @@ which subscription a session runs on is the access decision's, made anew for eve
   record of the operator's pool be a platform device, and for a record an admin's private organization is served through
   another organization also admit that organization's accesses (ADR-1907, `shared.admin_orgs_by_device`), as the access
   decision asks its session's device. A subagent that
-  leaves its task's program goes only to such a device of the access that won (`Combination.devices`).
+  leaves its task's program goes only to such a device of the access that won (`Combination.devices`), and so does
+  every attempt after a start of it that failed: the same choice is made again among the accesses of its program alone
+  (`again`).
   A window of the agent tool runs on the second program only on a device that has its terminal as well
   (`PROGRAM_SESSIONS`, `agent_hub.agents.session_types`), so for a window only such a device runs that program.
   While the workgroup has no device at all, nobody can say what one would open, and the own accesses of both programs
@@ -78,7 +80,7 @@ read covers all subscriptions in one statement, and the first ones, which depend
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -99,8 +101,7 @@ from agent_hub.handling import settings as handling_settings
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
-from agent_hub.subscriptions import shared
-from agent_hub.subscriptions.accounts import own_duplicate
+from agent_hub.subscriptions import opening, shared
 from agent_hub.subscriptions.store import readings_for, readings_of
 from agent_hub.subscriptions.verdict import VERIFIED, of_records
 from agent_hub.usage import binding
@@ -198,6 +199,8 @@ class Asked:
     required: str | None = None
     """The program whose model of `models` is required, because its parent is bound to it (`access.DECIDED_MODEL`); a
     role model and the creator's default are preferences."""
+    only: str | None = None
+    """The one program whose accesses take part, None for both: a next attempt keeps its program (`again`)."""
     starts: bool = False
     """The task starts with its creation, so its choice is made under `CHOICE_LOCK`."""
 
@@ -251,10 +254,14 @@ class Access:
     private one is served for (ADR-1907)."""
     pooled: frozenset[str] = frozenset()
     """Those that have it through the operator's pool (`shared.Release.pooled`): it serves a platform device alone."""
+    yields: frozenset[str] = frozenset()
+    """The devices on which an own login gives way to another record of its account (`opening.yields_on`)."""
 
     def runs_on(self, device: Device) -> bool:
-        """The device runs the program and takes this record's kind; whether it opens it is `Seen.opened`'s."""
-        return self.program in device.programs and (self.needs is None or self.needs in device.opens)
+        """The device runs the program, takes this record's kind and does not pass it over; whether it opens it is
+        `Seen.opened`'s."""
+        takes = (self.needs is None or self.needs in device.opens) and device.id not in self.yields
+        return self.program in device.programs and takes
 
 
 @dataclass(frozen=True)
@@ -338,7 +345,7 @@ class Choice:
     key: str | None = None
     """The key the limits of the access that won are kept under (`_pending`); None when nothing was compared."""
     devices: frozenset[str] = frozenset()
-    """The devices a session on the access that won can run on."""
+    """The devices a session on the access that won can run on, also while it is not free."""
 
 
 def programs_for(model: str | None, allowed: frozenset[str] | None) -> frozenset[str]:
@@ -386,6 +393,21 @@ def for_child(connection: Connection, asked: Asked, pinned: Combination) -> Comb
     return replace(_of(choice.program, kind), needs=choice.needs, devices=choice.devices)
 
 
+def again(connection: Connection, asked: Asked, program: str, among: Collection[str] | None) -> frozenset[str]:
+    """The devices of `among` that can use the access which wins now for the next attempt of a subagent the hub chose
+    `program` for: the choice of its first placement (`for_child`) among that program's accesses of the kind
+    `asked.kind`, as those devices open them, online or not. While none of them is free, the devices of the one that is
+    first to be: the attempt waits for it there. `among` None: every device a session of the workgroup could ever run
+    on. Empty while none of the devices opens an access."""
+    asked = replace(asked, only=program)
+    ahead = _ahead(connection, asked, among=lambda device: among is None or device.id in among)
+    held = API_KEYS[program] in ahead.facts.records
+    if not ahead.devices or (asked.kind == combinations.API_KEY and not held):
+        return frozenset()
+    _access_kind, choice = _chosen(connection, asked, ahead, asked.kind or ahead.facts.preference, alone=False)
+    return choice.devices
+
+
 def _of(program: str, kind: str) -> Combination:
     family = combinations.OPENROUTER if kind == combinations.PLATFORM else FAMILY[program]
     found = combinations.find(program, family, kind)
@@ -403,9 +425,15 @@ class Ahead:
     devices: list[Device]
 
 
-def _ahead(connection: Connection, asked: Asked) -> Ahead:
+def _logins(asked: Asked) -> list[str]:
+    """The kinds of `LOGINS` that take part (`Asked.only`)."""
+    return [kind for kind in LOGINS if asked.only in (None, subscription_kinds.BY_KIND[kind].program)]
+
+
+def _ahead(connection: Connection, asked: Asked, *, among: Callable[[Device], bool] | None = None) -> Ahead:
     """The three reads no other one decides, sent together (ADR-1191), so the request waits once for them: in a
-    pipeline of their own, or in the one the caller's registration opened."""
+    pipeline of their own, or in the one the caller's registration opened. `among`: the devices that count, online or
+    not (`again`); None: the ones a new session could start on now (`_devices`)."""
     values = {
         "wg": asked.wg,
         "features": [*combinations.RUNTIME_FEATURES.values(), PROGRAM_SESSIONS, *OPENS],
@@ -413,14 +441,18 @@ def _ahead(connection: Connection, asked: Asked) -> Ahead:
     }
     with nullcontext() if connection.pgconn.pipeline_status else connection.pipeline():
         facts = connection.execute(FACTS, _asking(asked))
-        logins = {kind: connection.execute(shared.ORG_HELD, (asked.org, kind)) for kind in LOGINS}
+        logins = {kind: connection.execute(shared.ORG_HELD, (asked.org, kind)) for kind in _logins(asked)}
         devices = connection.execute(DEVICES, values)
     held = [
         _login(UUID(str(record)), asked.org, kind, bool(primary))
         for kind, rows in logins.items()
         for record, primary in rows.fetchall()
     ]
-    return Ahead(_facts(facts), held, _devices(devices.fetchall(), window=asked.window))
+    known, on = _facts(facts), _devices(devices.fetchall(), window=asked.window, among=among)
+    if asked.only is not None:
+        kinds = (SUBSCRIPTIONS[asked.only], API_KEYS[asked.only])
+        known = replace(known, records={kind: record for kind, record in known.records.items() if kind in kinds})
+    return Ahead(known, held, on)
 
 
 def _asking(asked: Asked) -> dict[str, Any]:
@@ -589,7 +621,7 @@ def _admin_logins(connection: Connection, asked: Asked, admin: list[str]) -> lis
     if not admin:
         return []
     found: list[Access] = []
-    for kind in LOGINS:
+    for kind in _logins(asked):
         held = shared.admin_records(connection, asked.org, admin, kind)
         more = shared.admin_further(connection, asked.org, admin, kind)
         found += [_login(record, UUID(org), kind, True) for org, record in held.items()]
@@ -610,7 +642,7 @@ def _lent(connection: Connection, asked: Asked, served: Sequence[str], devices: 
     platform = platform_state(connection, asked.root_key)
     return [
         _released(item)
-        for kind in LOGINS
+        for kind in _logins(asked)
         for item in shared.lent(connection, served, platform, kind, private=asked.org)
     ]
 
@@ -647,13 +679,17 @@ def _runs(features: Sequence[str], *, window: bool) -> frozenset[str]:
     return frozenset(program for program, feature in needed.items() if feature is None or feature in announced)
 
 
-def _devices(rows: Iterable[Sequence[Any]], *, window: bool) -> list[Device]:
+def _devices(
+    rows: Iterable[Sequence[Any]], *, window: bool, among: Callable[[Device], bool] | None = None
+) -> list[Device]:
     """The devices of `DEVICES` a session could run on: the online ones that take new sessions, or all of them while
-    there is none - the task waits then for whichever comes back first."""
+    there is none - the task waits then for whichever comes back first. `among`: those it takes instead (`again`)."""
     found = [
         Device(row[0], _runs(row[1], window=window), frozenset(OPENS).intersection(row[1]), bool(row[2]), bool(row[3]))
         for row in rows
     ]
+    if among is not None:
+        return [device for device in found if among(device)]
     return [device for device in found if device.online] or found
 
 
@@ -671,7 +707,7 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
     organization's are read only when the crossing rules let them serve the owner."""
     _in_turn(connection, asked)
     models = _models(connection, asked, facts)
-    held = _own(connection, asked, own, opens=_opening(given.seen.devices))
+    held = _own(connection, asked, own, given.seen)
     drafts = _judged(connection, asked, held, given.seen, models)
     mine = _ranked(connection, asked, drafts, models)
     # an own subscription that is refused or needs a login is none the owner has (`access.walk`)
@@ -691,14 +727,14 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
     # an own one that cannot serve now - never a program the creator holds nothing for
     never = datetime.max.replace(tzinfo=asked.now.tzinfo)
     waiting = [
-        (item.reason not in WAITS, item.until or never, item.placements, item.key, program, item.source)
-        for program, item, _on in (*mine, *theirs)
+        (item.reason not in WAITS, item.until or never, item.placements, item.key, program, item.source, sorted(on))
+        for program, item, on in (*mine, *theirs)
         if item.reason in WAITS or item.source == access.OWN
     ]
     if not waiting:
         return Choice(DEFAULT, False)
-    *_order, name, program, source = min(waiting)
-    return Choice(program, False, key=_key(asked, program, name, source))
+    *_order, name, program, source, on = min(waiting)
+    return Choice(program, False, key=_key(asked, program, name, source), devices=frozenset(on))
 
 
 def _key(asked: Asked, program: str, name: str, source: str) -> str:
@@ -713,22 +749,23 @@ def _best(judged: Iterable[Judged]) -> Judged | None:
     return None if chosen is None else of[chosen.key]
 
 
-def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], *, opens: Collection[str]) -> list[Access]:
-    """The creator's own subscriptions; one whose account is a subscription of an organization of theirs serves from
-    there, of either program, as the walk of the access decision asks it (`accounts.own_duplicate`; `opens` as
-    there)."""
-    held = {
-        program: record
-        for program, record in own.items()
-        if not own_duplicate(connection, asked.user, KEY_FAMILY[program], opens=opens)
-    }
-    asks = [(record, asked.user, SUBSCRIPTIONS[program], True) for program, record in held.items()]
+def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], seen: Seen) -> list[Access]:
+    """The creator's own subscriptions. One whose account is a subscription of an organization of theirs gives way on
+    the devices that open that one, of either program, as in the walk of the access decision (`opening.yields_on`); it
+    is left out only when no other device runs it."""
+    held = []
+    for program, record in own.items():
+        family = KEY_FAMILY[program]
+        runs = [device.id for device in seen.devices if program in device.programs]
+        yields = opening.yields_on(
+            connection, asked.user, family, runs, lambda: platform_state(connection, asked.root_key)
+        )
+        item = Access(program, limits.own_key(asked.user, family), asked.user, record, None, own=True, yields=yields)
+        if not yields or seen.on(item):
+            held.append(item)
+    asks = [(item.record, asked.user, SUBSCRIPTIONS[item.program], True) for item in held]
     readings = readings_for(connection, asks)
-    keys = {program: limits.own_key(asked.user, KEY_FAMILY[program]) for program in held}
-    return [
-        Access(program, keys[program], asked.user, record, readings.get(record), own=True)
-        for program, record in held.items()
-    ]
+    return [replace(item, reading=readings.get(item.record)) for item in held]
 
 
 def _organization(
@@ -749,7 +786,9 @@ def _organization(
     released = [
         _released(release, prepared.readings.get(release.id))
         for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)
-        if verdict == VERIFIED and (on_platform or not release.only_pooled())
+        if verdict == VERIFIED
+        and (on_platform or not release.only_pooled())
+        and asked.only in (None, subscription_kinds.BY_KIND[release.kind].program)
     ]
     readings = readings_of(connection, [item.record for item in logins])
     items = [*released, *(replace(item, reading=readings.get(item.record)) for item in logins)]

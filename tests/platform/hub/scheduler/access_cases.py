@@ -12,10 +12,13 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto.keys import Identity
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import AGENT_CODEX, PROGRAM_PERSONAL
 from tests.platform.hub.conftest import admin_params
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import REGISTERED, new_id
 from tests.platform.hub.tasks.support import Desk
 
 WITHOUT_PIN = "model_access_unavailable"
@@ -53,8 +56,8 @@ CASES = {
 def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
     """A stored credential row of the owner (the record's content does not matter to the hub's continuation)."""
     desk.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at)"
-        " VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s)"
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)"
         " ON CONFLICT (owner_id, kind) WHERE is_primary DO UPDATE SET updated_at = EXCLUDED.updated_at",
         new_id(),
         owner,
@@ -77,9 +80,11 @@ def walked(release: str | None) -> bool:
     return release == "own"
 
 
-def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | None) -> str:
+def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | None, *, forged: bool = False) -> str:
     """A further subscription of the owner of the case's program (never the owner's own access) and its release
-    (`RELEASES`); every device opens a person's released one of the second program too."""
+    (`RELEASES`), sealed under the owner's `CK` epoch 1 and signed by the owner, so the hub's verdict verifies it
+    (`agent_hub.subscriptions.verdict`); `forged`: signed by a stranger instead. Every device opens a
+    person's released one of the second program too."""
     record = new_id()
     desk.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)",
@@ -87,13 +92,25 @@ def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | Non
         PROGRAM_PERSONAL,
     )
     desk.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        owner,
+        at,
+    )
+    fields = credential_format.new_header(
+        id=record, owner=owner, kind=case.kind, version=1, epoch=1, author=owner, ts=format_time(at)
+    )
+    signer = Identity.generate() if forged else REGISTERED[owner]
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", signer.sig)
+    desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, false)",
+        " is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, %s, false)",
         record,
         owner,
         case.kind,
-        b"ct",
-        secrets.token_bytes(64),
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(str(sealed["ct"])),
+        b64u_decode(str(sealed["sig"])),
         at,
         at,
     )

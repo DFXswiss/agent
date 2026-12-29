@@ -75,7 +75,7 @@
   "$defs": {
     "quota_percent": {
       "description": "consumption in percent of one subscription's quota: the sum of the person's `estimated_percent` over the subscriptions with a measured window (100 = one full window of one subscription); null without a measured window (always for `range`)",
-      "oneOf": [{ "type": "number", "minimum": 0, "maximum": 6200000 }, { "type": "null" }]
+      "oneOf": [{ "type": "number", "minimum": 0, "maximum": 6400000 }, { "type": "null" }]
     },
     "person_subscription": {
       "type": "object",

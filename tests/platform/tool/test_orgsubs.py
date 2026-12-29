@@ -662,6 +662,8 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
     served = use or ({"pool": False, "orgs": [account.org]} if kind == KIND else None)
+    # an older hub did not take the use: the answer says so, but not where the item named none
+    assert [item.get("use_not_taken") for item in moved["moved"]] == [True if served and not known else None]
     assert account.hub.uses == {rid: served if known else None}
     assert _own_ids(account) == {other}
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
@@ -669,6 +671,7 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
     assert account.hub.uses == {rid: (use or {"pool": False, "orgs": []}) if known else None}
+    assert [item.get("use_not_taken") for item in back["moved"]] == [None if known else True]
     # no job is left behind, at the older hub either
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}

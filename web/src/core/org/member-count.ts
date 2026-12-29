@@ -6,7 +6,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { pageTotal } from './pages';
 
-/** The hub's number of the members of `org`, null past the bound of its count. */
+/** The hub's number of the members of `org` (above `COUNTED_MAX` it says "more than" that), null when it names none. */
 export async function loadMemberTotal(context: Pick<RequestsContext, 'client'>, org: string): Promise<number | null> {
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/members/count`);
   if (!isRecord(body)) throw new HubError('unavailable', 200);

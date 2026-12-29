@@ -549,7 +549,7 @@ describe("the hub's counts per member", () => {
     });
     expect(cells('members.item.open')).toEqual(['– open', '3 open']);
     expect(cells('members.item.waiting')).toEqual(['– waiting', '2 waiting']);
-    expect(cells('members.item.running')).toEqual(['– running', '1 running']);
+    expect(cells('members.item.running')).toEqual(['– running agents', '1 running agents']);
     expect(screen.getByTestId('tasks.group.person.incomplete')).toHaveTextContent('The figures name the 1 people');
     // a figure that is not known sorts below every number, also below a 0
     fireEvent.click(screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'open')!);
@@ -625,7 +625,7 @@ describe("the hub's counts per member", () => {
     const { unmount } = showList(people);
     expect(cells('members.item.open')[0]).toBe('1,234 open');
     expect(cells('members.item.waiting')[0]).toBe('1,200 waiting');
-    expect(cells('members.item.running')[0]).toBe('1,001 running');
+    expect(cells('members.item.running')[0]).toBe('1,001 running agents');
     unmount();
     showList(people, 'de');
     expect(cells('members.item.open')[0]).toMatch(/^1\.234 /);

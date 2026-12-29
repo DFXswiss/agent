@@ -6,8 +6,10 @@
 // (`screens/monitoring/CapacityCharts.tsx`, `RunnerUsageScreen.tsx`, `RunnerHoursChart.tsx`) and the topics of work
 // management (`screens/topics/`, WM-18); each names the sentence of its failure, its loading text and the prefix of the
 // test IDs (`<prefix>.failed`, `<prefix>.reload`, `<prefix>.loading`).
+// `ListFailed` is the same line for a list read page by page (`usePagedList`), with "Try again".
 // When "Reload" read again and the failure goes while the focus is in it, the focus moves to the heading of the page
 // that replaced it (`focusHeadingAfter`), never to the body.
+import '../../core/i18n/lazy/calm';
 import { useLayoutEffect, useRef } from 'react';
 import type { Params } from '../../core/i18n';
 import { focusHeadingAfter } from '../a11y/focusHeading';
@@ -39,7 +41,17 @@ export interface ReadStateProps {
  *  re-read the same way (above what the page still shows), else nothing. */
 export function ReadState({ read, failed, loading, loadingParams = {}, testId }: ReadStateProps) {
   const { t } = useI18n();
-  if (read.error !== null) return <Failed read={read} code={read.error} failed={failed} testId={testId} />;
+  if (read.error !== null)
+    return (
+      <Failed
+        reload={read.reload}
+        code={read.error}
+        failed={failed}
+        again="app.error.reload"
+        testId={`${testId}.failed`}
+        againId={`${testId}.reload`}
+      />
+    );
   if (read.answer === null)
     return (
       <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.loading`}>
@@ -49,17 +61,22 @@ export function ReadState({ read, failed, loading, loadingParams = {}, testId }:
   return null;
 }
 
-/** The failure with its reason and "Reload" (module comment: the focus when it goes). */
+/** The failure with its reason and the button that reads again (module comment: the focus when it goes). */
 function Failed({
-  read,
+  reload,
   code,
   failed,
+  again,
   testId,
+  againId,
 }: {
-  readonly read: HubReadView;
+  readonly reload: () => void;
   readonly code: string;
   readonly failed: string;
+  /** The catalog key of the button. */
+  readonly again: string;
   readonly testId: string;
+  readonly againId: string;
 }) {
   const { t } = useI18n();
   const reason = useReason();
@@ -71,12 +88,36 @@ function Failed({
     };
   }, []);
   return (
-    <p ref={box} role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={code}>
-      {t(failed, { reason: reason(code) })}{' '}
-      <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid={`${testId}.reload`}>
-        {t('app.error.reload')}
+    <p ref={box} role="alert" className="text-sm text-red-800" data-testid={testId} data-code={code}>
+      {t(failed, { reason: reason(code), code })}{' '}
+      <button type="button" className="min-h-11 underline" onClick={reload} data-testid={againId}>
+        {t(again)}
       </button>
     </p>
+  );
+}
+
+/** A list, or a further page of it, that could not be read: why, and "Try again" (`<testId>.retry`), beside the rows
+ *  read before and never as an empty list. Nothing while no read failed. */
+export function ListFailed(props: {
+  /** The code of the last failed read, null while none failed. */
+  readonly code: string | null;
+  readonly reload: () => void;
+  readonly testId: string;
+  /** The catalog key of a sentence of the list's own (with `{reason}` or `{code}`). */
+  readonly failed?: string;
+}) {
+  const { code, reload, testId, failed = 'calm.list.failed' } = props;
+  if (code === null) return null;
+  return (
+    <Failed
+      reload={reload}
+      code={code}
+      failed={failed}
+      again="calm.list.retry"
+      testId={testId}
+      againId={`${testId}.retry`}
+    />
   );
 }
 

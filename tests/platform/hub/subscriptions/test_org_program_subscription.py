@@ -29,6 +29,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.models import occasions
 from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
@@ -428,6 +429,58 @@ def test_every_way_to_write_an_organizations_subscription_leaves_a_record_that_v
     logged_in = device_write(sealed(5, device, 2), 4, request_id)
     assert logged_in.status_code == 200, logged_in.text
     verifies(5)
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_login_of_the_organization_a_device_stored_is_an_occasion_at_once(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The hub decides the access again right after a device stored a login of the organization, for the sessions on the
+    record and those that wait where it is released, of either program; a refused write is no occasion."""
+    seen: list[tuple[str, str, str]] = []
+
+    def asked(_connection: Any, owner: Any, of_kind: str, _now: Any, **options: Any) -> list[UUID]:
+        seen.append((str(owner), of_kind, str(options["record"])))
+        return []
+
+    monkeypatch.setattr(occasions, "credential_sessions", asked)
+    studio = Studio(desk)
+    admin, device, record_id = studio.scene.admin, studio.scene.device, uuid7()
+    _first_key(studio)
+    program_device(desk, device)
+
+    def sealed(version: int, author: Any) -> Json:
+        key, body = studio.org_key(1), PROGRAM_LOGIN
+        return studio.desk.record(
+            studio.org_actor, kind, record_id=record_id, version=version, epoch=1, author=author, key=key, body=body
+        )
+
+    def stored(version: int) -> int:
+        """The device's write of `version` after an admin's login request; its status."""
+        if kind == KIND:
+            written = _store(studio, sealed(version, device), version - 1, request_id=_login(studio, admin))
+            return int(written.status_code)
+        login = {"mode": "automatic", "subscription_id": record_id}
+        envelope = desk.request(admin, device, "claude.login", body=login)
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+        body = {"owner_id": studio.org, "record": sealed(version, device), "expected_version": version - 1}
+        body["request_id"] = str(envelope["header"]["id"])
+        return int(desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body).status_code)
+
+    if kind == KIND:
+        assert stored(1) == 200
+    else:
+        first = {"record": sealed(1, admin), "expected_version": 0, "org_id": studio.org}
+        assert admin.browser.put(f"/v1/subscriptions/{record_id}", json=first).status_code == 200
+    occasion = (studio.org, kind, record_id)
+    assert seen == [occasion]
+    assert stored(2) == 200
+    assert seen == [occasion] * 2
+    assert stored(2) == 409  # the version is stored already
+    assert seen == [occasion] * 2
+    with studio.hub.pool.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.access_pending WHERE decided_at IS NULL").fetchone() == (0,)
 
 
 def _summary(person: Any) -> dict[str, dict[str, Any]]:

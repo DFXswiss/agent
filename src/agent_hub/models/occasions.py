@@ -175,7 +175,8 @@ def new_version(
     if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
         return
     records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
-    row = connection.execute(_STORED_VERSION, (owner, kind)).fetchone()
+    # the record before the marks, as a reading's push takes them (`agent_hub.subscriptions.accounts.NAME`)
+    row = connection.execute(_STORED_VERSION + " FOR UPDATE", (owner, kind)).fetchone()
     if (0 if row is None else int(row[0])) != expected_version:
         return
     limits.renewed_marks(connection, owner, now, PROGRAM_SUBSCRIPTIONS.get(kind))

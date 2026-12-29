@@ -153,7 +153,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 ### Decision
 
 1. **`no_device` means that no other device of the workgroup could ever start the reviewer.**
-   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
+   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, opens that access (`Combination.devices`), and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
    The parent's device does not count ("the reviewer never starts on its parent's device").
    A reviewer that already waits may be placed there all the same once that runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): it starts the child from its entry of the device state, which names its program.
 2. **Closed for new sessions, offline, updating and full are states of the moment and no reason to fall back.**
@@ -357,7 +357,6 @@ This amendment follows that rule for the organization's record of the second pro
 
 ### Not covered
 
-- After the device stores the organization's record, the open decisions of the organization's waiting sessions are made again by the periodic job (`agent_hub.models.occasions`), not at once in the write's transaction as for an owner's own record.
 - A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
 - There is no logout or removal route of the organization's record yet; a new login over it replaces the login.
 
@@ -546,6 +545,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
+   Whatever record is usable, a new child goes only to a device that opens one of them (`Combination.devices`, `opening.serving`): by the key of the record's owner, that feature and, for a record of the operator's pool alone, a platform device.
+   Its next attempt and the sweep ask for these devices anew; while no device holds the key yet, the feature and the kind of the device decide alone.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
    When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.
    So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
@@ -1121,9 +1122,11 @@ The order supersedes every older sentence that states a difference; this section
    For the second program it is the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address: the members of a team share the account ID, each with a quota of their own.
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
-   An own login of an account that an organization of its owner holds is skipped for both programs by the access decision, the model picker and the request of a Review 2 reviewer (`accounts.own_duplicate`).
-   A record of the second program counts there only where a device opens it: an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
-   Elsewhere the own login would be skipped for a record that serves nobody.
+   An own login of an account that an organization of its owner holds is skipped for both programs only for another record that serves in its place (`agent_hub.subscriptions.opening`): one the hub's verdict verifies, on a device that opens it.
+   A device opens it when it holds the credential key of the record's owner and its runner takes the kind of record: every one of the first program and an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
+   The access decision, the choice of a program and the placement ask it per device (`yields_on`).
+   The model picker and the request of a Review 2 reviewer know no device, so the own login is gone there only when every device of the organization that opens it opens the other record as well (`yields_in`).
+   Elsewhere the own login would be skipped for a record that serves nobody there, and its owner's session would have no access.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.

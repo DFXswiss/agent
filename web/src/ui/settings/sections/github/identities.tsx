@@ -6,7 +6,13 @@
 // `IdentityName` renders the name of an identity of a task (an App by its bot login). Texts from GitHub (login, name)
 // are rendered as text only.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { botLogin, type GithubIdentity, identityName, loadIdentities } from '../../../../core/github/identities';
+import {
+  botLogin,
+  type GithubIdentity,
+  identityName,
+  type ListedIdentity,
+  loadIdentities,
+} from '../../../../core/github/identities';
 import type { GithubIdentitiesState } from '../../../../core/store/slices/githubIdentities';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
@@ -21,8 +27,9 @@ export interface IdentitiesView {
   readonly reload: () => void;
 }
 
-/** The identities of the user, loaded again whenever a view that shows them opens (another member or admin may have
- * changed them meanwhile; there is no live frame for identity records). */
+/** Every identity of the user, for the choices and names of tasks (a list of accounts reads pages: `own.tsx`,
+ * `screens/github-accounts/company.tsx`), loaded again whenever a view that shows them opens (another member or admin
+ * may have changed them meanwhile; there is no live frame for identity records). */
 export function useIdentities(): IdentitiesView {
   const { app } = useAppEnv();
   const state = useStore((current) => current.githubIdentities, app.store);
@@ -45,6 +52,13 @@ export function useIdentities(): IdentitiesView {
   useEffect(reload, [reload]);
   return { state, error, reload };
 }
+
+/** The accounts a list page reads at once: more than the 20 one owner may have (`agent_hub.credentials.records`), so
+ * the search and the order cover them all. */
+export const ACCOUNTS_PAGE = 25;
+
+/** The key of a row of a page of identities (`readIdentityPage`). */
+export const identityKey = ({ identity }: ListedIdentity): string => identity.id;
 
 /** The date of a time in the active locale. */
 export function useDate(): (at: string) => string {

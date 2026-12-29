@@ -20,6 +20,7 @@ import {
   makePrimary,
   openIdentity,
   outdatedDevices,
+  readIdentityPage,
   removeIdentity,
   rewrapOwnIdentities,
   setEnablement,
@@ -362,6 +363,57 @@ describe('loadIdentities', () => {
     company(hub, COMPANY);
     await loadIdentities(t.context);
     expect(t.store.getState().githubIdentities.identities[0]!.app).toBeNull();
+  });
+});
+
+describe('readIdentityPage', () => {
+  it('reads a page of the own accounts, opens only those and stores nothing', async () => {
+    const { t, hub } = await world();
+    own(hub, SECOND, await sealed(t, { id: SECOND, epoch: 2 }));
+    own(hub, OWN, await sealed(t), { primary: true });
+    company(hub, COMPANY);
+    const page = await readIdentityPage(t.context, t.me.id, null, 1);
+    expect(page).toMatchObject({ nextBefore: '1', total: 2, truncated: false });
+    expect(page.rows).toEqual([
+      { identity: expect.objectContaining({ id: OWN, status: 'verified' }), isDefault: false, wgs: null },
+    ]);
+    expect(t.client.calls.filter(({ target }) => target.startsWith('/v1/github-identities/'))).toHaveLength(1);
+    const next = await readIdentityPage(t.context, t.me.id, page.nextBefore, 1);
+    expect(next).toMatchObject({ nextBefore: null, total: 2 });
+    expect(next.rows[0]!.identity).toMatchObject({ id: SECOND, status: 'unverifiable', code: 'epoch_stale' });
+    expect(t.store.getState().githubIdentities.status).toBe('unknown');
+  });
+
+  it('names the default of the organization and the workgroups of each company account', async () => {
+    const { t, hub } = await world();
+    own(hub, OWN, await sealed(t), { primary: true });
+    company(hub, SECOND);
+    company(hub, COMPANY);
+    hub.defaults = [
+      { scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.me.id, set_at: TS },
+      { scope: 'wg', scope_id: t.wg, identity_id: SECOND, set_by: t.me.id, set_at: TS },
+    ];
+    hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
+    const page = await readIdentityPage(t.context, t.org, null, 10);
+    expect(page.rows.map(({ identity, isDefault, wgs }) => [identity.id, isDefault, wgs])).toEqual([
+      [COMPANY, true, [t.wg]],
+      [SECOND, false, []],
+    ]);
+    expect(t.client.of('GET /v1/wraps')).toHaveLength(0);
+  });
+
+  it('keeps to the owner with a hub that does not page, and refuses a malformed page', async () => {
+    const { t, hub } = await world();
+    company(hub, COMPANY);
+    own(hub, OWN, await sealed(t));
+    t.client.on('GET /v1/me/github-identities', () => hub.list());
+    const page = await readIdentityPage(t.context, t.org, null, 10);
+    expect(page.rows.map(({ identity }) => identity.id)).toEqual([COMPANY]);
+    expect(page.total).toBeUndefined();
+    t.client.on('GET /v1/me/github-identities', () => ({ identities: [{ id: COMPANY }], defaults: [] }));
+    await expect(readIdentityPage(t.context, t.org, null, 10)).rejects.toMatchObject({ code: 'unavailable' });
+    t.store.reset();
+    await expect(readIdentityPage(t.context, t.org, null, 10)).rejects.toMatchObject({ code: 'unauthorized' });
   });
 });
 
