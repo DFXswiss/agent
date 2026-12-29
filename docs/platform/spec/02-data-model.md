@@ -1806,7 +1806,10 @@ The backup exports none of them: a restored hub projects its audit again.
 
 - Table: `credential`
   - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, its subscriptions of the second agent program, ADR-1882 as amended, or its KAS login, ADR-418 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47),
-    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool
+    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool, `ended_version` integer NULL CHECK ≥ 1
+  - Logout: `ended_version` is the version of a subscription record that holds no login any more, because its owner logged out (hub migration `20261229090909_credential_ended_version`, ADR-1882 as amended on 2026-12-29).
+    While it equals `version`, the record counts for no task that waits for an access; a write that keeps the login (a new name, a new key, a transfer) moves it along, and a login sets it NULL.
+    NULL for a record from before the migration, and after a logout a hub from before it stored.
   - Address: a `claude_subscription` or `openai_subscription` record always holds the address of its account, sealed for its owner (ADR-1892 §6e, 04-crypto.md §4.4d, hub migration `20261227164000_subscription_owner_address`); CHECK `credential_address` refuses one without it and an address on another kind.
     Only records from before that migration carry the mark `address_legacy` instead, until the address is stored; the trigger `credential_address` refuses the mark on every other record, except to the table's owner, who restores a backup
   - Notes: at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `openai_subscription`, `mailbox` and `personal_rules` primary;

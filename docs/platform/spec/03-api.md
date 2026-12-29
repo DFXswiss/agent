@@ -4213,6 +4213,7 @@ A login of an organization's own subscription, of either agent program (`PUT /v1
 A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login` or `logout`.
 A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
 A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout (`logout`), by kind or by ID and of either provider, continue nothing.
+A record whose client said `logout` counts for no later attempt either, until a login is stored in it (`hub.credential.ended_version`, 02-data-model.md section 2.7).
 A logout by ID of a client from before that word counts as a login and continues them.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
