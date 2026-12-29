@@ -111,6 +111,7 @@
       "POLL_S": "CT-02"
     },
     "agent_runner.credentials.cache": {
+      "GENERATION_KEEP_DAYS": "CR-05",
       "eligible": "CR-05"
     },
     "agent_runner.crypto.log.events": {
@@ -189,6 +190,9 @@
     },
     "agent_runner.quota.claims": {
       "USE_S": "MQ-56"
+    },
+    "agent_runner.quota.need": {
+      "REPEAT_S": "MQ-56"
     },
     "agent_runner.quota.unopened": {
       "AFTER_S": "MQ-56",
@@ -327,7 +331,8 @@
     "agent_runner.relay.loop": {
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
-      "quota_body": "MQ-54"
+      "quota_body": "MQ-54",
+      "quota_key": "MQ-54"
     },
     "agent_runner.runplace.modelaccess": {
       "POLL_SECONDS": "WV-51",

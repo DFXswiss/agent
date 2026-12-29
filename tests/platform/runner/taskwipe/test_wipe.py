@@ -242,6 +242,7 @@ NOT_PER_TASK = {
     "scope_key": "the keys of organizations, workgroups and persons",
     "skill_settings": "the skill source settings of an organization or workgroup (ADR-433)",
     "subscription_cache": "subscription records",
+    "subscription_generation": "when a subscription record was stored again, keyed by its ID, no session or task",
     "subscription_renewal": "renewed subscription tokens owed to the hub",
     # 20261214101500_credential_renewal (#1070): keyed by the owner and the record kind, no session or task
     "credential_renewal": "an owner's renewed program login owed to the hub, like subscription_renewal",

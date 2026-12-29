@@ -619,7 +619,8 @@ class Renewer:
         (`expires_at`), so the pool hands out no token within its margin (`model.operator.renewed`); a failure only
         logs: the pool takes the record once the hub has it."""
         try:
-            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at)
+            signed = (current.record.get("header") or {}).get("ts")
+            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at, at=signed)
         except Exception as exc:
             _line(self.context, f"hand_over_failed id={current.id} error={type(exc).__name__}")
 
