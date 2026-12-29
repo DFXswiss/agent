@@ -576,6 +576,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_merge_rule", "org_id = %(org)s"),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
+    # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
+    # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
+    TableRule("core_head_write", "org_id = %(org)s", append_only=True),
     # the org's release branches (ADR-3800, amendment of 2026-12-29)
     TableRule("org_release_branches", "org_id = %(org)s"),
     # who a pull request waits for (`agent_hub.personwaits`)

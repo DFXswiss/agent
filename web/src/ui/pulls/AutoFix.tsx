@@ -8,7 +8,8 @@
 // - `part="details"`, inside the row's "Details": a blocked state's reason and the step that unblocks it, both from the
 //   catalog of the reason the hub sent, with the hub's link of the step (for an unwritable fork the install link of the
 //   platform's GitHub App on the fork's owner) shown as a link only when it is `https:`; and, for a person with write
-//   access to the workgroup, the switch on/off (a session never sees one: the web is a person's). It sends
+//   access to the workgroup and for an admin of the organization while the workgroup is not archived (`PullRow`), the
+//   switch on/off (a session never sees one: the web is a person's). It sends
 //   `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`core/pulls/autoFix.ts`) and shows the hub's answer;
 //   an ended link offers no switch.
 //

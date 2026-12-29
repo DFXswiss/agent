@@ -188,7 +188,7 @@ describe('platform invitations', () => {
     );
     const empty = await orgWorld();
     inviter(empty, true);
-    empty.client.on('GET /v1/platform/invites', () => ({ invites: [] }));
+    empty.client.on('GET /v1/platform/invites', () => ({ invites: [], next_before: null, total: 0 }));
     mount(empty, at, '/platform/invites');
     await waitFor(() => expect(screen.getByTestId('platform-invites.list.empty')).toBeVisible());
   });

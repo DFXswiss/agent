@@ -464,11 +464,11 @@ describe('changes', () => {
     expect(hub.puts.at(-1)!.body.use).toEqual(stored);
   });
 
-  it('keeps the own sessions of a use beside its organizations', async () => {
+  it('keeps the own sessions of a use beside its organizations, and says when a write gives them', async () => {
     const { t, hub } = await world();
     const me = t.me.id;
     await hub.add(A, body({ use: orgs(ORG, me) }));
-    // the user is no organization: no address is asked for it
+    // the user is no organization: no address is asked for it, and a write that carries the use says nothing new
     const both = held(orgs(ORG, OTHER, me), t.org);
     expect(await setSubscriptionUse(t.context, A, orgs(ORG, me), both)).toEqual(both);
     expect(hub.puts.at(-1)!.body).toMatchObject({ addresses: [{ org_id: t.org }] });
@@ -476,6 +476,23 @@ describe('changes', () => {
     await labelSubscription(t.context, A, { name: 'Kept' });
     expect(hub.puts.at(-1)!.body.use).toEqual(both);
     expect(await setSubscriptionUse(t.context, A, both, null)).toEqual(NOBODY);
+    expect(await setSubscriptionUse(t.context, A, NOBODY, orgs(me))).toEqual(orgs(me));
+    expect(hub.puts.at(-1)!.body.use).toEqual({ ...orgs(me), own: true });
+    expect(hub.puts.at(-1)!.body.addresses).toBeUndefined();
+    // the mark of the write is no part of the sealed use
+    expect((await hub.opened(A)).use).toEqual(orgs(me));
+  });
+
+  it('asks for the key of the organization alone when a write names the person again beside it', async () => {
+    const { t, hub } = await world();
+    const me = t.me.id;
+    // the form opened with the own sessions, another device withdrew them, and the person chose them again
+    await hub.add(A, body({ use: orgs(ORG) }));
+    const both = held(orgs(ORG, OTHER, me), t.org);
+    expect(await setSubscriptionUse(t.context, A, orgs(ORG), both)).toEqual(both);
+    expect(hub.puts).toHaveLength(1);
+    expect(hub.puts[0]!.body.use).toEqual({ ...both, own: true });
+    expect(hub.puts[0]!.body.addresses).toMatchObject([{ org_id: t.org }]);
   });
 
   it.each([
@@ -788,6 +805,12 @@ describe('changes', () => {
     listed([]);
     await labelSubscription(t.context, A, { note: 'for reviews' });
     expect(await hub.opened(A)).toMatchObject({ note: 'for reviews', use: own });
+    // chosen as a use, the own sessions are new to the hub: one from before that use refuses the write
+    const named = { ...hub.rows.get(A)! };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, own)).toEqual(own);
+    expect(hub.puts.at(-1)!.body.use).toEqual({ ...own, own: true });
+    expect((await hub.opened(A)).use).toEqual(own);
+    hub.rows.set(A, named);
     // a chosen use ends the mark, and with it the permission that was sealed for it
     const use = { pool: false, orgs: [t.org] };
     expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);

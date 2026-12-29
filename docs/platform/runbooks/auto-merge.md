@@ -161,8 +161,15 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   The keys are `owner-<hash of repository, number and head>-<attempt>`, so two pull requests with the same head each get their own; a locked queue of the executor (`busy`) waits for the hub, the next pass asks again.
   After a merge, a cancel or a refusal of exactly the head (`unlinked.LASTING`, the set `store.HEAD_REFUSALS`: `github_refused`, `workflows_permission_missing`, `stale_head`, `base_mismatch`, `not_open`, and the workgroup's criteria `branch_protected`, `checks_not_green`, `approvals_missing`) a person merges it, or a new push starts over.
   A push, rebase or conflict fix of a task of anybody else (`hub.core_pull_task` roles `pushed`, `rebased`, `resolved_conflicts`, `adopted`, `created`) makes the pull request nobody's: it waits as before.
-  A push made directly on GitHub writes no row and is not seen.
-  Outside the core repositories only a pull request a platform task created counts; one without a task has no row of the hub and is merged by a person.
+  Since the addendum of 2026-12-29 the exemption holds only while the hub's own record proves that every commit of the head besides the default branch was made by the owner's tasks.
+  In a core repository those are the rows of `hub.core_head_write`, kept from the `succeeded` transition of a push with its boundary commits (`boundaries`).
+  The head and, recursively, every boundary must have a row with boundaries, every one of a task of the owner, and none of a task of anybody else may name the branch since two days before the pull request was opened.
+  `SELECT hub.core_head_chain(<repo_id>, <branch>, <head_sha>)` names the tasks of the proof, null for a break.
+  `SELECT task_id, head_sha, boundaries, at FROM hub.core_head_write WHERE repo_id = <repo> AND head_sha = <sha>` shows a head's rows; a boundary without such a row is the break.
+  The owner's task's next push heals a lost report, a repeated push, a runner from before and a pull request open at the rollout; a commit nobody of the owner made, also GitHub's "Update branch" merge, keeps the pull request under the rules of everybody else (usually `protected_path`) while the branch carries it.
+  A request without a link stops `link_conditions` while a link of the pull request still has conditions of its own, also after its task ended, and `link_opened` when a link auto-merge would take is open again: that link then decides.
+  A request whose assessment lifted the exemption goes back to `queued` with `owner_changed` when the owner's row ends, the person is no admin any more or the present head lost its proof before the write, also from GitHub's merge queue; it is assessed again under the rules of everybody else.
+  Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there, so the owner's pull requests follow the rules of everybody else.
   Read and change the owners with `agent-platform repo merge-owner list --org <org_id>` and `repo merge-owner set --org <org_id> --person <person_id> --merges on|off` (admins only; each change is the audit row `org.merge_owner`); a name whose person is no active admin counts nothing (`counts` false).
   To hold one of their pull requests, set it `off` or use the draft hold or the freeze; a fork and a release base stay with a person.
 - While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes an admin's finished draft out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
@@ -354,7 +361,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: nothing to do for a reason that passes (`facts_unavailable`, `stale_head`); `hub_writer_unavailable`: make the writer ready for the organization, as for `executor_unavailable` below
 - Shown: `not_admin`
   - Meaning: no task of an admin of the organization created the pull request, or the hub knows no task that created it, so the hub neither merges it nor takes it out of draft by itself (ADR-695, addendum of 2026-12-26)
-  - Remedy: a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing
+  - Remedy: an admin of the organization or a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing
 - Shown: `waits_for`
   - Meaning: the hub keeps that the pull request waits for a person, so it neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
   - Remedy: a person with the right to it sets the pull request's auto-merge to `on` or `inherit` (its page, or `agent-platform pr auto-merge`), which ends the wait at once

@@ -264,12 +264,37 @@ def branch_step(name: str, job: dict[str, Any]) -> dict[str, Any]:
 
 
 def not_refused(name: str) -> str:
-    """The condition besides of a step that posts the result of a suite: a refused start ran nothing, and its commit may
-    be the head of a pull request on another branch, so it posts no red there (ADR-3794)."""
+    """The condition besides of a step that posts the result of a suite, and of the aggregator's step that takes an
+    earlier one off: a refused start ran nothing, and its commit may be the head of a pull request on another branch, so
+    it posts no red there and leaves the result that stands (ADR-3794)."""
     if name not in AGGREGATORS:
-        return "steps.branch.outcome != 'failure'"
-    asked = " || ".join(f"needs.{job}.outputs.branch != 'failure'" for job in BRANCH_JOBS[name])
-    return f"({asked})" if len(BRANCH_JOBS[name]) > 1 else asked
+        return OWN_NOT_REFUSED
+    asked = []
+    for job in BRANCH_JOBS[name]:
+        asked.append(f"needs.{job}.outputs.branch != 'failure'")
+        if (name, job) in SHARDED:
+            asked.append(f"needs.{job}.outputs.accepted == 'yes'")
+    return f"({' || '.join(asked)})" if len(asked) > 1 else asked[0]
+
+
+OWN_NOT_REFUSED = "steps.branch.outcome != 'failure'"
+SHARDED = frozenset({("test.yml", "shard"), ("platform-web-e2e.yml", "shard")})
+"""The first jobs with a matrix. Each shard asks for the branch itself, and the job's output is that of the last shard
+that says something: so `branch` alone would call a run refused whose first shard ran and whose last one was refused."""
+ACCEPTED = ("success", "skipped")
+"""The outcomes of the step for the branch with which a shard runs: it found the pull request, or a run
+`heavy-results.yml` calls did not ask."""
+
+
+def branch_outputs(name: str, job_name: str) -> dict[str, str]:
+    """The outputs of a first job by which the jobs after it know whether the branch was refused. An empty output
+    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job"). A shard cut off
+    before it asked says nothing, so it hides no refusal of another one."""
+    found = {"branch": "${{ steps.branch.outcome }}"}
+    if (name, job_name) in SHARDED:
+        ran = " || ".join(f"steps.branch.outcome == '{outcome}'" for outcome in ACCEPTED)
+        found["accepted"] = f"${{{{ ({ran}) && 'yes' || '' }}}}"
+    return found
 
 
 STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"
@@ -351,14 +376,18 @@ def replace_step(contexts: str, condition: str, *, head_input: bool = False, wor
 
 def heavy_replace(name: str, job_name: str, *, workdir: bool = False) -> list[dict[str, Any]]:
     """The step of the job `job_name` of the heavy suite file `name`, after its step `BRANCH_STEP` or, in a job that
-    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. A suite that
-    platform-runner.yml calls also takes off the result of that suite, whose own first job a repeat may leave out."""
+    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. The
+    aggregator also runs after a refused start, which posts no result, so there the step leaves the earlier one
+    (`not_refused`). A suite that platform-runner.yml calls also takes off the result of that suite, whose own first job
+    a repeat may leave out."""
     if job_name == CANCELLED_JOB:
         return []
     context = HEAVY_STEPS[name][job_name][0]
     if name == "platform-guest-linux.yml":
         context += "\n${{ inputs.suite }}\n"
     condition = suite_condition(name, DISPATCH)
+    if job_name == AGGREGATORS.get(name):
+        condition = f"{not_refused(name)} && {condition}"
     if job_name not in BRANCH_JOBS[name]:
         condition = f"{AGAIN} && {condition}"
     return [replace_step(context, condition, workdir=workdir)]
@@ -376,9 +405,10 @@ AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform
 CANCELLED_JOB = "cancelled"
 """The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
 before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
-more to post its `cancel` step, so the head would keep the result of an earlier run. This job
-needs the aggregator and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
-next to a passed suite. Its one step (kind `not_run`) is the `cancel` step with another condition: the aggregator
+more to post its `cancel` step, so the head would keep the result of an earlier run. This job needs the aggregator and
+the first jobs, which say whether the branch was refused, and runs in every dispatched run (`always()`), also a
+cancelled one, so it never stands skipped next to a passed suite.
+Its one step (kind `not_run`) is the `cancel` step with another condition: the branch was not refused and the aggregator
 ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHub queued it (its one condition is
 `!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
 same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
@@ -389,9 +419,19 @@ the aggregator's result is set before this job starts. It covers a suite's own r
 
 def not_run_condition(name: str) -> str:
     """The condition of the step of kind `not_run` in the suite file `name`: its aggregator ended without running to its
-    result, `skipped` or `cancelled`."""
+    result, `skipped` or `cancelled`, and the branch was not refused."""
     result = f"needs.{AGGREGATORS[name]}.result"
-    return suite_condition(name, f"({result} == 'skipped' || {result} == 'cancelled') && {DISPATCH}")
+    ended = f"({result} == 'skipped' || {result} == 'cancelled')"
+    return suite_condition(name, f"{ended} && {not_refused(name)} && {DISPATCH}")
+
+
+def cancel_condition(name: str, job_name: str) -> str:
+    """The condition of the step of kind `cancel` in the job `job_name` of the suite file `name`: a job that asks for
+    the branch posts nothing for a refused one; the other jobs start only after such a job passed."""
+    condition = suite_condition(name, STEPS["cancel"][1])
+    if job_name not in BRANCH_JOBS[name]:
+        return condition
+    return condition.replace("cancelled()", f"cancelled() && {OWN_NOT_REFUSED}", 1)
 
 
 def final_condition(name: str) -> str:
@@ -407,14 +447,14 @@ def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) ->
     step = status_step("cancel" if kind == "not_run" else kind, context, workdir=workdir, called=True)
     if kind == "final":
         return {**step, "if": final_condition(name)}
-    return {**step, "if": not_run_condition(name) if kind == "not_run" else suite_condition(name, step["if"])}
+    return {**step, "if": not_run_condition(name) if kind == "not_run" else cancel_condition(name, job_name)}
 
 
 def cancelled_job(name: str) -> dict[str, Any]:
     """The job `CANCELLED_JOB` of the heavy suite file `name`, as the YAML loads it."""
     return {
         "name": "cancelled run",
-        "needs": [AGGREGATORS[name]],
+        "needs": [*BRANCH_JOBS[name], AGGREGATORS[name]],
         "if": f"${{{{ always() && {DISPATCH} }}}}",
         "runs-on": "ubuntu-latest",
         "permissions": dict(PERMISSIONS),
@@ -491,12 +531,12 @@ DEVELOP_RUN = "github.ref == 'refs/heads/develop' && (github.event_name == 'push
 
 
 def light_replace(job_name: str) -> list[dict[str, Any]]:
-    """The two steps of a part of platform-pr-check: the contexts of a dispatched run and the one of a head of develop.
-    The part `platform` begins every run and has them right after its head check; the part `web` has them after its step
-    `need`, for a repeat of its failed jobs alone, and the job `check` posts its result within seconds and has none."""
-    if job_name == "check":
-        return []
-    again = "" if job_name == "platform" else f"steps.need.outputs.needed == 'yes' && {AGAIN} && "
+    """The two steps of a job of platform-pr-check: the contexts of a dispatched run and the one of a head of develop.
+    The part `platform` begins every run and has them right after its head check. The part `web` has them after its step
+    `need` and the job `check` after its head check, both for a repeat that leaves the part `platform` out."""
+    again = {"platform": "", "check": f"{AGAIN} && "}.get(
+        job_name, f"steps.need.outputs.needed == 'yes' && {AGAIN} && "
+    )
     check = LIGHT_CONTEXTS[("platform-pr-check.yml", "check")]
     dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == "platform" else check
     develop = replace_step(DEVELOP_CONTEXT, f"{again}{DEVELOP_RUN}", head_input=True)

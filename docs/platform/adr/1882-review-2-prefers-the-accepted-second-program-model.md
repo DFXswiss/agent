@@ -23,6 +23,7 @@ Amended a second time on 2026-12-27 by the owner's order that both programs' sub
 Amended a third time on 2026-12-27 by the owner's order of equal rights (section "Amendment of 2026-12-27: one login for both programs"): every login command, option and flow of the first program exists for the second one, the automatic login and the own mailbox included.
 Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
 Amended on 2026-12-28 by the same decision (section "Built: the clients name the own sessions in a use (2026-12-28)"): a use that names the person itself is the one for the own sessions, and no client shows it as an organization or loses it.
+Amended on 2026-12-28 by the same decision (section "Built: the own sessions as a use (2026-12-28)"): any number of a person's records can serve the own sessions, beside the organizations and the pool.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amended on 2026-12-29 by the owner's order that no difference between the kinds remains: the primary record of the first program is logged in, changed and moved by the rules of the second one's.
@@ -1009,6 +1010,50 @@ The web form "Use" showed the person as an organization without a name, the card
    Back at the person the use of that organization alone ends as before, also beside the own sessions, which only a client from before leaves in the use of a moved record; the sealed use then names the person alone, and the item the empty use (section "The login of the own sessions moves for both programs (2026-12-29)").
    Such a client seals the use as it is: one of the own sessions alone then serves nobody in the organization until an admin chooses its use.
 
+### Built: the own sessions as a use (2026-12-28)
+
+Defect: only the marked record served the own sessions everywhere.
+A person with several subscriptions could not say that a second one serves the own sessions as well, and a record whose use was chosen served them only in the organizations its use names.
+
+1. The own sessions are a use like an organization: the sealed `use.orgs` of a person's record names the person itself, exactly as the use of an organization's record names that organization, and the hub's mirror (`hub.subscription_use`) does the same.
+   Any number of a person's records of either program can have it, beside organizations and the pool; no migration and no new form of the record is needed.
+2. Such a record serves every session of its owner, in whatever organization, and nobody else's: no reading of the rule for organizations asks for a person's ID, and `agent_hub.subscriptions.shared.own_used` reads the owner's records alone.
+   The check for a doubled account takes the person's ID for no organization (`agent_hub.subscriptions.accounts`).
+3. `PUT /v1/subscriptions/{id}` takes `use.own` true with the write that adds this use.
+   `400 request_invalid` at `/use/own` answers it without the owner in `orgs` or for a record of an organization.
+   The field exists for the order of deployment: a hub from before refuses it, so it never ends the mark of a record it could not serve afterwards.
+4. The marked record goes on serving the own sessions without any choice.
+   The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the one with more free quota, else the one that is free again first.
+   Among each other the others are chosen like the subscriptions of an organization, by the same reads and the same rules.
+   A record that is blocked or needs a login bars nothing while another one serves, and the order never passes from the own records to an organization's while one of them is only used up, as before.
+   One its owner logged out of needs a login at once, like the marked one, though no device reports it.
+5. The order of such a record has the form every runner knows for a further subscription (`shared` with its ID); its limits, readings and needs are kept by its ID.
+   The session shows it as the own subscription, and the hold by urgency does not apply to it.
+6. A runner that opens such a record announces `subscriptions.own`, and only then the hub lists the owner among `orgs` of its row and orders it (`shared.TAKES_OWN`).
+   A session served by the central relay needs the announcement of every central executor that may serve it.
+   The runner checks what it checks for an organization: the row names the owner, and the sealed use of a record of exactly that person does (`agent_runner.model.operator.own`).
+   A record without a sealed use never serves the own sessions.
+7. The web says `use.own` true with the write that gives the use again to a record that lost it, and on no other one.
+   What the clients show and keep, and what ends with a move to an organization, the section above says.
+8. The placement counts these records as own ones on the devices that open them (`agent_hub.scheduler.reach`), and on every other device judges the session as before.
+   They bar the organizations' subscriptions there also where the marked record gives way to one of its account, and the paid DFX access like the marked one, also one its owner logged out of.
+9. The marked record and the others ask one thing of the sealed use: it names the owner.
+   The runner checks it of the marked one with `operator.serves_owner` (section "The primary record of the first program is one like the second's (2026-12-29)") and of every other one as in point 6.
+   The use a client seals with the first name or note of the marked record is no choice of the owner: the mirror does not name it, and the record keeps its mark.
+10. The use of such a record in its owner's sessions is free like that of the marked one (12-billing.md section 4), also when its use names organizations or the pool besides.
+    The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.is_own`), whatever origin the runner reports.
+    The use at the time of the request decides, also when its owner changed it before the report arrived.
+    For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
+
+Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
+An older hub refuses `use.own` and changes nothing.
+An older client never sends the field, and a write of it that carries the use along (a new name, a new note) keeps it.
+Only a client older than those of the section above shows the person as an organization without a name, and a new use with such a tool ends this use.
+
+This closes "the own sessions as a use of any number of records", which the section "Built: every subscription of a person takes a use (2026-12-28)" names as still open.
+
+Still open here: the choice in the web form "Use" and in the agent tool; the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
+
 ### Built: one list and one shape
 
 The owner's order of 2026-12-27: a subscription of the second provider and one of the first are treated the same in every part of the platform, with no path, right, limit, state, text or figure for one and not for the other.
@@ -1062,6 +1107,8 @@ The name, the note, the use and the mailbox stay.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
 A record that names no address gets one with the login, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
 It is the address the provider named for the token, else the one the hub keeps beside the record, else the local login's, which may be the one of another account (amendment of 2026-12-29, from Review 2 of #4243).
+While the provider refuses the token, the local login's address is not written into such a record any more (amendment of 2026-12-29, from Review 2 of #4350; point 5 of "Built: a token entered by hand seals whom it serves").
+Since #4419 it is never written into one, also when the provider names the account without an address (the same point).
 Until the login is stored the tool writes over no address the hub keeps: when the address stays, it only adds the missing ones, each request bound to the version and the signature of the record it read.
 The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
 Another address goes with the write of the login itself, so a refused login leaves every stored address as it was.
@@ -1491,6 +1538,32 @@ The answer also named the subscription, its use and the command that changes it 
    The commands a person asks for keep the rule above, for both programs.
    While a released login token waits, `claude watch` names it and the records of an unknown account by their IDs, with the commands that log one of these in again or remove it.
    It does not advise `claude connect` then, because `claude sync` would write into the new primary record from then on and the released one would stay stale.
+   *Amended 2026-12-29 (Review 2 of #4350):* the address must be proven to be the one of this very token before it finds a record.
+   When the keychain held the login of another account than the local file named and the provider refused the profile, the file's address led that login into a released record, and others ran on it.
+   Now the proof is the provider's word for the account and the address of the token, the address the token itself names, or the one a person typed with it (`--email`).
+   The address of the local file is none, also beside an account the provider named without an address.
+   Without the proof only the same token, or the account ID the token names, finds a record.
+   This holds for a record that serves nobody else too: it would keep its address, name the wrong account and give the login to others once its owner releases it.
+   `claude sync` and `claude watch` then store nothing while the person has further records and no primary one (`own_unproven`), and say once which record waits and what helps.
+   They ask the provider again as for every other wait, so a short refusal ends by itself.
+   `claude connect` creates the primary record then, which the hub releases to nobody but the person's own sessions.
+   The primary record still follows the login of this computer, and while the provider refuses the profile its address is the local file's until the next renewal of the token names it.
+   *Amended 2026-12-29 (Review 2 of #4375, #4419):* such an address could still be stored on a further record.
+   The provider named the account of the token without an address, the record held the same token and named no address, and it got the one of the local file.
+   The next verified login of that address then found the record by it and took the place of another account's login, and whom the record serves ran on it.
+   Now an address is written into a further record only when the provider or the token names it for this very token, the hub keeps it beside the record, or a person typed it with the token.
+   `ownlogins.into` holds the rule for every caller and both programs; a write that would add only another address stores nothing (`unchanged`).
+   A primary record without an address gets none from the local file with the token it holds already either.
+   What is not told apart is an address that stands in a record already:
+   - A record that got the local file's address before #4419, and a primary record that a new login stored with it and that its owner released later, look like every other one: neither the sealed body nor the list of the hub says where an address comes from.
+   - The harm needs all of this: the keychain and the local file of one computer named different accounts when the record was written, the provider named no address for that token, and a verified login of the other account is stored on that computer while the person has no primary record.
+   - Then that person's own other login takes the place of the first one in that record, and whom the record serves runs on it; no login of anybody else is reached.
+   - A login of the subscription by its ID (`agent-platform subscriptions login --id <id>`) stores the address of its account and ends the state.
+   *Amended 2026-12-29 (Review 2 of #4350):* several records of the address with a login token and the same use all get the new one, from `claude sync`, `claude watch` and `claude connect`.
+   One alone was renewed, and the next `claude sync` found the token there and left the others stale for ever.
+   All of them are written, instead of one being named as stale, because the hub refuses an account twice for a primary record alone and whom they serve is the same.
+   Each is written only in the state that was compared; one that changed meanwhile or was refused is named in `waiting` and written by the next `claude sync`, and one its owner logged out stays out.
+   A token entered by hand goes into one record, because each such token is a login of its own.
    Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
    Only the state that was compared is written; when it changed, the records are compared again, three times at most.
    Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.

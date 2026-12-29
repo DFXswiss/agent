@@ -4,11 +4,12 @@ The live tables keep their rows, columns, indexes and readers. What the hub dele
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
-unusable. The hub reads `hub.row_history` for three things, the first two through an index:
+unusable. The hub reads `hub.row_history` for four things, the first three through an index:
 
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
+- the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.is_own`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -959,9 +960,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
         # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
-        # changes nothing but its times keeps nothing
+        # changes nothing but its times keeps nothing; the number of the blockers never changes without them
+        # (20261229125830_decision_blockers_total)
         "core_pull_decision": (
-            Kept(ORG, ("repo_id", "number"), bumped=("assessed_at", "facts_built_at", "source_changed_at")),
+            Kept(
+                ORG,
+                ("repo_id", "number"),
+                bumped=("assessed_at", "facts_built_at", "source_changed_at", "blockers_total"),
+            ),
         ),
         # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
         # retry keeps nothing
@@ -1645,6 +1651,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "core_head_write": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
+            " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
+        ),
         "audit_read_wait": (
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
@@ -1965,7 +1976,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261229075000_renewal_generation, 20261229090300_renewal_proof, central/renewals.py); the rows"
             " 20261229090300_renewal_proof opened again, 20261229104700_renewal_reopened_ended ended again and"
             " 20261229123000_renewal_reopened marked (reopened) are kept in hub.row_history by those migrations, so the"
-            " confirmation that takes the place of a marked row's former one loses nothing",
+            " confirmation that takes the place of a marked row's former one loses nothing; so are the open copies"
+            " 20261229133000_renewal_reopened_at ended or marked like their sibling and those"
+            " 20261229170000_renewal_settled ended, and reopened_at, set with the mark, is never cleared",
         ),
         "minted_handover": (
             "kept",

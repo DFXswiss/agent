@@ -263,6 +263,50 @@ describe('the page of every task that took part', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks of other workgroups that took part');
   });
 
+  it('has the hub order the whole list the other way round, kept in the address', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const link = await linkIn(t, t.wg, TASK, EXAMPLE);
+    const other = await linkIn(t, t.wg, OTHER, EXAMPLE);
+    const page = (row: Link, next: string | null) => ({
+      places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: row.tag, answer: { link: row, involved: [], tasks: [] } }],
+      tasks: [{ task_id: row.task_id }],
+      ...PAGE,
+      total: 2,
+      next_before: next,
+    });
+    // the task on the first page took part again before the last one is read, and stands there once more
+    const pages: Record<string, unknown> = {
+      first: page(link, 'second'),
+      second: page(other, 'third'),
+      third: page(link, null),
+    };
+    const ROUTE = 'GET /v1/me/pr-involvement';
+    const query = (target: string) => new URLSearchParams(target.split('?')[1]);
+    t.client.on(ROUTE, (_body, target) =>
+      query(target).get('sort') === 'oldest' ? pages[query(target).get('before') ?? 'first'] : page(other, null),
+    );
+    for (const locale of ['en', 'de'] as const) {
+      mount(t, SCREEN, `${ALL}&org=${t.org}`, locale);
+      const words = locale === 'en' ? ['Newest first', 'Oldest first'] : ['Neueste zuerst', 'Älteste zuerst'];
+      const order = await screen.findByTestId('pulls.responsible.all.sort');
+      expect(order).toHaveTextContent(words[0]!);
+      cleanup();
+      mount(t, SCREEN, `${ALL}&org=${t.org}&sort=oldest`, locale);
+      expect(await screen.findByTestId('pulls.responsible.all.sort')).toHaveTextContent(words[1]!);
+      await waitFor(() => expect(rows()).toEqual([TASK]));
+      readOn('pulls.responsible.all.rows');
+      await waitFor(() => expect(rows()).toEqual([TASK, OTHER]));
+      readOn('pulls.responsible.all.rows');
+      await waitFor(() => expect(rows()).toEqual([OTHER, TASK]));
+      cleanup();
+    }
+    // the order without the parameter is the hub's first one, which the request does not name
+    const sorts = t.client.of(ROUTE).map(({ target }) => query(target).get('sort'));
+    expect(sorts.slice(0, 4)).toEqual([null, 'oldest', 'oldest', 'oldest']);
+  });
+
   it('says no number and never "none" while the oldest of 1,001 epochs is left out, like the list of a workgroup', async () => {
     const t = await taskWorld();
     profile(t);
@@ -532,6 +576,27 @@ describe('the reviews of a release', () => {
       return Math.max(...most) > 10 && !/^\/v1\/scopes\/[^/]+\/events$/.test(path!) ? [target] : [];
     });
     expect(above).toEqual([]);
+    // and none asks for a list without a number: only these requests go without one, each with why it is no list of the
+    // page. A new one belongs here only when the page shows no list of its answer
+    const wg = `/v1/workgroups/${t.wg}`;
+    const noList: Readonly<Record<string, string>> = {
+      'GET /v1/me/credentials/github': 'one record: the account of the person',
+      'GET /v1/wraps': 'the wrapped keys the browser opens names with',
+      'PUT /v1/me/github-account': 'names the account of the person to the hub',
+      [`GET /v1/tasks/${TASK}`]: 'one task',
+      [`GET /v1/orgs/${t.org}/release-reviews`]: 'the two reviews of a release, with at most ten workgroups',
+      [`GET ${wg}/merge-grants`]: 'whether the person holds a grant (`holdsGrant`)',
+      [`GET ${wg}/pulls/DFXswiss/agent/${EXAMPLE.number}/merge-conditions`]: 'a tree the hub bounds to ten a level',
+      [`GET ${wg}/release-approvals`]: 'the one request of the proposed text',
+    };
+    const unbounded = t.client.calls.flatMap(({ method, target }) => {
+      const [path, search] = target.split('?');
+      const query = new URLSearchParams(search);
+      const route = `${method} ${path}`;
+      const bounded = ['limit', 'blockers', 'conditions', 'people'].some((name) => query.has(name));
+      return bounded || route in noList ? [] : [route];
+    });
+    expect(unbounded).toEqual([]);
   });
 
   it('bring at most ten workgroups to the page and every one to its list, the granted ones first', async () => {

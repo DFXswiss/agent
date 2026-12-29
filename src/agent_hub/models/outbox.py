@@ -125,7 +125,7 @@ from agent_hub.outbox.bodies import (
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
-from agent_hub.subscriptions import store
+from agent_hub.subscriptions import order, store
 from agent_hub.usage import binding
 
 RENEWED = "renewed"
@@ -228,7 +228,7 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
         if body.subscription_id is None or body.family is not None:
             _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
         return
-    windows = [entry.model_dump() for entry in body.windows]
+    windows = order.windows_of(entry.model_dump() for entry in body.windows)
     _read(item, [(key, windows, moment(body.fetched_at)) for key in keys])
 
 
