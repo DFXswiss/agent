@@ -3,7 +3,8 @@
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
 // A login that could not be compared with some of the organization's records of its provider names them after the move
-// (`NotComparedNote`), until the user closes that; so does a move at an older hub that did not take whom it serves.
+// (`NotComparedNote`), until the user closes that; so does a move at an older hub that did not take whom it serves,
+// and a way back that left the user's own sessions without a login of its provider.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { moveBack, type Moved, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
@@ -51,7 +52,7 @@ function MoveForm({
       setBusy(false);
       return;
     }
-    if (done.notCompared.length > 0 || done.useNotTaken) setMoved(done);
+    if (done.notCompared.length > 0 || done.useNotTaken || done.noOwnLogin) setMoved(done);
     else onMoved();
   };
   // moved: the caller reads its list again once the user closed what is left to say
@@ -61,6 +62,11 @@ function MoveForm({
         {moved.useNotTaken && (
           <p role="status" data-testid="submove.use-not-taken">
             {t('subscription-login.move.use-not-taken')}
+          </p>
+        )}
+        {moved.noOwnLogin && (
+          <p role="status" data-testid="submove.no-own-login">
+            {t('subscription-login.move.no-own-login')}
           </p>
         )}
         {moved.notCompared.length > 0 && (

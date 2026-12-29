@@ -1142,7 +1142,8 @@ def test_the_switch_guards_the_further_record_of_a_move(desk: Any) -> None:
         back, started = _transfer(studio, other, "to_user", further)
         assert started.status_code == 200, started.text
         returned = desk.record(other, KIND, record_id=further, version=3, body=PROGRAM_LOGIN)
-        assert _item(studio, other, back, returned, 2).json() == {"state": "done", "version": 3}
+        done = {"state": "done", "version": 3, "own_sessions": False}  # the item names no use
+        assert _item(studio, other, back, returned, 2).json() == done
     assert _held(studio) == [(primary, True, 1)]
     # on again, the pending item goes on: the organization logged in meanwhile, so the login becomes a further record
     assert _item(studio, admin, job, _sealed(studio, admin, own, 2), 1).json() == {"state": "done", "version": 2}

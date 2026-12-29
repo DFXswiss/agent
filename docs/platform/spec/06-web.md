@@ -5567,6 +5567,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - "Move to an organization" is an action on the card of every own subscription, the one of the own sessions included, on this page alone (rule E-61).
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
+  When it leaves the person's own sessions without a login of the provider (`own_sessions` false), the page says so and what to do, until the person closes the message.
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
   the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.

@@ -1329,8 +1329,11 @@ The owner ordered that no difference between the kinds remains.
    Back at the person a record of either program is the login of the own sessions again while the person holds none of its kind, else a further one.
    The first program's came back as a further one before, so a move there and back took the login away from the own sessions.
    A record whose use names the pool, an organization or the person stays a further one all the same: a chosen use ends the mark, and with the mark it would be taken from those it serves (`orgowned._returns_further`).
-   In doubt it is a further one too: when the item names no use, as an older client's, and while a device of the person has not announced `subscriptions.own_words`, because the hub cannot read whether the sealed body holds a name or a note, with which an older runner takes a primary record for a further one.
-   Both programs follow this one rule.
+   In doubt it is a further one too, when the item names no use, as an older client's.
+   A device of the person that has not announced `subscriptions.own_words` counts only where its runner misreads the record: a primary record of the first program with a name, a note or a use, which it takes for a further one.
+   The hub cannot read the sealed body, so the client says whether it holds one of them (`own_words`); without the word it may.
+   No runner misread the second program's record, so its devices are not asked; before, an outdated device took either program's login away from the own sessions.
+   No runner serves the own sessions from a further record yet, so the answer names it when they have no login of the kind afterwards (`own_sessions` false), and the web and the agent tool tell the person.
    The marks of a used-up quota and the newest reading that the hub keeps under the owner of a primary record go with it: to its ID when it leaves (`store.carry`), back to the owner when it returns as the primary one (`store.carry_back`).
    Without them the organization's sessions were placed on a used-up login.
 3. **An open login holds the move up for either program** (`409 conflict`, `in_use`).
@@ -1357,7 +1360,7 @@ The owner ordered that no difference between the kinds remains.
 What stays different: `--program` is the short form for the second program's own login, `--id` names a subscription of either one.
 A hub from before answers the move of the first program's primary record with `400 request_invalid`, and nothing moves.
 
-No table or feature token changes; the one new field is `logout` (`contracts/changes/SUBSCRIPTION-LOGOUT-SAID.md`).
+No table or feature token changes; the new fields are `logout` (`contracts/changes/SUBSCRIPTION-LOGOUT-SAID.md`), and `own_words` with the answer `own_sessions` (`contracts/changes/SUBSCRIPTION-WAY-BACK-SAID.md`).
 
 ## What remains before the preferred model applies
 

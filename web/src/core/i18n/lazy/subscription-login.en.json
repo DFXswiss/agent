@@ -151,6 +151,7 @@
   "move.back.confirm": "The subscription moves back to you with its login. The organization's sessions no longer use it, and its other admins no longer manage it.",
   "move.running": "Moving the subscription…",
   "move.use-not-taken": "The subscription was moved, but this hub is older and did not take whom it serves. Check that on the subscription and set it again after the hub's next update.",
+  "move.no-own-login": "The subscription is yours again, but your own sessions have no login of this provider: it serves others, or it has a name or a note and one of your devices still runs an older version. Log in under “Model access”, or move it to the organization and back once more after the next release of the devices.",
   "move.failed": "The subscription was not moved: {reason}",
   "refusal.same_account": "The organization already has a subscription of the same account; both would share one quota.",
   "refusal.no_address": "One of the two logins names no address, so the accounts could not be compared.",

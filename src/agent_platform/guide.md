@@ -2905,8 +2905,10 @@ starts: one of an account that is there already stays yours (`same_account_as`),
 The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
 either agent program, the one of your own sessions too, and `--back --id <subscription>` brings one back that you moved
-there, also from the web; it is the one of your own sessions again while you hold no other, its use names nobody and
-every device of yours runs a current runner, else a further one.
+there, also from the web; it is the one of your own sessions again while you hold no other and its use names nobody, else a further one.
+A Claude subscription with a name or a note also stays a further one while a device of yours runs an older runner.
+`own_sessions` false in an entry of `moved`: your own sessions have no login of that program now; log in with
+`claude login` or `program login`, or, once your devices are updated, move it there and back again.
 It waits for a due renewal (`renewal_due`) as below, and `hub_refused` with `in_use` means that a login of it still runs:
 finish it or wait until it expired, then go on with `--job <transfer_id>`.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the

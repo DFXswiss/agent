@@ -240,7 +240,10 @@ def _move(studio: Studio, direction: str, record: Json, version: int, use: Json 
     job, started = second_program._transfer(studio, studio.scene.admin, direction, record_id)
     assert started.status_code == 200, started.text
     moved = second_program._item(studio, studio.scene.admin, job, record, version - 1, use=use)
-    assert moved.json() == {"state": "done", "version": version}, moved.text
+    answer = moved.json()
+    left = answer.pop("own_sessions", None)  # only a way back that leaves the own sessions without a login says so
+    assert answer == {"state": "done", "version": version}, moved.text
+    assert left is None or (left is False and direction == "to_user")
 
 
 def _moved_mirror(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
@@ -390,7 +393,11 @@ def test_no_login_of_the_organization_brings_back_what_a_person_removed(desk: An
         assert (held.status_code, held.json()["detail"]) == (409, {"reason": "in_use"})
         with storing(studio.hub.pool) as connection:
             assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(admin.id)) == 1
-        assert second_program._item(studio, admin, job, returned, 2).json() == {"state": "done", "version": 3}
+        assert second_program._item(studio, admin, job, returned, 2).json() == {
+            "state": "done",
+            "version": 3,
+            "own_sessions": False,
+        }
     else:
         _move(studio, "to_user", _own(studio, kind, record_id, 3), 3)
     assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200

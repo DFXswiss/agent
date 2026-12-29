@@ -55,6 +55,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - An entry of `moved` says `use_not_taken` when the hub is older and did not take whom the moved record serves: the
   sealed record names it, and the hub's list may show another use until it is set again.
+  An entry of a way back says `own_sessions: false` when the hub left the caller's own sessions without a login of its
+  program: the record serves others, or it has a name or a note and a device of the caller runs an older runner.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
@@ -871,6 +873,8 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             subscriptions.explain(error)
             raise
         moved = {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+        if answer.get("own_sessions") is False:
+            moved["own_sessions"] = False
         return moved if taken else {**moved, "use_not_taken": True}
 
 
@@ -889,27 +893,35 @@ def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> 
         del body["use"]
 
 
+OWN_FIELDS = ("name", "note", "use")
+"""The fields with which a runner without `subscriptions.own_words` takes a primary record of the first program for a
+further one."""
+
+
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
     """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
     one the empty use, since a person's record without a use serves nobody; none for an organization's record of the
-    second program without one, which serves that organization."""
-    if "use" in body:
-        return {"use": dict(body["use"])}
-    return {} if target is None else {"use": {"pool": False, "orgs": []}}
+    second program without one, which serves that organization. Back at a person it also says whether the body holds
+    words of its owner (`OWN_FIELDS`), which the hub cannot read."""
+    used: dict[str, Any] = {"use": dict(body["use"])} if "use" in body else {}
+    if target is None:
+        return used
+    own_words = any(name in body for name in OWN_FIELDS)
+    return {"use": {"pool": False, "orgs": []}, **used, "own_words": own_words}
 
 
 def _put_item(account: Account, url: str, item: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Store a moved record: the hub's answer, and False when it did not take the item's `use`. A hub from before
-    `expected_sig` refuses that field and is asked once more without it (`sublist.put_known`), one from before
-    2026-12-27 its `use` as well, which is then left out too. The answer to a field a hub does not know is the pointer
-    of the object that holds it, here the whole body (`""`). `/use` is the refusal of a hub that knows the field and not
-    this use, and stands as every other one."""
+    `own_words` or `expected_sig` refuses that field and is asked once more without it (`sublist.put_known`), one from
+    before 2026-12-27 its `use` as well, which is then left out too. The answer to a field a hub does not know is the
+    pointer of the object that holds it, here the whole body (`""`). `/use` is the refusal of a hub that knows the field
+    and not this use, and stands as every other one."""
     try:
-        return sublist.put_known(account, url, item, ("expected_sig",)), True
+        return sublist.put_known(account, url, item, ("own_words", "expected_sig")), True
     except PlatformError as error:
         if "use" not in item or not sublist.unknown_field(error):
             raise
-    known = {name: value for name, value in item.items() if name not in ("expected_sig", "use")}
+    known = {name: value for name, value in item.items() if name not in ("own_words", "expected_sig", "use")}
     return account.call("PUT", url, known), False
 
 

@@ -1633,6 +1633,8 @@ class TransferItemBody(BaseModel):
     addresses: Addresses | None = None
     use: UseBody | None = None
     """The mirror of the moved record's sealed use, only with `record` (`_moved_use`); None from an older client."""
+    own_words: Annotated[bool, Field(strict=True)] | None = None
+    """Whether the sealed body holds a name, a note or a use, only with `record`; None from an older client."""
 
 
 Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
@@ -1749,7 +1751,10 @@ async def put_subscription_transfer_item(
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     if body.use is not None and body.record is None:
         raise HubError("request_invalid", detail={"pointers": ["/use"]})
+    if body.own_words is not None and body.record is None:
+        raise HubError("request_invalid", detail={"pointers": ["/own_words"]})
     ended: list[str] = []
+    left: list[bool] = []
 
     def work(connection: Any) -> tuple[records.Change | None, UUID | None, Effects]:
         effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
@@ -1782,8 +1787,10 @@ async def put_subscription_transfer_item(
             create_further=_creates_program(context),
             given=given(body.address, body.addresses, needed=True),
             use=None if body.use is None else (body.use.pool, body.use.orgs),
+            own_words=body.own_words,
         )
         owner = orgowned.moved_record(connection, record_id)
+        left.append(orgowned.without_login(connection, owner))
         if change.stored:
             _moved_use(connection, owner, body.use, now)
         if change.stored:
@@ -1800,7 +1807,9 @@ async def put_subscription_transfer_item(
     assert owner_id is not None  # a stored or repeated item names its record's owner
     await _after(context, change, owner_id, [])
     effects.flush()
-    return {"state": "done", "version": change.version}
+    # a record that came back and serves no own session, while no other login does: the person is told
+    outcome = {"own_sessions": False} if left[-1] else {}
+    return {"state": "done", "version": change.version, **outcome}
 
 
 @router.post(

@@ -314,10 +314,16 @@ NOBODY: Json = {"pool": False, "orgs": []}
 """The use a client names for a record without one that comes back to a person."""
 
 
-def _item(studio: Studio, person: Any, job: str, record: Json, expected: int, use: Json | None = None) -> Any:
+def _item(
+    studio: Studio, person: Any, job: str, record: Json, expected: int, use: Json | None = None, **said: Any
+) -> Any:
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record['header']['id']}"
-    body: Json = {"record": record, "expected_version": expected}
+    body: Json = {"record": record, "expected_version": expected, **said}
     return person.browser.put(url, json=body if use is None else {**body, "use": use})
+
+
+NO_LOGIN = {"own_sessions": False}
+"""What the answer of a way back adds when it left the person's own sessions without a login of the kind."""
 
 
 def _own_words(studio: Studio) -> None:
@@ -1599,7 +1605,7 @@ def test_an_open_login_request_of_the_organization_holds_the_way_back(desk: Any)
     held = _item(studio, second, back, returned, 3)
     assert (held.status_code, held.json()) == IN_USE
     assert _expire(studio, second) == 1
-    assert _item(studio, second, back, returned, 3).json() == {"state": "done", "version": 4}
+    assert _item(studio, second, back, returned, 3).json() == {"state": "done", "version": 4, **NO_LOGIN}
     assert _store(studio, _record(studio, scene.device), 0, request_id=request_id).status_code == 403
     assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
 
@@ -1671,11 +1677,25 @@ def test_the_login_of_the_own_sessions_moves_and_comes_back_for_either_program(d
     assert second.browser.get(mine).json() == {"record": returned}
 
 
-@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
-def test_a_login_comes_back_as_a_further_one_while_a_device_of_the_person_is_older(desk: Any, kind: str) -> None:
-    """The hub cannot read whether the sealed body holds a name or a note, with which a runner without
-    `subscriptions.own_words` takes a primary record for a further one: in doubt it stays a further one, for either
-    program, and no other record becomes the login of the own sessions."""
+@pytest.mark.parametrize(
+    ("kind", "words", "kept"),
+    [
+        ("claude_subscription", False, True),
+        ("claude_subscription", True, False),
+        ("claude_subscription", None, False),
+        (KIND, False, True),
+        (KIND, True, True),
+        (KIND, None, True),
+    ],
+)
+def test_the_way_back_while_a_device_of_the_person_is_older(
+    desk: Any, kind: str, words: bool | None, kept: bool
+) -> None:
+    """A runner without `subscriptions.own_words` takes a primary record of the first program with a name, a note or a
+    use for a further one, and none of the second program. So the device counts only there, and not when the client says
+    that the body holds none of them (`own_words`): the login is the one of the own sessions again, for either program.
+    Where it stays a further one the answer says that the own sessions have no login, a repeat as well.
+    Red before: either program lost the login while one device was older, and nothing said so."""
     studio = Studio(desk)
     second = studio.promote(studio.scene.writer)
     _first_key(studio, second)
@@ -1689,10 +1709,39 @@ def test_a_login_comes_back_as_a_further_one_while_a_device_of_the_person_is_old
         "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", OWN_WORDS, studio.scene.device.id
     )
     back = _job(studio, second, "to_user", record_id, f"back={job}")
-    returned = desk.record(second, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-    assert _item(studio, second, back, returned, 2, NOBODY).json() == {"state": "done", "version": 3}
+    body = {**PROGRAM_LOGIN, "name": "Mine"} if words else PROGRAM_LOGIN
+    returned = desk.record(second, kind, record_id=record_id, version=3, body=body)
+    said = {} if words is None else {"own_words": words}
+    done = {"state": "done", "version": 3, **({} if kept else NO_LOGIN)}
+    for _repeat in range(2):
+        answer = _item(studio, second, back, returned, 2, NOBODY, **said)
+        assert answer.json() == done, answer.text
+    assert _owner(studio, record_id) == [(second.id, "user", kept, 3)]
+    assert second.browser.get(mine).status_code == (200 if kept else 404)
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_login_that_comes_back_for_others_says_that_the_own_sessions_have_none(desk: Any, kind: str) -> None:
+    """A use that names somebody keeps the record a further one for either program, and the answer says that the
+    person's own sessions have no login of the kind. `own_words` goes only with a record."""
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    own = desk.record(second, kind, body=PROGRAM_LOGIN)
+    record_id, mine = str(own["header"]["id"]), f"/v1/me/credentials/{kind}"
+    assert second.browser.put(mine, json={"record": own, "expected_version": 0}).status_code == 200
+    job = _job(studio, second, "to_org", record_id)
+    assert _item(studio, second, job, _sealed(studio, second, kind, record_id, 2), 1).status_code == 200
+    _own_words(studio)
+    back = _job(studio, second, "to_user", record_id, f"back={job}")
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{back}/items/{record_id}"
+    refused = second.browser.put(url, json={"failed": "unreadable", "own_words": True})
+    assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/own_words"]})
+    use = {"pool": False, "orgs": [studio.org]}
+    returned = desk.record(second, kind, record_id=record_id, version=3, body={**PROGRAM_LOGIN, "use": use})
+    answer = _item(studio, second, back, returned, 2, use, own_words=True)
+    assert answer.json() == {"state": "done", "version": 3, **NO_LOGIN}, answer.text
     assert _owner(studio, record_id) == [(second.id, "user", False, 3)]
-    assert second.browser.get(mine).status_code == 404
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", KIND])
@@ -2026,7 +2075,8 @@ def test_a_login_bound_in_its_requests_row_never_moves_while_the_request_is_open
     assert (refused.status_code, refused.json()) == IN_USE
     assert _previous_hub_item(studio, job, record_id) == "subscription_transfer_item_login_open"
     assert _expire(studio, second) == 1
-    assert _item(studio, second, job, moved, version).json() == {"state": "done", "version": version + 1}
+    left = {} if direction == "to_org" else NO_LOGIN  # the item names no use
+    assert _item(studio, second, job, moved, version).json() == {"state": "done", "version": version + 1, **left}
     expected = "org" if direction == "to_org" else "user"
     assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [
         (record_id, expected)
@@ -2158,7 +2208,7 @@ def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any
     assert len({at for _job, _seq, at in done}) == 1  # one clock value: `updated_at` orders nothing
     last = _job(studio, admin, "to_user", record_id, f"back={again}")
     home = studio.desk.record(admin, KIND, record_id=record_id, version=5, body=PROGRAM_LOGIN)
-    assert _item(studio, admin, last, home, 4).json() == {"state": "done", "version": 5}
+    assert _item(studio, admin, last, home, 4).json() == {"state": "done", "version": 5, **NO_LOGIN}
     assert studio.rows(
         "SELECT done_seq FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
         last,
