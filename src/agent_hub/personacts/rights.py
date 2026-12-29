@@ -17,11 +17,15 @@
   locks the person's present record first and their account after it, both until the transaction ends. A proof takes the
   record for itself, a decision shares it with other decisions, and every write of the record takes it before it clears
   the proof: of a proof, a decision and a write of the record one waits for the other, also while the person has no
-  account row yet. One order for everybody: the person's row (`requests.store.lock_user`,
+  account row yet. That row is nothing to lock then, so who names an account takes the person's row first (`routes`),
+  which an order and an approval hold. An act was ordered for a named account, so `proven` and `confirm` find the row.
+  One order for everybody: the person's row (`requests.store.lock_user`,
   `credentials.records.lock_owner`), their device requests, the act, the record, the account, the audit. Who needs none
   of the first ones begins further on, and nobody goes back. ADR-3819 lists every pair of writers.
 - **An older hub** counts `proven_account`, which names no record. The database keeps that column null whoever writes,
-  so an older hub, beside this one or after a rollback, has no proof and refuses what needs one.
+  so an older hub, beside this one or after a rollback, has no proof: it reads, shows and writes no pull request outside
+  the kept repositories. It asks for none before a re-run there, as before. ADR-3819 names what each pairing of an
+  older hub or executor does ("Consequences").
 - **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
   of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
   GitHub does not list has none (`none`). A failed read leaves the rights to age out. A pass takes the repositories
@@ -152,7 +156,8 @@ class Right:
 
 
 def name(connection: Connection, user: UUID, account: int, now: datetime) -> bool:
-    """The person's client names the account of the person's record; False when it is the kept one already."""
+    """The person's client names the account of the person's record; False when it is the kept one already. The caller
+    holds the person's row (module docstring, "Held")."""
     params = {"user": user, "account": account, "now": now}
     return connection.execute(_NAME, params).fetchone() is not None
 
@@ -186,8 +191,8 @@ def proven(connection: Connection, user: UUID, record: bytes) -> int | None:
 
 def hold(connection: Connection, user: UUID) -> None:
     """Keep the person's present record and their account as they are until the transaction ends (module docstring,
-    "Held"). The caller holds the person's row, without which no record of theirs is written either. While they have no
-    account row, only a name can be stored meanwhile, which proves nothing: a proof waits for the record."""
+    "Held"). The caller holds the person's row, without which no record of theirs is written and no account is named:
+    while they have no account row, a name waits for that row and a proof for the record."""
     for statement in _HOLD:
         connection.execute(statement, {"user": user})
 

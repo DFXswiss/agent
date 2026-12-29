@@ -922,7 +922,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold and the caller did not name; read audit `read.org.person_acts`.
     `outside` is null for a pull request the hub keeps.
     For one the caller named (`POST /v1/orgs/{org}/person-pulls`) it is `{outcome, waiting, asked_at, read_at, methods, method, ruled}`: `outcome` `read`, `unread` (GitHub did not answer), `unknown` (GitHub shows the platform or this person no such pull request) or null before the first read, `waiting` while a read is due,
-    `methods` the merge methods the repository's settings allow and `method` the proposed one, null while they are not known, and `ruled` those of `methods` a rule of the base excludes.
+    `methods` the merge methods the repository's settings allow and `method` the proposed one, null while they are not known, and `ruled` those of `methods` a rule of the base excludes, all of them where it requires the merge queue.
     Unless the outcome is `read`, `state`, `draft`, `base`, `head`, `head_sha` and `node_id` are null and `acts` is empty; `right` is then the one of that read.
     Everything of it is stored by the job `personacts.pulls`, the acts included; the request computes none (E-101).
     While GitHub did not name the caller's account to the central executor for the token of their present `github` record (`right.reason` `account_unconfirmed`), nothing is read and the outcome is null for every pull request alike.
@@ -3665,6 +3665,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
 - Endpoint: `PUT /v1/me/github-account` **(new, ADR-3726, ADR-3819)**
   - Right: user; a session `403 mode_needs_instruction`
   - Request → Response: `{account_id}` → `{}`: the caller's client names the GitHub account of the caller's own `github` record, which the hub cannot open (`hub.github_account`); the same account again changes nothing.
+    It takes the person's row first, as an order and an approval of the person do, so one waits for the other.
     A name proves nothing: it decides what the page offers, the central executor confirms the account it opened before every write, and GitHub judges the write.
     For a repository the hub does not keep a name alone shows nothing: GitHub has to name the account first (`credential.check` of the kind `github`).
     Another account than the kept one is unconfirmed and unproven again; no audit row of its own beside the write log

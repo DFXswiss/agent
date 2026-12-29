@@ -822,6 +822,8 @@ def test_a_kept_repository_awaits_no_read(checkpoints: Checkpoints) -> None:
 
 SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
 """A rule of the base: it excludes every other method, for everybody who may not pass it."""
+QUEUE = [{"type": "merge_queue"}]
+"""A rule of the base that takes every direct merge."""
 
 
 @pytest.mark.parametrize(
@@ -831,9 +833,12 @@ SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": 
         ({**SETTINGS, "allow_merge_commit": False}, [], ["squash"], "squash", []),
         (dict.fromkeys(SETTINGS, False) | {"allow_rebase_merge": True}, [], ["rebase"], "rebase", []),
         (SETTINGS, SQUASH_ONLY, ["merge", "squash"], "squash", ["merge"]),
-        (SETTINGS, [{"type": "merge_queue"}], ["merge", "squash"], "merge", ["merge", "squash"]),
+        (SETTINGS, QUEUE, ["merge", "squash"], "merge", ["merge", "squash"]),
         (SETTINGS, GitHubAppError("server"), ["merge", "squash"], "merge", ["merge", "squash"]),
         ({}, SQUASH_ONLY, ["merge", "squash", "rebase"], "squash", ["merge", "rebase"]),
+        ({}, QUEUE, ["merge", "squash", "rebase"], "merge", ["merge", "squash", "rebase"]),
+        ({}, [*SQUASH_ONLY, *QUEUE], ["merge", "squash", "rebase"], "merge", ["merge", "squash", "rebase"]),
+        ({}, GitHubAppError("server"), None, None, []),
         ({}, [], None, None, []),
         (dict.fromkeys(SETTINGS, False), [], None, None, []),
     ],
@@ -845,6 +850,9 @@ SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": 
         "a merge queue",
         "rules that did not read",
         "a rule without settings",
+        "a merge queue without settings",
+        "a rule and a merge queue without settings",
+        "unread rules without settings",
         "not said",
         "none",
     ],
@@ -858,7 +866,7 @@ def test_the_methods_github_allows_are_read_with_the_pull_request(
 
 @pytest.mark.parametrize(
     "rules",
-    [SQUASH_ONLY, [{"type": "merge_queue"}], GitHubAppError("server")],
+    [SQUASH_ONLY, QUEUE, GitHubAppError("server")],
     ids=["a rule", "a merge queue", "unread rules"],
 )
 def test_a_method_only_a_rule_excludes_is_a_condition_github_judges(checkpoints: Checkpoints, rules: Any) -> None:
@@ -886,6 +894,29 @@ def test_a_rule_that_came_up_after_the_order_ends_it(checkpoints: Checkpoints, r
     acts.seen(GitHub(rules=rules))
     assert acts.may(request)[1]["reason"] == "conditions_changed"
     assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+def test_a_merge_queue_is_a_condition_also_while_github_hides_the_settings(checkpoints: Checkpoints) -> None:
+    """In the order and in the new read right before the write. Red before: with the settings hidden the queue was lost,
+    and the merge had no condition the person passed over."""
+    acts = Outside(checkpoints)
+    acts.seen(GitHub(settings={}))
+    request = acts.ordered_merge(method="squash")
+    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+    acts.seen(GitHub(settings={}, rules=QUEUE))
+    assert acts.may(request)[1]["reason"] == "conditions_changed"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+    for method in ("merge", "squash", "rebase"):
+        status, body = acts.merge(method=method)
+        assert (status, body["detail"]) == (
+            409,
+            {"reason": "conditions_changed", "open_conditions": [store.METHOD_RULED]},
+        )
+    request = acts.ordered_merge(store.METHOD_RULED, method="squash")
+    _older(acts)
+    assert acts.may(request)[1]["reason"] == "read_awaited"
+    assert acts.read(GitHub(settings={}, rules=QUEUE)) == 1
+    assert acts.may(request)[1]["act"]["method"] == "squash"
 
 
 def test_a_method_github_does_not_allow_is_refused_with_the_ones_it_does(checkpoints: Checkpoints) -> None:

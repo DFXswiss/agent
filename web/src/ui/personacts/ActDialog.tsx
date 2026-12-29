@@ -80,14 +80,13 @@ export function ActDialog({
   const usual = order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash';
   const [methods, setMethods] = useState(asked.methods ?? METHODS);
   const [method, setMethod] = useState<Method>(asked.method ?? usual);
-  const [made, setMade] = useState<PersonAct | null>(null);
   const conditions = order.act === 'merge' && ruled.includes(method) ? [...held, METHOD_RULED] : held;
   const shown = usePlacePages(conditions);
   const limit = limitOf(order.act, conditions);
   const run = async () => {
     try {
       const wanted = order.act === 'merge' ? { ...order, method } : order;
-      setMade(await orderAct(app.tasks, org, wanted, conditions, asked));
+      return await orderAct(app.tasks, org, wanted, conditions, asked);
     } catch (caught) {
       const open = openConditions(caught);
       const allowed = allowedMethods(caught);
@@ -115,7 +114,7 @@ export function ActDialog({
       danger={conditions.length > 0}
       ready={shown.all}
       run={run}
-      onDone={() => onDone(made!)}
+      onDone={onDone}
       onClose={onClose}
       errorText={() => <p className="m-0">{refused}</p>}
     >

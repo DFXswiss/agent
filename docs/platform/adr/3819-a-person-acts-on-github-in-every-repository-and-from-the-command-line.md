@@ -98,8 +98,9 @@ Every line locks the record before the account.
 | Decision about a write | another decision | both share the record and the account | none waits |
 | Another account named, also by a hub or an executor from before | nothing | account | no proof |
 | Another account named | a proof or a decision | account | the later one waits; the proof ends when another account comes after it |
+| An account named (`PUT /v1/me/github-account`) | an order or an approval, with or without an account row | both the person's row first | the later one waits |
 | A proof of a hub from before (`proven_account`) | a change of the record, in either order, with or without an account row | account | the value is null whoever commits last: that hub counts no proof |
-| A proof of a hub from before | the migration | the migration takes the whole table | what was stored before is cleared once, what comes later is null |
+| A proof of a hub from before | the migration | the migration takes all its tables at once and waits holding none | what was stored before is cleared once, what comes later is null |
 | A restore of a backup | nothing: it holds every table alone | all tables | the proof of the file with the record of the file; `proven_account` null |
 
 A generation number of the record was considered and not taken.
@@ -127,7 +128,8 @@ The hub reads the merge methods with the pull request, and tells two things apar
   The merge then has the condition `method_ruled`, which the person passes over like every other one, and GitHub judges it (rule E-102).
 
 It proposes one in the order of its own merges, first among those no rule excludes: a merge commit, then squash, then what is allowed.
-While the methods are not known, GitHub judges the method.
+Where GitHub hides the settings and a rule of the base names methods or requires the merge queue, every method counts as allowed, and those the rule excludes have the condition.
+While neither is known, GitHub judges the method.
 
 ### The one draft
 
@@ -174,7 +176,7 @@ There is no feature switch.
 | --- | --- |
 | Somebody names another person's account to see its repositories | GitHub names the account of the token; before that nothing is read or shown |
 | A person writes a foreign number into their own record | the number in the record plays no part, only GitHub's answer does |
-| A proof that outlives its record | every write of the record clears it, it holds for the ID and the signature of the present record alone, and a late answer about another one is refused |
+| A proof that outlives its record | every write of the record clears it, and it holds only for the ID and signature of the present record |
 | A record whose token belongs to another account than its number | the executor names the record before a write, and the hub permits only the account GitHub named for it |
 | A forged confirmation | needs the person's passkey and the signature of the person's identity |
 | A replayed request | one request ID, one use of a confirmation, one permission to write |
@@ -201,15 +203,24 @@ The names of the repository, base and head of such a pull request are stored in 
   The order reserves these bases; github.com stays the way for them.
 - The one read of the central executor for the proof is a check of a credential, as `credential.check` makes for every other kind, and no read of a repository (rule E-93).
 - The migration comes before the hub, the hub before the central executor.
-  Until the central executor is updated it answers the proof `failed`, so no repository outside the kept ones opens and nothing is written there, and it refuses a re-run of the failed jobs alone (`act_invalid`, nothing written).
-  In a kept repository an executor from before this change names no record and writes as ADR-3726 decided, by the number the record holds.
+  From the migration on the database keeps `proven_account`, the proof a hub from before this change counts, null: such a hub, beside this one during a rollout or after a rollback, has no proof at all.
+  What each pairing writes then is in the table below; "outside" is a repository the hub does not keep.
+- With both from before, a re-run outside still goes through without a proof: the person names their account and passes over `run_unread`, and GitHub judges the token.
+  This pairing is no worse than before this change, which orders the same re-run the same way; its acts on a pull request outside are refused, where they were possible before.
+- While either of the two is from before, no pull request outside is written.
+  An older hub reads and shows none either (`account_unconfirmed`), and it refuses the rollout of a release merged on GitHub without a merge grant.
+  An older executor answers the proof `failed`, so with it no pull request outside is read or shown anew.
+  Only one from before `failed_only` refuses a re-run of the failed jobs alone (`act_invalid`, nothing written).
+- In a kept repository an executor from before names no record and writes as ADR-3726 decided, by the number the record holds.
   The token it writes with may then belong to another account than the record names: the hub judges the named account, and GitHub judges the token's.
-  An updated central executor ends that.
-- A hub from before this change counts a proof without a record (`proven_account`).
-  From the migration on the database keeps that column null, so such a hub, beside this one during a rollout or after a rollback, has no proof at all.
-  It fails closed: outside the kept repositories it reads, shows and writes nothing, and it refuses the rollout of a release merged on GitHub without a merge grant.
-  Its acts in a kept repository stay as ADR-3726 decided, and only the hub with this change opens the rest again.
-  An updated executor with an older hub writes nothing (`act_invalid`).
+  With this hub and this executor that is over.
+
+| Hub | Executor | Acts on a pull request | Re-run |
+| --- | --- | --- | --- |
+| before | before | kept: as ADR-3726 decided; outside: none | kept: as ADR-3726 decided; outside: with the named account, without a proof |
+| before | this one | none, the hub refuses the unknown field (`act_invalid`) | none, for the same reason |
+| this one | before | kept: as ADR-3726 decided; outside: none | kept: as ADR-3726 decided; outside: none (`account_unconfirmed`) |
+| this one | this one | only with a proof of exactly the present record | only with a proof of exactly the present record |
 
 ## Alternatives
 

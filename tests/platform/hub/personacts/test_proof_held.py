@@ -374,6 +374,37 @@ def test_a_proof_waits_for_a_decision_also_while_there_is_no_account(checkpoints
         assert not _waits(proving, lambda: _proof(proving, acts))
 
 
+@pytest.mark.parametrize("row", [True, False], ids=["named", "no account row"])
+def test_naming_an_account_waits_for_a_decision_also_while_there_is_none(checkpoints: Checkpoints, row: bool) -> None:
+    """Red before without an account row: nothing was locked, so a person who named one account and then another one
+    between what a decision reads had it judge two of them."""
+    acts = _person(checkpoints, row=row)
+    writer = UUID(acts.writer.id)
+    seen: list[Any] = []
+
+    def account(connection: Connection) -> int | None:
+        return rights.of(connection, writer, UUID(acts.org), "dfxswiss/example", acts.hub.clock()).account
+
+    def puts() -> list[int]:
+        sent = [acts.writer.browser.put("/v1/me/github-account", json={"account_id": i}) for i in (404, ANOTHER)]
+        return [answer.status_code for answer in sent]
+
+    with acts.hub.pool.connection() as deciding, ThreadPoolExecutor(max_workers=1) as threads:
+        with deciding.transaction():
+            store.hold(deciding, writer, acts.hub.clock())
+            seen.append(account(deciding))
+            naming = threads.submit(puts)
+            held = "SELECT count(*) FROM pg_stat_activity WHERE %s::int = ANY(pg_catalog.pg_blocking_pids(pid))"
+            end = time.monotonic() + 10
+            while acts.desk.rows(held, deciding.info.backend_pid) == [(0,)]:
+                assert time.monotonic() < end and not naming.done()
+                time.sleep(0.01)
+            seen.append(account(deciding))
+        assert naming.result(10) == [200, 200]
+        assert seen == [ACCOUNT if row else None] * 2
+        assert account(deciding) == ANOTHER
+
+
 def test_the_first_record_primary_again_is_not_proven_by_its_old_proof(checkpoints: Checkpoints) -> None:
     """Red before: record A proven, B made primary, A made primary again: A has its old signature, and the old proof
     counted again, so an act was written that GitHub was not asked about."""
@@ -495,13 +526,48 @@ STEM = "20261228231500_person_proof_record"
 PERSON = "0190f0f0-0000-7000-8000-0000000000a1"
 
 
-def test_the_migration_ends_every_proof_of_before(hub_db: HubDatabase, tmp_path: Path) -> None:
+def _migrated_before(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The database of the hub from before the proof of a record."""
     previous = tmp_path / "previous"
     previous.mkdir()
     before = [path for path in Path(migrate.__file__).with_name("migrations").glob("*.sql") if path.stem < STEM]
     for path in before:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(before)}", 0)
+
+
+TABLES = ["person_pull", "github_account"]
+
+
+@pytest.mark.parametrize("tables", [TABLES, TABLES[::-1]], ids=["as the job", "as a page"])
+def test_the_migration_ends_in_no_deadlock_with_a_running_hub(
+    hub_db: HubDatabase, tmp_path: Path, tables: list[str]
+) -> None:
+    """A hub from before reads the tables in either order. Red before with the first one: the migration held the
+    account's table and waited for the pull requests, which that hub held."""
+    _migrated_before(hub_db, tmp_path)
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND (wait_event = 'PgSleep' OR cardinality(pg_catalog.pg_blocking_pids(pid)) > 0)"
+    )
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.writer_role) as reader,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        with reader.transaction():
+            reader.execute(f"SELECT count(*) FROM hub.{tables[0]}")
+            running = threads.submit(run_migrate, hub_db.migrate_env())
+            end = time.monotonic() + 30
+            while admin.execute(waiting).fetchone() == (0,):
+                assert time.monotonic() < end and not running.done()
+                time.sleep(0.01)
+            reader.execute(f"SELECT count(*) FROM hub.{tables[1]}")
+        assert running.result(60) == (f"applied {len(load_migrations())}", 0)
+
+
+def test_the_migration_ends_every_proof_of_before(hub_db: HubDatabase, tmp_path: Path) -> None:
+    _migrated_before(hub_db, tmp_path)
     at = datetime(2026, 12, 28, 10, 0, tzinfo=UTC)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         writer.execute(

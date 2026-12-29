@@ -14,14 +14,43 @@
 --
 -- `proven_account`, the proof without a record, is dead: `github_account_proof` sets it to null in every write of an
 -- account, whoever writes, also in a restore, and the ones of before are cleared here once. The previous hub code,
--- beside this one during a rollout or after a rollback, therefore stores and counts no proof, and refuses what needs
--- one. The same trigger ends a proof as soon as another account than the proven one is named.
+-- beside this one during a rollout or after a rollback, therefore stores and counts no proof: outside the repositories
+-- the hub keeps it reads, shows and writes no pull request. A re-run there it orders without a proof, as before, and
+-- an executor of before writes it; ADR-3819 names every pairing ("Consequences"). The same trigger ends a proof as
+-- soon as another account than the proven one is named.
 --
 -- `person_pull.ruled` are those of `methods`, the merge methods the repository's settings allow, that a rule of the base
 -- excludes; the person passes over such a rule, and GitHub judges it. Null while the methods are not known, and for a
 -- read of before, whose `methods` hold only what the rules allow.
 --
+-- The three tables are locked together before the first change, and none is held while another one is awaited: the job
+-- that reads pull requests locks `person_pull` before `github_account`, a page and the question of an executor lock
+-- them the other way round, so either order alone could end in a deadlock with a running hub. After 60 seconds, the
+-- lock timeout of the migrations, the run ends as `failed lock` and changes nothing.
+--
 -- The hub deletes no row (rule E-66). The columns are additive: the previous hub code neither reads nor writes them.
+
+DO $$
+DECLARE
+  last_try timestamptz := clock_timestamp() + interval '60 seconds';
+BEGIN
+  LOOP
+    BEGIN
+      LOCK TABLE hub.person_pull, hub.github_account IN ACCESS EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE hub.credential IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() > last_try THEN
+        RAISE;
+      END IF;
+    END;
+    PERFORM pg_sleep(0.02);
+  END LOOP;
+END
+$$;
+
+ALTER TABLE hub.person_pull ADD COLUMN ruled text[]
+  CHECK (ruled <@ ARRAY['merge', 'squash', 'rebase']);
 
 ALTER TABLE hub.github_account ADD COLUMN proof_account bigint CHECK (proof_account > 0);
 ALTER TABLE hub.github_account ADD COLUMN proof_record uuid;
@@ -85,6 +114,3 @@ CREATE TRIGGER credential_ends_proof_delete AFTER DELETE ON hub.credential FOR E
 ALTER TABLE hub.credential ENABLE ALWAYS TRIGGER credential_ends_proof_insert;
 ALTER TABLE hub.credential ENABLE ALWAYS TRIGGER credential_ends_proof_update;
 ALTER TABLE hub.credential ENABLE ALWAYS TRIGGER credential_ends_proof_delete;
-
-ALTER TABLE hub.person_pull ADD COLUMN ruled text[]
-  CHECK (ruled <@ ARRAY['merge', 'squash', 'rebase']);

@@ -11,7 +11,8 @@
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
   keep, which the hub then reads in the background; it answers the page of `GET`.
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
-  and the person's agents open.
+  and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so no
+  name comes between what they read.
 - `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
   GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write
@@ -155,6 +156,7 @@ def _name(context: HubContext, principal: Principal, body: AccountBody) -> dict[
     with context.pool.connection() as connection, connection.transaction():
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")
+        device_requests.lock_user(connection, user)
         if not rights.name(connection, user, body.account_id, now):
             unchanged()
     return {}

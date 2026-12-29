@@ -340,6 +340,40 @@ describe('a pull request whose repository the hub does not keep', () => {
     expect(t.client.of(runsRoute(t))).toHaveLength(0);
   });
 
+  it('closes the confirmation with the act the hub answered, once, also after a refusal', async () => {
+    // red on the old state: the click still held an act of null, so the dialog stayed busy after the order was made
+    const t = await shown(actsPage({ outside: outside() }));
+    await withExecutor(t);
+    const made = actRow(t.me.id, { act: 'rerun', head_sha: null, passed_over: ['run_unread'] });
+    const answers: ((answer: () => unknown) => void)[] = [];
+    const later = () => new Promise<() => unknown>((resolve) => void answers.push(resolve));
+    t.client.on(`POST ${actsRoute(t)}`, async () => (await later())());
+    fireEvent.click(await screen.findByTestId('acts.outside.runs.toggle'));
+    fireEvent.change(await screen.findByTestId('acts.run_id'), { target: { value: '99' } });
+    fireEvent.click(screen.getByTestId('acts.outside.again'));
+    const confirm = () => screen.getByTestId('acts.dialog.confirm');
+    const ordered = async (count: number) => {
+      fireEvent.click(confirm());
+      fireEvent.click(confirm()); // while the first click runs
+      await waitFor(() => expect(answers).toHaveLength(count));
+      expect(confirm()).toBeDisabled();
+      expect(orders(t)).toHaveLength(count);
+    };
+    await ordered(1);
+    const refused = () => {
+      throw new HubError('conflict', 409, { reason: 'account_changed' });
+    };
+    await act(async () => answers[0]!(refused));
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent(en['reason.account_changed']);
+    expect(screen.queryByTestId('acts.outside.made')).toBeNull();
+    expect(confirm()).toBeEnabled();
+    await ordered(2);
+    await act(async () => answers[1]!(() => ({ act: made })));
+    expect(await screen.findByTestId('acts.outside.made')).toHaveTextContent('Being written');
+    expect(screen.queryByTestId('acts.dialog')).toBeNull();
+    expect(orders(t)).toHaveLength(2);
+  });
+
   it('names a method only a rule excludes as a condition of that method, and orders it', async () => {
     const merge = { act: 'merge', refusal: null, conditions: ['github_blocked'] };
     const read = outside({ methods: ['merge', 'squash', 'rebase'], method: 'squash', ruled: ['merge'] });

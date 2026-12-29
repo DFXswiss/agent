@@ -49,7 +49,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import conditions
 from agent_hub.automerge.hubfacts import computed, merge_methods
-from agent_hub.automerge.rules.methods import METHODS
+from agent_hub.automerge.rules.methods import METHODS, QUEUE_RULE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -292,15 +292,21 @@ def chosen(methods: list[str]) -> str | None:
 
 class _Answers:
     """GitHub's answers for the merge methods, each asked for once; without `rules` no rule of a branch counts, so what
-    `merge_methods` finds then is what the repository's own settings allow."""
+    `merge_methods` finds then is what the repository's own settings allow. `queued` once a rule of the branch requires
+    the merge queue, which `merge_methods` answers like rules that did not read: with no method."""
 
     def __init__(self, github: Any) -> None:
-        self.github, self.rules = github, True
+        self.github, self.rules, self.queued = github, True, False
         self.answers, self.settings = dict[str, Any](), dict[str, Any]()
 
     async def get(self, path: str, params: Any = None) -> Any:
         if "/rules/branches/" in path:
-            return await self.github.get(path, params) if self.rules else []
+            if not self.rules:
+                return []
+            found = await self.github.get(path, params)
+            listed = found if isinstance(found, list) else []
+            self.queued = any(isinstance(rule, Mapping) and rule.get("type") == QUEUE_RULE for rule in listed)
+            return found
         if path not in self.answers:
             self.answers[path] = await self.github.get(path, params)
         return self.answers[path]
@@ -318,11 +324,12 @@ async def methods_of(github: Any, repo: str, base: str) -> dict[str, Any]:
     `ruled`, those of them the rules of `base` exclude or a merge queue takes the place of, and `method`, the one
     proposed. GitHub refuses the others to everybody and these to whoever may not pass the rule, so only the first ones
     refuse an act (`store.judge`). Rules that did not read exclude them all; while GitHub names no setting, every method
-    counts as allowed where a rule names some, and nothing is known (null) where none does."""
+    counts as allowed where a rule names some or requires the merge queue, which excludes every one, and nothing is
+    known (null) where no rule does."""
     answers = _Answers(github)
     free = await merge_methods(answers, repo, base)
     answers.rules = False
-    methods = await merge_methods(answers, repo, base) or (list(METHODS) if free else [])
+    methods = await merge_methods(answers, repo, base) or (list(METHODS) if free or answers.queued else [])
     if not methods:
         return {"methods": None, "method": None, "ruled": None}
     return {"methods": methods, "method": chosen(free or methods), "ruled": [i for i in methods if i not in free]}
