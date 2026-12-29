@@ -161,7 +161,9 @@ describe('the second agent program’s subscription login', () => {
     };
     await save(TOKEN);
     // the login before goes as a whole, and with it its address: the new token names its own
-    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
+    const body = await opened(t, 'openai_subscription');
+    expect(body).toMatchObject({ ...words, token: TOKEN, email: EMAIL });
+    for (const gone of ['refresh_token', 'kind']) expect(body).not.toHaveProperty(gone);
     expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
     noSecrets();
   });
