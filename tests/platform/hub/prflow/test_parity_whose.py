@@ -20,8 +20,9 @@ where each stands (`store` and `machine` are the coordinator's):
    end, and then no more of them ended than that row needs (`_least`).
 5. The close is told once, by the row `closed` (`machine._closed`; `store._closed` for one that is not the newest). By
    rules 2 and 4 one that was handed back can be the newest one then, so the row of its close has no number. The hub
-   keeps when each was closed last and reopened last: the row is of one that was closed by then, and never of one whose
-   close was told already (`_ending`).
+   keeps when each was closed last and reopened last: the row is of one that was closed by then, and of one whose close
+   was told already only when it was reopened. After that a second close is told: another task that drives it then lets
+   `store._closed` drop what the first one left (`_ending`).
 6. After its close no row of it comes, unless it is reopened: then the coordinator starts over (`machine._observed`).
    So a row without a number is never of one that is closed for good where a higher one can be taken again.
 7. A row has the time its pass began (`store.step`, `now`), and every fact is read after that: a link, another task's
@@ -178,9 +179,10 @@ def _ending(states: Iterable[After], row: Asked, ways: Iterable[frozenset[Pull]]
         for left in (state.handed, *(state.handed - {one} for one in state.handed & linked))
         for pull in _newest(linked - left)
     }
-    new = {(pull, state) for pull, state in of if pull not in state.closed}
-    shut = {(pull, state) for pull, state in new if pull.shut(at)}
-    return {row.of(pull, state) for pull, state in shut or new or of} | {(None, one) for one in states if one.beyond}
+    new = {(pull, state) for pull, state in of if pull not in state.closed or pull.reopened is not None}
+    shut = {(pull, state) for pull, state in of if pull.shut(at)}
+    some = (new & shut) or shut or new or of
+    return {row.of(pull, state) for pull, state in some} | {(None, one) for one in states if one.beyond}
 
 
 def _numbered(state: After, row: Asked, linked: frozenset[Pull], may: Iterable[Pull]) -> set[Told]:
@@ -267,7 +269,9 @@ def _reads(pull: Pull, pulls: Sequence[Pull]) -> dict[str, Any]:
         for head in one.heads if one != pull else ():
             beside.setdefault(head, set()).add(one.number)
     links = [
-        Link(one.number, *(None if at is None else NOW + at * MINUTE for at in one[3:]))  # type: ignore[arg-type]
+        Link(one.number, *(None if at is None else NOW + at * MINUTE for at in one[3:]))._replace(  # type: ignore[arg-type]
+            own=one == pull
+        )
         for one in pulls
     ]
     return {"number": pull.number, "links": links, "beside": beside, "since": NOW + pull.linked * MINUTE}
@@ -311,6 +315,11 @@ WORLDS: dict[str, tuple[Pull, ...]] = {
     "another task may drive the newest one": _three(7, 9, rival=9),
     "another task may drive the middle one": _three(7, 8, rival=8),
     "two repositories have the number 7": _pulls(("a", 7, True, LINKED, None), ("b", 7, True, LINKED + 1, None)),
+    "two have it, linked at the same time": _pulls(("a", 7, True, LINKED, None), ("b", 7, True, LINKED, None)),
+    "two have it, linked at the same time, and one is closed": (
+        Pull("a", 7, ("a" * 40, SHARED), ended=10),
+        Pull("b", 7, ("b" * 40, SHARED)),
+    ),
     "two have it, and a newer one": _pulls(
         ("a", 7, True, LINKED, None), ("b", 7, False, LINKED + 1, None), ("c", 8, True, LINKED, None)
     ),
@@ -503,6 +512,12 @@ FOUND: dict[str, tuple[tuple[Pull, ...], list[tuple[float, Asked]], dict[int, bo
         _but(_but(TWO, 7, ended=1), 8, linked=5, ended=19),
         [(1, Asked(CLOSED)), (6, Asked()), (7, Asked(BACK, 8)), (20, Asked(CLOSED))],
         {7: False, 8: True},
+    ),
+    # Review 1 at 7344f3d9: a second close is told as well
+    "one was reopened while another task drove it, and closed again": (
+        _but(_but(TWO, 7, rival=9, reopened=10, ended=19), 8, linked=5),
+        [(1, Asked(CLOSED)), (7, Asked(BACK, 8)), (20, Asked(CLOSED))],
+        {7: True, 8: False},
     ),
     "one is closed for good, and a higher one is handed back": (
         _but(TWO, 7, ended=2),

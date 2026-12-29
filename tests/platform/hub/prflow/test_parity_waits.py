@@ -472,7 +472,8 @@ def _link(*link: float | None) -> Link:
     number, linked, *more = link
     assert number is not None
     assert linked is not None
-    return Link(int(number), NOW + linked * MINUTE, *(None if at is None else NOW + at * MINUTE for at in more))
+    rival, closed, reopened, *_ = (*(None if at is None else NOW + at * MINUTE for at in more), None, None, None)
+    return Link(int(number), NOW + linked * MINUTE, rival, closed, reopened)
 
 
 def _of(
@@ -629,6 +630,35 @@ def test_a_pull_request_handed_back_a_second_time_can_be_the_one_taken_again() -
         last = Drive.of(rows, number, (HEAD,), links).at(NOW + 5 * MINUTE)
         assert last is not None, number
         assert last.step == UNREAD, number
+
+
+@pytest.mark.parametrize("closed_first", [True, False])
+def test_a_close_is_of_the_one_of_two_with_one_number_that_was_closed(closed_first: bool) -> None:
+    """Review 2 at 7344f3d9 of #3903: the task was linked to both at the same time, and each took the close."""
+    rows = [Row(NOW + 3 * MINUTE, "closed")]
+    for own_closed in (True, False):
+        links = [_link(7, -90, None, 2)._replace(own=own_closed), _link(7, -90)._replace(own=not own_closed)]
+        drive = Drive.of(rows, 7, (HEAD,), links if closed_first else links[::-1], since=NOW - 90 * MINUTE)
+        assert _told(drive) == ([(3, "closed", None)] if own_closed else []), own_closed
+
+
+def test_the_heads_of_those_with_one_number_are_read_once_for_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 7344f3d9 of #3903: 100 repositories with a #7 share one history, which was read for each."""
+    read: list[object] = []
+    had = parity_waits._had
+
+    def counted(times: Sequence[parity_waits.Time] | None, row: Row) -> bool:
+        read.append(times)
+        return had(times, row)
+
+    monkeypatch.setattr(parity_waits, "_had", counted)
+    others = [_link(7, index / 100 - 80) for index in range(100)]
+    links = [_link(7, -90)._replace(own=True), *others, _link(8, -90)]
+    times = {(HEAD, None): [(EVER, None)], (HEAD, 7): [(EVER, None)], (HEAD, 8): [(NOW + 60 * MINUTE, None)]}
+    rows = [Row(NOW + 5 * MINUTE, "review_1", None, "review_1", HEAD)]
+    drive = Drive.of(rows, 7, (HEAD,), links, beside={HEAD: {7, 8}}, times=times)
+    assert len(read) == 3
+    assert (drive.jobs, len(drive.unclear)) == ((), 1)
 
 
 @pytest.mark.parametrize(("number", "owner"), [(None, None), (8, 8)])

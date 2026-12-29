@@ -463,7 +463,9 @@ def _driven(
     # of the only one every row is that names no other number
     beside, times, closes = _beside(connection, pull, links if len(links) > 1 else ())
     newest = [
-        parity_waits.Link(int(number), at, rival, *closes.get((repo, int(number)), (None, None)))
+        parity_waits.Link(
+            int(number), at, rival, *closes.get((repo, int(number)), (None, None)), own=(repo, number) == pull
+        )
         for number, at, repo, rival in links
     ]
     begin = max(since, linked) - parity_waits.PASS

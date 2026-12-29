@@ -514,6 +514,8 @@ class Link(NamedTuple):
     """When it was closed or merged for good; None while it is open."""
     reopened: datetime | None = None
     """When it was reopened last."""
+    own: bool = False
+    """It is the one the rows are read for: two of one number may be linked at the same time."""
 
 
 class _State(NamedTuple):
@@ -558,7 +560,8 @@ class _Whose:
     beside: Mapping[str, Set[int]]
     times: Mapping[tuple[str, int | None], Sequence[Time]]
     first: datetime | None
-    """When the task was linked to this one, which tells it from another one with the same number."""
+    """When the task was linked to this one, which tells it from another one with the same number where no link says
+    that it is the one (`Link.own`)."""
     mine: int = 0
     states: set[_State] = field(default_factory=lambda: {_State()})
     """Empty once there were too many (`STATES`, `WORK`), and from then on."""
@@ -577,7 +580,8 @@ class _Whose:
             its = [Link(self.number, EVER)]
             self.places += its
         self.places.sort(key=lambda place: (-place.number, place.linked))
-        own = next((place for place in its if place.linked == self.first), min(its, key=lambda place: place.linked))
+        named = [place for place in its if place.own] or [place for place in its if place.linked == self.first]
+        own = named[0] if named else min(its, key=lambda place: place.linked)
         self.mine = self.places.index(own)
         self.links = sorted(place.linked for place in self.places)
 
@@ -614,9 +618,10 @@ class _Whose:
         if row.head is None or (row.number is not None and len(near) < 2):
             return near
         had = self._ever(row.head, near)
-        then = [
-            i for i in had if _had(self.times.get((row.head, None if i == self.mine else self.places[i].number)), row)
-        ]
+        # those of one number share one history, which is read once for the row
+        numbers = {index: None if index == self.mine else self.places[index].number for index in had}
+        at = {number: _had(self.times.get((row.head, number)), row) for number in {*numbers.values()}}
+        then = [index for index in had if at[numbers[index]]]
         return then or had or [index for index in near if index != self.mine]
 
     def _ever(self, head: str, of: list[int]) -> list[int]:
@@ -742,15 +747,18 @@ class _Whose:
     def _ended(self, row: Row, near: list[int]) -> Iterator[_Told]:
         """What the `row` of a close leaves of the states that names no number: the newest one was closed. That ends a
         hand-back as well, so it can be one of those handed back. It is one that was closed by then as far as the hub
-        keeps it, and none of whose close a row told before; where no state has such a one, that says nothing."""
-        for new, shown in ((True, True), (True, False), (False, False)):
+        keeps it, and none of whose close a row told before, unless it was reopened: then a second close may be told.
+        Where no state has such a one, what was told says nothing, and where none was closed by then, neither does
+        that."""
+        for new, shown in ((True, True), (False, True), (True, False), (False, False)):
             found = False
             for state in self.states:
                 if state.unlisted:
                     continue
                 free, held, _ = self._walk(row.at, near, state)
                 for index in (*free, *held):
-                    if not (new and index in state.closed) and (not shown or self._closed(index, row.at)):
+                    told = index in state.closed and self.places[index].reopened is None
+                    if not (new and told) and (not shown or self._closed(index, row.at)):
                         found = True
                         yield index, _of_it(state, index, row)
             if found:
