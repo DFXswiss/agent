@@ -567,9 +567,7 @@ def test_an_executor_pass_without_a_write_asks_github_nothing(pool: Any, monkeyp
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
     monkeypatch.setattr(jobs._Wired, "done", False)
     monkeypatch.setattr(jobs._Wired, "scope", None)
-    config = installation.config(
-        Switches("prd", frozenset({MERGE_EXECUTOR})), github_api_url=API, github_writer=True
-    )
+    config = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR})), github_api_url=API, github_writer=True)
     context = SimpleNamespace(pool=pool, clock=FixedClock(), config=config)
     assert jobs.source_of(context, config) == (jobs.INSTALLATION, jobs.INSTALLATION)
     before = (policy.current(), policy.writer())
