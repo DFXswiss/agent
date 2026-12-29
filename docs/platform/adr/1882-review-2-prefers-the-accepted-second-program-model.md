@@ -999,10 +999,15 @@ The web form "Use" showed the person as an organization without a name, the card
 1. The web and the agent tool name such a use the own sessions and never list or count the person among the organizations (`orgsOf` and `servesOwn` of `web/src/core/credentials/use.ts`, `shown_use` of `agent_platform.subscriptions`).
 2. A save of another choice keeps it.
    In the web only the person's own choice ends it, the box "Your own sessions" or "Only measure"; in the tool only `use --measure`.
+   The use `add` and `add-many` set once a login is done keeps it too, when another device chose it meanwhile (`_beside_own`).
 3. Neither asks the person for an address key: a release to the person shows the record to nobody else.
 4. Nothing gives this use yet: the box is there only for a record that has it, and the tool has no option for it.
    The tool refuses the person's own ID as an organization of `use`, `add` and `add-many` (`invalid_argument`, reason `use`) before it sends anything, because no hub and no runner serves the own sessions by it yet.
    A use without the person is shown and saved as before, and no hub and no runner changes.
+5. When a record moves to an organization, this use ends: the client seals the use without the person, and one that named nothing else names the organization (`servedBy` of the web's `transfer.ts`, `agent_platform.orgsubs._seal_use`).
+   No session of the organization is the person's own, so a record that named the person alone would serve nobody there.
+   Back at the person the use of that organization alone ends as before, also beside the own sessions, which only a client from before leaves in the use of a moved record; the sealed use then names the person alone, and the item the empty use (section "The login of the own sessions moves for both programs (2026-12-29)").
+   Such a client seals the use as it is: one of the own sessions alone then serves nobody in the organization until an admin chooses its use.
 
 ### Built: one list and one shape
 
@@ -1074,6 +1079,7 @@ Only the same token settles before the provider is asked that nothing is stored;
 The watching tool keeps the provider's answer for its token for an hour, so it still sends no request in every round.
 The tool goes through the records the hub lists and those only `own_addresses` names, because the list leaves out a record before its first measurement and one whose account nobody names.
 When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record, and `claude watch` says so once; `claude connect` and `claude setup-token` create one.
+It names the records of an unknown account and, when one released to others waits for the login, that one as well (amendment of 2026-12-29, point 5 of "Built: a token entered by hand seals whom it serves").
 The answer names the record that holds the login, whom it serves and the command that changes that, because a record that is only measured serves no session.
 `status` and `diagnose` judge every own record for the same reason, not the primary one alone.
 A login stored by the record's ID, by the person or by a device that answers the person's login, continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
@@ -1476,6 +1482,14 @@ The answer also named the subscription, its use and the command that changes it 
    `claude sync` and `claude watch` store no primary login then, because nobody asked for one: they store nothing and say so once (`own_ambiguous`).
    They go on where the login they keep up to date is plain: when the records of the address that hold a login token have one use, the new one goes into them.
    This gives the token to nobody new, because whom that record serves holds the login of this address already, by the same command; two of them with different uses leave it open.
+   *Amended 2026-12-29 (Review 1 of #4321):* a released login token went stale as soon as a setup token or a full login without a known address stood beside it.
+   So for `claude sync` and `claude watch` a record that opens and holds another kind of login does not count as one of an unknown account when the record of the address holds a login token.
+   This gives the token to nobody new for the same reason, and beside such a record of a known address the login token was renewed before.
+   A record that does not open and a login token without a known address still count, and then nothing goes into a released record by the address alone.
+   Every record of an unknown account still counts against a first primary login nobody asked for, and against a released record that holds another kind of login, also with `--replace`.
+   The commands a person asks for keep the rule above, for both programs.
+   While a released login token waits, `claude watch` names it and the records of an unknown account by their IDs, with the commands that log one of these in again or remove it.
+   It does not advise `claude connect` then, because `claude sync` would write into the new primary record from then on and the released one would stay stale.
    Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
    Only the state that was compared is written; when it changed, the records are compared again, three times at most.
    Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.

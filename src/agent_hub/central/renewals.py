@@ -64,9 +64,19 @@ holds a key; it checks the signature with the sender's public key.
   names the generation it ends, and the trigger `renewal_handover_proof` skips one that does not on a row with a
   generation. The hub code of before confirms by sender, record and version alone, so while it runs beside this one or
   after a rollback its late confirmation of one login would end the renewal of the next.
+- **A renewal opened again** (`reopened`, migration `20261229123000_renewal_reopened`): its confirmation may have meant
+  another login, so it is open although it holds one, for every function here (`_OPEN`). Its record may hold a later
+  renewal of the same refresh token by now, so only an executor that announced `central.renewal_freshness` is listed it
+  or gets a new copy: an older one does not compare and would write the older access token over the newer one. While
+  the owner has executors but none of them did, the answer is `handed` true and not confirmed, and nothing is stored:
+  the row waits, and the sender keeps its own. The confirmation of the executor takes the place of the former one,
+  which `hub.row_history` keeps. The hub code of before reads `confirmed_at` alone, so to it the row is confirmed: it
+  lists it to nobody, and the row is still there for this code. The trigger `renewal_handover_reopened` marks every
+  new copy of such a renewal, whichever hub code stores it.
 
 Nothing is ever deleted (E-66): a confirmed hand-over keeps its row; the hub inserts a row, sets its confirmation once
-and gives a row without a kind its kind once, nothing else, and the writer has no DELETE.
+(once more for a renewal opened again) and gives a row without a kind its kind once, nothing else, and the writer has
+no DELETE.
 """
 
 from __future__ import annotations
@@ -98,6 +108,8 @@ REFUSED = "refused"
 OUTCOMES = ("written", "gone", "superseded", REFUSED)
 OPEN: dict[str, bool | str | None] = {"confirmed": False, "outcome": None}
 NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, **OPEN}
+_OPEN = "(confirmed_at IS NULL OR reopened)"
+"""A copy nobody confirmed, or one that was opened again (module docstring)."""
 _OTHER_KIND = (
     "SELECT EXISTS (SELECT 1 FROM hub.row_history WHERE table_name = 'credential' AND op = 'delete'"
     " AND row_key ->> 'id' = %s AND old_values ->> 'kind' <> %s)"
@@ -134,17 +146,32 @@ def _kind(
     return None if cast(tuple[bool], ambiguous)[0] else found.kind
 
 
-def _recipients(connection: Connection, device: UUID, owner: UUID, kind: str | None, root_key: bytes) -> list[UUID]:
+def _recipients(
+    connection: Connection, owner: UUID, kind: str | None, root_key: bytes, renewal: tuple[UUID, UUID, int, str | None]
+) -> list[UUID] | None:
     """The central executors that take the measurement and are eligible for the owner (a user's `CK`, or an
     organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender; for a record of
     another kind than `records.SUBSCRIPTION`, or of an unknown one, only those that announced
-    `features.PROGRAM_RENEWAL` (module docstring), the condition of `listed`."""
+    `features.PROGRAM_RENEWAL`, and for a `renewal` (sender, record, replaced version, generation) opened again only
+    those that announced `features.RENEWAL_FRESHNESS` (module docstring), the conditions of `listed`. None when it was
+    opened again and there are executors, but none of them did: it waits."""
     found = [
         executor
         for executor in store.measuring(connection, root_key)
-        if executor != device and writes_for(connection, executor, owner, root_key)
+        if executor != renewal[0] and writes_for(connection, executor, owner, root_key)
     ]
-    return found if kind == records.SUBSCRIPTION else store.taking(connection, found, features.PROGRAM_RENEWAL)
+    if kind != records.SUBSCRIPTION:
+        found = store.taking(connection, found, features.PROGRAM_RENEWAL)
+    if not found or renewal[3] is None:
+        return found
+    reopened = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s"
+        " AND base_version = %s AND generation = %s AND reopened)",
+        renewal,
+    ).fetchone()
+    if not cast(tuple[bool], reopened)[0]:
+        return found
+    return store.taking(connection, found, features.RENEWAL_FRESHNESS) or None
 
 
 def _verify(sender_key: bytes, item: Mapping[str, Any], generation: str | None, **names: Any) -> None:
@@ -201,10 +228,10 @@ def hand_over(
         recorder.unchanged()
         return dict(NOT_CENTRAL)
     kind = _kind(connection, device, found, base_version, generation)
-    recipients = _recipients(connection, device, owner, kind, root_key)
+    recipients = _recipients(connection, owner, kind, root_key, (device, subscription, base_version, generation))
     if not recipients:
         recorder.unchanged()
-        return dict(NOT_CENTRAL)
+        return {"handed": recipients is None, **OPEN}
     sender_key = records.device_key(connection, device)
     taken = added = 0
     there: list[tuple[UUID, int]] = []  # the copies stored before, by executor and certification
@@ -278,9 +305,9 @@ def _settled(
     the renewal, else `refused` once the newest copy of every executor (its highest certification `executor_seq`) is
     refused, else not confirmed - a copy one executor refused while another is open, or while a newer copy of the same
     executor (sealed to the keys of its new certification) is open, is no answer for the sender, which then keeps its
-    row."""
+    row. The former outcome of a copy opened again is none."""
     rows = connection.execute(
-        "SELECT executor_id, outcome FROM hub.renewal_handover"
+        "SELECT executor_id, CASE WHEN reopened THEN NULL ELSE outcome END FROM hub.renewal_handover"
         " WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
         " AND generation IS NOT DISTINCT FROM %s ORDER BY executor_seq, created_at, id",
         (device, subscription, base_version, generation),
@@ -304,17 +331,19 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
     first, at most `PAGE` (module docstring): a copy sealed to the keys of an older certification of the same device ID
     does not open there and is not listed, and neither is a copy stored with another kind than `records.SUBSCRIPTION`,
     or with none, while the executor does not announce `features.PROGRAM_RENEWAL` (its runner went back to an older
-    release)."""
+    release), nor one opened again while it does not announce `features.RENEWAL_FRESHNESS`."""
     seq = certified_seq(connection, executor, root_key)
     rows = connection.execute(
         "SELECT h.id, h.device_id, h.subscription_id, h.owner_id, h.base_version, h.sealed, h.sig,"
         " h.generation, h.generation_sig"
         " FROM hub.renewal_handover h"
-        " WHERE h.executor_id = %s AND h.executor_seq = %s AND h.confirmed_at IS NULL"
+        f" WHERE h.executor_id = %s AND h.executor_seq = %s AND {_OPEN}"
         " AND (h.kind = %s"
         " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = h.executor_id AND %s = ANY(d.features)))"
+        " AND (NOT h.reopened"
+        " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = h.executor_id AND %s = ANY(d.features)))"
         " ORDER BY h.created_at, h.id LIMIT %s",
-        (executor, seq, records.SUBSCRIPTION, features.PROGRAM_RENEWAL, PAGE),
+        (executor, seq, records.SUBSCRIPTION, features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS, PAGE),
     ).fetchall()
     return [
         {
@@ -349,14 +378,14 @@ def confirm(
         # a refusal closes only the executor's own copy: another executor's copy may still open (module docstring)
         changed = connection.execute(
             "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
-            " confirmed_generation = %s WHERE id = %s AND confirmed_at IS NULL",
+            f" confirmed_generation = %s, reopened = false WHERE id = %s AND {_OPEN}",
             (now, executor, outcome, generation, handover),
         ).rowcount
     else:
         changed = connection.execute(
-            _LOCKED.format(rows="generation IS NOT DISTINCT FROM %s AND confirmed_at IS NULL")
+            _LOCKED.format(rows=f"generation IS NOT DISTINCT FROM %s AND {_OPEN}")
             + "UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
-            " confirmed_generation = %s FROM own WHERE h.id = own.id",
+            " confirmed_generation = %s, reopened = false FROM own WHERE h.id = own.id",
             (sender, subscription, base_version, generation, now, executor, outcome, generation),
         ).rowcount
     if changed:

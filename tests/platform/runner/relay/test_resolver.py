@@ -180,7 +180,8 @@ def shared_record(
         return fetch
 
     @asynccontextmanager
-    async def opened_record(_context: Any, _found: Any) -> AsyncIterator[dict[str, Any]]:
+    async def opened_record(_context: Any, _found: Any, *, serving: bool) -> AsyncIterator[dict[str, Any]]:
+        assert serving  # the relay hands the login out
         if isinstance(body, Exception):
             raise body
         yield body

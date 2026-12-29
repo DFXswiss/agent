@@ -23,10 +23,14 @@ account of one of them is not known (it does not open, or nothing names its addr
 (`own_unreadable`, which `watch` reports once), because nobody asked for a second record; `connect` and `setup-token`,
 which a person asks for, create one then. The same holds when the address names several with different uses
 (`own_ambiguous`), unless those that hold a `login_token`, the kind `sync` keeps up to date, have the same use: the
-login goes on into them. The answer names the record that holds the login, whom it serves (`use`) and
-the command that changes that (`credentials.whom`), because a record that is only measured serves no session. The
-address the hub keeps beside a record counts only for the record of the same signature, and a hub that does not
-compare the signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and
+login goes on into them. A released record that holds a `login_token` of the address is kept up to date also beside one
+that opens, holds another kind of login and has no known address; one that does not open, or another `login_token`
+without a known address, holds that back, and then `own_unreadable` names the released record (`waiting`) and those
+that hold it back (`unknown`), because a primary record of `connect` would leave it stale. The answer names the record
+that holds the login, whom it serves (`use`) and the command that changes that (`credentials.whom`), because a record
+that is only measured serves no session. The address the hub keeps beside a record counts only for the record of the
+same signature, and a hub that does not compare the signature of the replaced record stores nothing
+(`signature_hub_outdated`): else a record deleted and
 created again under the same ID could lose the login of another account. A record that names no address gets one with
 the login: the address the provider named for the token, else the one the hub keeps beside the record, else the local
 one (`ownlogins.into`). Until the login is stored no address the hub keeps is written over: only missing ones are
@@ -98,6 +102,8 @@ from agent_platform.ownlogins import (
     of_token,
     own_logins,
     token_digest,
+    unknown_accounts,
+    waiting,
 )
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
@@ -311,22 +317,43 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
 class _Skipped(Exception):
     """Nothing is written (`store`), for this `reason`: the same token would be written again without an address
     (`unchanged`), an own record whose account is not known may hold the login (`OWN_UNREADABLE`), or the address names
-    own records and leaves open which of them holds it (`OWN_AMBIGUOUS`)."""
+    own records and leaves open which of them holds it (`OWN_AMBIGUOUS`); `records`: the IDs the answer names."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, **records: list[str]) -> None:
         super().__init__()
         self.reason = reason
+        self.records = records
 
 
 OWN_UNREADABLE = "own_unreadable"
 OWN_AMBIGUOUS = "own_ambiguous"
-WAITS = {
-    OWN_UNREADABLE: "one of your subscriptions does not open here or names no account, so it may hold this login;"
-    " nothing is stored until that one is logged in again or",
-    OWN_AMBIGUOUS: "several of your subscriptions have the address of this login and serve different people, so it is"
-    " not clear which one it belongs to; nothing is stored until their use is the same or",
-}
+WAITS = (OWN_UNREADABLE, OWN_AMBIGUOUS)
 """Why `watch` stores nothing although the login is a new one, as it says it once (`_reported`)."""
+
+
+def _why(result: Mapping[str, Any]) -> str:
+    """What `watch` says of an answer with a reason of `WAITS`: why nothing is stored and what ends that. While a
+    released record waits, `claude connect` is no advice: `sync` would write into its primary record from then on, and
+    the released one would stay stale. The records are named by their IDs, never by an address."""
+    connect = "`agent-platform claude connect` stores this login as a new one"
+    if result["reason"] == OWN_AMBIGUOUS:
+        return (
+            "several of your subscriptions have the address of this login and serve different people, so it is not"
+            f" clear which one it belongs to; nothing is stored until their use is the same or {connect}"
+        )
+    unknown, waits = result["unknown"], result["waiting"]
+    again = " and ".join(
+        f"{item} is logged in again (`agent-platform subscriptions login --id {item}`) or removed"
+        f" (`agent-platform subscriptions remove --id {item}`)"
+        for item in unknown
+    )
+    why = f"your subscriptions that do not open here or name no account may hold this login: {', '.join(unknown)};"
+    if not waits:
+        return f"{why} nothing is stored until {again}, or {connect}"
+    return (
+        f"{why} the login of your released subscription {', '.join(waits)} is not renewed until {again};"
+        " `agent-platform claude connect` does not renew it"
+    )
 
 
 def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, Any] | None:
@@ -358,12 +385,27 @@ def _into(
     return _kept(held, login, replace) or into(account, kind, held, login, verified=verified)
 
 
-def _nothing_stored(reason: str, holder: OwnLogin | None, told: Told) -> dict[str, Any]:
+def _none_may_hold_it(own: list[OwnLogin], closed: list[str], email: str, *, unclear: bool) -> None:
+    """`_Skipped` with a reason of `WAITS` while one of the own records may hold the login that none of them takes,
+    because nobody asked for a second one; `unclear` as `ownlogins.holding` answers it."""
+    waits = waiting(own, email, LOGIN_TOKEN)
+    # what holds a released login token back; without one, what may hold the login a new record would take
+    unknown = unknown_accounts(own, closed, LOGIN_TOKEN if waits else None)
+    if unknown:
+        raise _Skipped(OWN_UNREADABLE, unknown=unknown, waiting=waits)
+    if unclear:
+        raise _Skipped(OWN_AMBIGUOUS)
+
+
+def _nothing_stored(skipped: _Skipped, holder: OwnLogin | None, told: Told) -> dict[str, Any]:
     """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
     command that changes that (`credentials.whom`), as every other answer about it: the own record `holder`, else the
-    primary one (`told`). With a reason of `WAITS` no record is known to hold the login, so none is named."""
+    primary one (`told`). With a reason of `WAITS` no record is known to hold the login, so none is named as such;
+    `OWN_UNREADABLE` names those that hold the login back (`unknown`) and the released ones it would renew
+    (`waiting`)."""
+    reason = skipped.reason
     if reason != "unchanged":
-        return {"stored": False, "reason": reason, "email": None}
+        return {"stored": False, "reason": reason, "email": None, **skipped.records}
     if holder is None:
         return {"stored": False, "reason": reason, **told.answer()}
     return {"stored": False, "reason": reason, "email": holder.address, **whom(holder.id, holder.use)}
@@ -402,12 +444,12 @@ def store(
     own: list[OwnLogin] = []
     fresh = uuid7()  # the ID of the record when none is stored
     # `first`: every comparison writes over the one record the first of them read
-    refill, unknown, told, first = [False], [False], Told(), ReadFirst()
+    refill, closed, told, first = [False], list[str](), Told(), ReadFirst()
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
-        own[:], unknown[0] = [], False
+        own[:], closed[:] = [], []
         if record is None:
-            own[:], unknown[0] = own_logins(account, kind)
+            own[:], closed[:] = own_logins(account, kind)
             settled = _settled(own, new, replace=replace, only_changed=only_changed)
             # the same token is left only when its record names no address and the local login knows one (`_settled`)
             refill[:] = [only_changed and any(item.token == token_digest(token) for item in own)]
@@ -434,19 +476,18 @@ def store(
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
         renews = LOGIN_TOKEN if only_changed else None
-        holder, unclear = holding(own, body, email, unknown=unknown[0], renews=renews)
+        holder, unclear = holding(own, body, email, closed=closed, renews=renews)
         if holder is not None:
             raise Held(holder, verified=found is not None and known is not None)
-        # one of the own records may hold it, and nobody asked for a second one
-        if only_changed and (unknown[0] or unclear):
-            raise _Skipped(OWN_UNREADABLE if unknown[0] else OWN_AMBIGUOUS)
+        if only_changed:
+            _none_may_hold_it(own, closed, email, unclear=unclear)
         return {} if ref is None else {"account_ref": ref}
 
     for _attempt in range(COMPARISONS):
         try:
             result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first, told=told)
         except _Skipped as skipped:
-            return _nothing_stored(skipped.reason, of_token(own, token), told)
+            return _nothing_stored(skipped, of_token(own, token), told)
         except Moved:
             continue
         except Held as held:
@@ -513,17 +554,14 @@ def preflight(account: Account, environ: Mapping[str, str]) -> None:
 
 def _reported(result: Mapping[str, Any], reported: str | None) -> str | None:
     """Says once on stderr that `watch` stores nothing because it is not known which own record holds the login
-    (`WAITS`); the reason while that is the state."""
+    (`WAITS`, `_why`), and once more when the records it names change; what it said while that is the state."""
     reason = result.get("reason")
     if reason not in WAITS:
         return None
-    if reason != reported:
-        print(
-            f"agent-platform: claude sync waits ({reason}): {WAITS[reason]} `agent-platform claude connect` stores this"
-            " login as a new one",
-            file=sys.stderr,
-        )
-    return str(reason)
+    said = f"agent-platform: claude sync waits ({reason}): {_why(result)}"
+    if said != reported:
+        print(said, file=sys.stderr)
+    return said
 
 
 def _sync_failed(error: PlatformError) -> bool:

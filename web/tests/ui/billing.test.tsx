@@ -441,6 +441,50 @@ describe('the list pages of the billing', () => {
     await waitFor(() => expect(rows().dataset.total).toBe('1'));
   });
 
+  it('names the reader "you" and an unknown person neutrally, never by an ID, and finds them by that', async () => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => ({
+      currency: 'USD',
+      part: 'people',
+      people: [
+        { user_id: t.me.id, ...totals },
+        { user_id: 'u-1', ...totals },
+      ],
+      next_before: null,
+      total: 2,
+    }));
+    open(t, 'people');
+    const row = (user: string) =>
+      screen.getByTestId('billing.list.people.rows').querySelector<HTMLElement>(`[data-user="${user}"]`);
+    await waitFor(() => expect(row(t.me.id)).toHaveTextContent(/^You/));
+    expect(row('u-1')).toHaveTextContent(/^Member/);
+    expect(row('u-1')).not.toHaveTextContent('u-1');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'you' } });
+    await waitFor(() => expect(row('u-1')).toBeNull());
+    expect(row(t.me.id)).not.toBeNull();
+  });
+
+  it('finds a credit entry without a reason by what it is', async () => {
+    const t = await credWorld();
+    const { credits } = BILLING;
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => ({
+      currency: 'USD',
+      part: 'credits',
+      credits: credits.slice(0, 2),
+      next_before: null,
+      total: 2,
+    }));
+    open(t, 'credits');
+    const rows = () => screen.getByTestId('billing.list.credits.rows');
+    await waitFor(() => expect(rows().dataset.total).toBe('2'));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'starting' } });
+    await waitFor(() => expect(rows().dataset.total).toBe('1'));
+    expect(rows()).toHaveTextContent('Starting credit');
+    // a missing reason is no text the search finds
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'null' } });
+    expect(await screen.findByTestId('billing.list.credits.none')).toBeInTheDocument();
+  });
+
   /** A stored market price of vCPU, and the hub's page of `prices` with the price in force. */
   const vcpu = (at: number) => ({
     price_id: at,

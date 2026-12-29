@@ -867,8 +867,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             email = subaddresses.record_address(account, held, body, None if target is None else org)
             if email is None:
                 # a record from before whose account nobody names: a login stores its address, then it can move
-                account.call("PUT", url, {"failed": subaddresses.UNKNOWN})
-                return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
+                return _failed_item(account, url, record_id, subaddresses.UNKNOWN)
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
             stays = _seal_use(account, body, org, kind, back=target is not None)
@@ -914,22 +913,31 @@ def _seal_use(account: Account, body: dict[str, Any], org: str, kind: str, *, ba
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
     `transfer.ts`). To the organization a record of the first program without a use names the
     organization, because a runner from before that change refuses one that names none; every runner opens an
-    organization's record of the second program without one. The use that names the person alone, the permission for
-    the own sessions, names the organization there. `back` at the person a use that names this organization alone ends,
-    for both programs: it is the organization's own, and a person's record serves others only by the person's choice.
-    One with a name or a note then holds the permission for the own sessions in its place, without which a runner may
-    refuse it as the person's login (`operator.serves_owner` of the runner) - but not one that stays a further one
-    (`_stays_further`): the next name of it would release it to the own sessions. True for that one: its item names no
-    use (`_item_use`), so the hub keeps it a further one whatever changed there since it was asked."""
-    theirs, own = subscriptions.org_use(org), subscriptions.own_use(account.user_id)
+    organization's record of the second program without one. The use for the own sessions of the person who moves the
+    record ends there: no session of the organization is one. A use that named nothing else names the organization,
+    else the record would serve nobody there. `back` at the person a use that names this organization alone ends, for
+    both programs: it is the organization's own, and a person's record serves others only by the person's choice. Beside
+    the own sessions, which a tool from before left in the use on the way to the organization, it ends as well, and
+    they stay. One with a name or a note then holds the permission for the own sessions in its place, without which a
+    runner may refuse it as the person's login (`operator.serves_owner` of the runner) - but not one that stays a
+    further one (`_stays_further`): the next name of it would release it to the own sessions. True for that one: its
+    item names no use (`_item_use`), so the hub keeps it a further one whatever changed there since it was asked."""
+    person = account.user_id
+    theirs, own = subscriptions.org_use(org), subscriptions.own_use(person)
+    others: dict[str, Any] | None = body.get("use")
+    named = others is not None and person in others["orgs"]
+    if others is not None and named:
+        others = {**others, "orgs": [item for item in others["orgs"] if item != person]}
     if not back:
-        if body.get("use") == own:
-            body["use"] = theirs
+        if others is not None and named:
+            body["use"] = others if others["pool"] or others["orgs"] else theirs
         elif _older_runners_differ(kind):
             body.setdefault("use", theirs)
-    elif body.get("use", theirs) == theirs:
+    elif others is None or others == theirs:
         body.pop("use", None)
-        if subscriptions.WORDS & set(body):
+        if named:
+            body["use"] = own
+        elif subscriptions.WORDS & set(body):
             if _stays_further(account, kind):
                 return True
             body["use"] = own
@@ -1168,22 +1176,23 @@ def _unfinished(
 
 
 def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
-    """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
-    had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
-    another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
-    of #2266, finding 10). Each entry names its `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27),
-    null when the hub names none: an older one, or a record that is gone."""
-    providers = {str(item.get("subscription_id")): item.get("provider") for item in items if isinstance(item, dict)}
-    reasons = {
-        str(item.get("subscription_id")): item.get("reason")
-        for item in items
-        if isinstance(item, dict) and item.get("state") == "failed" and isinstance(item.get("reason"), str)
-    }
+    """`moved` with what the hub stored for each item this command met as failed (the job's final read): the hub leaves
+    an item that had already ended as it is when a late `PUT {failed}` arrives (`orgowned.fail_item`). One another
+    transfer moved is `done`, and one that had failed - for example released by a new start (`released`) - has its
+    stored reason, never the local error of that late write (Review 2 of #2266, finding 10). Each entry names its
+    `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27), null when the hub names none: an older one,
+    or a record that is gone."""
+    held = {str(item.get("subscription_id")): item for item in items if isinstance(item, dict)}
     found: list[dict[str, Any]] = []
     for entry in moved:
-        stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
-        reason = {} if stored is None else {"reason": stored}
-        found.append({**entry, "provider": providers.get(entry["id"]), **reason})
+        item = held.get(entry["id"], {})
+        named = {**entry, "provider": item.get("provider")}
+        if entry.get("state") == "failed" and item.get("state") == "done":
+            named["state"] = "done"
+            del named["reason"]
+        elif entry.get("state") == item.get("state") == "failed" and isinstance(item.get("reason"), str):
+            named["reason"] = item["reason"]
+        found.append(named)
     return found
 
 

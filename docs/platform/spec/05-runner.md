@@ -2580,6 +2580,7 @@ The record is bound to the request, never read from what the session runs on whe
   While the session runs on a subscription the request was served by its access before, for example an API key, so the item says `subscription_unknown` as below, except for a session that never held anything but a token file.
 - A `usage` record without the field (an older guest or relay, an entry from before the change, a request nothing was sent for) counts for the session's record while the session held exactly one and never an access without one.
   Otherwise it gives null and nothing is guessed.
+  In the relay form it names none at all, because the relay may have followed an order this device does not know yet.
 - Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
 
 Deltas of different subscriptions are not merged.
@@ -3784,7 +3785,8 @@ Otherwise the runner provisions the direct form:
   a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
   record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
   row names - an unknown holder from a purge of its owner or of its organization.
-  A purge left to a task of its own (one listener inside another session's renewal) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
+  A purge inside a refresh of the pool leaves every session to a task of its own, since a renewal waits for the pool under its session's lock.
+  A purge left to a task of its own (a listener inside another session's renewal or a refresh of the pool) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
   The next renewal of all sessions decides it under the session's lock before that session's renewal, on the holder installed then, and drops it once decided (`model.gateways.retry_purges`, Review 2 of #2266, finding 9).
   Such a purge is bound to the record the installed stamp named when it was left (`Stamp.record`), so another record of the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2).
   A purge left while the session's lock is held - a delivery of another record may be in flight, and the cache names no record it deleted - is bound to no record and decided on the holder alone (Review 2 of #2375 at 89988fd5, finding 1).
@@ -4207,6 +4209,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   One rule tells the newer of two logins of a record in every place (`cache.later`): the higher version, unless the lower one was signed later; at the same version the one signed later.
   A login is no longer the present one (`cache.superseded`) when a generation began after it was signed, when one of the two places holds a higher version of the present generation, whatever clock signed it, or when a login of its version or a higher one, in either place or gone from one, is the later one.
   Such a login serves nobody, neither its owner nor through a release: the record is read anew, and it is unreadable while the hub still answers a former login (`cache.opened_copy`, `subscriptions.present`).
+  An opened login is judged once more before it is given to a session or a release, because another read may bring a withdrawal while it is opened (`subscriptions.opened` with `serving`).
+  An answer of the hub counts as overtaken when this device cached another login of the record, at that version or above, after the read began (`cache.learnt`): it takes the place of none and begins no generation, also when a cache still holds the login it brings, and the record is read again.
   A lower version alone does not say so, because the clocks of two authors may differ.
   The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
   A device that missed the removal holds the former login at a higher version.
@@ -4231,10 +4235,11 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Every version between the two that the hub serves again is then told as a former one, for example one from before a release was withdrawn.
   Once the very login written over, told by its signature, was itself signed after a login that left both places, that one binds no later write (`Known.replaced`).
   Another login of the same version proves nothing: a renewal that still waits may have been made of one from before the withdrawal.
-  No version this device signs releases more than the newest login it knows at that version or above, in either place or gone from one (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
+  No version this device signs releases more than any login it holds at that version or above, in either place, or than the one signed last when that one is gone (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
   Without a copy of that login only the permission for the owner's own sessions stays.
   The same is asked again right before every request of a write, a repeated one as well (`cache.checked`): when a withdrawal or a reset was read since the write was sealed, it is not sent, and the writer reads the record again and seals anew, as after a `version_conflict`.
   A primary record of the second program that is read by its ID is cached under its owner, except where this device learnt of the owner's record or its deletion after that read began (`subscriptions._as_primary`, `cache.settled`).
+  A `404` for a record by its ID also ends the copy under its owner: the owner is read again, and without an answer the copy goes all the same (`subscriptions._gone_at_owner`).
   The locks of the reads by an ID are never those of an owner (`cache._record_lock`), so no record holds a read up by an ID it was given.
   Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.
   Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it at a version above the write.
@@ -4308,6 +4313,8 @@ Every runner of this release announces the features `central.requests` and
 `central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
+It also holds `central.renewal_freshness`: before a pending renewal of either kind is written into a record that changed meanwhile, the runner checks that the record holds no newer access token of the same refresh token (`quota.renewal.outdated`), and such a renewal ends as `superseded`.
+The hub gives a renewal it opened again only to an executor that announced it.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
