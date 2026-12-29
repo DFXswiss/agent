@@ -1870,7 +1870,7 @@ def test_a_subagent_leaves_its_tasks_program_only_for_one_that_has_something_fre
 
 
 def _elsewhere(keys: Keys) -> None:
-    """The other device runs both programs too: the reviewer of a first-program task starts there (ADR-1882)."""
+    """The other device runs both programs too and has room."""
     _features(keys, keys.issuer, *RUNS)
     _desk(keys).online(keys.issuer, ROOM)
 
@@ -1913,19 +1913,24 @@ def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
     assert _fallbacks(keys, task) == []
 
 
+@both
 def test_a_review_subagent_beside_its_parent_learns_the_model_it_names_from_the_answer(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """Only the parent's device is online: its runner starts the reviewer of a second-program task from the answer,
-    which names the requested model and not the family's default."""
+    """Only the parent's device is online: its runner starts the reviewer of a task of either program from the answer,
+    which names the reviewer's program and the requested model, not the family's default (ADR-1882, second amendment of
+    2026-12-29). Beside a task of the other program the reviewer has its own combination."""
     _accepted(monkeypatch, accepted=True)
-    _shared(keys, SECOND, 10)
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
     task, session = _new(keys)
-    assert _pin(keys, task) == (CODEX, "subscription", True)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     _working(keys, session)
     answer = _subagent(keys, session, child_model=ASTRA, child_profile="review")
     child = answer["child_session_id"]
-    assert _runs(keys, child) == (None, None, keys.device.id)
+    own = (CODEX, ASTRA) if kind == FIRST else (None, None)
+    assert _runs(keys, child) == (*own, keys.device.id)
+    assert _fallbacks(keys, task) == []
     entry = _entry(keys, child)
     assert answer["child_program"] == {"agent_program": CODEX, "program": entry["program"]}
     assert entry["program"]["model_id"] == ASTRA

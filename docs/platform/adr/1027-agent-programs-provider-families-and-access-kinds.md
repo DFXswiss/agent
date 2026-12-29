@@ -18,6 +18,7 @@ Statements above that it changes for
 `openai` carry the marker "Amended 2026-12-14 for `openai`": the Summary, decision 1 of section 1, sections 3, 6, 7
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence.
 It widens the open deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai` by decision A of 14.12.2026, which the owner's orchestrator chose and reported, with the owner's words „entscheide das selbst“, in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), limited until ADR-538 P6 and bound by four conditions (amendment, point 2; recorded with pull request #1176).
+Amended 2026-12-29 (section "Amendment (2026-12-29, pull request #4288)"): a task the hub chose a program for while nobody had an access goes on with a login of either program, and its next attempt chooses again.
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -151,8 +152,9 @@ Every other triple is refused (`400 request_invalid`).
   The detail of every `409 combination_unavailable` of the API has the one key `reason`.
 - Every task answer of a pinned task carries `combination {agent_program, provider_family, access_kind, model_id}`;
   a task without a pin (created before the migration or while the switch was off) carries none.
-- `agent_program`, `provider_family` and `access_kind` never change after creation: a write that would change one is
+- No request changes `agent_program`, `provider_family` or `access_kind` after creation: a write that would change one is
   refused with `409 combination_fixed`.
+  The hub alone chooses them again in one case (section "Amendment (2026-12-29, pull request #4288)").
   The model may change only inside the pinned combination, else `409
   combination_fixed` (ADR-791 §8: it serves the next main session).
 - `GET /v1/workgroups/{wg}` carries, while the switch is on, `agent_default {agent_program, provider_family,
@@ -217,7 +219,7 @@ The accesses of the first and of the second agent program are treated the same: 
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
   A verdict can hold for platform devices alone or for the other ones alone; then the subscription counts for exactly the devices it holds for (`choice.Access.where`), as in the placement.
   The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and one a person released counts for both, of the second program while a device opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27, point 7).
-  Without any access that takes part the task runs the first program.
+  Without any access that takes part the task gets the first program, and the choice is made again once there is one (section "Amendment (2026-12-29, pull request #4288)").
 - **Tasks created before the first placement**: a task the hub chose a program for keeps the access that won (`hub.task_combination.access_key`).
   Until its first session is placed it counts as one placement on that access; from then on its placement counts, so neither a retry nor a placement that ended counts twice.
   A captured task without a session does not count.
@@ -312,6 +314,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   name the missing part.
   Nothing is tried on another program, family or access kind.
   After `credential` the task continues by itself once its owner stores a record of the pinned kind, for both agent programs alike (ADR-079 section 4).
+  A task whose program the hub chose and that never worked continues with a record of either program and is chosen again (section "Amendment (2026-12-29, pull request #4288)").
 - **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
   first one of the family's table among the model a subagent's request names, its owner's setting for subagents and the
   task's model, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
@@ -860,6 +863,7 @@ Decided by the pull request, each with its reason:
    Reason: the workgroup's default program was the only reason for the refusal, for both programs alike.
 4. **A pinned combination stays fixed for both programs.**
    The trigger `task_combination_fixed` (owner decision 6 of 2026-12-12) is deliberate and holds for both programs.
+   It lets one change through since 2026-12-29 (section "Amendment (2026-12-29, pull request #4288)").
    The tool's `next` text of `combination_fixed` names the way out: a new task with that model.
 5. **No data correction.**
    A session of the second program runs the model the hub sends it (`desired.program.model_id`), a task the hub chose stores no model, and a stored `gpt-5.2-codex` on a subscription is passed over by `session_model`, so no stored row needs a change.
@@ -897,3 +901,27 @@ Decided by the pull request, each with its reason:
    A test holds that for the defaults of both programs, so a provider's notice moves the default first.
 
 A model the catalog loses for another reason (`docs/platform/runbooks/model-removal.md`) is not retired: a session that requires it still gets no access.
+
+## Amendment (2026-12-29, pull request #4288): a task without any access is chosen again
+
+Owner order of 2026-12-27: there is no difference between the subscriptions of the providers.
+A task created while nobody had an access got the first program and kept it, so only a login of that program continued it; a login of the second one left it failed.
+Decided by the pull request, each with its reason:
+
+1. **A login of either program continues it.**
+   That holds for a task whose program the hub chose (`hub.task_combination.by_hub`), whose model no person chose and none of whose sessions ever worked, while its access kind is not DFX access.
+   The owner's preference still decides the kind: a stored API key continues it only where the preference takes one.
+   Reason: with such a task nobody decided for a program and no conversation belongs to one.
+2. **The next attempt chooses the program again.**
+   Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).
+   That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up.
+   Reason: a login that continues a task which then starts on the other program would end in the same failure.
+3. **What somebody decided stays.**
+   A combination a person named, an admin-set default, a program a named model decided and a model a person chose are never chosen again.
+   A task that worked once keeps its program as well.
+4. **Nothing new is stored.**
+   The condition follows from the stored rows, so tasks from before the release take part.
+   The trigger `task_combination_fixed` refused every change of the pin; it now lets the hub's choice through for a task with `by_hub` that has a main session failed for want of an access and none that worked, and nothing else (migration `20261229073033_combination_chosen_again`).
+   `by_hub` and `model_by_default` never change.
+5. **The attempts of these tasks are created right after the answer.**
+   The write of the login creates up to two attempts of other tasks itself; the choice reads every subscription of the workgroup, so it stays out of that request ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).

@@ -276,7 +276,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             " JOIN hub.session s ON s.id = c.session_id WHERE s.parent_session_id = %s ORDER BY c.created_at LIMIT 1",
             session,
         )
-        assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
+        assert placed == keys.issuer.id  # its parent's runner does not name its program (ADR-1882)
         keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
         _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working", device=keys.issuer)
         figures["POST /v1/device/operations dfx.debug (review child, by its profile)"] = _slowest(

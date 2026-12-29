@@ -69,8 +69,9 @@ which subscription a session runs on is the access decision's, made anew for eve
   A window of the agent tool runs on the second program only on a device that has its terminal as well
   (`PROGRAM_SESSIONS`, `agent_hub.agents.session_types`), so for a window only such a device runs that program.
   While the workgroup has no device at all, nobody can say what one would open, and the own accesses of both programs
-  count as opened, each judged by its own limits and its reading. Without any access that takes part the task runs the
-  first program.
+  count as opened, each judged by its own limits and its reading. Without any access that takes part the task gets the
+  first program; a login of either program continues it, and its next attempt chooses again
+  (`agent_hub.sessions.rechoice`).
 - **A model named with the task** decides the program through its family (`programs_for`): a model of the second
   program's family is run by that program, every other model by the first one. The person's default model in the
   settings is a preference within the first program and decides no program.

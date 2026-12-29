@@ -29,7 +29,7 @@
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
 //   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of either provider is written by
-//   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
+//   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use. Both writes say
 //   when the edit left the login alone (`same_login`) or ended it (`logout`), so neither a new name or note nor a
 //   logout ever counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
@@ -1161,8 +1161,7 @@ async function changeOnce(
   const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
-  // the user's primary record of either provider: a changed login is a new one to the hub unless the write says that it
-  // ended (`writePrimary`)
+  // the user's primary record of either provider is written by its kind, with the account's address for a changed login
   const byKind = org === undefined && primary;
   const same = loginOf(body) === login;
   const addresses =
@@ -1183,8 +1182,9 @@ async function changeOnce(
   try {
     // only over the record that was opened: one deleted and created again may have its ID and its version
     const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
-    if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, same ? SAME_LOGIN : ended(edit));
-    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, { version, sig, ...compared(only) });
+    const said = same ? SAME_LOGIN : ended(edit);
+    if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, said);
+    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, { version, sig, ...compared(only) }, said);
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
@@ -1272,7 +1272,7 @@ function wordsOnly(body: Record<string, unknown>): void {
   body.relogin = 'logged_out';
 }
 
-/** What the write of the primary record says of an edit that changed the login: only a logout ended it. */
+/** What the write says of an edit that changed the login: only a logout ended it. */
 function ended(edit: Edit): Said | undefined {
   return edit === loggedOut ? LOGOUT : undefined;
 }

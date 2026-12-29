@@ -356,7 +356,7 @@ def test_a_further_record_is_ordered_only_to_a_device_with_the_feature(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """While no device of the organization opens further records, the used-up primary one falls back with `quota`, as
-    for an organization with one record. While only the parent's device does - a reviewer never starts there - no
+    for an organization with one record. While only the parent's device does, whose older runner starts no reviewer, no
     device takes the reviewer, and the fallback says so. The other device gets it once its runner announced it."""
     session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
     _mark(keys, primary)
@@ -478,7 +478,7 @@ def test_a_reviewer_falls_back_while_no_platform_device_runs_the_program_for_the
 def test_a_reviewer_goes_to_the_device_that_opens_another_holders_login(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, retried: bool
 ) -> None:
-    """Review 2 of #3711: only the parent's device, where no reviewer starts, opens the organization's free primary
+    """Review 2 of #3711: only the parent's device, whose older runner starts no reviewer, opens the organization's free primary
     login; the other one opens a free login a member released. The request, and the next attempt of a refused reviewer,
     run there on that one instead of falling back with `no_device`."""
     session, ops, _primary, further = _reviewers(keys, monkeypatch, announced=False)

@@ -14,7 +14,10 @@ Of these kinds a subscription counts only while it serves its owner's own sessio
 
 The rule: a pinned task takes exactly the kind of its pin, as `agent_hub.agents.pinning.effective` holds it now; a task
 without an effective pin takes the first program's own kinds its owner's preference walks (`agent_hub.models.access
-.plan`). `combination_unavailable` with any other detail (`device_runtime`, `relay`, `feature_off`, ...) is not
+.plan`). A pinned task whose program the hub chose itself, that never worked and for which no person chose a model since
+(`CHOSEN_AGAIN`) takes the own kinds of both programs its owner's preference walks (`of_both`): its next attempt chooses
+the program again (`agent_hub.sessions.rechoice`, ADR-1027 section 5), so a login of either program continues it.
+`combination_unavailable` with any other detail (`device_runtime`, `relay`, `feature_off`, ...) is not
 answered by a credential, and neither is a pin without a record a runner opens (DFX access, a relayed family).
 
 Beside the own access the walk of a task (`agent_hub.models.access`) takes the subscriptions the one release rule gives
@@ -65,6 +68,13 @@ NO_KINDS: frozenset[str] = frozenset()
 SERVES = f"({shared.OWN_RECORD.format(owner='c.owner_id')} OR NOT {shared.SERVING_KIND})"
 """SQL over a credential `c` of a person: it gives the person's own sessions access - a subscription while it is the
 person's own one (`shared.OWN_RECORD`), an API key always."""
+CHOSEN_AGAIN = (
+    f"c.by_hub AND c.access_kind <> '{combinations.PLATFORM}' AND (h.model_id IS NULL OR h.model_by_role)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session w WHERE w.task_id = c.task_id AND w.first_working_at IS NOT NULL)"
+)
+"""SQL over a task `h` and its combination `c`: the hub chose the program, no person chose a model since and no session
+of the task ever worked. While such a task has no access its next attempt chooses the program again
+(`agent_hub.sessions.rechoice`), so a login of either program serves it."""
 
 FACTS = (
     "pg_catalog.jsonb_build_object('reason', s.state_reason,"
@@ -72,11 +82,14 @@ FACTS = (
     " 'pinned', (SELECT ARRAY[c.agent_program, c.provider_family, c.access_kind] FROM hub.task_combination c"
     " WHERE c.task_id = t.id),"
     " 'preference', (SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = t.owner_id),"
-    f" 'hosted', (SELECT h.agent_profile->>'name' = '{ORCHESTRATOR}' FROM hub.task h WHERE h.id = t.id))"
+    f" 'hosted', (SELECT h.agent_profile->>'name' = '{ORCHESTRATOR}' FROM hub.task h WHERE h.id = t.id),"
+    f" 'open', (SELECT {CHOSEN_AGAIN} FROM hub.task_combination c JOIN hub.task h ON h.id = c.task_id"
+    " WHERE c.task_id = t.id))"
 )
-"""SQL over a session `s` (`id`, `state_reason`) of a task `t` (`id`, `owner_id`): what `serving` decides on and whether
-the task has the profile of a hosted orchestrator (`pooled`), one column, each fact one read by a primary key. A read
-selects it instead of filtering by it, so it stops at its limit."""
+"""SQL over a session `s` (`id`, `state_reason`) of a task `t` (`id`, `owner_id`): what `serving` decides on, whether
+the task has the profile of a hosted orchestrator (`pooled`) and whether the hub chooses its program again
+(`CHOSEN_AGAIN`), one column, each fact one read by a primary key and that of a session that worked one of the task's
+sessions. A read selects it instead of filtering by it, so it stops at its limit."""
 OF_SESSION = "SELECT " + FACTS + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
 
 
@@ -91,6 +104,17 @@ def _pin(facts: Mapping[str, Any]) -> pinning.Effective | None:
     return held if held.unavailable is None else None
 
 
+def of_both(preference: str | None) -> frozenset[str]:
+    """The own kinds of both programs an owner's access preference walks (`access.plan`, None: the default `auto`): what
+    serves a task whose program the hub chooses again (`CHOSEN_AGAIN`); none while the owner prefers DFX access."""
+    steps = access.plan(preference or "auto")
+    return frozenset(
+        item.credential_kind if item.further else access.CREDENTIAL[item.kind]
+        for item in combinations.ALLOWED
+        if item.program in combinations.FULL_PROGRAMS and item.kind in access.CREDENTIAL and item.kind in steps
+    )
+
+
 def serving(facts: Mapping[str, Any]) -> frozenset[str]:
     """The credential kinds that give the session of `facts` (`FACTS`) its access, none when no login helps it."""
     held = _pin(facts)
@@ -99,6 +123,8 @@ def serving(facts: Mapping[str, Any]) -> frozenset[str]:
     if held.combination is None:
         steps = access.plan(facts["preference"] or "auto")
         return frozenset(access.CREDENTIAL[step] for step in steps if step in access.CREDENTIAL)
+    if facts.get("open") and (either := of_both(facts["preference"])):
+        return either
     if held.combination.further:
         return frozenset({held.combination.credential_kind}) & frozenset(MODEL_KINDS)
     kind = access.CREDENTIAL.get(held.combination.kind)

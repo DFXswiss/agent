@@ -96,8 +96,8 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
 
 
 def _elsewhere(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, dict[str, Any]]:
-    """A review child of the second program, which never stays on its parent's device (ADR-1882), registered while the
-    worker runs nothing: its start is left open. The child and the registration's answer."""
+    """A review child of the second program, which an older runner of its parent's device does not start (ADR-1882), so
+    it goes to the other one, registered while the worker runs nothing: its start is left open. The child and the registration's answer."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")

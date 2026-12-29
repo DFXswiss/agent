@@ -1,4 +1,6 @@
-"""The combination a task is pinned to for its whole life (ADR-1027; the owner's decision 6 of 2026-12-12).
+"""The combination a task is pinned to for its whole life (ADR-1027; the owner's decision 6 of 2026-12-12). One case
+chooses it again: a task whose program the hub chose and that failed for want of an access before any session of it
+worked (`agent_hub.sessions.rechoice`, amendment of 2026-12-29).
 
 - **At creation** (`for_new_task`, `POST /v1/tasks` while the feature `multi_agent` is on): the request names the
   combination with `agent_program`, `provider_family` and `access_kind` - all three or none - and optionally
@@ -23,7 +25,7 @@
   the model it names, else the one with the freer subscription there (`_hosted`). A session of a task pinned to the
   third program never becomes the main orchestrator (`agent_hub.agents.orchestrator`, reason `program`).
   `store` writes the row of `hub.task_combination` in the creating transaction; its trigger refuses every later
-  change of program, family or kind.
+  change of program, family or kind but the one case above.
 - **While the feature is off** the fields are refused (`refused_fields`: `409 combination_unavailable` with the reason
   `feature_off` for another program than the first one, ADR-1027 section 8; else `400 request_invalid` at each named
   field), no row is written and the answer of such a task names no combination (`combination` is left out for a task
@@ -38,9 +40,9 @@
   program runs as before, and one pinned to another program fails `combination_unavailable` (`feature_off`).
 - **The model** (`check_model`, `PUT /v1/tasks/{task}/model`): only a model of the pinned combination
   (`combinations.model_allowed`), else `409 combination_fixed`; clearing the model is always allowed. This holds for
-  a task of either program, also one whose sessions never ran a turn: the trigger `task_combination_fixed` refuses
-  every change of the pin, so a model of another program needs a new task (the refusal's `next` of the agent tool and
-  the web's text say so).
+  a task of either program, also one whose sessions never ran a turn: no person's write changes the pin (the trigger
+  `task_combination_fixed`), so a model of another program needs a new task (the refusal's `next` of the agent tool
+  and the web's text say so).
 """
 
 from __future__ import annotations
