@@ -28,6 +28,7 @@ from tests.platform.hub.models.test_access import (
     _limit,
     _own_login,
     _own_offered,
+    _session,
     _settings,
 )
 from tests.platform.kind_cases import each_kind
@@ -162,7 +163,7 @@ def test_a_record_of_the_own_sessions_its_owner_logged_out_of_serves_nobody(
     pin is judged alike: its walk knows of a logout only what the step of the own records says."""
     session, writer = _login(keys, subscription_kind, marked=False), keys.bill.scene.writer.id
     if BY_KIND[subscription_kind].family == "claude" and not pinned:
-        keys.execute("DELETE FROM hub.task_combination")
+        session = _session(keys)  # of a task without a pin: the hub never removes one
     out, other = _own(keys, subscription_kind, 0), _own(keys, subscription_kind, 50)
     pooled = _further(keys, keys.bill.scene.reader.id, 70, kind=subscription_kind)
 

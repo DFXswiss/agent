@@ -143,8 +143,10 @@ def _hours(actor: Actor, org: str, **query: str) -> Any:
 @pytest.mark.parametrize(
     ("record", "origin", "session_access", "cost_basis", "expected"),
     [
-        ((True, True, True), "own", "subscription", "provider", "pool"),  # the pool before anything else
-        ((False, True, True), "platform", None, "provider", "own_subscription"),  # the owner's primary record
+        # one the owner uses for the own sessions is the owner's own, whoever else its use names
+        ((True, True, True), "own", "subscription", "provider", "own_subscription"),
+        ((True, False, True), "own", "subscription", "provider", "pool"),  # the pool before the organization
+        ((False, True, True), "platform", None, "provider", "own_subscription"),
         ((False, False, True), "own", "api_key", "list_price", "shared"),  # released to the session's organization
         ((False, False, False), "platform", "subscription", "list_price", "unknown"),  # may not serve (any more)
         ((False, False, False), "own", "subscription", "list_price", "unknown"),

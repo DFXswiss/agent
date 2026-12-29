@@ -7,9 +7,8 @@ slot of `hub.subscription_usage`), session, person (`triggered_by` when that per
 session's owner - the rule of `subscription_usage`), access kind and model (`row_of`, `add`). The access
 kind (`access_of`):
 
-- a subscription record named by the item (`subscription_id`): `pool` when its use names the operator's pool,
-  `own_subscription` when it is the primary record of the session's owner or that person's subscription of a further
-  agent program, `shared` when its use names the session's organization or that organization holds it for a further
+- a subscription record named by the item (`subscription_id`): `own_subscription` when the session's owner uses it for
+  the own sessions (`shared.OWN_RECORD`), `pool` when its use names the operator's pool, `shared` when its use names the session's organization or that organization holds it for a further
   agent program (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
   `devices` false, ADR-1907 section 5) - in this
   order, the rule by which `subscription_usage` keeps a row;
