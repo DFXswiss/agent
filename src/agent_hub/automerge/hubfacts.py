@@ -89,10 +89,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   like every status. Before, only the run of the required workflow that never came kept such a head from merging
   before its light checks had begun. The build judges one consistent state (Review 2 of #3884): the definition at
   the base's SHA of the build's own answer of the pull request (`_definition`), never by the base's name; GitHub's
-  list of the head's statuses newest first, page by page only until the controller's newest one, its order checked
+  list of the head's statuses newest first, page by page only until the controller's newest one, each page asked
+  only after the one before it was answered (no page after the first is warmed, `_ahead`) and the order checked
   (`_newest_own`); and that list only where its newest status of the context is the one the head's combined status,
   or the mirror in its place, shows (`_agrees`). Where they disagree nothing counts better than the worst of them and
-  the build notes `DISAGREED`: it is not remembered and is built again.
+  the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
+  is built again at the waits of `told.AGAIN_S`.
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -501,17 +503,29 @@ DISAGREED = "disagreed"
 statuses and its combined status, or the hub's mirror in its place, name another newest aggregate (`_aggregate`). Such a
 build judged no one consistent state: what it read counts no better than the worst of the two, it is never remembered
 (`_remember` takes no build with a fault), and it is built once more like after a failure that passes (`PASSING`)."""
-PASSING = frozenset({"timeout", "unreachable", "unavailable", DISAGREED})
+UNREAD = "aggregate_unread"
+"""The fault of a build whose aggregate did not read (`_aggregate`): the controller's account did not load, the base's
+definition or GitHub's list of the head's statuses did not read, or that list was not in GitHub's order. The head is
+held as unread, which says nothing about it and passes with its cause, so the build is not remembered and is built once
+more like after a failure that passes (`PASSING`); before, it was remembered and renewed for up to an hour after the
+cause was gone (task of Review 2 of #3884)."""
+PASSING = frozenset({"timeout", "unreachable", "unavailable", DISAGREED, UNREAD})
 """The failures of a read that say nothing about the pull request and pass by themselves. Facts built over one may carry
 a failing value nobody can change (`checks` `failure`, no merge method), so they are built once more at the waits of
-`agent_hub.pulls.told.AGAIN_S` (`_build_one`) instead of standing until they aged."""
+`agent_hub.pulls.told.AGAIN_S` (`_build_one`) instead of standing until they aged: 0, 4, 15 and 60 seconds, then no
+more until an event or the ordinary rebuild, so a lasting cause makes no loop of builds."""
+
+
+def _fault(word: str) -> None:
+    """Note the fault `word` for the build in this context (`FAULTS`); outside one nothing is noted."""
+    faults = FAULTS.get()
+    if faults is not None:
+        faults.append(word)
 
 
 def _disagreed() -> None:
     """Note `DISAGREED` for the build in this context (`FAULTS`); outside one nothing is noted."""
-    faults = FAULTS.get()
-    if faults is not None:
-        faults.append(DISAGREED)
+    _fault(DISAGREED)
 
 
 BUILD: contextvars.ContextVar[int] = contextvars.ContextVar("hubfacts_build", default=0)
@@ -1205,9 +1219,18 @@ def _pull_values(pull: Mapping[str, Any]) -> dict[str, str]:
     return {hole: value for hole, value in found if isinstance(value, str) and value}
 
 
+def _ahead(ask: Ask) -> bool:
+    """Whether `ask` is one page after the first of a list read page by page (`_newest_own`): such a page is asked only
+    once the page before it was answered, never beside it (`warm`), since a page answered before the one above it can
+    lose an item a newer entry pushed over the border without breaking the order of the IDs (merge blocker of Review 2
+    of #3884). The first page may be asked ahead: it is always answered before the second is asked."""
+    return ask.kind == "one" and str(dict(ask.params).get("page", "1")) != "1"
+
+
 def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) -> None:
     """Keep the reads of a build as the shape of the repository's next one (`SHAPES`); a read that names any other
-    commit, or a git blob, belongs to that pull request alone and is left out."""
+    commit, or a git blob, belongs to that pull request alone and is left out, and so is a page after the first of a
+    list read page by page (`_ahead`)."""
     base = f"/repos/{repo}"
     own = f"{base}/pulls/{number}"
     values = _pull_values(pull)
@@ -1227,7 +1250,7 @@ def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) 
             )
             shape = replace(shape, params=params)
         named = " ".join([shape.path, *(str(value) for _name, value in shape.params)])
-        if BLOBS not in shape.path and _SHA_IN.search(named) is None:
+        if BLOBS not in shape.path and _SHA_IN.search(named) is None and not _ahead(shape):
             kept.append(shape)
     if repo not in SHAPES and len(SHAPES) >= SHAPES_MAX:
         SHAPES.clear()
@@ -1544,9 +1567,14 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
     an early page (finding 4 of Review 2 of #3884). GitHub returns the list "in reverse chronological order. The first
     status in the list will be the latest one" (REST API, "List commit statuses for a reference"), and its IDs grow
     with each new status; this is checked, not assumed: every ID must be below the one before it, also across pages,
-    so the first status of `login` found is its newest. A status posted between two pages pushes the items down and
-    shows one of them twice, which is no descending order either. None where the order does not hold or the status
-    of `login` is not found within `CHECK_PAGES` full pages; `(newest, None)` where the list ends without one."""
+    so the first status of `login` found is its newest. The check alone does not prove that no status is left out: it
+    holds only because each page is asked after the one before it was answered. Then a status posted between two pages
+    pushes the items down and shows one of them twice, which is no descending order. A page answered before the one
+    above it would instead lose the item that a later status pushed over the border, with the IDs still descending, so
+    no page after the first is ever asked ahead (`learn` keeps none for `warm`, `_ahead`), and no other answer of these
+    pages outlives its build (`_COMMON_RE`, `_fixed`, `heldchecks.Head.answer` take none; `AppRead.again` asks only
+    the pull request; a conditional request gives GitHub's current page). None where the order does not hold or the
+    status of `login` is not found within `CHECK_PAGES` full pages; `(newest, None)` where the list ends without one."""
     path = f"/repos/{repo}/commits/{head}/statuses"
     newest: dict[str, Any] | None = None
     below: int | None = None
@@ -1604,7 +1632,8 @@ async def _aggregate(
     head is held as unread with the failed entry either named (`_failed_of`), and the build notes `DISAGREED`, so it is
     not remembered and is built again. Of the controller's newest status its state counts where its description
     carries the digest (`gate.version_in`); a status of any other account never counts, whatever its state. An unknown
-    account, or a definition or list that does not read, counts none and names why."""
+    account, or a definition or list that does not read, counts none, names why and notes `UNREAD`, so such a build is
+    not remembered and is built again soon."""
     shown = next((status for status in combined if status["context"] == platform_light.STATUS), None)
     login = platform_light.controller()
     try:
@@ -1613,6 +1642,7 @@ async def _aggregate(
         _swallow(error)
         listed = None
     if listed is None:
+        _fault(UNREAD)  # built again at the waits of `told.AGAIN_S`, never remembered
         return Aggregate(None, check_details.AGGREGATE_UNREAD)
     newest, own = listed
     if not _agrees(newest, shown):

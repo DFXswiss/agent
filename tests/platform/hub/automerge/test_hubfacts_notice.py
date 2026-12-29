@@ -13,11 +13,13 @@ change notice and of the aggregate of the platform's light checks that need no d
 - The judgement stands in for the run of the workflow only where the lifecycle names exactly the one check it
   implements (`database_notice.stands_for`, `database_notice.lifted`); after the companion change nothing is lifted.
 - A build is asked to judge the notice only where the job's rule selects it (`hubfacts._noticing`).
+- No page of the head's statuses after the first is asked before the one above it was answered (`hubfacts._ahead`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -248,6 +250,104 @@ def test_the_deliveries_stand_only_for_an_answer_the_build_read(rules: world.Jud
     finally:
         hubfacts.HELD.reset(token)
     assert (app.calls, read.held) == ([path], 0)
+
+
+# -- the pages of the head's statuses are asked in order --------------------------------------------------------
+
+
+@dataclass
+class Shifting:
+    """The App client of a head whose statuses GitHub gives page by page as they stand when each request is answered
+    (`listed`, newest first). With `second` set, the first page waits for the answer of the second (as `warm` may have
+    it), and right after that answer the statuses `posts` arrive; every request is recorded with its page."""
+
+    pull: dict[str, Any]
+    listed: list[dict[str, Any]]
+    posts: list[dict[str, Any]] = field(default_factory=list)
+    second: asyncio.Event | None = None
+    calls: list[tuple[str, int]] = field(default_factory=list)
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        page = int((params or {}).get("page", 0))
+        self.calls.append((path, page))
+        if path.endswith(f"/pulls/{NUMBER}"):
+            return RestAnswer(copy.deepcopy(self.pull))
+        if page == 1 and self.second is not None:
+            with contextlib.suppress(TimeoutError):  # unless the second page is asked beside it, it comes first
+                await asyncio.wait_for(self.second.wait(), 0.2)
+        start = (page - 1) * hubfacts.PAGE
+        found = copy.deepcopy(self.listed[start : start + hubfacts.PAGE])
+        if page == 2 and self.second is not None:
+            self.listed[:0], self.posts = self.posts, []  # a status posted right after this answer
+            self.second.set()
+        return RestAnswer(found)
+
+
+def test_no_page_after_the_first_is_asked_before_the_one_above_it_was_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Merge blocker of Review 2 of #3884, through the real `learn`, `warm` and `AppRead`. The controller's newest
+    status is a failure in the 100th place, its older success in the 101st, and the newest of the context is another
+    account's green one that the combined status shows. When `warm` asked the second page beside the first and the
+    second was answered first, a status posted between the two answers pushed the failure out of the first page while
+    the second still began with the success: in neither page, the IDs still falling, and the older success counted.
+    Now no page after the first is kept for `warm` (`hubfacts._ahead`): the second is asked only after the first was
+    answered, and the failure counts."""
+    monkeypatch.setattr(hubfacts, "SHAPES", {})
+    monkeypatch.setattr(platform_light, "controller", lambda: world.LOGIN)
+    repo, foreign = world.JUDGED, {"login": "someone-else"}
+    pull = {"number": NUMBER, "state": "open", "mergeable": True, "mergeable_state": "clean"}
+    pull["head"] = {"sha": HEAD, "ref": "feature"}
+    listed = [
+        {**world.posted("success", ident=10000), "creator": foreign},
+        *world.others(98, 9999),
+        world.posted("failure", ident=9900),
+        world.posted("success", ident=9899),
+        *world.others(100, 9898),
+    ]
+    combined = [{"context": platform_light.STATUS, "state": "success", "id": 10000}]
+
+    async def aggregate(app: Shifting, *, warmed: bool) -> hubfacts.Aggregate:
+        read = hubfacts.AppRead(app, lambda: NOW)  # type: ignore[arg-type]
+        with hubfacts.one_build():
+            if warmed:
+                await hubfacts.warm(read, repo, NUMBER)
+            return await hubfacts._aggregate(read, repo, HEAD, world.DIGEST, combined)
+
+    # the build before, while five more statuses stood above: it read the first two pages, and `learn` keeps its shape
+    asks: dict[hubfacts.Ask, None] = {}
+    token = hubfacts.ASKS.set(asks)
+    try:
+        asyncio.run(aggregate(Shifting(pull, [*world.others(5, 20010), *listed]), warmed=False))
+    finally:
+        hubfacts.ASKS.reset(token)
+    assert [dict(ask.params).get("page") for ask in asks] == [1, 2]
+    hubfacts.learn(repo, NUMBER, pull, asks)
+    assert [dict(ask.params)["page"] for ask in hubfacts.SHAPES[repo]] == [1]  # the second page is never warmed
+
+    async def warmed() -> tuple[hubfacts.Aggregate, Shifting]:
+        posts = [world.posted("success", login="someone-else", context="lint", ident=20000)]
+        app = Shifting(pull, copy.deepcopy(listed), posts, asyncio.Event())
+        return await aggregate(app, warmed=True), app
+
+    found, app = asyncio.run(warmed())
+    assert (found.state, found.ident) == ("failure", 9900)
+    assert [page for _path, page in app.calls if page] == [1]  # the failure stood on the first page
+
+
+@pytest.mark.parametrize(
+    ("ask", "ahead"),
+    [
+        (hubfacts.Ask("one", "/repos/o/r/commits/{head}/statuses", (("page", 2), ("per_page", 100))), True),
+        (hubfacts.Ask("one", "/repos/o/r/commits/{head}/statuses", (("page", "3"), ("per_page", "100"))), True),
+        (hubfacts.Ask("one", "/repos/o/r/commits/{head}/statuses", (("page", 1), ("per_page", 100))), False),
+        (hubfacts.Ask("one", "/repos/o/r/commits/{head}/status", (("per_page", 100),)), False),
+        (hubfacts.Ask("list", "/repos/o/r/pulls/{number}/files", (), None, 30), False),
+    ],
+    ids=["the second page", "a later page as text", "the first page", "no page", "a list read whole"],
+)
+def test_only_a_later_page_is_kept_from_warm(ask: hubfacts.Ask, ahead: bool) -> None:
+    assert hubfacts._ahead(ask) is ahead
 
 
 # -- a failed judgement -------------------------------------------------------------------------------------------

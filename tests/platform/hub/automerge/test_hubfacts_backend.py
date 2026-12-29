@@ -506,9 +506,27 @@ def test_what_does_not_read_holds_the_head_and_names_it(
         read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = GitHubAppError("unavailable", 502)
     else:
         read.files[gate.PATH] = GitHubAppError("unavailable", 502)
-    facts = build(read)
+    facts, faults = built_with_faults(read)
     assert (facts["checks"], facts["light_missing"]) == ("pending", True)
     assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
+    assert faults == [hubfacts.UNREAD]  # not remembered, built again at the waits of `told.AGAIN_S`
+
+
+def test_a_head_held_while_the_controller_s_account_did_not_load_passes_with_the_next_build(
+    rules: JudgedRules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Task of Review 2 of #3884: an unread aggregate passes with its cause. The build while the controller's account
+    does not load notes `UNREAD`, so `_build_one` neither remembers it nor lets it stand: it is built again at the waits
+    of `told.AGAIN_S` (0, 4, 15 and 60 seconds, then no more until an event or the ordinary rebuild, no loop), and the
+    next build, with the account there, passes. Before, the unread build was remembered and renewed for up to an
+    hour."""
+    monkeypatch.setattr(platform_light, "controller", lambda: None)
+    facts, faults = built_with_faults(finished())
+    assert (facts["checks"], faults) == ("pending", [hubfacts.UNREAD])
+    assert hubfacts.UNREAD in hubfacts.PASSING
+    monkeypatch.setattr(platform_light, "controller", lambda: LOGIN)
+    facts, faults = built_with_faults(finished())
+    assert (facts["checks"], held(facts), faults) == ("success", [], [])
 
 
 # -- one consistent state: the list and the combined status agree (finding 1 of Review 2 of #3884) ----------------
@@ -755,9 +773,11 @@ def test_a_list_whose_order_is_not_newest_first_holds_the_head(
     rules: JudgedRules, listed: list[dict[str, Any]]
 ) -> None:
     """The first status of the controller is its newest only in GitHub's order, newest first, with IDs that fall: where
-    they do not, also across pages, nothing of the order is proven and nothing counts."""
-    facts = build(paged(listed))
+    they do not, also across pages, nothing of the order is proven and nothing counts; the build notes `UNREAD`, so it
+    is not remembered and is built again soon."""
+    facts, faults = built_with_faults(paged(listed))
     assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
+    assert faults == [hubfacts.UNREAD]
 
 
 def test_a_page_out_of_form_holds_the_head(rules: JudgedRules) -> None:
