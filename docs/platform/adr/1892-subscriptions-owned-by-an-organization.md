@@ -363,7 +363,7 @@ It holds for both agent programs and for every record of an owner alike, in ever
   An earlier version counts while its record was not removed since; the hub finds it in its kept rows by the signature (index `row_history_credential_sig`).
 - The hub decides this once per report: a dropped one ends no limit of the access either (`ItemContext.dropped`).
 - The readings of the model relay name the record whose token was sent as well, at most one per minute and login.
-- A device keeps nothing of a login for another one stored under the same ID after its removal, although both begin at version 1: a refusal, a need, a wait after a failed renewal, the account and the unknown address each belong to one signature (`agent_runner.quota.replaced`).
+- A device keeps nothing of a login for another one stored under the same ID after its removal, although both begin at version 1: a refusal, a need, a wait after a failed renewal, the account, the unknown address, the judgment of the address round and the failures to open each belong to one signature (`agent_runner.quota.replaced`, `need`, `addresses`, `unopened`).
   Only the wait the usage endpoint demanded stays, since it is about the device's requests.
 - A word that a device could not open a record (`unopened`) carries no copy, so its time decides: one from before the stored record was created is dropped.
 - Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.

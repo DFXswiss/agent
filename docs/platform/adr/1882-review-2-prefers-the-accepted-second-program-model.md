@@ -1046,12 +1046,21 @@ The agent tool opens the person's own records before it creates one from the log
 The name, the note, the use and the mailbox stay.
 `connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
-A record of the same token that names no address gets the login's, sealed for the person and the person's organizations in the same write, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
-A record whose body names no address is known by the one the hub keeps beside it.
+A record that names no address gets the login's, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+The tool stores it sealed for the person and all the person's organizations before it replaces the record, in as many requests as that takes, each bound to the version and the signature of the record it read.
+The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
+A write by the kind and a move back to a person have to bring the address, so the tool stores it for the organizations beyond the first 50 right after it (`addresses_incomplete` when that fails; `agent-platform subscriptions addresses` stores the ones still due).
+A record whose body names no address is known by the one the hub keeps beside it, and only while it is the record the hub kept that one for.
+The list names a version and no signature, so the tool reads the list after the record and the record once more after the list, and compares again from the start when the signature changed.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
-A login token whose local address only a login of another kind has ends as `setup_token_kept` before the provider is asked, so the watching tool sends no request for it in every round.
-When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
-A login stored by the record's ID continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
+Only the same token settles before the provider is asked that nothing is stored; the address in the local file may belong to another account than the token, so an address is compared once the provider was asked.
+The watching tool keeps the provider's answer for its token for an hour, so it still sends no request in every round.
+The tool goes through the records the hub lists and those only `own_addresses` names, because the list leaves out a record before its first measurement and one whose account nobody names.
+When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record, and `claude watch` says so once; `claude connect` and `claude setup-token` create one.
+The answer names the record that holds the login, whom it serves and the command that changes that, because a record that is only measured serves no session.
+`status` and `diagnose` judge every own record for the same reason, not the primary one alone.
+A login stored by the record's ID, by the person or by a device that answers the person's login, continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
+A device's renewal or re-seal continues none.
 The write only marks the person, and the hub continues right after the answer those tasks the record serves by its use (`model_retry.after_own_record`); a write that says the login stayed (`same_login`) continues none.
 
 ### Built: the need of every login
@@ -1279,6 +1288,9 @@ It also found that a login was taken back although the record it was compared wi
    This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
 5. **An older hub** refuses a field it does not know and changes nothing.
    The caller then writes again without it, held by the version alone as before.
+   The agent tool no longer leaves out `expected_sig` in a write by the record's ID or in a move (amendment of 2026-12-29, from Review 2 of #4201): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
+   Such a hub stores nothing then, and the tool answers `signature_hub_outdated`: the hub must be updated first.
+   A write by the kind still goes without the field, because the hub refuses a record with another ID than the stored one there.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 
 ## What remains before the preferred model applies
