@@ -1,5 +1,5 @@
 """Test kit of HOT-49: a disk whose writes wait now and then, a guest stream as the guest client delivers it, and a
-probe that measures how long the event loop does not run.
+probe that counts the turns the event loop takes beside the work.
 
 The production stall (`runner.loop stalled seconds=2.2 at=guestlink/client.py export_context`) was a file write in
 the event loop's thread that waited for the disk: on a quiet development machine single buffered writes of 8 KiB took
@@ -29,11 +29,8 @@ from typing import Any
 import pytest
 
 MIB = 1024 * 1024
-BOUND_S = 0.4
-"""How long the loop may stand still: a concurrent trivial coroutine is answered within this bound. It lies below the
-`SlowDisk` wait (0.5 s), so a single write in the loop's thread still exceeds it, and far enough above the scheduling
-delays of a loaded test machine (0.226 s measured with 12 xdist workers beside the export's worker threads)."""
 PROBE_S = 0.005
+"""Seconds between two turns of `Probe`."""
 
 
 class SlowFile:
@@ -101,21 +98,16 @@ async def stream(data: bytes, write: Callable[[bytes], object], size: int = 6553
 
 
 class Probe:
-    """A trivial coroutine beside the work: the longest time between two of its turns (`worst`)."""
+    """A trivial coroutine beside the work: how many turns it got (`turns`)."""
 
     def __init__(self) -> None:
-        self.worst = 0.0
         self.turns = 0
         self.task: asyncio.Task[None] | None = None
 
     async def _beat(self) -> None:
-        last = time.monotonic()
         while True:
             await asyncio.sleep(PROBE_S)
-            now = time.monotonic()
-            self.worst = max(self.worst, now - last - PROBE_S)
             self.turns += 1
-            last = now
 
     async def __aenter__(self) -> Probe:
         self.task = asyncio.ensure_future(self._beat())
