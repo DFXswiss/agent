@@ -1,4 +1,4 @@
--- 20261229023000_auto_merge_no_change_yet: the reason of a pull request whose head adds nothing to its base
+-- 20261229034628_auto_merge_no_change_yet: the reason of a pull request whose head adds nothing to its base
 -- requires: 20261226091500_auto_merge_not_admin
 --
 -- A link of a pull request whose head changes no file waits with `no_change_yet` (ADR-695, addendum of 2026-12-29,
