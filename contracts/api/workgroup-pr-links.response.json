@@ -50,7 +50,7 @@
           "type": "null"
         }
       ],
-      "description": "contracts/changes/PULLS-LINK-STATES.md: only on the first page of a request with total - the stored number of links of the list with all its filters, null where no figure with exactly these filters is stored (kept together with auto, a task's list, the list of every link); absent from an older hub"
+      "description": "contracts/changes/PULLS-LINK-STATES.md: only on the first page of a request with total - the stored number of links of the list with all its filters, for the list of a task without state the task's stored number of links; null where no figure with exactly these filters is stored (kept together with auto, the list of a task with state, the list of every link); absent from an older hub"
     },
     "stale_people_total": {
       "type": "integer",
