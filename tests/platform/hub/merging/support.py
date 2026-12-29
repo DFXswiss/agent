@@ -192,8 +192,8 @@ def managers_path(checkpoints: Checkpoints) -> str:
 
 
 def manage(checkpoints: Checkpoints, person: str | None = None) -> dict[str, Any]:
-    """`POST .../merge-managers` by the admin: `person` (the admin by default) becomes a live merge manager (the owner
-    decision of 2026-12-18: only a manager sets grants and freezes); the manager."""
+    """`POST .../merge-managers` by the admin: `person` (the admin by default) becomes a live merge manager, whom an
+    admin needs for no grant and no freeze since 2026-12-29; the manager."""
     body = {"person_id": person or checkpoints.scene.admin.id}
     status, made = error(checkpoints.scene.admin.browser.post(managers_path(checkpoints), json=body))
     assert status == 200, made
@@ -201,9 +201,7 @@ def manage(checkpoints: Checkpoints, person: str | None = None) -> dict[str, Any
 
 
 def grant(checkpoints: Checkpoints, person: str, base: str = "develop", **extra: Any) -> tuple[int, Any]:
-    """`POST .../merge-grants` by the admin for `person`, the admin made a merge manager first (`manage`; the same live
-    manager again changes nothing)."""
-    manage(checkpoints)
+    """`POST .../merge-grants` by the admin for `person`."""
     body = {"person_id": person, "repo": REPO, "base": base, **extra}
     return error(checkpoints.scene.admin.browser.post(grants_path(checkpoints), json=body))
 

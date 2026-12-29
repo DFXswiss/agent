@@ -11,8 +11,9 @@ when the hub's own records (ADR-1137, no GitHub read) show:
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
-- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`), and the organization is not frozen
-  (`409 conflict`, reason `frozen`).
+- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`) - an active admin of the organization
+  needs none into a base that is no release branch, and the request then names no grant (`grants.admin_merges`,
+  ADR-1660, amendment of 2026-12-29) -, and the organization is not frozen (`409 conflict`, reason `frozen`).
 
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
@@ -29,7 +30,7 @@ acts for (KONZEPT E-72), and admits only what an authorized integration-branch m
   alone (`OWN`) -, never another task's of the workgroup (`not_found`);
 - its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
-  a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
+  set for that person, never a role or a membership, also for an admin), and the person's write rights (H2 of the
   registration); the session's rights profile allows `github.merge` (H2b);
 - the person's opt-outs hold: no link of the pull request is set `off` (`opt_out`, `hub.pr_link_auto_merge`: the link
   the registration names by its tag, and every link of every session and task the hub keeps for the pull request,
@@ -95,7 +96,7 @@ BLOCKERS_MAX = 20
 """The most codes `blockers` holds (migration `20261219171500_merge_request_blockers`)."""
 REASON_TEXTS: dict[str, str] = {
     "no_grant": "No merge grant covers you, this repository and this base.",
-    "rights_lost": "The person who asked no longer has write rights in the workgroup.",
+    "rights_lost": "The person who asked no longer has the rights the merge needs.",
     "grant_revoked": "The merge grant that covered the request was revoked or ended.",
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
@@ -828,6 +829,7 @@ def _for_task(
                 head_sha=target.head_sha,
                 key=key,
                 now=now,
+                granted=True,
             )
     except HubError as refused:
         return _task_refusal(refused)
@@ -878,9 +880,10 @@ def _request(
     head_sha: str,
     key: str,
     now: datetime,
+    granted: bool = False,
 ) -> dict[str, Any]:
     """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
-    rights."""
+    rights. `granted`: only a grant covers it, also for an admin (a session's request)."""
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
@@ -895,9 +898,11 @@ def _request(
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         unchanged()
         return view(again)
-    grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
-    if grant is None:
-        raise HubError("forbidden", detail={"reason": "no_grant"})
+    grant = None
+    if granted or not grants.admin_merges(connection, org, user, base):
+        grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
+        if grant is None:
+            raise HubError("forbidden", detail={"reason": "no_grant"})
     _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})

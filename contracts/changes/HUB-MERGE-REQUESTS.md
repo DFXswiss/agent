@@ -76,12 +76,12 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - A grant: `id`, `person_id`, `repo`, `base`, `release` (true exactly for a release base), `until`, `set_by`, `set_at`, `revoked_by`, `revoked_at`.
 - The freeze: `frozen`, `set_by`, `set_at`.
 - A merge manager: `id`, `person_id`, `set_by`, `set_at`, `ended_by`, `ended_at` (an end names its time).
-- `can_manage` of the grants, the freeze and the managers: whether the reader is a live merge manager; the clients show the controls of grants and the freeze exactly then, and a hub without it gives no control.
+- `can_manage` of the grants, the freeze and the managers: whether the reader is an admin of the organization (since 2026-12-29) or a live merge manager; the clients show the controls of grants and the freeze exactly then, and a hub without it gives no control.
 - Fields the clients do not know are kept and not shown (`grant_id`, `order_id`, `policy_version`, `attempts`, `ended_at`), so a later field of the hub breaks no client.
 
-## Who manages grants and the freeze (the owner's decision of 2026-12-18)
+## Who manages grants and the freeze (the owner's decisions of 2026-12-18 and 2026-12-29)
 
-- Setting and revoking grants and freezing merges is a dedicated right, a merge manager of the organization, not `org:admin` itself; an admin of the organization appoints and ends merge managers, never a session.
+- Every active admin of the organization sets and revokes grants and freezes merges, and so does a merge manager, a right an admin gives a member who is no admin; an admin appoints and ends merge managers, never a session.
 - The hub refuses a grant or freeze change of anyone else with `403 forbidden` and the reason `not_merge_manager`; the clients say it in words.
 - The agent tool: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end <manager> --org`; the hub refuses the last two only to an agent acting as a session (`mode_needs_instruction`), and the user's hosted orchestrator has them like the user's local agents (ADR-1750).
 - The web client: the section "Merge managers" in the merge part of the workgroup settings, the list for every reader, appointing and ending for an admin, ending confirmed in the shared dialog of destructive changes.

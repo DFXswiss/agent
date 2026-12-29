@@ -4,13 +4,14 @@ each call within 100 ms in the hub's process, on a real PostgreSQL, over the cor
 303,000 task links) plus 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 rows of
 `hub.merge_request` (98,000 ended ones of other workgroups, 1,901 ended ones - refused, each with the 20 blockers a
 request keeps at most, ADR-1822 - and 500 live ones of the measured workgroup) and
-10,298 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 198 open ones of the measured workgroup,
-two below `grants.MAX_OPEN` with the measured person's own grant); 500 live requests are the list's cap.
+10,297 rows of `hub.merge_grant` (10,000 of other workgroups, 100 revoked and 197 open ones of the measured workgroup;
+the grants of the two measured persons bring them to one below `grants.MAX_OPEN`); 500 live requests are the list's cap.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
-owner's connection outside the timer: a new request (the measured pull request's live request cancelled before), its
+owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member under a grant
+(the measured pull request's live request cancelled before), its
 repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
 in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), a new grant (the timed grant revoked
 before), the same open grant again, the revoke of a fresh grant and the revoke of a revoked one (unchanged), a freeze
@@ -60,7 +61,7 @@ SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'develop', false, %(admin)s
   FROM generate_series(1, 100) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
 SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'b-' || n, false, %(admin)s, %(now)s
-  FROM generate_series(1, 198) n;
+  FROM generate_series(1, 197) n;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
   policy_version, idempotency_key, state, merge_sha, created_at, updated_at, ended_at)
 SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
@@ -89,8 +90,7 @@ MEASURED, CANCELLED = 500, 501
 
 
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
-    """Seed the volume, make the admin a merge manager, grant the admin and put the timer around the app (module
-    docstring)."""
+    """Seed the volume, grant the admin and the writer and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
@@ -107,9 +107,8 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     grants_path = f"/v1/workgroups/{wg}/merge-grants"
     requests_path = f"/v1/workgroups/{wg}/merge-requests"
     freeze_path = f"/v1/orgs/{org}/merge-freeze"
-    # only a merge manager sets grants and freezes (owner decision of 2026-12-18): the admin is appointed first
-    ok(admin.post(f"/v1/orgs/{org}/merge-managers", json={"person_id": scene_.admin.id}))
     own = ok(admin.post(grants_path, json={"person_id": scene_.admin.id, "repo": "DFXswiss/agent", "base": "develop"}))
+    ok(admin.post(grants_path, json={"person_id": scene_.writer.id, "repo": "DFXswiss/agent", "base": "develop"}))
     timed = {"person_id": scene_.writer.id, "repo": "dfxswiss/app", "base": "develop"}
     keys = (f"timed-key-{n}" for n in itertools.count())
     repeated = {
@@ -213,6 +212,14 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
                 )
             )
         ),
+        "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": ticked(
+            lambda: ok(
+                scene_.writer.browser.post(
+                    requests_path,
+                    json={**repeated, "number": MEASURED, "idempotency_key": next(keys)},
+                )
+            )
+        ),
         "POST /v1/workgroups/{wg}/merge-requests (repetition)": ticked(
             lambda: ok(admin.post(requests_path, json=repeated))
         ),
@@ -245,6 +252,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
+        "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
