@@ -701,6 +701,13 @@ commands and options as `agent-platform <group> --help` lists them):
     `sync` keeps the `login_token` up to date: of several records of the address with different uses it still writes into the one that holds a `login_token` when that is the only one, or when all that hold one have the same use, under the rules above.
     Without such a record `sync` answers `own_ambiguous`.
     Into a released record that holds a `login_token` `sync` also writes by the address alone beside a record that opens, holds another kind of login and has no known address; only one that does not open, or a `login_token` without a known address, holds that write back.
+    The address finds a record only when it is proven to be the one of this very token: the provider named the account and the address for it, the token names the address itself, or the person typed it with the token (`--email`).
+    The address of the local login is no proof, because the keychain may hold the login of another account; without a proof only the same token, or the account ID the token names, finds a record, whomever that one serves.
+    `sync` then stores nothing while the user has further records and no primary one (`own_unproven`), and `waiting` names those of the local address whose `login_token` it would renew; `connect` stores the login as the primary one.
+    The same token in a record whose address nothing names is not written while the provider refuses it (`unchanged`).
+    `connect` and `sync` write a login token into every record of the address that holds a `login_token` and has the same use, each only in the state that was compared.
+    The answer names the further ones in `renewed`, and in `waiting` those that changed meanwhile or were refused, which the next `sync` writes; a record its owner logged out stays out beside another one.
+    The hub refuses an account twice for a primary record alone; `setup-token` and `credentials set-subscription` write one record.
     Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
     When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
     A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
@@ -733,6 +740,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
     It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`) or because its address leaves open which own record holds it (`own_ambiguous`)
+    It says the same once while nothing proves whose login it is (`own_unproven`): it names the record that waits, that the provider is asked again every hour, and the new sign-in to Claude Code that helps when this stays
     For `own_unreadable` it names the IDs of `unknown` and `waiting` with `subscriptions login --id` and `subscriptions remove --id` for each of `unknown`, and says so again when they change; it advises `claude connect` only while no released record waits, because `sync` would leave that one stale after it
     A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
@@ -1532,7 +1540,7 @@ Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's p
 https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
 usage endpoint) and sends the account as `account_ref` (hex SHA-256 of `claude-account:` and the lower-case account
 UUID, never the address) beside the sealed record.
-`401`/`403` stores the token without it; any other failure is
+`401`/`403` stores the token without it, but into no further record by the address of the local login (`own_unproven`, §8.4); any other failure is
 `claude_account_unreadable` and nothing is stored.
 A setup token has no profile scope and the usage endpoint refuses it
 too, so its account is never named: a setup-token copy of an organization's account (`claude setup-token`, or a device

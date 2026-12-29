@@ -1057,6 +1057,7 @@ The name, the note, the use and the mailbox stay.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
 A record that names no address gets one with the login, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
 It is the address the provider named for the token, else the one the hub keeps beside the record, else the local login's, which may be the one of another account (amendment of 2026-12-29, from Review 2 of #4243).
+While the provider refuses the token, the local login's address is not written into such a record any more (amendment of 2026-12-29, from Review 2 of #4350; point 5 of "Built: a token entered by hand seals whom it serves").
 Until the login is stored the tool writes over no address the hub keeps: when the address stays, it only adds the missing ones, each request bound to the version and the signature of the record it read.
 The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
 Another address goes with the write of the login itself, so a refused login leaves every stored address as it was.
@@ -1485,6 +1486,21 @@ The answer also named the subscription, its use and the command that changes it 
    The commands a person asks for keep the rule above, for both programs.
    While a released login token waits, `claude watch` names it and the records of an unknown account by their IDs, with the commands that log one of these in again or remove it.
    It does not advise `claude connect` then, because `claude sync` would write into the new primary record from then on and the released one would stay stale.
+   *Amended 2026-12-29 (Review 2 of #4350):* the address must be proven to be the one of this very token before it finds a record.
+   When the keychain held the login of another account than the local file named and the provider refused the profile, the file's address led that login into a released record, and others ran on it.
+   Now the proof is the provider's word for the account and the address of the token, the address the token itself names, or the one a person typed with it (`--email`).
+   The address of the local file is none, also beside an account the provider named without an address.
+   Without the proof only the same token, or the account ID the token names, finds a record.
+   This holds for a record that serves nobody else too: it would keep its address, name the wrong account and give the login to others once its owner releases it.
+   `claude sync` and `claude watch` then store nothing while the person has further records and no primary one (`own_unproven`), and say once which record waits and what helps.
+   They ask the provider again as for every other wait, so a short refusal ends by itself.
+   `claude connect` creates the primary record then, which the hub releases to nobody but the person's own sessions.
+   The primary record still follows the login of this computer, and while the provider refuses the profile its address is the local file's until the next renewal of the token names it.
+   *Amended 2026-12-29 (Review 2 of #4350):* several records of the address with a login token and the same use all get the new one, from `claude sync`, `claude watch` and `claude connect`.
+   One alone was renewed, and the next `claude sync` found the token there and left the others stale for ever.
+   All of them are written, instead of one being named as stale, because the hub refuses an account twice for a primary record alone and whom they serve is the same.
+   Each is written only in the state that was compared; one that changed meanwhile or was refused is named in `waiting` and written by the next `claude sync`, and one its owner logged out stays out.
+   A token entered by hand goes into one record, because each such token is a login of its own.
    Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
    Only the state that was compared is written; when it changed, the records are compared again, three times at most.
    Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.
