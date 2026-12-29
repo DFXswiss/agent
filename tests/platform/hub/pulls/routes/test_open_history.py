@@ -347,7 +347,7 @@ def test_the_snapshots_from_before_the_stored_points_are_settled_by_the_first_pa
     """More than one transaction's slots; a row that names an agent counts for its user, beside the user's own."""
     scene = scene_of(desk)
     older_snapshot(desk, scene, 60, (scene.reader, 2), (agent_of(desk, scene, scene.reader), 1), (scene.writer, 4))
-    assert 60 > history.SETTLED
+    assert history.SETTLED < 60
     assert run(desk) == 1
     whole = get(desk, "?days=7")
     assert values(whole) == [(9, "complete"), *[(None, "missing")] * 59, (4, "complete")]

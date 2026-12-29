@@ -179,11 +179,20 @@ class Facts:
 
 
 def _facts(row: Sequence[Any]) -> Facts:
-    *plain, item = row
+    ident, org, repo, number, created, changed, release, task, wg, person, item = row
     unknown = item["mergeable"] is None or not item["mergeable_current"]
     held = _review(item, 1) is None and _review(item, 2) is None
     return Facts(
-        *plain,
+        id=ident,
+        org=org,
+        repo=repo,
+        number=number,
+        created_at=created,
+        changed_at=changed,
+        release=release,
+        task=task,
+        wg=wg,
+        person=person,
         state=state_of(item),
         blockers=tuple(blockers_of(item)),
         running=item["ci"] == "pending" or (item["ci"] == "success" and unknown),

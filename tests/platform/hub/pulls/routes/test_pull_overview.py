@@ -95,7 +95,7 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     # no reader's list is fed by this organization's setting (it is not the core organization): `list_pending` null
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
-    nothing = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
+    nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
     assert get(desk, counts_path(desk)) == nothing
     assert count(desk) == 0
     assert get(desk, counts_path(desk)) == nothing
@@ -783,9 +783,7 @@ def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(de
     alone = get(desk, f"{counts_path(desk)}?person={w['writer']}", actor=desk.scene.admin)
     assert alone["total"] == 1
     assert alone == get(desk, f"{counts_path(desk)}?wg={default}&person={w['writer']}", actor=desk.scene.admin)
-    refused = desk.scene.reader.browser.get(
-        counts_path(desk), params={"person": w["writer"]}, extensions=NOT_CONTRACT
-    )
+    refused = desk.scene.reader.browser.get(counts_path(desk), params={"person": w["writer"]}, extensions=NOT_CONTRACT)
     assert refused.status_code == 404
 
 

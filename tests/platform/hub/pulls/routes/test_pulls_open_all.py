@@ -56,11 +56,11 @@ def numbers(answer: Json) -> list[int]:
     return [item["number"] for item in answer["pulls"]]
 
 
-def states_world(seed: Seed) -> dict[str, str]:
-    """One pull request of each state and blocker in a current repository of the setting, a release pull request,
-    ended ones and a repository without a current read."""
+def states_world(seed: Seed, name: str = "example-org/app") -> dict[str, str]:
+    """One pull request of each state and blocker in the current repository `name`, a release pull request, ended ones
+    and a repository without a current read."""
     now = seed.now
-    app = seed.repo("example-org/app", read_at=now, reconciled_at=now)
+    app = seed.repo(name, read_at=now, reconciled_at=now)
 
     def pull(number: int, hours: int, **values: Any) -> None:
         seed.pull(
@@ -141,8 +141,9 @@ def test_every_open_pull_request_with_its_state_blockers_and_who_acts_next(desk:
 def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Seed) -> None:
     """ADR-1516 section 13: each figure of `open-counts` is the total of `open-all` with that one filter, and the list
     holds exactly so many rows - of every kind, for the setting and for a workgroup, a person in it and an age."""
-    states_world(seed)
-    w = people_world(desk, seed, "example-org/other")
+    states_world(seed, "example-org/states")
+    w = people_world(desk, seed)
+    put(desk, ["example-org/states", "example-org/app", "example-org/lib"])
     path_counts = f"/v1/orgs/{desk.scene.org}/pulls/open-counts"
     wg = str(desk.scene.wg)
     for scope in ({}, {"age": "24h"}, {"wg": wg}, {"wg": wg, "person": w["writer"]}, {"wg": wg, "age": "7d"}):
@@ -154,7 +155,7 @@ def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Se
             if not scope.keys() & {"wg", "person"}:
                 asked.append((split["no_task"], {"person": "none"}))
             for value, only in asked:
-                found = read(desk, kind=kind, **scope, **only)
+                found = read(desk, status=200, kind=kind, **{**scope, **only})
                 assert (found["total"], len(found["pulls"])) == (value, value), (scope, kind, only)
             assert sum(split["states"].values()) == sum(split["next"].values()) == split["open"]
     assert figures["all"]["open"] == 0  # the last scope holds nothing: a real zero, not a dash
@@ -197,7 +198,7 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ({"state": "red", "repo": "example-org/app"}, [3]),
         ({"next": "ci", "person": "none"}, [5]),
     ):
-        found = read(desk, **several)
+        found = read(desk, status=200, **several)
         assert (numbers(found), found["total"], found["uncounted"]) == (expected, None, 1), several
     # the age is the page's age filter at the top while `pulls_age_filter` is on (the test hub's state)
     assert numbers(read(desk, age="24h")) == [2, 3, 5]
@@ -465,7 +466,7 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     world = work_world(desk, seed, counted=False)
     told: list[Any] = []
     monkeypatch.setattr(frames, "send", told.extend)
-    nothing = {"total": None, "uncounted": 1, "pulls": [], "more": False, "next": None, "counted_at": None}
+    nothing: Json = {"total": None, "uncounted": 1, "pulls": [], "more": False, "next": None, "counted_at": None}
     assert read(desk) == nothing
     assert store(desk) == 8
     assert {str(org) for org in told} == {seed.org}

@@ -116,7 +116,7 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
         return [found.get(older, 0) for older in shown.AGES]
 
     total, *aged = values(figures.get((None, None), {}))
-    persons = [(person, wg, *values(found)) for (wg, person), found in figures.items() if person is not None]
+    persons = [(person, wg, values(found)) for (wg, person), found in figures.items() if person is not None]
     snapshot_id = uuid7(int(now.timestamp() * 1000))
     # a pass of another hub process that wrote the slot meanwhile makes this insert fail (the unique key, or a
     # serialization failure of REPEATABLE READ): the transaction rolls back and `run_job` logs it; the slot keeps the
@@ -133,7 +133,7 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
             total if counted.known else None,
             counted.uncounted,
             complete,
-            total - sum(row[2] for row in persons) if complete else None,
+            total - sum(found[0] for _person, _wg, found in persons) if complete else None,
             *(aged if complete else [None] * len(aged)),
         ),
     )
@@ -142,7 +142,7 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
             cursor.executemany(
                 "INSERT INTO hub.core_pull_open_person (snapshot_id, org_id, slot, person_id, wg_id, open, older_24h,"
                 " older_3d, older_7d) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [(snapshot_id, org_id, slot, *row) for row in sorted(persons)],
+                [(snapshot_id, org_id, slot, person, wg, *found) for person, wg, found in persons],
             )
     return True
 
@@ -267,7 +267,7 @@ def run_job(context: Any) -> int:
 
 # ---------------------------------------------------------------------------------------------------------- the read
 
-_COLUMNS: dict[str | None, LiteralString] = {None: "open", **age.SNAPSHOT_COLUMNS}
+_COLUMNS: dict[str, LiteralString] = {shown.ALL: "open", **age.SNAPSHOT_COLUMNS}
 _NOTHING: tuple[Any, ...] = (None, None, None, None, 0, 0, 0, 0, False, None)
 """The window of an organization without a snapshot."""
 
@@ -298,7 +298,7 @@ def history(
     rows: list[Any] = []
     if window is not None:
         query: LiteralString = (
-            "SELECT s.slot, s.state, s.aged, p." + _COLUMNS[older] + " FROM hub.core_pull_open_slot s"
+            "SELECT s.slot, s.state, s.aged, p." + _COLUMNS[older or shown.ALL] + " FROM hub.core_pull_open_slot s"
             " LEFT JOIN hub.core_pull_open_point p ON p.org_id = %(org)s AND p.slot = s.slot"
             " AND p.slot >= %(begin)s AND p.slot <= %(end)s" + scope.where("p") + _RANGE + " ORDER BY s.slot"
         )

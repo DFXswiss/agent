@@ -159,7 +159,7 @@ def test_with_the_switch_off_age_is_no_parameter(desk: Desk, seed: Seed) -> None
     ages_world(desk, seed)
     for route, extra in (("open-counts", {}), ("open-list", {"repo": "example-org/app"}), ("open-history", {})):
         assert read(desk, route, status=400, age="24h", **extra) == {"error": "request_invalid"}, route
-        assert "age" not in read(desk, route, **extra)
+        assert "age" not in read(desk, route, status=200, **extra)
     assert "age" not in read(desk, "open-history")
     # the full list keeps its own ages, exactly as #2021 built it, and refuses the page's at `/age`
     refused = read(desk, "open-all", status=400, age="24h")

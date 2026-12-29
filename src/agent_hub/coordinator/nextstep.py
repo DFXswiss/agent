@@ -668,9 +668,8 @@ def actor(work: Json, *, state: str, release: bool, running: bool, task: bool) -
         return "session"
     if by in (CHECKS, GITHUB) or (state == "waiting" and running):
         return "ci"
-    if by == HUB:
-        return "hub"
-    return "session" if task and step != NO_TASK else "author"
+    nobody = "session" if task and step != NO_TASK else "author"
+    return "hub" if by == HUB else nobody
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
