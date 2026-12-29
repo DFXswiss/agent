@@ -16,8 +16,9 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   names in another version than cached are fetched, those whose last answer was refused here (`cache.refused`), one
   of the first program the primary cache holds as another login of the same version (`_outdated`), and after a change
   notice of the hub (`noticed`) every one once, since the list does not tell a login stored again at the same version;
-  cached ones it no longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). The list
-  is a hint only
+  cached ones it no longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). One of
+  them cached under the owner goes as after a `404` (`_gone_at_owner`), and no read that began before the list brings
+  one back (`cache.unlisted`). The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
   read again with the next reconcile (`cache.read_failed`). **The marks of the list decide which record is the owner's
@@ -378,7 +379,8 @@ async def _owners(context: Any, record_id: str, kind: str) -> list[str]:
 
 
 async def _gone_at_owner(context: Any, record_id: str, kind: str) -> None:
-    """The hub answered `404` for the record: the copy under its owner is of a deleted login too. The owner is read
+    """The hub answered `404` for the record, or a list of its owner without it: the copy under its owner is of a
+    deleted login too. The owner is read
     again, which removes it, or puts the owner's present record in its place. When that read brings no answer, or a
     record that does not verify, whatever ID it names, the copy goes all the same and the owner is read with the next
     reconcile. It stays when the hub still answers this record for the owner, also a former version of it, which is
@@ -472,6 +474,7 @@ async def _fetched(
             async with session(context.pool) as conn, conn.transaction():
                 take = functools.partial(_take, context, conn, found, kind, asked)
                 stored = await cache.taken(context, conn, found.record, take, asked)
+            stored = stored and not await cache.left_meanwhile(context, found.record, asked)
             if stored and under_owner:
                 cache.settled(context, owner, kind)
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
@@ -664,12 +667,14 @@ async def sync_listed(
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
         return None
+    cache.listed(context, owner, kind, listed)  # an empty list that proves nothing costs a read under way one more
     async with session(context.pool) as conn:
         copies = {found.id: found for found in await cached_of(conn, owner, kind)}
         held = {found.id: found.login for found in copies.values()}
-        own = await cache.cached(conn, owner, kind) if first else None
+        under = await cache.cached(conn, owner, kind)
+    own = under if first else None
     read = None if own is None else (str(own[1]["header"]["id"]), own[0], cache.signature(own[1]))
-    if not first and not listed and (held or proof) and not await _served(context, owner, kind):
+    if not first and not listed and (held or under or proof) and not await _served(context, owner, kind):
         return None
     by_id = set(listed) if first else set(listed) - primary
     _drop_refused(context, owner, kind, listed, by_id)
@@ -677,6 +682,8 @@ async def sync_listed(
     owed: set[str] = set() if proof else _owed(context, owner, kind, by_id)
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
+    if under is not None and str(under[1]["header"]["id"]) not in listed:
+        await _gone_at_owner(context, str(under[1]["header"]["id"]), kind)  # the same login under its owner
     for record_id, version in sorted(listed.items()):
         if not first and record_id in primary:
             if record_id in held:

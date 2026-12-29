@@ -4255,6 +4255,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A `404` for a record by its ID also ends the copy under its owner: the owner is read again, and without an answer the copy goes all the same (`subscriptions._gone_at_owner`).
   An answer that does not verify counts as none, whatever ID it names, and only the copy of that record goes, never one that replaced it meanwhile.
   No read of the record that began before the device learnt of the deletion, by its ID or by its owner, enters a cache any more (`cache.dropped`).
+  A list of the owner's records that no longer names a record says the same as a `404`: its copy by the ID goes, the copy under the owner goes as above, and an answer to a read that began before the list is refused, also of a record this device did not hold yet (`cache.unlisted`).
+  An entry of the pool whose login is no longer the present one leaves the pool before the record is read again, so a read that is cancelled leaves no withdrawn token behind (`model.operator._shared_entry`).
   Before an opened login serves, and before an entry of the pool is kept on, the device asks once more whether a cache still holds this very login and none newer is known (`cache.serves`).
   The locks of the reads by an ID are never those of an owner (`cache._record_lock`), so no record holds a read up by an ID it was given.
   Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.

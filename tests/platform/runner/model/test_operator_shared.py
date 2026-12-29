@@ -9,6 +9,7 @@ The pool checks an entry and never chooses one: which subscription a session run
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import time
 from collections.abc import Awaitable, Callable
@@ -18,13 +19,14 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.credentials import cache, subscriptions
-from agent_runner.credentials.cache import RecordRefused
+from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.model import access, gateways, hosted, operator, ordered, orders, provision
 from agent_runner.model.operator import Entry, Pool, Use
 from agent_runner.sessions import records
 from agent_runner.sessions.records import time_text
+from tests.platform.kind_cases import each_kind
 
 from ..credentials.kit import ALICE, BOB, WALL, Env, ck, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
@@ -1420,50 +1422,122 @@ def test_a_copy_this_device_knows_a_newer_login_of_never_enters_the_pool(
     run(store_dsn, body)
 
 
+class Offered:
+    """What this device hands out of one released record of either kind. The first program's token stays in the pool
+    between two refreshes; the second one's record is opened anew each time (`model.ordered`), so it has no pool."""
+
+    def __init__(self, env: Env, record: str, kind: str, pool: Pool | None) -> None:
+        self.env, self.record, self.kind, self.pool = env, record, kind, pool
+
+    @classmethod
+    async def of(cls, env: Env, hub: SubscriptionHub, monkeypatch: pytest.MonkeyPatch, kind: str) -> Offered:
+        login = subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]})
+        record = hub.add(login, owner=ALICE, kind=kind)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        pool = None
+        if kind == KIND:
+            listing(monkeypatch, [(record, ALICE)])
+            pool = await operator.refreshed(env.context)
+            assert pool is not None
+        found = cls(env, record, kind, pool)
+        assert await found.now() == VALID
+        return found
+
+    async def refresh(self) -> None:
+        if self.pool is not None:
+            await operator.refresh_shared(self.env.context, self.pool)
+        else:
+            await self.now()
+
+    async def now(self) -> str | None:
+        """The token a session would get now, without a refresh of the pool."""
+        if self.pool is not None:
+            current = self.pool.current("sub-" + self.record)
+            return None if current is None else current[0]
+        try:
+            _version, body = await program_records.person(self.env.context, ALICE, self.record)
+        except CredentialUnavailable:
+            return None
+        return str(body["token"])
+
+
+@each_kind()
+@pytest.mark.parametrize("cancelled", [False, True], ids=["read-again", "cancelled"])
 @pytest.mark.parametrize("deleted", [False, True], ids=["withdrawn", "deleted"])
 def test_an_entry_withdrawn_while_its_author_is_checked_leaves_the_pool(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, deleted: bool
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, subscription_kind: str, deleted: bool, cancelled: bool
 ) -> None:
     """The pool holds the entry already, so a refresh checks its author alone. Meanwhile another read brings a login
-    without the release, or the deletion of the record: the entry leaves the pool with this refresh."""
+    without the release, or the deletion of the record: the entry is out before the record is read a second time, also
+    when that read is `cancelled`."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
-        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
-        listing(monkeypatch, [(record, ALICE)])
-        pool = await operator.refreshed(env.context)
-        assert pool is not None
-        name, verify = "sub-" + record, subscriptions.verify
-        assert pool.current(name) == (VALID, (0, 0, 1, 0))
+        offered = await Offered.of(env, hub, monkeypatch, subscription_kind)
+        record, verify, read = offered.record, subscriptions.verify, operator._present_login
+
+        async def again(context: Any, pool: Pool, record_id: str) -> Any:
+            assert pool.current("sub-" + record_id) is None
+            if cancelled:
+                raise asyncio.CancelledError
+            return await read(context, pool, record_id)
 
         async def checked(*args: Any) -> Any:
             monkeypatch.setattr(subscriptions, "verify", verify)
+            monkeypatch.setattr(operator, "_present_login", again)
             found = await verify(*args)
             if deleted:
                 del hub.served[record]
-                assert await subscriptions.fetch(env.context, record) is None
+                assert await subscriptions.fetch(env.context, record, subscription_kind) is None
             else:
                 present = subscription_body(token=token(8), use={"pool": False, "orgs": []})
-                hub.add(present, owner=ALICE, primary=True, version=2, record_id=record, ts=WALL - 5)
-                assert await cache.fetch(env.context, ALICE, KIND) is not None
+                kind = subscription_kind
+                hub.add(present, owner=ALICE, kind=kind, primary=True, version=2, record_id=record, ts=WALL - 5)
+                assert await cache.fetch(env.context, ALICE, kind) is not None
             return found
 
         monkeypatch.setattr(subscriptions, "verify", checked)
-        await operator.refresh_shared(env.context, pool)
-        assert pool.current(name) is None
+        with contextlib.suppress(asyncio.CancelledError):
+            await offered.refresh()
+        assert subscriptions.verify is verify  # the check ran
+        assert await offered.now() is None
 
     run(store_dsn, body)
 
 
-def test_a_record_that_keeps_changing_while_its_author_is_checked_waits_for_the_next_refresh(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+@each_kind()
+def test_a_cancelled_read_of_a_newer_login_leaves_no_former_token(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
-    """It is read once more in the same refresh and no third time."""
+    """This device holds the withdrawal already, and the refresh is cancelled while it opens that login."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
-        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
-        listing(monkeypatch, [(record, ALICE)])
-        pool = await operator.refreshed(env.context)
-        assert pool is not None
+        offered = await Offered.of(env, hub, monkeypatch, subscription_kind)
+        present = subscription_body(token=token(8), use={"pool": False, "orgs": []})
+        hub.add(present, owner=ALICE, kind=subscription_kind, version=2, record_id=offered.record)
+        assert await subscriptions.fetch(env.context, offered.record, subscription_kind) is not None
+        load = cache._key
+
+        async def cancelled(*_args: Any) -> bytes:
+            monkeypatch.setattr(cache, "_key", load)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(cache, "_key", cancelled)
+        with pytest.raises(asyncio.CancelledError):
+            await offered.refresh()
+        assert await offered.now() != VALID
+
+    run(store_dsn, body)
+
+
+@each_kind()
+def test_a_record_that_keeps_changing_while_its_author_is_checked_waits_for_the_next_refresh(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """It is read once more in the same refresh of the pool and no third time; where there is no pool, the one opening
+    is refused."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        offered = await Offered.of(env, hub, monkeypatch, subscription_kind)
         asked: list[str] = []
 
         async def never(_conn: Any, found: Any) -> bool:
@@ -1471,8 +1545,9 @@ def test_a_record_that_keeps_changing_while_its_author_is_checked_waits_for_the_
             return False
 
         monkeypatch.setattr(cache, "serves", never)
-        await operator.refresh_shared(env.context, pool)
-        assert (pool.current("sub-" + record), asked) == (None, [record, record])
+        await offered.refresh()
+        assert asked == [offered.record] * (1 if offered.pool is None else 2)
+        assert await offered.now() is None
 
     run(store_dsn, body)
 
