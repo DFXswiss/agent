@@ -176,7 +176,7 @@ One row per distinct call site: one endpoint in one function.
 | ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
 |---|---|---|---|---|---|---|---|---|---|
 | H-01 | src/agent_hub/pulls/github_app.py | `_exchange` | REST | `POST /app/installations/{id}/access_tokens` | First call of a reader client and its renewal | Once per `TOKEN_RENEW_SECONDS` 3000 s per client (note 2) | App JWT of the reader App; refused while the guard holds | Installation token in memory | 50 min, GitHub's expiry |
-| H-02 | src/agent_hub/github_access.py | `_mint` | REST | `POST /app/installations/{id}/access_tokens` | `InstalledRepositories.__call__` and `InstallationTokens.token` | Once per scope read (300 s); per repository and permission set at most once per `KEPT_SECONDS` 300 s (note 10) | App JWT of the reader App; no guard | Token for H-03 or for the merge writer | Minutes |
+| H-02 | src/agent_hub/github_access.py | `_mint` | REST | `POST /app/installations/{id}/access_tokens` | `InstalledRepositories.__call__` and `InstallationTokens.token` | Once per scope read (300 s); per repository and permission set once per `KEPT_SECONDS` 300 s, plus note 10 | App JWT of the reader App; no guard | Token for H-03 or for the merge writer | Minutes |
 | H-02a | src/agent_hub/github_access.py | none | - | removed by the follow-up of #4357; was `verify_due` with `GET /app/installations/{id}` | - | - | - | A kept token of `InstallationTokens` ends `KEPT_SECONDS` 300 s after its exchange (H-02, ADR-1759 s. 3) | - |
 | H-03 | src/agent_hub/github_access.py | `__call__` | REST | `GET /installation/repositories?per_page=100&page=` | Timer: passes that call `Scope.refresh_installed` | Once per `INSTALLED_SECONDS` 300 s × pages ≤ 10 | Reader App installation token, core bucket; no guard | In-memory scope of repositories the hub may use | 5 min; a removed repository must stop being read |
 | H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify` and `_fresh` before a token | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
@@ -369,8 +369,14 @@ Notes:
     The token of the write with WORKFLOWS is asked where it is sent, also again after a `401`; a lasting refusal of it there (GitHub's `422`, never its `403`) ends the request `refused` with `workflows_permission_missing`, and nothing is sent.
     A token of WORKFLOWS is never kept (`dfx_app.provider.UNKEPT`, and `InstallationTokens` alike): each H-64 or H-65 with WORKFLOWS, and each send of it after a `401`, costs one exchange (H-07, or H-02 on the organization's own installation), taken right before it; no other write and no read costs one more, and no request path waits for it.
     Amended in the follow-up of #4357: on the organization's own installation every other token of the writer is kept at most `KEPT_SECONDS` 300 s after its exchange (before: 1800 s).
-    So H-02 exchanges such a token at most once per repository and permission set per 300 s while the executor asks for it, and not at all while it asks nothing; a token with WORKFLOWS is still exchanged once per write and never kept.
-    A writer that works for a whole hour costs at most 12 exchanges of H-02 per repository and permission set instead of 2, at most 10 more an hour for each, on the App's own bucket.
+    So in the normal case H-02 exchanges such a token once per repository and permission set per 300 s while the executor asks for it, and not at all while it asks nothing; a token with WORKFLOWS is still exchanged once per write and never kept.
+    A writer that works for a whole hour costs 12 exchanges of H-02 per repository and permission set in the normal case instead of 2, 10 more an hour for each, on the App's own bucket.
+    Corrected after Review 2 of #4390, as 12 is no upper bound: each of these causes costs exchanges on top, all on the App's own bucket and none in a request path.
+    Early expiry: a kept token is exchanged again once less than `TOKEN_EXPIRY_MARGIN` 300 s is left before the expiry GitHub named, and a token given with no more than that left is refused and kept not; no bound of its own, at most one exchange per ask of the executor.
+    Eviction after a `401`: the writer drops the token and asks once more (`github_writer._call`), one exchange per such answer, at most one per call of H-62 to H-66.
+    A failed exchange (`not_granted`, `scope_refused`, `unreachable`): nothing is kept and the request goes back `unwritten`, looked at again after `executor.RECHECK_SECONDS` 60 s, so at most one per permission set and look, 60 an hour per request.
+    A late answer: an exchange that took 300 s or longer is dropped and followed by at most one fresh exchange per ask (Review 2 of #4390, finding 1).
+    WORKFLOWS: one exchange per write that asks for it, and one more after its `401` (above).
     No executor pass asks GitHub anything about them, which saves the up to 12 reads an hour of H-02a, and a writer that writes nothing costs none.
     A merge call's answer with those words beside a sign of a merge (`merged`, a commit SHA) is `unclear`, and an error of H-65 with those words on another field or of another type is no refusal (`github_writer._merge_signs`, `_enqueue_refusal`).
     Every answer of H-64 and H-65 has one class before any other branch (`github_writer.merge_class`, `enqueue_class`): an unclear one adds no write, only the reads named below.
@@ -566,7 +572,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | Rows | Formula from the code |
 |---|---|
 | H-01 | 1.2 per hour × clients (3 in reader-App mode) |
-| H-02, H-03 | 12 per hour × (1 exchange + pages), plus the writer's exchanges of H-02 (note 10) |
+| H-02, H-03 | 12 per hour × (1 exchange + pages); the writer's H-02 12 per hour per repository and permission set, plus note 10 |
 | H-02a | 0 (removed by the follow-up of #4357; was at most 12 per hour) |
 | H-04, H-05 | 12 per hour each |
 | H-06 | 0 while the switch `head_read_installation` is off |

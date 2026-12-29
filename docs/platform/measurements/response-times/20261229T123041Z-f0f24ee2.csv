@@ -1,3 +1,0 @@
-f0f24ee2,2026-12-29T12:30:00.930Z,1.6,,GET /v1/device/state
-f0f24ee2,2026-12-29T12:30:06.237Z,3.4,,POST /v1/device/renewal-handovers
-f0f24ee2,2026-12-29T12:30:10.937Z,2.9,,POST /v1/device/renewal-handovers/confirm

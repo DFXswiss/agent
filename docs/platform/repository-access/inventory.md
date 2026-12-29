@@ -1159,7 +1159,7 @@ These write routes answer with the stored object, which names a repository or sh
 | `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:218` | `wg:write` or `org:admin` | repository, number, base, head, state | Row | RA-06 |
 | `POST /workgroups/{wg}/release-approvals` | `release/routes.py:150` | `wg:write`, release grant or own act | repository, number, head, merge request | Row | RA-06, RA-09 |
 | `POST /workgroups/{wg}/pr-links` | `contexts/routes.py:860` | `wg:write` | watch state, checks and outcome of a link | Task | RA-06 |
-| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:192` | `wg:write` | checks, conditions and merge order | Task | RA-06 |
+| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:261` | `wg:write` or `org:admin` | checks, conditions and merge order | Task | RA-06 |
 | `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
 | `POST /tasks/{task}/todos` | `records/routes.py:282` | `task:write` | repository, number and head | Task | RA-07 |
 | `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:130` | admin or operator | the owner | none | none |

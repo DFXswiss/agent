@@ -129,6 +129,35 @@ def test_the_body_asks_for_the_page_of_the_address(ops: Ops) -> None:  # noqa: F
     assert post(ops, *asked) == across(ops, *asked, limit="10")
 
 
+def test_a_page_without_a_task_still_says_who_made_it(checkpoints: Checkpoints, ops: Ops) -> None:  # noqa: F811
+    """LISTS-TOOK-PART-SORT: a client whose ten tasks came with the newest epochs asks the others for this alone."""
+    (linked, session), (creating, creator), (late, pusher) = ops.session(), ops.session(), ops.session()
+    link(checkpoints, ops, linked, session)
+    rows_of(ops, creating, creator, minutes=[5], role="created")
+    rows_of(ops, late, pusher, minutes=[30], role="reviewed")
+    whole = across(ops, at(ops.scene.wg), limit="10", made="1")
+    page = across(ops, at(ops.scene.wg), limit="0", made="1")
+    assert (page["tasks"], page["next_before"], page["total"]) == ([], None, 3)
+    [place] = page["places"]
+    assert (place["answer"]["link"]["task_id"], place["answer"]["involved"], place["answer"]["tasks"]) == (
+        linked,
+        [],
+        [],
+    )
+    for name in ("made", "made_tasks", "first_review_at"):
+        assert page[name] == whole[name] != []
+    assert post(ops, at(ops.scene.wg), limit=0, made=True) == page
+
+
+def test_the_body_takes_the_order_of_the_address(ops: Ops) -> None:  # noqa: F811
+    for minute in range(3):
+        task, session = ops.session()
+        rows_of(ops, task, session, minutes=[minute])
+    page = post(ops, at(ops.scene.wg), limit=2, sort="oldest")
+    assert page == across(ops, at(ops.scene.wg), limit="2", sort="oldest")
+    assert listed(page) != listed(post(ops, at(ops.scene.wg), limit=2, sort="newest"))
+
+
 def test_the_body_names_a_thousand_tags_and_no_more(ops: Ops) -> None:  # noqa: F811
     task, session = ops.session()
     rows_of(ops, task, session, minutes=[1], epoch=1000)
@@ -154,17 +183,25 @@ def test_the_body_names_a_thousand_tags_and_no_more(ops: Ops) -> None:  # noqa: 
 
 @pytest.mark.parametrize(
     ("body", "pointer"),
-    [({"limit": 0}, "/limit"), ({"limit": 21}, "/limit"), ({"before": "x"}, "/before"), ({"made": "1"}, "/made")],
+    [
+        ({"limit": 0}, "/limit"),
+        ({"limit": -1, "made": True}, "/limit"),
+        ({"limit": 21}, "/limit"),
+        ({"before": "x"}, "/before"),
+        ({"made": "1"}, "/made"),
+        ({"sort": "title"}, "/sort"),
+    ],
 )
 def test_a_malformed_body_is_refused(ops: Ops, body: dict[str, Any], pointer: str) -> None:  # noqa: F811
     answer = ops.scene.reader.browser.post(ROUTE, json={"at": [at(ops.scene.wg)], **body}, extensions=NOT_CONTRACT)
     assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [pointer]})
 
 
-def test_a_malformed_made_is_refused(ops: Ops) -> None:  # noqa: F811
-    params = {"at": at(ops.scene.wg), "made": "0"}
-    answer = ops.scene.reader.browser.get(ROUTE, params=params, extensions=NOT_CONTRACT)
-    assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": ["/made"]})
+def test_a_malformed_made_or_sort_is_refused(ops: Ops) -> None:  # noqa: F811
+    for name, value in (("made", "0"), ("sort", "title"), ("sort", "")):
+        params = {"at": at(ops.scene.wg), name: value}
+        answer = ops.scene.reader.browser.get(ROUTE, params=params, extensions=NOT_CONTRACT)
+        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
 
 
 def test_a_read_with_a_body_is_audited_like_every_post(ops: Ops) -> None:  # noqa: F811

@@ -37,6 +37,7 @@ from tests.platform.hub.automerge.test_hubfacts_requests import (
 )
 from tests.platform.hub.automerge.test_mirrored import (
     AUTHOR,
+    ENTRY,
     HUMAN,
     MERGE,
     PERSON,
@@ -414,6 +415,17 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
         "re-read": (19, 0),
     },
     "now": {
+        "first": (24, 24),
+        "settled": (6, 3),
+        "again": (0, 0),
+        "check runs": (5, 2),
+        "check ended": (5, 3),
+        "comment": (13, 1),
+        "base pushed": (5, 4),
+        "base settled": (2, 0),
+        "re-read": (0, 0),
+    },
+    "now, entered": {
         "first": (23, 23),
         "settled": (6, 3),
         "again": (0, 0),
@@ -425,14 +437,17 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
         "re-read": (0, 0),
     },
 }
-"""Of each build of one pull request every request and, behind it, the counted ones: as before #3107 and now.
+"""Of each build of one pull request every request and, behind it, the counted ones: as before #3107, now, and now on
+a head that carries the entry of the light checks (`ENTRY`).
 
 The builds: the first; one after the base's tip settled; one with nothing changed; a check that goes from queued to
 running; its end; a comment; a push to the base; one after that tip settled; the reader's re-read after the push.
 
 A minute passes before each. The ledger has not reached a change that young, so GitHub is asked: after a check for the
 workflow runs and for the statuses, of which the head has none, after a comment and in the first build also for the
-three lists of the pull request and the checks of the merge commit."""
+three lists of the pull request and the checks of the merge commit. Where the mirror holds no entry of the light checks
+or other display of the hub on the head, its check runs are asked as well (`mirrored.Mirrored._entered`, #4392): no
+count shows a lost delivery of a display, and a rule reads whether the head carries one; with the entry they are not."""
 
 
 class Before(hubfacts.AppRead):
@@ -488,16 +503,18 @@ def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pyt
     if way == "before":
         as_before(monkeypatch)
     running = flow(1, "in_progress", 2, suite=500)
-    state = State(runs=[checks.run(1, "queued", 2)], flows=[running], comments=list(STATES["reviewed"].comments))
+    entry = [ENTRY] if way == "now, entered" else []
+    runs = [checks.run(1, "queued", 2), *entry]
+    state = State(runs=runs, flows=[running], comments=list(STATES["reviewed"].comments))
     lane = Lane(Scene(stored, monkeypatch, state), monkeypatch)
     found: dict[str, tuple[int, int]] = {}
     push = False
     for step in STEPS:
         if step == "check runs":
-            state.runs = [checks.run(1, "in_progress", 3)]
+            state.runs = [checks.run(1, "in_progress", 3), *entry]
             stored.deliver(("check_run", state.runs[0]))
         if step == "check ended":
-            state.runs = [checks.run(1, "completed", 4, conclusion="success")]
+            state.runs = [checks.run(1, "completed", 4, conclusion="success"), *entry]
             state.flows = [flow(1, "completed", 4, conclusion="success", suite=500)]
             stored.deliver(("check_run", state.runs[0]), ("workflow_run", state.flows[0]))
             lane.scene.reader(ci="success", ci_counts='{"success": 1}')

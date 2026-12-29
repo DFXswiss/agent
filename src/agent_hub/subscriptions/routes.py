@@ -105,6 +105,7 @@ from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
+from agent_hub.central.renewals import may_hand_over
 from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
@@ -1513,7 +1514,14 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
             return {"claimed": False}
         if found.version != body.version:
             return {"claimed": False}
-        taken = claims.take(connection, record=record, device=device, version=body.version, now=now)
+        taken = claims.take(
+            connection,
+            record=record,
+            device=device,
+            version=body.version,
+            now=now,
+            may_hand_over=lambda sender: may_hand_over(connection, sender, owner, root),
+        )
         return {"claimed": False} if taken is None else {"claimed": True, "claim_id": str(taken)}
 
     return await _in_transaction(context, work)

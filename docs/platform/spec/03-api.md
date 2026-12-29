@@ -1122,7 +1122,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:write
   - Request → Response: → `{deleted:true}`: removes a link a person made (audit `pr.unlinked {epoch}`; the row with `linked_by` stays in `row_history`, E-66); a link the device registered stays (`409 id_conflict`); unknown `404`
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` **(ADR-695 §10)**
-  - Right: wg:write
+  - Right: wg:write or org:admin (an admin while the workgroup is not archived; ADR-1660, amendment of 2026-12-29)
   - Request → Response: `{setting, conditions?}` (`setting` `on`, `off` or `inherit`; `conditions` `{github_approvals 0-10, checks (0-20 distinct names of printable ASCII, 1-200 characters, no space at either end), quiet_minutes 0-1440}`, each field optional and absent meaning none;
     `conditions` absent keeps the stored ones - the agent tool sends none without a condition option -, `{}` clears them) → the link's `auto_merge` (as in `GET …/pr-links/{epoch}/{tag}`): a person sets auto-merge of one link (`hub.pr_link_auto_merge`; the setting replaces the previous one).
     `off` is the opt-out of the merge by default of the owner decision of 2026-12-14; `on` and `inherit` both leave the link a candidate while no other link of its pull request is `off`.
@@ -1166,12 +1166,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `assignee_id` the task's responsible user or null and `opened` its oldest `task.meta` events exactly as stored (at most 3, oldest first; contracts/changes/PR-LIST-OPEN.md: the responsible person of a pull request is the assignee, else the first signed author of these that is a person or an agent account, resolved by the client through the verified log; both absent from an older hub);
     with `&before=&limit=` one page of the tasks of all named tags together as on the workgroup route, a task under several tags once, with `next_before`, `total` and `first_review_at` beside `places` (LISTS-TOOK-PART);
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
-    and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE);
+    and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
+    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total` (at most 1000 pairs of a task and a tag; with more `total` is null; anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
-  - Request → Response: `{at,before?,limit?,made?}` → the page the `GET` answers with `limit`, for up to 1000 tags: an address carries no more than the 200 of the `GET`, and a pull request read in several requests has no order and no total;
-    `limit` a number (1 to 20, 10 without it), `made` true or false; it writes nothing but its audit row (`request.write`)
+  - Request → Response: `{at,before?,limit?,made?,sort?}` → the page the `GET` answers with `limit`, for up to 1000 tags: an address carries no more than the 200 of the `GET`, and a pull request read in several requests has no order and no total;
+    `limit` a number (1 to 20, 10 without it, 0 only with `made`), `made` true or false, `sort` as in the `GET`; it writes nothing but its audit row (`request.write`)
 - Endpoint: `GET /v1/orgs/{org}/devices`
   - Right: org:member
   - Request → Response: `?before=&limit=&retired=none|only&kind=org|platform&device=` (all optional) → devices of the org and platform devices assigned to its workgroups:
@@ -4063,7 +4064,7 @@ For an `openai_subscription` record a former owner with an active `program.login
 A `claude_subscription` record is refused in the same way while its former owner has a `claude.login` that did not end, the person's own or one an active admin sent for the organization.
 A record of either kind is refused in the same way, in both directions, while a device may still write a renewal it claimed for the stored version (`renewal_claim`, at most 7 days): it may hold the only new refresh token.
 Only the claim of a device that may write for the owner now counts, not one of a removed device or of one without the owner's credential key.
-A record of either kind is refused in the same way while a renewal of it that the hub opened again waits (`renewal_handover.reopened`, at most 7 days), because its executor drops it once the record is another owner's.
+A record of either kind is refused in the same way while a renewal of it that the hub opened again waits (`renewal_handover.reopened`, at most 7 days), because its executor drops it once the record is another owner's; the condition is the one of `POST /v1/device/renewal-claims` (§6.1).
 The claim ends with its device's write or return, with a login of the person, and with a newer claim of another device whose renewal is stored (`renewed`).
 A move after which the record serves someone it did not serve before (its use, or its person as the primary record) continues the tasks it then serves, as a use does that releases it further; a repeat of a done item continues none.
 What that record becomes is judged here again by what the new owner holds now, with the refusals `exists` and `second_program_full` of the start.
@@ -5431,10 +5432,11 @@ judges only the newest of each device, the one with the highest `seq`.
     The header `Agent-Renewal-Features` names what the asking runner does with handed renewals (`central.program_renewal`, `central.renewal_freshness`; every runner of this release sends it with every request of its hub client, a hub of before ignores it).
     The features of the live channel do not tell that: after a rollback the older runner of the same certificate asks before its channel is back.
     A renewal that ended (`written`, `gone`, `superseded`) gets no further copy, also for an executor certified or joined since: the answer is `handed: true` with `confirmed: true` and its `outcome`, also while no executor would get it.
+    This holds as well for a hand-over at the same time as the confirmation: its copy ends with the renewal or is not stored (02-data-model.md §2.7).
     Only a request without a generation after a deletion of the ID is still stored, because the hub cannot tell which login it means.
     The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
-    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused` and every executor that may get the renewal has one (a request names at most 8, so a device with more sends several): the device deletes its row.
-    While one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
+    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused` and every executor that may get the renewal has one sealed to its valid certification (a request names at most 8, so a device with more sends several): the device deletes its row.
+    While one copy is refused and another - of another executor or of the same executor's newer certification - is still open, or an executor certified again has none for its new certification yet, it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
@@ -5923,7 +5925,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Field `decision` **(features `pull_decision_read` and `e93_agent_db_authority`; ADR-1869 part 1)**: only while both switches are on (with either off the answer has no `decision`), the stored decision of the pull request from `hub.core_pull_decision`, read by its key `(repo_id, number)` in the route's one statement.
     It is null when none is stored, else `{head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at, on_head, covers}`.
     `verdict` is the stored word (`merge`, `person`, `wait`, `blocked`, `unknown`, `ended`), `blockers` every stored code in stored order.
-    With the parameter `blockers` (1 to 64, anything else `400 request_invalid` at `/blockers`) it holds only the first ones, and `blockers_total` says how many are stored; without it the answer has no `blockers_total`.
+    With the parameter `blockers` (1 to 64, anything else `400 request_invalid` at `/blockers`) it holds only the first ones, and `blockers_total` says how many are stored, a number the hub keeps with the decision (KONZEPT E-101, migration `20261229125830_decision_blockers_total`); without it the answer has no `blockers_total`.
     `on_head` is true only when `head_sha` is the `head_sha` of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
     `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
     A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it.
@@ -6588,6 +6590,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record, nor one of the last 24 hours on the login it still holds; the same device may claim again.
     `claimed: false` changes nothing, and the device asks the provider for nothing.
     It is also the answer to every device while a renewal of the record that the hub opened again waits for its central executor, at most 7 days from `hub.renewal_handover.reopened_at` (ADR-092 §2), unless the claims prove a later login (02-data-model.md §2.7, `renewal_claim`).
+    A copy its executor cannot open since it was certified again counts only while its sender may still hand the renewal over, as a rule 24 hours (same place).
     The executor that carries that renewal out writes it without a claim.
     A granted claim has a `claim_id` of its own.
     `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.

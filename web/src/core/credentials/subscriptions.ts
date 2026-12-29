@@ -1225,7 +1225,8 @@ async function changeOnce(
   const body: Record<string, unknown> = { ...opened.body, email };
   // sealed with a name for the mark a chosen use ends, no choice of the user
   const marked = org === undefined && (answer as Record<string, unknown>).primary !== false;
-  if (released && marked && isUseOf(body.use, userId)) delete body.use;
+  const sealedForMark = released && marked && isUseOf(body.use, userId);
+  if (sealedForMark) delete body.use;
   const login = loginOf(body);
   edit(body, provider, primary);
   // over such a mailbox only its removal is written: any other edit, a new one in its place too, would lose settings
@@ -1244,7 +1245,8 @@ async function changeOnce(
   // from the same step, and a use that is set again also stores it for the ones it was released to before
   // - the user itself, the use for the own sessions, is no organization
   const added = use.orgs.filter((item) => !served.includes(item) && item !== userId);
-  const own = org === undefined && servesOwn(use, userId) && !served.includes(userId);
+  // the permission sealed for the mark is no use the hub knows: chosen now, it is a new one
+  const own = org === undefined && servesOwn(use, userId) && (sealedForMark || !served.includes(userId));
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of either provider is written by its kind, with the account's address for a changed login

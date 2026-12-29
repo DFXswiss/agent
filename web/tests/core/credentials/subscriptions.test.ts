@@ -805,6 +805,12 @@ describe('changes', () => {
     listed([]);
     await labelSubscription(t.context, A, { note: 'for reviews' });
     expect(await hub.opened(A)).toMatchObject({ note: 'for reviews', use: own });
+    // chosen as a use, the own sessions are new to the hub: one from before that use refuses the write
+    const named = { ...hub.rows.get(A)! };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, own)).toEqual(own);
+    expect(hub.puts.at(-1)!.body.use).toEqual({ ...own, own: true });
+    expect((await hub.opened(A)).use).toEqual(own);
+    hub.rows.set(A, named);
     // a chosen use ends the mark, and with it the permission that was sealed for it
     const use = { pool: false, orgs: [t.org] };
     expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);

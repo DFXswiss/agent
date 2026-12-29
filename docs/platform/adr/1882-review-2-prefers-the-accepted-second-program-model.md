@@ -1042,6 +1042,7 @@ A person with several subscriptions could not say that a second one serves the o
    The use a client seals with the first name or note of the marked record is no choice of the owner: the mirror does not name it, and the record keeps its mark.
 10. The use of such a record in its owner's sessions is free like that of the marked one (12-billing.md section 4), also when its use names organizations or the pool besides.
     The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.is_own`), whatever origin the runner reports.
+    The use at the time of the request decides, also when its owner changed it before the report arrived.
     For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
@@ -1107,6 +1108,7 @@ It writes only over the record in the state it compared, as every write since "A
 A record that names no address gets one with the login, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
 It is the address the provider named for the token, else the one the hub keeps beside the record, else the local login's, which may be the one of another account (amendment of 2026-12-29, from Review 2 of #4243).
 While the provider refuses the token, the local login's address is not written into such a record any more (amendment of 2026-12-29, from Review 2 of #4350; point 5 of "Built: a token entered by hand seals whom it serves").
+Since #4419 it is never written into one, also when the provider names the account without an address (the same point).
 Until the login is stored the tool writes over no address the hub keeps: when the address stays, it only adds the missing ones, each request bound to the version and the signature of the record it read.
 The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
 Another address goes with the write of the login itself, so a refused login leaves every stored address as it was.
@@ -1546,6 +1548,17 @@ The answer also named the subscription, its use and the command that changes it 
    They ask the provider again as for every other wait, so a short refusal ends by itself.
    `claude connect` creates the primary record then, which the hub releases to nobody but the person's own sessions.
    The primary record still follows the login of this computer, and while the provider refuses the profile its address is the local file's until the next renewal of the token names it.
+   *Amended 2026-12-29 (Review 2 of #4375, #4419):* such an address could still be stored on a further record.
+   The provider named the account of the token without an address, the record held the same token and named no address, and it got the one of the local file.
+   The next verified login of that address then found the record by it and took the place of another account's login, and whom the record serves ran on it.
+   Now an address is written into a further record only when the provider or the token names it for this very token, the hub keeps it beside the record, or a person typed it with the token.
+   `ownlogins.into` holds the rule for every caller and both programs; a write that would add only another address stores nothing (`unchanged`).
+   A primary record without an address gets none from the local file with the token it holds already either.
+   What is not told apart is an address that stands in a record already:
+   - A record that got the local file's address before #4419, and a primary record that a new login stored with it and that its owner released later, look like every other one: neither the sealed body nor the list of the hub says where an address comes from.
+   - The harm needs all of this: the keychain and the local file of one computer named different accounts when the record was written, the provider named no address for that token, and a verified login of the other account is stored on that computer while the person has no primary record.
+   - Then that person's own other login takes the place of the first one in that record, and whom the record serves runs on it; no login of anybody else is reached.
+   - A login of the subscription by its ID (`agent-platform subscriptions login --id <id>`) stores the address of its account and ends the state.
    *Amended 2026-12-29 (Review 2 of #4350):* several records of the address with a login token and the same use all get the new one, from `claude sync`, `claude watch` and `claude connect`.
    One alone was renewed, and the next `claude sync` found the token there and left the others stale for ever.
    All of them are written, instead of one being named as stale, because the hub refuses an account twice for a primary record alone and whom they serve is the same.

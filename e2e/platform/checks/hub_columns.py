@@ -671,7 +671,7 @@ core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:
   to_value:clear cause:code delivery_seq:number
 core_pull_decision: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code assessed_sha:code verdict:code
   blockers:clear rule_version:code assessed_at:time facts_built_at:time source_changed_at:time freeze_revision:number
-  repo_revision:number rules:clear ready_sha:code
+  repo_revision:number rules:clear ready_sha:code blockers_total:number
 core_pull_facts: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code base_ref:clear facts:clear
   checks_read:flag merge_sha:code failure:code built_at:time source_read_at:time
 core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid created_at:time removed_at:time
@@ -888,7 +888,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
-  owner_exempt:flag
+  owner_exempt:flag unconfirmed_at:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number

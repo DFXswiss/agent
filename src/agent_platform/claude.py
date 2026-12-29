@@ -35,7 +35,9 @@ the one the file names. Without the proof only the same token finds a record. `s
 has own records and no primary one (`own_unproven`; `waiting` names those of the local address whose login it would
 renew) and asks again as for every other wait, so a short refusal of the provider ends by itself; `connect` creates the
 primary record, which serves the user's own sessions alone. The same token in a record whose address nothing names gets
-no address of the local login while the provider refuses the token: nothing is written (`unchanged`).
+no address of the local login, also when the provider names the account without an address: nothing is written
+(`unchanged`), because the next proven login of that address would find the record by it and take the place of another
+account's login.
 Several records of the address that hold a `login_token` and have the same use all get the new one, by `connect` as by
 `sync` (`ownlogins.alike`): the hub refuses an account twice for a primary record alone. The answer names the further
 ones in `renewed`, and in `waiting` those another write changed meanwhile or the hub refused; the next `sync` writes
@@ -47,8 +49,8 @@ The answer names the record that holds the login, whom it serves (`use`) and the
 record counts only for the record of the same signature, and a hub that does not compare the signature of the replaced
 record stores nothing (`signature_hub_outdated`): else a record deleted and created again under the same ID could lose
 the login of another account. A record that names no address gets one with the login: the address the provider named
-for the token, else the one the hub keeps beside the record, else the local one when the provider named the account
-beside it (`ownlogins.into`). Until the login is stored no address the hub keeps is written over: only missing ones are
+for the token, else the one the hub keeps beside the record, else the one a person typed, and never the local one
+(`ownlogins.into`). Until the login is stored no address the hub keeps is written over: only missing ones are
 added, with the address it keeps, and another one goes with the login itself (`subscriptions.change`). `sync` writes
 for that by the rule of an unchanged token below.
 
@@ -59,10 +61,11 @@ The address (`email`) is the account's the token belongs to: the address the pro
 (`accountUuid`); for a setup token, whose account the endpoint never names, the one the user gives (`--email`, required
 before the program starts). Nothing is stored without an address (`login_unnamed`; ADR-1892 section 6e), and it goes
 with the record sealed for the user and the user's organizations (`credentials.put_record`). `sync` writes an
-unchanged token again once while the stored record has no address and the local login knows one - and only when that
-write gets an address and the profile endpoint names the account (a refused profile would drop the hub's
-`account_ref`), else it is `unchanged` (no write in every round) -, so a record stored without it gets it on the next
-sync without a person acting; every new token is written with the address read anew.
+unchanged token again once while the stored record has no address and the local login knows one - and only when the
+profile endpoint names the account and its address, or the hub keeps the address beside an own record (a refused profile
+would drop the hub's `account_ref`), else it is `unchanged` (no write in every round), and so is `connect` -, so a
+record stored without it gets it on the next sync without a person acting; every new token is written with the address
+read anew.
 
 The account (HOT-39, ADR-081 section 8): when the record is about to be written, the tool reads the provider's profile
 endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
@@ -414,11 +417,11 @@ def _settled(
     return _kept(held, login, replace)
 
 
-def _into(
-    account: Account, kind: str, held: OwnLogin, login: Mapping[str, Any], *, replace: bool, verified: bool
-) -> dict[str, Any] | None:
+def _into(account: Account, kind: str, held: Held, login: Mapping[str, Any], *, replace: bool) -> dict[str, Any] | None:
     """`ownlogins.into`, unless a login token would replace another kind of login (`_kept`)."""
-    return _kept(held, login, replace) or into(account, kind, held, login, verified=verified)
+    return _kept(held.login, login, replace) or into(
+        account, kind, held.login, login, verified=held.verified, typed=held.typed
+    )
 
 
 def _unchanged(own: list[OwnLogin], token: str) -> _Skipped:
@@ -430,17 +433,18 @@ def _unchanged(own: list[OwnLogin], token: str) -> _Skipped:
 
 
 def _held(
-    own: list[OwnLogin], held: OwnLogin, login: Mapping[str, Any], *, proven: bool, verified: bool, only_changed: bool
+    own: list[OwnLogin], held: OwnLogin, login: Mapping[str, Any], *, verified: bool, typed: bool, only_changed: bool
 ) -> Held:
     """The own records `login` goes into: `held`, which `holding` found, and with a proven address every other one like
     it (`alike`). With `only_changed` a record that holds the token and names its address is not written again; when no
     other one waits either, `_Skipped`."""
+    proven = verified or typed
     token, renewed = str(login["token"]), login["kind"] == LOGIN_TOKEN and proven
     others = alike(own, held, login["email"], token=token, renews=LOGIN_TOKEN) if renewed else []
     if not only_changed or held.token != token_digest(token) or held.email is None:
-        return Held(held, verified, others)
+        return Held(held, verified=verified, typed=typed, others=others)
     if others:
-        return Held(others[0], verified, others[1:])
+        return Held(others[0], verified=verified, typed=typed, others=others[1:])
     raise _Skipped("unchanged") if proven else _unchanged(own, token)
 
 
@@ -470,16 +474,16 @@ def _compare(
 ) -> None:
     """`Held` when own records take `login`, which names its address by now, `_Skipped` when nothing is written; else
     it becomes the primary record. Whose login the token is says the provider, for this token (`found`), or the person
-    who typed the address with it (`typed`); the local file does not, because it may be the one of another account."""
+    who typed the address with it (`typed`); the local file does not, because it may be the one of another account. A
+    record that holds the token and has no address gets none of the file either, also when the provider named the
+    account alone (`ownlogins.into`)."""
     email = str(login["email"])
     verified = found is not None and found.email is not None
     proven = verified or typed
     renews = LOGIN_TOKEN if only_changed else None
     holder, unclear = holding(own, login, email, closed=closed, proven=proven, renews=renews)
     if holder is not None:
-        if holder.address is None and found is None and not typed:
-            raise _Skipped("unchanged")  # the same token: the write would only add the local address, unproven
-        raise _held(own, holder, login, proven=proven, verified=verified, only_changed=only_changed)
+        raise _held(own, holder, login, verified=verified, typed=typed, only_changed=only_changed)
     if only_changed:
         _none_may_hold_it(own, closed, email, unclear=unclear, proven=proven)
 
@@ -543,8 +547,10 @@ def store(
             refill[:] = [only_changed and any(item.token == token_digest(token) for item in own)]
             return settled
         skipped = rules(new, record, current)
-        # the same token passed the guard only to get an address (`_guard`): written only when it gets one
-        refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
+        # the same token passed the guard only to get an address (`_guard`): written only when it gets a proven one
+        same = skipped is None and current is not None and current.get("token") == token
+        nameless = current is not None and current.get("email") is None
+        refill[:] = [same and (only_changed or (nameless and given is None))]
         return skipped
 
     def fields() -> dict[str, Any]:
@@ -555,8 +561,10 @@ def store(
             raise _duplicate(token, ref)
         email = email_of(found, local) or given
         # a refill writes only with an address and only while the profile names the account: a refused profile would
-        # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
-        if refill[0] and (email is None or found is None):
+        # write the version without `account_ref` and drop the hub's naming of the account (HOT-39). The primary record
+        # gets the profile's address alone: once its owner releases it, a login finds it by its address. For an own
+        # record `ownlogins.into` decides, which knows the address the hub keeps beside it
+        if refill[0] and (email is None or found is None or (not own and found.email is None)):
             raise _unchanged(own, token)
         if email is None:  # no subscription is stored without its address (ADR-1892 section 6e)
             raise PlatformError("invalid_argument", reason="login_unnamed")
@@ -573,10 +581,10 @@ def store(
         except Moved:
             continue
         except Held as held:
-            written = _into(account, kind, held.login, body, replace=replace, verified=held.verified)
+            written = _into(account, kind, held, body, replace=replace)
             if written is None:
                 continue
-            return into_others(account, kind, held.others, body, written)
+            return into_others(account, kind, held.others, body, written, verified=held.verified)
         except PlatformError as error:
             told.add_incomplete(error)
             if error.fields.get("hub_error") != DUPLICATE:

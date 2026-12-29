@@ -25,6 +25,9 @@ named the account and the address for the token, the token names it itself, or t
 address read anywhere else, as the one of a local file, may be another account's: then only the same token or the
 account ID the token names finds a record, whomever that one serves. A record that serves nobody else is no exception,
 because it would keep its address and name the wrong account from then on, also once its owner releases it.
+For the same reason such an address is never written into an own record (`into`), whoever asks and also with the token
+the record holds already: the next proven login of that address would find the record by it and take the place of
+another account's login.
 Of several records that hold the same kind of login of one address and serve the same people, one takes a login a person
 enters; a login that is kept up to date goes into each of them (`alike`), else the others would keep the former token
 for ever. The hub allows it, because it refuses an account twice for a primary record alone (below).
@@ -79,13 +82,17 @@ class OwnLogin:
 
 
 class Held(Exception):
-    """The own record `login` holds the account of the login to store; `verified`: the provider named the address the
-    login carries for its token; `others`: the further records the login goes into as well (`alike`)."""
+    """The own record `login` holds the account of the login to store; `verified`: the provider, or the token itself,
+    named the address the login carries for its token; `typed`: the person who stores the login typed it; `others`: the
+    further records the login goes into as well (`alike`)."""
 
-    def __init__(self, login: OwnLogin, verified: bool, others: list[OwnLogin] | None = None) -> None:
+    def __init__(
+        self, login: OwnLogin, *, verified: bool, typed: bool = False, others: list[OwnLogin] | None = None
+    ) -> None:
         super().__init__()
         self.login = login
         self.verified = verified
+        self.typed = typed
         self.others = others or []
 
 
@@ -248,22 +255,26 @@ def holding(
 
 
 def into(
-    account: Account, kind: str, held: OwnLogin, login: Mapping[str, Any], *, verified: bool
+    account: Account, kind: str, held: OwnLogin, login: Mapping[str, Any], *, verified: bool, typed: bool = False
 ) -> dict[str, Any] | None:
     """Write `login` into the own record `held` of `kind` by its ID, with everything its owner set on it and nothing
     more: one that seals no use stays without, since a further record is released only by its owner's choice. None when
     the record is not in the state it was compared in any more, or gone: nothing is written then. `verified`: the
-    provider, or the token itself, named the login's address for this token. The answer
-    names whom the record serves and that it held a login
-    that renewed itself (`credentials.lost_renewal`), by the body the last attempt replaced; so does the
-    `addresses_incomplete` of a login that is stored."""
+    provider, or the token itself, named the login's address for this token; `typed`: the person who stores the login
+    typed it. An address of neither kind is never written (module docstring): a record that names none and beside which
+    the hub keeps none stays as it is, and the answer is `unchanged`, because without a proof only the same token finds
+    such a record (`holding`). The answer names whom the record serves and that it held a login that renewed itself
+    (`credentials.lost_renewal`), by the body the last attempt replaced; so does the `addresses_incomplete` of a login
+    that is stored."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     # the address as the record names it, which this write leaves; for a record that names none the one the provider
     # named for the token, else the one the hub keeps beside the record (stored by a login or by the provider's word),
-    # which counts for more than an unverified local one, and that only without either
+    # else the one a person typed
     known = subaddresses.body_address(kind, dict(login))
-    email = held.email or (known if verified else None) or held.address or known
+    email = held.email or (known if verified else None) or held.address or (known if typed else None)
+    if email is None:
+        return {"stored": False, "reason": "unchanged", "email": None, **whom(held.id, held.use)}
     use: dict[str, Any] = {}
     lost: dict[str, str] = {}
 
@@ -292,19 +303,25 @@ def into(
 
 
 def into_others(
-    account: Account, kind: str, others: list[OwnLogin], login: Mapping[str, Any], stored: dict[str, Any]
+    account: Account,
+    kind: str,
+    others: list[OwnLogin],
+    login: Mapping[str, Any],
+    stored: dict[str, Any],
+    *,
+    verified: bool,
 ) -> dict[str, Any]:
     """Write the proven `login` that `into` just stored into each of `others` (`alike`) as well, each only in the state
-    it was compared in. The answer `stored` names in `renewed` those that got it and in `waiting` those that did not:
-    one that changed meanwhile or whose write was refused is compared again by the next round, which raises the refusal
-    then, because it writes nothing else. Nothing here hides that the login is stored; addresses still due of `others`
-    are `addresses_incomplete` with the whole answer."""
+    it was compared in and by the same rule (`verified` of `into`). The answer `stored` names in `renewed` those that
+    got it and in `waiting` those that did not: one that changed meanwhile or whose write was refused is compared again
+    by the next round, which raises the refusal then, because it writes nothing else. Nothing here hides that the login
+    is stored; addresses still due of `others` are `addresses_incomplete` with the whole answer."""
     renewed: list[str] = []
     waits: list[str] = []
     due: list[dict[str, Any]] = []
     for item in others:
         try:
-            done = into(account, kind, item, login, verified=True) is not None
+            done = (into(account, kind, item, login, verified=verified) or {"stored": False})["stored"] is True
         except PlatformError as error:
             done = subaddresses.add_stored(error)
             due += cast(list[dict[str, Any]], error.fields[subaddresses.INCOMPLETE]) if done else []
@@ -341,7 +358,7 @@ def store_token(
     def fields() -> dict[str, Any]:
         holder, _unclear = holding(own, login, subaddresses.body_address(kind, login), closed=closed, proven=True)
         if holder is not None:
-            raise Held(holder, verified)
+            raise Held(holder, verified=verified, typed=not verified)
         return dict(named)
 
     def put() -> dict[str, Any]:
@@ -362,7 +379,7 @@ def store_token(
         except Moved:
             continue
         except Held as held:
-            written = into(account, kind, held.login, login, verified=held.verified)
+            written = into(account, kind, held.login, login, verified=held.verified, typed=held.typed)
             if written is None:
                 continue
             return written

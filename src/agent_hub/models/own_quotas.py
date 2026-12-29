@@ -113,7 +113,7 @@ def _record_reading(
     if fetched is None or since is None:
         return {}
     at = {"fetched_at": format_time(fetched), "device_id": str(device)}
-    rows = sorted(windows or [], key=lambda item: str(item["window"]))
+    rows = sorted(order.windows_of(windows), key=lambda item: str(item["window"]))
     return {
         "windows": [{**{name: item[name] for name in WINDOW}, **at} for item in rows],
         "unreadable": {"since": format_time(since)} if unreadable else None,

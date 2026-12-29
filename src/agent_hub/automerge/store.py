@@ -7,7 +7,7 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
 - **Records.** `hub.auto_merge_release` is the workgroup switch with the merge account (`set_release`, an admin of the
   organization; without a row the switch is on and names no merge account - owner decision of 2026-12-14, below - so
   such a workgroup shows `no_merge_account`). `hub.pr_link_auto_merge` is the setting of one link - `on`, `off` or
-  `inherit` (the default without a row) - with its extra conditions (`set_link`, a person with `wg:write`).
+  `inherit` (the default without a row) - with its extra conditions (`set_link`, a writer or an admin).
   `hub.auto_merge_state` is the hub's decision (`decide`). No row is ever deleted by this module (rule E-66); the rows
   of a link go with the link.
 - **Candidate** (`Link.candidate`): every link a person did not set `off` - `on`, or `inherit` with or without the
@@ -236,6 +236,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.merging import freeze as merge_freeze
+from agent_hub.merging import grants as merge_grants
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
@@ -1004,10 +1005,15 @@ def _facts(
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key or (state.facts_key == LACKING_FACTS and not renewed):
+    if state.facts_key == facts.facts_key or (
+        state.facts_key == LACKING_FACTS and not renewed and merging_policy.grant_watched()
+    ):
         # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
         # missed a condition (its reason would stay shown although every condition holds now); refused for the missing
-        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow
+        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow,
+        # but only while the hub watches the grant - a placeholder kept before an upgrade or before the move to the
+        # organization's own installation waits for no watcher, so the facts of the head order it again (Review 2 of
+        # #4332 at ac68ad7f, finding 4)
         decision.state = replace(state, state=WAITING, reason="refused")
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
@@ -2369,9 +2375,10 @@ def set_link(
     now: datetime,
     session: bool = False,
 ) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
-    previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
-    option, the web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
+    """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write` or an active admin of the
+    organization, `agent_hub.merging.grants.may_ask`, as for a merge request). The setting replaces the previous one;
+    `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition option, the
+    web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
     attempt, no refusals, no facts of a refused attempt) when the hub stopped it (three refusals) or when it holds a
     refusal of the current head (`restarts`): the person decided again, and the hub decides on the next facts. A link
     that waits for the outcome of an attempt keeps that attempt for the report only (`restarted`, module docstring "A
@@ -2384,7 +2391,7 @@ def set_link(
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
     the setting stays as it is."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
     ).fetchone()

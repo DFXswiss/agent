@@ -321,7 +321,9 @@ Plan a second executor before the first one is the only way.
   Without `compares` it waits for the update of the executor's runner; do that before `claims_wait_until`, because until
   then no device asks the provider with the replaced refresh token.
   Without `can_open` it ends only with another copy of the same renewal, which the sender hands over while it still
-  holds its own row; when no copy of the renewal can be opened, it is not recovered, and the person signs in again if the
+  holds its own row.
+  Unless it was stored after `reopened_at`, it holds the claims back for 24 hours after the executor's new certification, not until `claims_wait_until`.
+  When no copy of the renewal can be opened, it is not recovered, and the person signs in again if the
   login no longer works.
 
 ## 8. What P2 does not move yet

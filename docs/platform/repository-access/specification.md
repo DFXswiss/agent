@@ -2128,7 +2128,7 @@ Its first use after the cutover is held and can be released in one step.
 - The revert is deployed only while the first two queries are 0.
 - `hub.auto_merge_state` is stale after the time without writes.
   So the migration of the revert writes state, reason, both keys, attempt and refusals of `hub.repository_pull_merge` back to the row of each live link (`repository_off` becomes `workgroup_off`); a running attempt and the refused ones are not forgotten.
-- A grant that was ended as a double (section 2.14) stays ended; the revert's description names them, and a merge manager sets them again.
+- A grant that was ended as a double (section 2.14) stays ended; the revert's description names them, and an admin or a merge manager sets them again.
 
 **RA-07**
 

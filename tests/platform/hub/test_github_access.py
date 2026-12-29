@@ -375,7 +375,9 @@ def _writer_tokens(lifetime: float, now: list[float], calls: list[str]) -> githu
     scope = github_access.Scope(ORG_A)
     scope.set_installed(frozenset({"synthetic-org/alpha"}))
     scope._listed = frozenset({"synthetic-org/alpha"})
-    return github_access.InstallationTokens(found, scope, transport=httpx.MockTransport(github), clock=lambda: now[0])
+    return github_access.InstallationTokens(
+        found, scope, transport=httpx.MockTransport(github), clock=lambda: now[0], monotonic=lambda: now[0]
+    )
 
 
 def test_a_writer_token_expiring_within_the_margin_is_never_used() -> None:
@@ -446,6 +448,10 @@ class Installed:
         self.down = False
         self.others: list[str] = []
         self.exchanges = 0
+        self.slow: list[float] = []
+        """Seconds each next given token's answer takes after GitHub evaluated the exchange (both clocks move on)."""
+        self.withdrawn_in_flight = False
+        """Whether `contents: write` is taken back while a slow answer is on its way."""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -467,6 +473,10 @@ class Installed:
         answer = _exchange("exact", body)
         answer["token"] = f"ghs_{self.exchanges:04d}" + "t" * 32
         answer["expires_at"] = datetime.fromtimestamp(self.now[0] + 3600, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if self.slow:
+            self.now[0] += self.slow.pop(0)
+            if self.withdrawn_in_flight:
+                self.permissions["contents"] = "read"
         return httpx.Response(201, json=answer)
 
 
@@ -478,7 +488,11 @@ def _verifying(installed: Installed) -> github_access.InstallationTokens:
     scope.set_installed(frozenset({"synthetic-org/alpha"}))
     scope._listed = frozenset({"synthetic-org/alpha"})
     return github_access.InstallationTokens(
-        found, scope, transport=httpx.MockTransport(installed.handler), clock=lambda: installed.now[0]
+        found,
+        scope,
+        transport=httpx.MockTransport(installed.handler),
+        clock=lambda: installed.now[0],
+        monotonic=lambda: installed.now[0],
     )
 
 
@@ -545,6 +559,81 @@ def test_an_unchanged_grant_costs_one_exchange_per_300_seconds_and_no_read() -> 
     tokens.close()
 
 
+@pytest.mark.parametrize(
+    ("slow", "withdrawn", "handed", "exchanges"),
+    [
+        ([299.0], False, "ghs_0001", 1),  # within the bound: handed out and kept
+        ([300.0], False, "ghs_0002", 2),  # the bound passed in flight: dropped, one fresh exchange
+        ([300.0, 300.0], False, "unreachable", 2),  # late twice: the usual refusal, no third exchange
+        ([300.0], True, "not_granted", 2),  # withdrawn in flight: GitHub refuses the fresh exchange
+    ],
+)
+def test_a_token_whose_bound_passed_during_its_exchange_is_never_handed_out(
+    slow: list[float], withdrawn: bool, handed: str, exchanges: int
+) -> None:
+    """Review 2 of #4390, finding 1 (security): the bound of `KEPT_SECONDS` is looked at again when the exchange
+    answers. A token whose exchange took the whole bound may carry a permission withdrawn meanwhile: it is dropped and
+    never handed out or kept; one fresh exchange follows, and a second late answer is `unreachable`. Red on develop:
+    the late token was handed out once, and the withdrawn `contents: write` with it."""
+    installed = Installed([NOW_EPOCH])
+    installed.slow, installed.withdrawn_in_flight = list(slow), withdrawn
+    tokens = _verifying(installed)
+    if handed.startswith("ghs_"):
+        assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == handed + "t" * 32
+        assert [kept.value[:8] for kept in tokens._tokens.values()] == [handed]
+    else:
+        with pytest.raises(TokenUnavailable) as refused:
+            tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+        assert refused.value.code == handed
+        assert tokens._tokens == {}
+    assert (installed.exchanges, installed.others) == (exchanges, [])
+    tokens.close()
+
+
+def test_a_kept_token_299_seconds_late_is_handed_out_only_for_the_rest_of_its_bound() -> None:
+    """The bound counts from the start of the exchange, not from its answer: an answer 299 seconds late leaves one
+    second."""
+    installed = Installed([NOW_EPOCH])
+    installed.slow = [299.0]
+    tokens = _verifying(installed)
+    first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    installed.now[0] = NOW_EPOCH + github_access.KEPT_SECONDS - 0.5
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
+    installed.now[0] = NOW_EPOCH + github_access.KEPT_SECONDS
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) != first
+    assert installed.exchanges == 2
+    tokens.close()
+
+
+@pytest.mark.parametrize("step", [-3600.0, 1000.0])
+def test_the_age_of_a_kept_token_runs_on_the_monotonic_clock(step: float) -> None:
+    """Review 2 of #4390, finding 1: a step of the wall clock - back by an hour, or ahead by 1,000 seconds, still
+    before the expiry margin - neither lengthens nor shortens the bound of `KEPT_SECONDS`, which the monotonic clock
+    measures. Red on develop: the bound ran on the wall clock, so the step back kept the token an hour longer and the
+    step ahead exchanged it at once."""
+    installed, monotonic = Installed([NOW_EPOCH]), [0.0]
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    tokens = github_access.InstallationTokens(
+        found,
+        scope,
+        transport=httpx.MockTransport(installed.handler),
+        clock=lambda: installed.now[0],
+        monotonic=lambda: monotonic[0],
+    )
+    first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    installed.now[0] += step
+    monotonic[0] = github_access.KEPT_SECONDS - 1
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
+    monotonic[0] = github_access.KEPT_SECONDS
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) != first
+    assert installed.exchanges == 2
+    tokens.close()
+
+
 def test_an_executor_pass_without_a_write_asks_github_nothing(pool: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #4357, findings 1 and 2: on the organization's own installation the executor's passes ask GitHub
     nothing about the writer's tokens - no read of the installation (KONZEPT E-93) -, also for ten minutes after a
@@ -556,7 +645,11 @@ def test_an_executor_pass_without_a_write_asks_github_nothing(pool: Any, monkeyp
 
     def wired(found: Any, scope: Any) -> github_access.InstallationTokens:
         tokens = original(
-            found, scope, transport=httpx.MockTransport(installed.handler), clock=lambda: installed.now[0]
+            found,
+            scope,
+            transport=httpx.MockTransport(installed.handler),
+            clock=lambda: installed.now[0],
+            monotonic=lambda: installed.now[0],
         )
         made.append(tokens)
         return tokens
