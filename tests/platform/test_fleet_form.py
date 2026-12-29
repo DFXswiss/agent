@@ -5,8 +5,10 @@ forgotten there. It serves no answer either that misses a change of a device it 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
@@ -17,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.platform import fleet_pages, fleet_store
+from agent_hub.platform import fleet_pages, fleet_store, routes
 from agent_hub.release import cli, rollout
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "api" / "platform-fleet.response.json"
@@ -176,6 +178,70 @@ def test_the_command_of_a_release_lays_its_pause_over_the_answer(
     assert (code, steps) == (0 if done else cli.EXIT_NOT_DONE, ["commit", *["lay"] * laid, "close"])
     out, err = capsys.readouterr()
     assert (out, "(RuntimeError)" in err) == ("said\n", broken and laid == 1)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answer(
+    monkeypatch: pytest.MonkeyPatch, cancelled: bool
+) -> None:
+    """Review 2 of #4444 (security): the streams of the revoked agent keys end and the hints leave right after the
+    commit, whether the lay over the stored answer then raises or blocks until the request is cancelled."""
+    steps: list[str] = []
+    begun, let_go = threading.Event(), threading.Event()
+    device, user = (UUID(f"0190f000-0000-7000-8000-00000000000{number}") for number in (1, 2))
+    result = SimpleNamespace(
+        state=None,
+        decertified=[str(device)],
+        appended=[(4, {"type": "device_decertify"})],
+        revoked=[(user, device)],
+        hints=["hint"],
+        notices=[],
+        head=SimpleNamespace(to_json=lambda: {"seq": 4}),
+    )
+
+    async def committed(*_given: Any) -> Any:
+        steps.append("commit")
+        return result
+
+    async def notified(*_given: Any) -> None:
+        steps.append("notices")
+
+    def lay(*_given: Any) -> None:
+        steps.append("lay")
+        begun.set()
+        if cancelled:
+            let_go.wait(30)
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(routes, "in_transaction", committed)
+    monkeypatch.setattr(routes, "publish_rows_async", notified)
+    monkeypatch.setattr(routes, "org_logs", SimpleNamespace(PLATFORM_LOGS=SimpleNamespace(put=lambda _state: None)))
+    monkeypatch.setattr(routes, "candidate_rows", SimpleNamespace(moved=lambda **_given: None))
+    monkeypatch.setattr(routes, "publish", lambda *_given: steps.append("decertified"))
+    monkeypatch.setattr(routes, "signals", SimpleNamespace(emit=lambda *_given, **_named: steps.append("signal")))
+    monkeypatch.setattr(routes, "close_keys", lambda *_given: steps.append("close_keys"))
+    monkeypatch.setattr(routes, "orchestrator", SimpleNamespace(publish_hints=lambda _hints: steps.append("hints")))
+    monkeypatch.setattr(fleet_store, "lay", lay)
+    body: Any = SimpleNamespace(expected_seq=4, entries=[])
+    context: Any = SimpleNamespace(clock=lambda: None, config=SimpleNamespace(platform_root_key=b""), pool=None)
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+    async def answered() -> Any:
+        asking = asyncio.create_task(routes.append_log(body, context, request))
+        try:
+            assert await asyncio.to_thread(begun.wait, 30)
+            if cancelled:
+                asking.cancel()
+            return await asking
+        finally:
+            let_go.set()
+
+    if cancelled:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(answered())
+    else:
+        assert asyncio.run(answered()) == {"head": {"seq": 4}}
+    assert steps == ["commit", "decertified", "signal", "close_keys", "hints", "notices", "lay"]
 
 
 def test_a_laid_change_keeps_what_the_reads_compare_with(monkeypatch: pytest.MonkeyPatch) -> None:

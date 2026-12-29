@@ -204,12 +204,13 @@ async def append_log(body: AppendRequest, context: Context, request: Request) ->
         except Exception:
             LOG.error("platform log: the decertified hint could not be published", exc_info=True)
         signals.emit("device.decertified", device=UUID(device))
-    if any(entry["type"] in ("device_certify", "device_decertify") for _seq, entry in result.appended):
-        await _lay_over_fleet(request, context)
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
     await publish_rows_async(context, result.notices)
+    # last: a slow, failing or cancelled overlay delays and skips nothing above, first of all no end of a revoked key
+    if any(entry["type"] in ("device_certify", "device_decertify") for _seq, entry in result.appended):
+        await _lay_over_fleet(request, context)
     return {"head": result.head.to_json()}
 
 
@@ -441,7 +442,8 @@ async def _lay_over_fleet(request: Request, context: HubContext) -> None:
     """After the commit of a change of a device (an operator's, or a certification in the platform log): the stored
     answer of `GET /v1/platform/fleet` shows it at once (`fleet_store.lay`). A failure is logged and never turns the
     stored change into an error; the reads then find that the answer misses the change and serve nothing that shows the
-    device until the next build has it (`fleet_store.read`)."""
+    device until the next build has it (`fleet_store.read`). A route calls it last, after everything else that follows
+    its commit: the end of revoked keys, hints, signals and notifications never wait for it."""
     try:
         await asyncio.to_thread(fleet_store.lay, context.pool, fleet_store.copies_of(request.app.state))
     except Exception:
