@@ -6782,12 +6782,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Its device is then left out of that judgement like one that refused the ticket, and where no other device could ever take the start the ticket ends `closed`.
     While nothing is placed for the caller (the switch off, or no `work.placed`) such a `poll` is answered like a `close`, but a ticket whose VM started on a placement answers that placement.
     On another kind, and with `refuse` or `close`, the field is `400 request_invalid`; a judgement left to the hub's worker takes the word of the ticket's newest `poll`.
-    A request of the kind `work` may name `scope` (`task`, `session`, `browser` or `run`, contracts/changes/ML-18-PLACED-VM-SCOPE.md): what the VM is for, the scope the runner's own executors set, sent while the device state carries `work_start_scope`.
-    On another kind the field is `400 request_invalid`.
-    The one-core rule of `work_vm_one_core_all` spares only a start named `run` while the session's `test.run` runs; a start without `scope` of a runner of `KEPT_DISK_VERSION` or newer is an ordinary work VM, and one of an older runner is judged by the running `test.run` alone, as before.
-    A placement keeps the scope of the request that made it, and the target's `work_placements` name it.
-    A device whose runner is below version 180 or unknown counts here as one without `work.placed`, as the caller and as the device that would take the VM (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
-    Such a runner names no scope and holds no ordinary placed VM to the cap, one below 179 refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run` (contracts/changes/ML-18-PLACED-TEST-VM-CORES.md), and one below 141 may delete a disk the hub still keeps.
+    A device whose runner is below version 179 or unknown counts here as one without `work.placed`, as the caller and as the device that would take the VM (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
+    Such a runner refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run` (contracts/changes/ML-18-PLACED-TEST-VM-CORES.md), and one below 141 may delete a disk the hub still keeps.
     Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub looks for no new placement and still settles the placements it made before.
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
@@ -6800,14 +6796,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
     A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The session's calls reach a placed VM between two devices as the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint.
-    The switch's current values per environment are in `src/agent_hub/features.json`.
-    It went on first in `dev` by the owner's order of 2026-12-26, and in `stg` and `prd` by the owner's decision of 2026-12-29 with #4319, for which no acceptance run was a condition; the acceptance run on `dev` with three devices is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
-    A placement in production needs the release into `main`, its rollout and runners of version 180 or newer on both devices (`KEPT_DISK_VERSION`).
+    The switch's environments are in `src/agent_hub/features.json`: on in `dev`, `stg` and `prd`, off in `local`.
+    In `dev` it went on first, by the owner's order of 2026-12-26, as the means of the acceptance run on `dev` with three devices; in `stg` and `prd` it went on by the owner's decision of 2026-12-29 with #4319, for which that run was no condition any more.
+    That acceptance run is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
+    A placement in production needs the release into `main`, its rollout and runners of version 179 or newer on both devices (`KEPT_DISK_VERSION`).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
   - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped`: it had stopped the VM and keeps the disk, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
-    A placement that does not run yet does not start on a target whose runner fell below version 180 or is unknown (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), whatever the target received before.
+    A placement that does not run yet does not start on a target whose runner fell below version 179 or is unknown (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), whatever the target received before.
     Every report of it but `refused` and `ended`, also `started`, ends a first start `cancelled` with the reason `withdrawn` and gives its ticket back.
     Every report of such a resume but `ended` puts it back to `stopped` with the reason `device_outdated` and its first `kept_until`.
     A report of a stopped placement answers `stopped`: the target ends the VM and keeps its disk; `ended` then says that the disk is gone and ends the placement.
@@ -6831,9 +6828,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
     `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
     A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
-    So does a target whose runner fell below version 180 or is unknown before the VM ran (`device_outdated`).
+    So does a target whose runner fell below version 179 or is unknown before the VM ran (`device_outdated`).
     The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
-    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below version 180 or unknown, or without `work.placed`.
+    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below version 179 or unknown, or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
     A repeated stop of a stopped placement moves `resumed_at` on by one millisecond without a resume (one millisecond after the placement before the first resume): a resume sent before that stop and delivered after it names an older value and starts nothing, also when the target was offline meanwhile.
