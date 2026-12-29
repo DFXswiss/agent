@@ -442,9 +442,11 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
     if item.primary and current.id != item.id:
         raise CredentialUnavailable("refused", REPLACED)  # `_failed` decides as well
-    if (current.id, current.owner, current.primary) != (item.id, item.owner, item.primary):
+    if current.owner != item.owner:
         await _end(context, item, "gone")
         return None
+    if current.primary != item.primary:
+        raise CredentialUnavailable("refused", "primary")  # never written by its ID: the row is kept
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
