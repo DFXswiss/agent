@@ -48,7 +48,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Placement
-from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice
+from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
@@ -2294,7 +2294,7 @@ def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
     keys: Keys, kind: str, crossing: bool, login: str, hosted: bool
 ) -> None:
     """The organization got its DFX key and the owner logged in and out since the start failed. A hosted orchestrator
-    of the first program is pinned while only the pin keeps it from DFX access."""
+    of the first program is pinned while it waits for a login, whichever program the logged-out one is of."""
     task, first = _waits(keys, hosted)
     _finds_nothing(keys, first)
     [(org,)] = keys.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
@@ -2307,15 +2307,14 @@ def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
         assert row is not None
         rechoice.choose_again(connection, row, keys.hub.clock())
     pinned = [(PROGRAM[FIRST], "platform" if crossing else "subscription", True)]
-    gated = kind == SECOND and not crossing
-    assert _combinations(keys, task) == (pinned if gated or not hosted else [])
+    assert _combinations(keys, task) == (pinned if not crossing or not hosted else [])
     _logs_in_again(keys, ended, kind, login)
     if crossing and not hosted:  # it runs on DFX access, which no login replaces
         assert _mains(keys, task) == [first]
         return
     [_failed, second] = _mains(keys, task)
     chosen = [(PROGRAM[login], "subscription", True)]
-    assert _combinations(keys, task) == (chosen if gated or not hosted or login == SECOND else [])
+    assert _combinations(keys, task) == (chosen if not crossing or login == SECOND else [])
     assert _order(keys, second)[:2] == ("subscription", "own")
 
 
@@ -2327,12 +2326,20 @@ def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_takes_no
     """No organization serves it, so it walks its owner's accesses. Red before: beside a logged-out subscription of the
     second program it had no pin, and its walk, which reads the first program's records, went on to DFX access."""
     task, first = _orchestrator(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _logged_out(keys, _own(keys, kind, 10))
+    _created(keys, task)
+    assert _combinations(keys, task) == ([] if crossing else [(PROGRAM[FIRST], "subscription", True)])
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] == ("platform" if crossing else None)
+
+
+def _created(keys: Keys, task: str) -> None:
+    """The hosted orchestrator gets the combination of a new one, its private organization a live DFX key before."""
     [(org, wg)] = keys.rows(
         "SELECT o.id::text, o.default_wg FROM hub.org o JOIN hub.task t ON t.org_id = o.id WHERE t.id = %s", task
     )
     _dfx_key(keys, org)
-    _settings(keys, own_to_dfx=crossing)
-    _logged_out(keys, _own(keys, kind, 10))
     config, now = keys.hub.config, keys.hub.clock()
     creator = pinning.Creator(UUID(keys.bill.scene.writer.id), config.platform_root_key, now=now)
     with keys.hub.pool.connection() as connection, connection.transaction():
@@ -2341,10 +2348,58 @@ def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_takes_no
         )
         if found is not None:
             pinning.store(connection, UUID(task), found, now)
-    gated = kind == SECOND and not crossing
-    assert _combinations(keys, task) == ([(PROGRAM[FIRST], "subscription", True)] if gated else [])
-    _decided_again(keys, first)
-    assert _order(keys, first)[0] == ("platform" if crossing else None)
+
+
+@both
+@CROSSES
+@LOGIN
+@pytest.mark.parametrize("hosted", [False, True])
+def test_no_session_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str, hosted: bool
+) -> None:
+    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, and
+    a login of either program continues the task on it. Red before: a hosted orchestrator ran on the key of the first
+    program beside a logged-out subscription of that one, and with the crossing beside one of the second as well."""
+    # the platform's own attempts, which an own API key gives the task, are used up
+    monkeypatch.setattr(recovery, "planned", lambda *_args, **_values: None)
+    task, first = _orchestrator(keys) if hosted else ("", "")
+    _settings(keys, own_to_dfx=crossing)
+    ended = _own(keys, kind, 10)
+    _logged_out(keys, ended)
+    for name in KINDS:
+        _record(keys, keys.bill.scene.writer.id, KEYS[name])
+    if hosted:
+        _created(keys, task)
+        _decided_again(keys, first)
+    else:
+        _dfx_key(keys, keys.org)
+        task, first = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert (_order(keys, first)[0], _order(keys, first)[3]["detail"]) == (None, combinations.CREDENTIAL)
+    _fails(keys, first)
+    assert _mains(keys, task) == [first]
+    _logs_in_again(keys, ended, kind, login)
+    [_failed, second] = _mains(keys, task)
+    assert _pin(keys, task) == (PROGRAM[login], "subscription", True)
+    assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@CROSSES
+@pytest.mark.parametrize("hosted", [False, True])
+def test_an_owner_who_prefers_api_keys_keeps_theirs_beside_a_logged_out_subscription(
+    keys: Keys, kind: str, crossing: bool, hosted: bool
+) -> None:
+    task, first = _orchestrator(keys) if hosted else ("", "")
+    _settings(keys, "api_key", own_to_dfx=crossing)
+    _logged_out(keys, _own(keys, kind, 10))
+    _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+    if hosted:
+        _created(keys, task)
+        _decided_again(keys, first)
+    else:
+        task, first = _new(keys)
+    assert _order(keys, first)[:2] == ("api_key", "own")
 
 
 @both

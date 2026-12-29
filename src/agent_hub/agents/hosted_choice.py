@@ -20,7 +20,8 @@ task, the same for both:
 
 While no organization has one, the orchestrator walks its owner's own accesses like every session, so those decide by
 the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program. An
-own subscription they logged out of keeps it from paid access without the owner's crossing (`Combination.gated`).
+own subscription they logged out of, of either program, keeps it from an own API key, and from DFX access without the
+owner's crossing (`Combination.gated`).
 While every subscription the organizations have is one its owner logged out of, only the own subscriptions decide, and
 without any it waits for a login of either program: never on an own API key or DFX access. Beside such a one of the
 second program the first one is pinned (`Combination.gated`), because its walk does not read that record.

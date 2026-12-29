@@ -946,7 +946,7 @@ Decided by the pull request, each with its reason:
 7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
    It walks those then as every session does, but it got the first program whatever its owner held.
    Now the choice of a new task (section 5) decides among them, at the creation and before the next attempt.
-   While its owner logged out of an own subscription of the second program and did not allow the crossing, the first program is pinned as well (`Combination.gated`): without a pin its walk would not see that record and would take DFX access.
+   While it waits for a login because its owner logged out of an own subscription of either program (point 2), the first program is pinned as well (`Combination.gated`): without a pin its walk would take an own API key, and DFX access where the logged-out record is one of the second program, which it does not read.
    While every subscription of its owner's organizations is a logged-out one, the owner's own subscriptions choose the program, but never an own API key or DFX access: without one it waits for a login of either program.
    Beside a logged-out one of the second program that an organization holds or a person released for it, the first program is pinned for the same reason, whatever the crossing says.
 8. **The renewed choice takes no lock of its own.**

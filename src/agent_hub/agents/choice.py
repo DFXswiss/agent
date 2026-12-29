@@ -239,10 +239,13 @@ class Facts:
         """The creator's own records of `kinds` (`SUBSCRIPTIONS`, `API_KEYS`), by program."""
         return {program: UUID(self.records[kind]) for program, kind in kinds.items() if kind in self.records}
 
-    def gates(self, program: str) -> bool:
-        """The creator has to log in again before a task of `program` may take DFX access, and the access walk of that
-        program would not know it: it reads only the records of its own program (`Combination.gated`)."""
-        return bool(self.ended) and not self.crossing and program not in {*self.ended, *self.own(SUBSCRIPTIONS)}
+    def gates(self) -> bool:
+        """A task on a subscription waits for a login of the creator (`_held_kind`: they logged out of every own one,
+        and hold an API key or do not allow the crossing), which its access walk would not do without a pin: it goes on
+        to an own API key, and it reads only the records of its own program (`Combination.gated`). The same for both
+        programs; a creator who prefers API keys keeps theirs."""
+        held = bool(self.own(SUBSCRIPTIONS)) or self.preference == combinations.API_KEY
+        return bool(self.ended) and not held and (bool(self.own(API_KEYS)) or not self.crossing)
 
 
 @dataclass(frozen=True)
@@ -399,7 +402,7 @@ def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combi
     if among == combinations.FULL_PROGRAMS:
         ahead = _ahead(connection, asked)
         kind, choice = _chosen(connection, asked, ahead, asked.kind or ahead.facts.preference)
-        gated = kind == combinations.SUBSCRIPTION and (choice.ended or ahead.facts.gates(choice.program))
+        gated = kind == combinations.SUBSCRIPTION and (choice.ended or ahead.facts.gates())
         return replace(_of(choice.program, kind), by_hub=True, access=choice.key, gated=gated)
     facts = _facts(connection.execute(FACTS, _asking(asked)))
     preference = asked.kind or facts.preference
