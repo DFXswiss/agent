@@ -561,9 +561,9 @@ def test_a_window_is_probed_only_between_the_rows_of_the_organization(
     whole = Window(datetime(1, 1, 2, tzinfo=UTC), datetime(9999, 12, 30, tzinfo=UTC))
     probed, jump = list[int](), walk.jump_statement
 
-    def jumped(asked: walk.Asked, first: date, last: date, *more: Any) -> tuple[str, dict[str, Any]]:
+    def jumped(asked: walk.Asked, first: date, last: date, *more: Any, **known: Any) -> tuple[str, dict[str, Any]]:
         probed.append((last - first).days + 1)
-        return jump(asked, first, last, *more)
+        return jump(asked, first, last, *more, **known)
 
     monkeypatch.setattr(walk, "jump_statement", jumped)
     monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
@@ -1158,7 +1158,7 @@ def test_an_action_of_a_thousand_workgroups_probes_no_range_twice(
 OWN = """
 INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, detail, prev_hash, hash)
 SELECT 1000000 + n, CASE WHEN n <= %(wgs_count)s THEN %(old)s ELSE %(now)s END,
-  CASE WHEN n <= %(wgs_count)s THEN %(admin)s ELSE %(member)s END, 'user', 'task.close', 'ok', %(org)s,
+  CASE WHEN n <= %(wgs_count)s THEN %(admin)s::uuid ELSE %(member)s::uuid END, 'user', 'task.close', 'ok', %(org)s,
   (%(wgs)s::uuid[])[n], '{}', repeat('a', 64), repeat('b', 64)
 FROM generate_series(1, %(wgs_count)s + 5000) n
 """
@@ -1200,8 +1200,8 @@ def test_the_total_of_a_history_counts_from_its_newest_rows(
     watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, workgroups: int
 ) -> None:
     """A member of 100 or more workgroups; the first has 5,001 old rows of the history, the last 1,001 new ones, all of
-    somebody else. The window holds the new ones alone: the total is named, since the newest 5,000 rows settle it, and
-    one statement counts no more than these and the next entry of each range."""
+    somebody else. In a window of the new ones the total is named, since the newest 5,000 rows settle it, in one before
+    all rows it is not, and one statement counts no more than these and the next entry of each range."""
     monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     wgs, now = [UUID(new_id()) for _ in range(workgroups - 1)], watch.now()
     admit(watch, owner, wgs, wgs)
@@ -1215,7 +1215,8 @@ def test_the_total_of_a_history_counts_from_its_newest_rows(
     )
     owner.execute("ANALYZE hub.audit")
     asked = {"action": query.HISTORY, "target": "T"}
-    for window, total in ((Window(since=now - timedelta(days=5)), 1001), (Window(before=now), None)):
+    recent, before_all = Window(since=now - timedelta(days=5)), Window(before=now - timedelta(days=20))
+    for window, total in ((recent, 1001), (before_all, None)):
         with watch.hub.pool.connection() as connection, connection.transaction():
             explained = Explained(connection)
             page = list_audit(
@@ -1252,9 +1253,7 @@ def test_a_history_over_too_many_workgroups_for_one_statement_is_counted_from_it
         window = Window(since=now - timedelta(hours=hours - 1))
         with watch.hub.pool.connection() as connection, connection.transaction():
             org = UUID(watch.mine.id)
-            page = list_audit(
-                connection, org, member, filters=asked, before=None, limit=1, window=window, paged=True
-            )
+            page = list_audit(connection, org, member, filters=asked, before=None, limit=1, window=window, paged=True)
         found[hours] = page.get("total")
     assert (query.HISTORY_SCAN, query.HISTORY_MAX) == (25, 15)
     assert {found[hours] for hours in (16, 24, 60)} == {16}  # more than a total says are among the newest rows
@@ -1278,10 +1277,10 @@ def test_a_row_found_in_a_cut_day_is_not_looked_for_again(
     )
 
     def jumped(
-        asked: walk.Asked, first: date, last: date, at: int, cut: dict[date, int], *known: Any
+        asked: walk.Asked, first: date, last: date, at: int, cut: dict[date, int], **known: Any
     ) -> tuple[str, dict[str, Any]]:
         searched.append(sorted(cut))
-        return jump(asked, first, last, at, cut, *known)
+        return jump(asked, first, last, at, cut, **known)
 
     monkeypatch.setattr(walk, "jump_statement", jumped)
     asked = walk.Asked(org, {}, noon, noon + timedelta(days=1), ["org_id = %s"], [org])

@@ -718,7 +718,7 @@ def days_statement(asked: Asked) -> tuple[str, dict[str, Any]]:
 
 
 def jump_statement(
-    asked: Asked, first: date, last: date, at: int, cut: Mapping[date, int], known: Iterable[date] = ()
+    asked: Asked, first: date, last: date, at: int, cut: Mapping[date, int], *, known: Iterable[date] = ()
 ) -> tuple[str, dict[str, Any]]:
     """The statement that finds the newest row of the organization in the time window on the days `first` to `last`, and
     its parameters: one probe per UTC day for the newest one below `at`, answered as one record without a day, and of
@@ -780,7 +780,8 @@ def _jump(connection: Connection, asked: Asked, days: Days, at: int, *, until: f
         newest = max(newest, *known.values(), 0)
         cut = {day: at if below is None else min(at, below) for day, below in days.cut.items() if first <= day <= last}
         cut = {day: below for day, below in cut.items() if day not in known}
-        for day, seq, inside in connection.execute(*jump_statement(asked, first, last, at, cut, known)).fetchall():
+        statement = jump_statement(asked, first, last, at, cut, known=known)
+        for day, seq, inside in connection.execute(*statement).fetchall():
             if inside:
                 newest = max(newest, seq or 0)
             else:
@@ -880,15 +881,18 @@ class Runs:
             at = low
         return _scan(self.connection, self.asked, self.runs, at, top=self._top, take=take, entries=entries)
 
-
     def _own(self, at: int, top: int, take: int, entries: int) -> Step:
         """The step from `at` down to the place `top`, above which the workgroups have no row in the window: only the
-        member's own actions can lie there, so they alone are read, and none of the step is spent on the workgroups."""
+        member's own actions can lie there, so they alone are read, and none of the step is spent on the workgroups.
+        A step with rows ends at the oldest of them, as every other one: its end may be the cursor."""
         own, end = _own_run(self.asked), top + 1 if top else None
         if not own:
             return end, []
         low, seqs = _scan(self.connection, self.asked, [own], at, top=None, take=take, entries=entries)
-        return (end if low is None or low <= top + 1 else low), [seq for seq in seqs if seq > top]
+        seqs = [seq for seq in seqs if seq > top]
+        if low is None or low <= top + 1:
+            low = seqs[-1] if seqs and end is not None else end
+        return low, seqs
 
 
 def _rows(connection: Connection, asked: Asked, columns: str, seqs: list[int]) -> list[tuple[Any, ...]]:

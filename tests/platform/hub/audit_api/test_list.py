@@ -14,7 +14,8 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from agent_hub.audit import query, walk
+from agent_hub.audit import query as audit_query
+from agent_hub.audit import walk
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
     CREDENTIAL_VERSIONS,
@@ -183,11 +184,9 @@ def test_a_right_withdrawn_during_a_request_shows_in_no_cursor(
     """The right is withdrawn between the request's look at the workgroups and its page, and others write 1,000 rows in
     the workgroup before it reads on: a request that ends after one step answers as of its beginning, whatever its
     filter, so neither a row nor the cursor names one written after."""
-    default, found = watch.mine.default_wg, query._workgroups
+    default, found = watch.mine.default_wg, audit_query._workgroups
     task, session = watch.session(watch.own, default)
-    before = [
-        add(watch, "operation.accepted", watch.admin, wg=default, task=task, session=session) for _ in range(3)
-    ]
+    before = [add(watch, "operation.accepted", watch.admin, wg=default, task=task, session=session) for _ in range(3)]
     monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
     ids = {"actor": watch.admin.id, "org": watch.mine.id, "wg": default, "task": task, "session": session}
     withdrawn = list[int]()
@@ -201,7 +200,7 @@ def test_a_right_withdrawn_during_a_request_shows_in_no_cursor(
             withdrawn.extend(row[0] for row in owner.execute(WRITTEN_MEANWHILE, ids).fetchall())
         return readable
 
-    monkeypatch.setattr(query, "_workgroups", workgroups)
+    monkeypatch.setattr(audit_query, "_workgroups", workgroups)
     values = {
         "target": "operation.accepted",
         "action": "operation.accepted",
