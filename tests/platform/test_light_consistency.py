@@ -126,6 +126,7 @@ LISTED = {
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
         "tests/platform/test_ci_budget.py",
+        "tests/platform/test_ci_pins.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_small_writeback.py",
         "tests/platform/test_ci_workflows.py",
@@ -236,6 +237,7 @@ STAY = {
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_key_model.py",
         "tests/platform/test_skeleton.py",
+        "tests/platform/test_ci_pins.py",
     ),
     "web": (
         "tests/scripts/list-markup.test.ts",
