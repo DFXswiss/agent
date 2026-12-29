@@ -2734,8 +2734,9 @@ class Controller:
                     marks.add(mark)
                 elif mark not in merged and again in new - merged:
                     marks.add(SERVED + again)
-            elif check not in kinds and not new & own:
-                merged -= own | {mark, SERVED + again}  # whether the new order means the check, its kind says later
+            elif check not in kinds and not new & own and mark in merged:
+                # whether the new order means the check, its kind says later; without the mark a plain order is open
+                merged -= own | {mark, SERVED + again}
             else:
                 if again in new:
                     merged.discard(SERVED + again)

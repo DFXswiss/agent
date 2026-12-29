@@ -1433,6 +1433,7 @@ def test_a_rerun_knows_the_heavy_run_from_before_the_pull_request_was_closed(tmp
         ({"!lint"}, ("lint",), ("lint",), {"lint", "!lint"}),
         ({"lint", "-lint"}, ("unit",), (), {"lint", "-lint", "unit"}),
         ({"gone", "-gone"}, (), (), {ALL_HEAVY}),
+        ({"gone", "!gone", "-!gone"}, (ALL_LIGHT,), (), {"gone", "!gone", "-!gone", ALL_LIGHT}),
         ({"lint", "-lint"}, ("!lint",), ("lint",), {"lint", "!lint", "-lint"}),
         ({"unit"}, ("lint",), ("lint",), {"unit", "lint", "-lint"}),
         ({"lint"}, ("lint",), ("lint",), {"lint"}),
