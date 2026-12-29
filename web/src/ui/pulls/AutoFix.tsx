@@ -54,7 +54,7 @@ export function AutoFixLine({ autoFix }: { readonly autoFix: AutoFix }) {
   const last = autoFix.lastOrderedAt === null ? null : parseTime(autoFix.lastOrderedAt);
   return (
     <span
-      className="inline-flex min-w-0 flex-wrap items-center gap-x-2"
+      className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2"
       data-testid="pulls.auto-fix"
       data-setting={autoFix.setting}
       data-effective={String(autoFix.effective)}
@@ -65,6 +65,7 @@ export function AutoFixLine({ autoFix }: { readonly autoFix: AutoFix }) {
         tone={autoFix.setting === 'off' ? 'neutral' : TONE[autoFix.state]}
         code={key}
         testId="pulls.auto-fix.state"
+        wrap
       />
       {last !== null && (
         <span className="inline-flex flex-wrap items-center gap-x-1" data-testid="pulls.auto-fix.last">

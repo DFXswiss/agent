@@ -44,6 +44,8 @@ function TaskPullsPage({ row }: { readonly row: TaskRow }) {
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       text={searchText}
+      // the hub stores no total of a task's links (`total` null): no number, never that of the loaded rows (E-101)
+      uncounted
       listId="task.pulls"
       items={entries}
       getKey={linkKey}

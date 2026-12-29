@@ -8,7 +8,8 @@
 //   leads there.
 // - `HubObligations` (`…/pulls/obligations`): the merged ones with reviews or fixes pending, of the chosen person and age,
 //   newest first or the oldest first.
-// - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each.
+// - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each, in the hub's
+//   order (the most first), the only one it has.
 //
 // The hub filters, orders and counts (`core/pulls/queries.ts`). The one number of a list is the total the hub stored for
 // exactly its filters, in the introduction; where it stores none the page shows no number, and it never counts its
@@ -341,7 +342,7 @@ function PersonRow({ item }: RowProps<PersonEntry>) {
 }
 
 export function HubPeople({ scope }: { readonly scope: PullsScope }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { app } = useAppEnv();
   const { org, wg } = scope;
   const locked = useLocked(org, wg);
@@ -372,14 +373,6 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       };
     });
   }, [list.openPeople, list.stalePeople, t, directory, all, named.age, aged]);
-  const sorts = useMemo(
-    (): SortDef<PersonEntry>[] => [
-      // the hub's order, the most first: a stable sort that compares nothing keeps it
-      { id: 'count', label: t('pulls.people.sort.count'), compare: () => 0 },
-      { id: 'name', label: t('pulls.people.sort.name'), compare: (a, b) => a.name.localeCompare(b.name, locale) },
-    ],
-    [t, locale],
-  );
   return (
     <FullListPage<PersonEntry>
       title={t('pulls.one.people.label', { wg: scope.wgName(wg) })}
@@ -392,9 +385,8 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       }
       searchLabel={t('pulls.people.search')}
       searchPlaceholder={t('pulls.people.search')}
-      // the hub names no number of the persons
+      // the hub names no number of the persons, and its order (the most first) is the only one it has: the page offers none
       uncounted
-      sorts={sorts}
       listId="pulls.people"
       items={entries}
       getKey={(entry) => entry.person}

@@ -134,6 +134,16 @@ const item = (ref: PullRef | null) =>
     .getAllByTestId('pulls.item')
     .find((node) => node.dataset.pull === (ref === null ? '' : `${ref.repo}#${ref.number}`))!;
 
+/** A state word that wraps inside its cell and never runs into the next column (ADR-1516 section 15): neither its text
+ *  nor what holds it keeps the width of the whole sentence. */
+function wraps(label: HTMLElement) {
+  expect(label).toHaveClass('min-w-0', 'max-w-full');
+  expect(label).not.toHaveClass('whitespace-nowrap');
+  expect(label.lastElementChild).toHaveClass('[overflow-wrap:anywhere]');
+  expect(label.parentElement).toHaveClass('min-w-0', 'max-w-full');
+  expect(label.parentElement).not.toHaveClass('shrink-0');
+}
+
 /** Opens the details of a row (calm pages WP-6: who opened it, the migration check in full, "Who worked on it"): the
  *  row's dialog in a list, the disclosure on the deep link. */
 function details(row: HTMLElement) {
@@ -737,7 +747,8 @@ describe('row variants', () => {
     const summary = within(item(refs[0]!)).getByTestId('pulls.migrations.summary');
     expect(summary).toHaveAttribute('data-status', 'failed');
     expect(summary).toHaveTextContent('Not mergeable: the migration check agent/migrations fails');
-    expect(within(summary).getByTestId('pulls.migrations.state')).toBeInTheDocument();
+    // a sentence wider than its cell at every width: it wraps inside it
+    wraps(within(summary).getByTestId('pulls.migrations.state'));
     expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check passed');
     expect(within(item(refs[2]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check running');
     expect(within(item(refs[3]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
@@ -880,6 +891,7 @@ describe('row variants', () => {
     const rejected = await within(item(A)).findByTestId('pulls.verdict');
     expect(rejected).toHaveAttribute('data-applies', 'yes');
     expect(within(rejected).getByTestId('pulls.verdict.state')).toHaveAttribute('data-tone', 'bad');
+    wraps(within(rejected).getByTestId('pulls.verdict.state'));
     cleanup();
     await rows([[A, ready(A)]], (w) => putEvents(w.store, w.wg, verdict('v3', 7, 'rejected', 'b'.repeat(40), 10)));
     const old = await within(item(A)).findByTestId('pulls.verdict');
@@ -1156,6 +1168,7 @@ describe('situation view line', () => {
     ]);
     expect(words[0]).toHaveTextContent('Merged, review pending');
     expect(words[1]).toHaveTextContent('Merged, fix pending');
+    for (const word of [...words, ...screen.getAllByTestId('pulls.state.label')]) wraps(word);
   });
 
   it('names the linked pull requests of the entry and fixes a conflict from there', async () => {
@@ -2472,8 +2485,11 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       `/o/${t.org}/t/${TASK}/pulls/linked`,
     );
     await waitFor(() => expect(shown()).toHaveLength(2));
+    // the hub stores no total of a task's links: the page never says the number of the rows it holds
+    expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
+    expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
   });
 
   it('reads every page for "Oldest first"', async () => {

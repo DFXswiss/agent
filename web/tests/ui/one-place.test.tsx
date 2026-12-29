@@ -181,6 +181,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   // ADR-1516 section 12: every open pull request, the list page of the one page
   EveryOpenScreen: 'src/ui/screens/open-pulls/routes.tsx',
+  // ADR-1516 section 15: the linked pull requests whose state the hub does not know, `?held=unknown` of the list page
+  // of a workgroup's linked ones (`SUB_PAGES`), and the one link that leads there with the hub's number of them
+  HubUnknown: 'src/ui/screens/pulls/PullsHubLists.tsx',
+  UnknownLink: 'src/ui/screens/pulls/PullsHubLists.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
@@ -761,6 +765,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/pulls': [
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
+  ],
+  // every open pull request (ADR-1516 sections 12 and 15): "Show all {n}" of its previews on the one page, whose module
+  // holds the address, and each repository of the setting (`repoPullsPath`), whose own page leads there as well while
+  // the one page is on
+  '/o/:org/pulls/open': [
+    'src/ui/screens/open-pulls/EveryOpenPull.tsx',
+    'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
   // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their full list; the
   // page itself builds the address of that list from its own, and `parts.tsx` holds the address
@@ -1416,8 +1427,9 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/pulls/all': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
-    // the same three addresses while the hub has `pulls_one_page` on; with `?list=involved` every task that worked on
-    // the link its epoch and tag name
+    // the same three addresses while the hub has `pulls_one_page` on, there with `?held=unknown` the linked ones whose
+    // state the hub does not know (`HubUnknown`, `VIEWS`); with `?list=involved` every task that worked on the link its
+    // epoch and tag name
     view: ['src/ui/screens/pulls/PullsHubLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
   },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)

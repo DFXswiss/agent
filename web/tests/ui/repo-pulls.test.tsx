@@ -101,11 +101,22 @@ describe('the open pull requests of one repository', () => {
     );
     const reads = serve(t, () => ({ open: 1, pulls: [openPull(1)], next: null }));
     const listed = [...PAGES, { path: '/o/:org/pulls/open', element: <p data-testid="open-list" /> }];
-    const { router } = mount(t, listed, `/o/${t.org}/pulls/repos/example-org/app?person=mine&age=3d&wg=${t.wg}`);
-    await screen.findByTestId('open-list');
-    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
-    const query = new URLSearchParams(router.state.location.search);
-    expect([query.get('orepo'), query.get('person'), query.get('wg')]).toEqual(['example-org/app', 'mine', t.wg]);
+    // `updated` is this page's name of the order the list calls `changed`; every other order has one name
+    for (const [sort, there] of [
+      ['updated', 'changed'],
+      ['oldest', 'oldest'],
+    ]) {
+      const from = `?person=mine&age=3d&wg=${t.wg}&sort=${sort}#q=some+text`;
+      const { router } = mount(t, listed, `/o/${t.org}/pulls/repos/example-org/app${from}`);
+      await screen.findByTestId('open-list');
+      const { pathname, search, hash } = router.state.location;
+      expect(pathname).toBe(`/o/${t.org}/pulls/open`);
+      const query = Object.fromEntries(new URLSearchParams(search));
+      expect(query).toMatchObject({ orepo: 'example-org/app', person: 'mine', wg: t.wg, sort: there });
+      // the search text stays in the fragment, which no request carries
+      expect(hash).toBe('#q=some+text');
+      cleanup();
+    }
     expect(reads).toEqual([]);
   });
 

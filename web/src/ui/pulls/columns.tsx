@@ -1,4 +1,4 @@
-// The one row design of every list of pull requests (ADR-1516 section 12): the same columns in the same order, whether a
+// The one row design of every list of pull requests (ADR-1516 section 15): the same columns in the same order, whether a
 // list shows the open pull requests of the setting's repositories (`OpenRow`) or the ones linked to tasks (`PullRow`).
 // From `md` a row is one grid line: the pull request with its title, author, task and responsible person; its state and
 // what holds it; what happens next; when it was opened; and, where a row has actions, its menu. On a phone the parts

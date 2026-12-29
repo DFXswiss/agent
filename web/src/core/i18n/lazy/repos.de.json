@@ -193,5 +193,5 @@
   "open.person": "Verantwortliche Person",
   "open.person.mine": "Meine",
   "open.person.hint": "Gezählt wird ein Pull Request, wenn sein verantwortlicher Task der gewählten Person gehört und in einer Workgroup steht, die du lesen kannst.",
-  "open.repo.capped": "Nur die neuesten {count} offenen Pull Requests sind geladen; die Reihenfolge gilt für diese."
+  "open.repo.capped": "Nur die neuesten offenen Pull Requests sind geladen; die Reihenfolge gilt für diese."
 }
