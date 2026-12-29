@@ -25,7 +25,7 @@ from agent_platform.state import Home
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.log.wraps import CRED, WrapSlot
-from agent_runner.crypto.subaddress import open_owner_address
+from agent_runner.crypto.subaddress import open_owner_address, seal_owner_address
 from agent_runner.quota import account as accounts
 from agent_runner.quota import reader
 
@@ -778,8 +778,8 @@ def test_the_same_token_is_not_written_into_the_own_record_again(tool: Tool, hub
 
 
 @pytest.mark.parametrize(("kind", "refresh"), [("setup_token", None), ("oauth_login", "kept-refresh")])
-def test_an_own_record_of_another_login_is_kept_unless_replace(
-    tool: Tool, hub: HubFake, account: User, kind: str, refresh: str | None
+def test_an_own_record_of_another_login_is_kept_unless_replace(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, profile: Profile, kind: str, refresh: str | None
 ) -> None:
     held = _own(hub, account, kind=kind, token="kept-" + "k" * 30, refresh_token=refresh)
     tool.claude_keychain(login())
@@ -790,6 +790,7 @@ def test_an_own_record_of_another_login_is_kept_unless_replace(
             "setup_token_kept",
             LOCAL_ADDRESS,
         )
+    assert profile.requests == []  # settled without a request to the provider in every round of `watch`
     assert stored(hub, account, held)["kind"] == kind
     assert tool.run("claude", "sync", "--replace")[1]["stored"] is True
     body = stored(hub, account, held)
@@ -921,6 +922,112 @@ def test_sync_makes_no_second_record_while_an_own_one_names_no_account(
     # a person asks for it: the login is stored
     assert tool.run("claude", "connect")[1]["stored"] is True
     assert stored_body(hub, account)["token"] == TOKEN
+
+
+@pytest.mark.parametrize("unknown", ["address", "key"])
+def test_sync_writes_the_record_that_holds_the_login_beside_one_of_an_unknown_account(
+    tool: Tool, hub: HubFake, account: User, unknown: str
+) -> None:
+    held = _own(hub, account)
+    body = {"token": "other-" + "o" * 30, "email": None, "kind": "setup_token"}
+    other = add(hub, account.id, sealed(hub, account, body))
+    if unknown == "key":
+        record = state_of(hub).records[other]["record"]
+        state_of(hub).records[other]["record"] = {**record, "sig": record["sig"][::-1]}
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["version"]) == (True, 2), document
+    assert stored(hub, account, held)["token"] == TOKEN + "b"
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def _known_by_the_hub(hub: HubFake, account: User, kind: str) -> str:
+    """An own record whose body names no address, while the hub keeps the one of its account beside it."""
+    body = {"token": "other-" + "o" * 30, "email": None, "kind": kind}
+    held = add(hub, account.id, sealed(hub, account, body))
+    text = seal_owner_address(
+        account.cred_keys[1], owner_id=account.id, epoch=1, record_id=held, email=LOCAL_ADDRESS.upper()
+    )
+    entry = {"id": held, "kind": claude.KIND, "version": 1, "sealed": [], "due": []}
+    state_of(hub).own_addresses = [{**entry, "address": {"epoch": 1, "sealed": text}, "owner_due": False}]
+    return held
+
+
+def test_an_own_record_is_found_by_the_address_the_hub_keeps(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    held = _known_by_the_hub(hub, account, "login_token")
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["version"], document["email"]) == (True, 2, LOCAL_ADDRESS), document
+    assert (stored(hub, account, held)["token"], stored(hub, account, held)["email"]) == (TOKEN, LOCAL_ADDRESS)
+    assert len(profile.requests) == 1
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def test_a_kept_setup_token_is_found_by_the_address_the_hub_keeps(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    held = _known_by_the_hub(hub, account, "setup_token")
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["reason"], document["email"]) == ("setup_token_kept", LOCAL_ADDRESS.upper())
+    assert (profile.requests, state_of(hub).puts) == ([], [])
+    assert stored(hub, account, held)["kind"] == "setup_token"
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def _both(hub: HubFake, account: User, first: str, second: str) -> dict[str, str]:
+    """Two own records of the local login's address, created in this order, by the kind of their login."""
+    refresh = {"oauth_login": "kept-refresh"}
+    return {
+        kind: _own(hub, account, kind=kind, token=f"{kind}-" + "k" * 30, refresh_token=refresh.get(kind))
+        for kind in (first, second)
+    }
+
+
+@pytest.mark.parametrize("other", ["oauth_login", "login_token"])
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_setup_token_goes_into_the_own_setup_token_of_its_address(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, other: str, turned: bool
+) -> None:
+    """Whatever the order of the list, the login of another kind stays."""
+
+    async def token(*_args: object) -> str:
+        return "new-" + "n" * 30
+
+    monkeypatch.setattr(claude, "claude_program", lambda _environ: "claude")
+    monkeypatch.setattr(claude, "_run_setup_token", token)
+    records = _both(hub, account, *(("setup_token", other) if turned else (other, "setup_token")))
+    code, document = tool.run("claude", "setup-token", "--email", LOCAL_ADDRESS)
+    assert (code, document["stored"], document["version"]) == (0, True, 2), document
+    body = stored(hub, account, records["setup_token"])
+    assert (body["token"], body["kind"], body["use"]) == ("new-" + "n" * 30, "setup_token", CHOSEN["use"])
+    assert stored(hub, account, records[other])["token"] == f"{other}-" + "k" * 30
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_replacing_login_token_leaves_the_full_login(tool: Tool, hub: HubFake, account: User, turned: bool) -> None:
+    kinds = ("setup_token", "oauth_login") if turned else ("oauth_login", "setup_token")
+    records = _both(hub, account, *kinds)
+    tool.claude_keychain(login())
+    assert tool.run("claude", "connect", "--replace")[1]["stored"] is True
+    assert stored(hub, account, records["setup_token"])["token"] == TOKEN
+    assert stored(hub, account, records["oauth_login"])["refresh_token"] == "kept-refresh"
+
+
+def test_a_conflict_the_hub_answers_compares_the_own_records_again(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = _own(hub, account)
+    compared = _meanwhile(monkeypatch, lambda: None)
+    state_of(hub).conflicts = 2  # both attempts of the first write
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    assert tool.run("claude", "sync")[1]["stored"] is True
+    assert (len(compared), len(state_of(hub).puts)) == (2, 3)
+    assert stored(hub, account, held)["token"] == TOKEN + "b"
+    assert (account.id, claude.KIND) not in hub.credentials
 
 
 def test_the_primary_record_is_still_the_one_of_the_local_login(tool: Tool, hub: HubFake, account: User) -> None:

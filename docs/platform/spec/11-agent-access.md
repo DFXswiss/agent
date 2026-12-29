@@ -690,7 +690,8 @@ commands and options as `agent-platform <group> --help` lists them):
     Its name, note, use and mailbox stay, and a record that is no `login_token` is kept as above (`setup_token_kept`).
     A record of the same token that names no address gets the login's, and the same write brings it sealed (`address`, `addresses`; ADR-1892 §6e); `sync` writes an unchanged token for that by the rule above.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
-    While an own record does not open or names no address, `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
+    A record that names no address is known by the one the hub keeps beside it; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
+    When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`
 - Command: `claude setup-token --email`

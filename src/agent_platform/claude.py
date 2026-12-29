@@ -16,13 +16,16 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 A user without a primary record may hold the login all the same: once its owner chose whom a subscription serves it is
 no primary one any more (ADR-1882, amendment of 2026-12-28), and it keeps its ID. So before a record is created the
 user's own ones are opened (`_own_logins`): a login of the same account is written into the record that holds it, by its
-ID and by the same rules, and its name, note, use and mailbox stay (`_into`). Only the record in the state that was
-compared is written: when another write reached it meanwhile, the own records are read and compared again from the
-start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. `sync` stores nothing while it cannot tell
-whose account one of them is of (`own_unreadable`: it does not open, or names no address), because nobody asked for a
-second record; `connect` and `setup-token`, which a person asks for, create one then. A record of the same token that
-names no address gets the login's, sealed for the user and the user's organizations in the same write
-(`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
+ID and by the same rules, and its name, note, use and mailbox stay (`_into`). The one that holds it is the one of the
+same token, else of the same address - its own or the one the hub keeps beside it -, and of several of that address
+first the one of the same kind of login (`_holding`). A login token whose local address only a record of another kind
+has is `setup_token_kept` before the provider is asked for the account (`_settled`). Only the record in the state that
+was compared is written: when another write reached it meanwhile, the own records are read and compared again from the
+start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. When none holds the login and the account of
+one of them is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`),
+because nobody asked for a second record; `connect` and `setup-token`, which a person asks for, create one then. A
+record of the same token that names no address gets the login's, sealed for the user and the user's organizations in the
+same write (`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
@@ -75,7 +78,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform import sublist
+from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
 from agent_platform.credentials import Guard, is_email, put_record
 from agent_platform.errors import PlatformError
@@ -271,8 +274,13 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     return local.email if named is None or named.account_ref == local.account_ref else None
 
 
-class _Unchanged(Exception):
-    """The same token would be written again without an address (`store`): nothing is written."""
+class _Skipped(Exception):
+    """Nothing is written (`store`), for this `reason`: the same token would be written again without an address
+    (`unchanged`), or an own record whose account is not known may hold the login (`OWN_UNREADABLE`)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        self.reason = reason
 
 
 OWN_UNREADABLE = "own_unreadable"
@@ -282,12 +290,14 @@ COMPARISONS = 3
 
 @dataclass(frozen=True)
 class OwnLogin:
-    """An own subscription that is not the primary one: its address, a digest of its token (None: none) and the
-    state it was read in, the only one a login is written over."""
+    """An own subscription that is not the primary one: the address its body names (`email`), the address it is known
+    by - that one, else the one the hub keeps beside it (`address`) -, a digest of its token (None: none) and the state
+    it was read in, the only one a login is written over."""
 
     id: str
     kind: str
     email: str | None
+    address: str | None
     token: str | None
     seen: sublist.Seen
 
@@ -304,10 +314,13 @@ def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
     """The user's own records of `kind` but the primary one, and whether the account of every one is known."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
+    entries: dict[str, dict[str, Any]] = {}
+    rows, _shared = subscriptions.listing(account, entries)
     keys = account.cred_keys()
+    opener, owner = subaddresses.Opener(account), subaddresses.Owner(str(account.user_id), keys)
     found: list[OwnLogin] = []
     known = True
-    for row in subscriptions.listed(account):
+    for row in rows:
         if row["kind"] != kind or row["primary"]:
             continue
         record_id = str(row["id"])
@@ -321,19 +334,44 @@ def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
             continue
         email, token = body["email"], body.get("token")
         digest = token_digest(token) if isinstance(token, str) else None
-        seen = (int(str(header["version"])), str(answer["record"]["sig"]))
-        found.append(OwnLogin(record_id, str(body["kind"]), email, digest, seen))
-        known = known and email is not None
+        version = int(str(header["version"]))
+        address = email or subaddresses.stored_address(opener, owner, entries.get(record_id), version)
+        seen = (version, str(answer["record"]["sig"]))
+        found.append(OwnLogin(record_id, str(body["kind"]), email, address, digest, seen))
+        known = known and address is not None
+        (body.pop("mailbox", None) or {}).clear()
         body.clear()
     return found, known
 
 
-def _holding(logins: list[OwnLogin], token: str, email: str) -> OwnLogin | None:
-    """The record that holds this token, else one of the same address - first one this tool wrote (`LOGIN_TOKEN`)."""
+def _holding(logins: list[OwnLogin], token: str, email: str | None, kind: str) -> OwnLogin | None:
+    """The record that holds this token, else one of the same address: first one of the same `kind` of login, and a
+    full login, which renews itself, only when no other names that address."""
     same = [item for item in logins if item.token == token_digest(token)]
-    named = [item for item in logins if item.email is not None and item.email.lower() == email.lower()]
-    named.sort(key=lambda item: item.kind != LOGIN_TOKEN)
+    named = [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
+    named.sort(key=lambda item: (item.kind != kind, item.kind not in (LOGIN_TOKEN, SETUP_TOKEN)))
     return next(iter([*same, *named]), None)
+
+
+def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, Any] | None:
+    """The answer when a login token would replace another kind of login, which it does only with `replace`."""
+    if replace or login["kind"] != LOGIN_TOKEN or held.kind == LOGIN_TOKEN:
+        return None
+    return {"stored": False, "reason": "setup_token_kept", "email": held.address}
+
+
+def _settled(
+    logins: list[OwnLogin], login: Mapping[str, Any], *, replace: bool, only_changed: bool
+) -> dict[str, Any] | None:
+    """The answer when the own records settle, before the provider is asked for the account, that nothing is stored:
+    the same token again (as in `_guard`), or a record of another kind of login that is kept."""
+    held = _holding(logins, login["token"], login["email"], login["kind"])
+    if held is None:
+        return None
+    same = only_changed and held.token == token_digest(login["token"])
+    if same and (held.email is not None or login["email"] is None):
+        return {"stored": False, "reason": "unchanged", "email": held.address}
+    return _kept(held, login, replace)
 
 
 def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace: bool) -> dict[str, Any] | None:
@@ -341,8 +379,9 @@ def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace
     when the record is not in the state it was compared in any more, or gone: nothing is written then."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
-    if not replace and login["kind"] == LOGIN_TOKEN and held.kind != LOGIN_TOKEN:
-        return {"stored": False, "reason": "setup_token_kept", "email": held.email}
+    kept_login = _kept(held, login, replace)
+    if kept_login is not None:
+        return kept_login
     # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves; the login's
     # for a record that names none, sealed with this write (`subscriptions.change`)
     email = held.email or login["email"]
@@ -388,25 +427,18 @@ def store(
     rules = _guard(replace, only_changed)
     refill = [False]
     own: list[OwnLogin] = []
-
-    def held_elsewhere() -> dict[str, Any] | None:
-        """Without a primary record: what `sync` answers when the own records settle that nothing is stored."""
-        own[:], known = _own_logins(account, kind)
-        if not only_changed:
-            return None
-        same = next((item for item in own if item.token == token_digest(token)), None)
-        if same is not None and (same.email is not None or body["email"] is None):
-            return {"stored": False, "reason": "unchanged", "email": same.email}
-        if same is not None:  # it names no address and the local login knows one, as in `_guard`
-            refill[:] = [True]
-            return None
-        return None if known else {"stored": False, "reason": OWN_UNREADABLE, "email": None}
+    unknown = [False]
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
         own.clear()
-        refill[:] = [False]
+        unknown[:] = [False]
         if record is None:
-            return held_elsewhere()
+            own[:], known = _own_logins(account, kind)
+            unknown[:] = [not known]
+            settled = _settled(own, new, replace=replace, only_changed=only_changed)
+            # the same token is left only when its record names no address and the local login knows one (`_settled`)
+            refill[:] = [only_changed and any(item.token == token_digest(token) for item in own)]
+            return settled
         skipped = rules(new, record, current)
         # the same token passed the guard only to get an address (`_guard`): written only when it gets one
         refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
@@ -422,21 +454,23 @@ def store(
         # a refill writes only with an address and only while the profile names the account: a refused profile would
         # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
         if refill[0] and (email is None or found is None):
-            raise _Unchanged
+            raise _Skipped("unchanged")
         if email is None:  # no subscription is stored without its address (ADR-1892 section 6e)
             raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
-        holder = _holding(own, token, email)
+        holder = _holding(own, token, email, str(body["kind"]))
         if holder is not None:
             raise _Held(holder)
+        if only_changed and unknown[0]:  # one of the own records may hold it, and nobody asked for a second one
+            raise _Skipped(OWN_UNREADABLE)
         return {} if ref is None else {"account_ref": ref}
 
     for _attempt in range(COMPARISONS):
         try:
             result = put_record(account, kind, body, guard, fields)
-        except _Unchanged:
-            return {"stored": False, "reason": "unchanged", "email": None}
+        except _Skipped as skipped:
+            return {"stored": False, "reason": skipped.reason, "email": None}
         except _Held as held:
             written = _into(account, held.login, body, replace=replace)
             if written is None:
