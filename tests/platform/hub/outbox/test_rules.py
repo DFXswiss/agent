@@ -514,9 +514,9 @@ def test_malformed_values_are_poison_items_not_a_blocked_stream(outbox: Outbox) 
         assert response.status_code == 200, response.text
         assert response.json()["results"][0]["status"] == "rejected"
     assert outbox.position() == 2
-    # optional fields may be left out but never be null
+    # optional fields may be left out but never be null, except the two a session may have none of any more
     nulls = [
-        outbox.transition(3, session, "idle", agent_version=None),
+        outbox.transition(3, session, "idle", model_access=None),
         item(
             4,
             "operation_transition",

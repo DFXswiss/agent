@@ -20,7 +20,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.events import ordered, paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.models.own_quotas import kept_with_owner, own_quotas
+from agent_hub.models.own_quotas import own_quotas
 from agent_hub.usage import binding
 
 router = HubRouter()
@@ -29,8 +29,7 @@ router = HubRouter()
 def my_quotas_state(context: HubContext, user_id: UUID) -> dict[str, Any]:
     """The answer without a page (module docstring)."""
     with context.pool.connection() as connection:
-        providers = own_quotas(connection, user_id, context.clock())
-    older = kept_with_owner(providers)
+        providers, older = own_quotas(connection, user_id, context.clock())
     return {"quotas": older["windows"], "unreadable": older["unreadable"], "providers": providers}
 
 

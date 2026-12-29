@@ -308,6 +308,8 @@ class SessionTransitionBody(Strict):
     agent_version: VersionText | None = None
     model_access: ModelAccess | None = None
     model_id: ModelId | None = None
+    """Null for `agent_version` and `model_id` says "none any more" and clears the stored one, absent is unchanged
+    (`resets`); a device sends null only to a hub whose device state names `transition_resets`."""
     claude_session_id_present: bool | None = None
     vm_id: VmId | None = None
     wait_until: Time | None = None
@@ -332,9 +334,7 @@ class SessionTransitionBody(Strict):
         _absent_not_null(
             self,
             (
-                "agent_version",
                 "model_access",
-                "model_id",
                 "claude_session_id_present",
                 "vm_id",
                 "dfx_choice",
@@ -357,6 +357,11 @@ class SessionTransitionBody(Strict):
         if "jobs" in self.model_fields_set and (self.state == "failed" or self.cut):
             raise ValueError("jobs goes with a child's state that has not failed, not with a cut")
         return self
+
+    def resets(self) -> frozenset[str]:
+        """The fields sent as null to say that the session has none any more."""
+        names = ("agent_version", "model_id")
+        return frozenset(name for name in names if name in self.model_fields_set and getattr(self, name) is None)
 
 
 class VmUpgradeHold(Strict):

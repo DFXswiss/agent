@@ -38,6 +38,9 @@
 - `test_run_files` (ADR-2488): the limits of the result files of a test run and how long they are kept
   (`agent_hub.sessions.run_files.policy`); null while the switch `test_run_files` is off.
 
+- `transition_resets` (always true): this hub takes null for `model_id` and `agent_version` of a `session_transition`
+  as "none any more" (`agent_hub.sessions.transitions`); a device leaves the two fields out for a hub without it.
+
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
 - `review2_fallbacks` (ADR-1882 amendment of 2026-12-23): per task of the device's sessions whose Review 2 fell back to
@@ -215,6 +218,8 @@ from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 LOGS_READ_OUTCOME = "ok"
 """The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
 or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
+TRANSITION_RESETS = "transition_resets"
+"""The field of the device state that says this hub takes null in a `session_transition` (module docstring)."""
 SETTING_MODEL = access.SETTING_MODEL
 """SQL over a session `s`: the model of its owner's setting for subagents the hub kept with a child (ADR-1032), the
 column the hub's decision reads (`agent_hub.models.access.DECIDED_MODEL`)."""
@@ -622,6 +627,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "withdrawn": [event for event in ids if event in withdrawn],
         },
         start_failures.RESTORE_REPORTS: True,
+        TRANSITION_RESETS: True,
     }
 
 
@@ -648,6 +654,7 @@ SECTION = Section(
         "delivered_prompt_event_ids",
         "prompt_queue",
         start_failures.RESTORE_REPORTS,
+        TRANSITION_RESETS,
     ),
     provide=provide,
 )

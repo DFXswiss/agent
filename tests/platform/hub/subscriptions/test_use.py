@@ -398,7 +398,7 @@ def test_a_refusal_keeps_its_start_when_its_record_moves(desk: Any, subscription
         nobody: Json = {"pool": False, "orgs": []}
         _move(studio, "to_user", _own(studio, subscription_kind, record_id, version), version, nobody)
         with storing(studio.hub.pool) as connection:
-            found = own_quotas(connection, UUID(admin.id), now)
+            found, _older = own_quotas(connection, UUID(admin.id), now)
         family = BY_KIND[subscription_kind].family
         return str(next(entry["unreadable"]["since"] for entry in found if entry["provider"] == family))
 
