@@ -322,6 +322,13 @@ INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, 
   policy_version, idempotency_key, state, lease_until, claim_id, created_at, updated_at)
 VALUES (%(running)s, %(org)s, %(wg)s, 'dfxswiss/agent', 501, 'b-running', repeat('b', 40), 'user', %(admin)s, 'api',
   %(running)s, 'v1', 'running-key', 'running', %(now)s, %(running)s, %(now)s, %(now)s);
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, reason, lease_until, claim_id, created_at, updated_at)
+VALUES (%(expired)s, %(org)s, %(wg)s, 'dfxswiss/agent', 502, 'b-expired', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(expired)s, 'v1', 'expired-key', 'running', NULL, %(now)s - interval '1 minute', %(expired)s, %(now)s, %(now)s),
+  (%(waiting)s, %(org)s, %(wg)s, 'dfxswiss/agent', 503, 'b-waiting', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(waiting)s, 'v1', 'waiting-key', 'running', 'merge_unconfirmed', %(now)s - interval '1 minute', %(waiting)s,
+  %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true, "heavy_rows": "success"}}'::jsonb, true,
@@ -363,7 +370,10 @@ ANALYZE hub.gh_pull;
 ANALYZE hub.pull_record_pull
 """
 """The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
-request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent`, 20,000
+request the assessor's read is measured on, two running requests whose lease ran out a minute ago - an ordinary one and
+one that waits after a refusal that may hide a merge -, which `executor._EXPIRED` changes on each measured call (Review
+2 of #4418 at fb803c50, finding 2: before, its only running request had a lease of exactly the hub's now, which the
+strict `<` leaves alone, so the measured update changed no row), the hub's facts of the 1,000 pull requests of `dfxswiss/agent`, 20,000
 check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those pull requests at its head
 and at an older head, which the statements of the switch `finding_classes` count at the head (#2383); the mirror's rows
 of GitHub's deliveries of those 1,000 pull requests, merged, and 1,000 pull requests outside the core repositories the
@@ -373,6 +383,9 @@ MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
 (ADR-1822)."""
+EXPIRED_REQUEST = "01a28f29-0000-7000-8000-0000000005ac"
+WAITING_REQUEST = "01a28f29-0000-7000-8000-0000000005ad"
+"""Two running requests whose lease ran out, an ordinary one and one waiting with `merge_unconfirmed` (`_EXPIRED`)."""
 BLOCKERS = ["draft", "review1", "review2", "checks", "not_mergeable", "changes_requested", "pr_text", "merge_criteria",
             "protected_path", "merge_method", "approvals", "named_checks", "quiet_time", "guard", "migrations", "fork",
             "draft_hold", "base_not_allowed", "release_base", "closed"]  # fmt: skip
@@ -432,6 +445,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
     values["measured"] = MEASURED_REQUEST
     values["running"] = RUNNING_REQUEST
+    values["expired"] = EXPIRED_REQUEST
+    values["waiting"] = WAITING_REQUEST
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
     quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
@@ -557,6 +572,13 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         assert core[1] is not None, core
         outside = connection.execute(executor._OUTSIDE_MERGED_KNOWN, statements["executor._OUTSIDE_MERGED_KNOWN"][1])
         assert outside.fetchone() == (True, None)
+        # the measured expiry changed both expired claims, each as `_EXPIRED` changes it (Review 2 of #4418, finding 2)
+        with connection.transaction(force_rollback=True):
+            expired = connection.execute(executor._EXPIRED, {"now": now}).fetchall()
+        changed = {str(row[executor.ID]): (row[executor.REASON], row[executor.ATTEMPTS]) for row in expired}
+        assert changed.get(EXPIRED_REQUEST) == ("lease_expired", 1), changed
+        assert changed.get(WAITING_REQUEST) == (executor.MERGE_UNCONFIRMED, 0), changed
+        assert RUNNING_REQUEST not in changed  # its lease is the hub's now: not run out
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()

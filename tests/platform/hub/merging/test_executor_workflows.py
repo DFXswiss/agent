@@ -514,17 +514,15 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
     """Review 2 of #4332 at ac68ad7f, finding 2, and the scope end of the same class (the table of ADR-1660 section 4,
     first row): the write timed out, GitHub merged it, and the synchronizer recorded the merge before the retry, whose
     read of GitHub still says open. The check right before the write finds the pull request `not_open` - its own
-    merge -, and the request waits for the hub's facts and ends `merged` with their commit, without a second write. A
-    retry whose read is refused outside the known scope (`not_found`) waits the same way and ends `failed` after the
-    wait, never `refused`. Red at ac68ad7f: both ended `refused` (`not_open`, `not_found`)."""
+    merge -, and the hub's facts already prove it: the request ends `merged` with their commit at once, without a
+    second write and without a wait a cancel could end (Review 2 of #4418 at fb803c50, finding 1). A retry whose read is
+    refused outside the known scope (`not_found`) waits for the facts and ends `failed` after the wait, never `refused`.
+    Red at ac68ad7f: both ended `refused` (`not_open`, `not_found`)."""
     engine, writer = Engine(), Counted(answer="unclear")
     ident = queued(checkpoints, 121, engine)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("queued", "unclear", 1)
     merged_in_facts(checkpoints, 121, commit="e" * 40)  # the synchronizer's facts; GitHub's read says not yet
-    run(checkpoints, engine, writer)
-    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1)
-    later(checkpoints, DUE_AGAIN)
     run(checkpoints, engine, writer)
     assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 1), "e" * 40)
     assert (writer.reads, len(writer.calls)) == ([ident], 1)  # the retry's read alone, one write
@@ -545,6 +543,32 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
     run(checkpoints, engine, outside)
     assert state(checkpoints, scoped_out) == ("failed", executor.MERGE_UNCONFIRMED, 1)
     assert len(outside.calls) == 1
+
+
+def test_a_merge_the_facts_prove_before_queue_refused_ends_merged_despite_a_cancel(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4418 at fb803c50, finding 1: GitHub merged the pinned head out of its merge queue, the hub's facts
+    (the reader's row and the mirror's merge commit) are both there and a cancel arrives, all before the writer answers
+    `queue_refused`. The one rule (`_unsettled_end`) reads the facts first: the request ends `merged` with their commit,
+    never `cancelled`, and without the cancel it never goes back to the queue, where a cancel would end it at once
+    (`requests.cancel`). Red at fb803c50: `cancelled` without a merge commit, and `merge_unconfirmed` without the
+    cancel."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    ident = queued(checkpoints, 124, engine)
+
+    def published() -> None:  # while the writer still waits for GitHub's answer
+        merged_in_facts(checkpoints, 124, commit="e" * 40)
+        desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+
+    writer = Counted(written=Written("refused", code="queue_refused"), during=published)
+    run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (writer.reads, len(writer.calls)) == ([], 1)  # no read of GitHub, one write
+    other = queued(checkpoints, 125, engine)
+    quiet = Counted(
+        written=Written("refused", code="queue_refused"), during=lambda: merged_in_facts(checkpoints, 125, "f" * 40)
+    )
+    run(checkpoints, engine, quiet)
+    assert (state(checkpoints, other), merge_sha(checkpoints, other)) == (("merged", None, 0), "f" * 40)
 
 
 def test_facts_gone_between_the_claim_and_its_read_keep_the_wait(checkpoints: Checkpoints) -> None:

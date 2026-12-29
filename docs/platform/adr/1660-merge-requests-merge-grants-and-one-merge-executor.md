@@ -169,7 +169,8 @@ What existed before this decision:
 
   | Situation of a request that may hide a merge | What it comes to |
   | --- | --- |
-  | A refusal of a check, of the scope or of GitHub | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
+  | A refusal of a check, of the scope or of GitHub, while the hub's facts already show the merge with its commit | `merged` with that commit at once, also after a cancel (Review 2 of #4418 at fb803c50) |
+  | A refusal of a check, of the scope or of GitHub, without those facts | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
   | It waits; the hub's facts show the merge at the pinned head with its commit | `merged` with that commit |
   | It waits; a cancel was asked | `cancelled` |
   | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `failed` with `merge_unconfirmed` |

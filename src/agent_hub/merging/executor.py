@@ -191,6 +191,9 @@ UNCONFIRMED_WAITING = frozenset(UNCONFIRMED.values())
 CONFIRM_SECONDS = 600
 """How long a refusal that may hide a merge waits for the hub's facts of the pull request (`_MERGED_KNOWN`) at most,
 from its refusal; a merge's delivery reaches the hub within seconds (`agent_hub.personacts.settle.UNCLEAR` alike)."""
+PROVEN = "merge_proven"
+"""What `_unsettled_end` answers where the hub's facts prove the merge of a request that may hide one: nothing written,
+the claim kept; never a reason of a request, the caller ends it `merged` outside its transaction (`_proven`)."""
 UNSETTLED_CODES = frozenset({"queue_refused"})
 """The writer's refusals that follow a sent write whose answer was unclear (`github_writer.AppWriter._settled`): GitHub
 may have merged the queue entry before the writer's read, so the refusal may hide a merge."""
@@ -1026,7 +1029,8 @@ def _scope_end(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
         if fresh is None:
             return "lost"
         out = _update(connection, fresh, "enqueued_at = NULL", ())
-        return _conclude(connection, cast(tuple[Any, ...], out), "refused", SCOPE_REFUSED, clock())
+        ended = _conclude(connection, cast(tuple[Any, ...], out), "refused", SCOPE_REFUSED, clock())
+    return _proven(pool, clock, row, ended)
 
 
 def _unwritten(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
@@ -1084,7 +1088,7 @@ def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...
             _wait_queued(connection, out, now, reason)
         else:
             reason = _settle(connection, out, reason, now, (BLOCKED,) if reason == FAILED else ())
-    return reason
+    return _proven(pool, clock, row, reason)
 
 
 def _retried(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer) -> str | None:
@@ -1149,12 +1153,12 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
             return done
     stopped = _cleared(pool, clock, row, assessor, None)
     if stopped is not None:
-        return stopped
+        return _proven(pool, clock, row, stopped)
     assessed = assessor.assess(request)
     assessment = _with_exception(pool, clock, request, assessed)
     stopped = _cleared(pool, clock, row, assessor, assessment, assessed=assessed)
     if stopped is not None:
-        return stopped
+        return _proven(pool, clock, row, stopped)
     try:
         # the kept fact of exactly the pinned head decides the permissions of the write (`scoped`, ADR-1759)
         written = writer.merge(scoped(pool, row), cast(str, assessment.method))
@@ -1175,13 +1179,14 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        if written.outcome == "refused":
-            # ADR-1778: outside the known scope; ADR-1759: the permission `workflows` is missing, named as such
-            out_of_scope = written.code == SCOPE_REFUSED
-            reason = SCOPE_REFUSED if out_of_scope else _refusal_reason(written)
-            told = said(written)
-            return _refused(connection, fresh, reason, clock(), released=not out_of_scope, code=written.code, told=told)
-        return _back(connection, fresh, written, clock())
+        if written.outcome != "refused":
+            return _back(connection, fresh, written, clock())
+        # ADR-1778: outside the known scope; ADR-1759: the permission `workflows` is missing, named as such
+        out_of_scope = written.code == SCOPE_REFUSED
+        reason = SCOPE_REFUSED if out_of_scope else _refusal_reason(written)
+        told = said(written)
+        ended = _refused(connection, fresh, reason, clock(), released=not out_of_scope, code=written.code, told=told)
+    return _proven(pool, clock, row, ended)  # a merge the hub's facts prove ends `merged`, never cancelled or back
 
 
 def _refusal_reason(written: Written) -> str:
@@ -1250,12 +1255,20 @@ def _unsettled_end(
     waiting: str,
     *,
     told: dict[str, int | str] | None = None,
+    known: bool = False,
 ) -> str:
-    """Settle a claimed request that may hide a merge without a read or a write at GitHub, where the hub's facts do not
-    show the merge with its commit (the caller ends it `merged` where they do): `cancelled` on a cancel; `failed` with
-    `MERGE_UNCONFIRMED` once `CONFIRM_SECONDS` passed since its wait began (`_waited_out`), whatever the facts show,
-    never `refused` (Review 1 of #4332 at c75779de); else it waits `queued` with `waiting` (`_wait_unconfirmed`). Its
-    audit row keeps what GitHub said, when it refused just now (`told`)."""
+    """Settle a claimed request that may hide a merge without a read or a write at GitHub. First the hub's facts
+    (`_merge_known`; skipped where the caller read them in this transaction, `known`): where they show the merge with
+    its commit, nothing is written and the claim keeps the request, `PROVEN`, which the caller ends `merged` outside its
+    transaction (`_proven`) - never cancelled or put back, where a cancel would end it at once (Review 2 of #4418 at
+    fb803c50, finding 1). Else `cancelled` on a cancel; `failed` with `MERGE_UNCONFIRMED` once `CONFIRM_SECONDS` passed
+    since its wait began (`_waited_out`), whatever the facts show, never `refused` (Review 1 of #4332 at c75779de); else
+    it waits `queued` with `waiting` (`_wait_unconfirmed`). Its audit row keeps what GitHub said, when it refused just
+    now (`told`)."""
+    if not known:
+        merged, sha = _merge_known(connection, fresh)
+        if merged and sha is not None:
+            return PROVEN
     if fresh[CANCEL]:
         _end(connection, fresh, "cancelled", "cancelled", now, told=told)
         return "cancelled"
@@ -1297,8 +1310,15 @@ def _confirmed(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
             return "lost"
         merged, sha = _merge_known(connection, fresh)
         if not (merged and sha is not None):
-            return _unsettled_end(connection, fresh, clock(), cast(str, fresh[REASON]))
+            return _unsettled_end(connection, fresh, clock(), cast(str, fresh[REASON]), known=True)
     return _merged(pool, clock, row, sha)
+
+
+def _proven(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], ended: str) -> str:
+    """What a settled claim came to (`_conclude`), after its transaction: where `_unsettled_end` found the merge proven
+    by the hub's facts (`PROVEN`), the claim still holds the request and `_confirmed` ends it `merged` with the commit
+    the mirror names (`_merged`, which also makes the base's other judgements old, `_base_moved`); else `ended`."""
+    return _confirmed(pool, clock, row) if ended == PROVEN else ended
 
 
 def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:
