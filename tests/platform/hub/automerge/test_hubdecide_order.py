@@ -45,7 +45,11 @@ SCENES = {"thaw": 1, "restart": 0, "wake": 5, "build": 5}
 FIRST_SWEEPS = 2
 """The most sweeps from the event to the decision of the ready one: the event's sweep and the next."""
 CAP = 60
-"""The most sweeps a scene runs: an older version that has not decided it by then is printed as never."""
+"""The most sweeps a scene runs after its event: an older version that has not decided it by then is printed as
+never."""
+STEADY = 40
+"""The sweep of the wake of an old build (`test_a_woken_pull_request_with_an_old_build_comes_first`): by then every
+pull request was decided once and they wait or are due again in turn."""
 REFUSING = range(3000, 3100)
 NEWEST = "UPDATE hub.core_pull_facts SET built_at = %(now)s + interval '1 hour' WHERE number = %(number)s"
 """The ready one's build, newer than every other (each is built at the seed's time plus its number in milliseconds)."""
@@ -114,7 +118,7 @@ def swept(checkpoints: Checkpoints, model: Order, number: int, event: int, at: A
     """Sweep until `number` is decided, at most `CAP` sweeps; `at` happens before each sweep. After how many sweeps it
     was decided, the sweep of the event counted as the first; None: not within `CAP`."""
     clock = checkpoints.outbox.desk.hub.clock
-    for sweep in range(CAP):
+    for sweep in range(event + CAP):
         model.sweep = sweep
         at(sweep)
         hub_pass(checkpoints)
@@ -160,6 +164,37 @@ def test_a_ready_pull_request_is_decided_in_the_first_sweeps(
     taken = swept(checkpoints, model, number, event, at)
     print()  # after the test's name
     print("order:", scene, size, "sweeps", taken)
+    assert taken is not None
+    assert taken <= FIRST_SWEEPS
+
+
+def test_a_woken_pull_request_with_an_old_build_comes_first(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4320 at 3eb9e02f, finding 1: 280 pull requests of two links each wait in turn (every one decided
+    once by `STEADY`); a setting or a merge order of one workgroup (`again` with `wg`) wakes the one with the oldest
+    build, now ready. The others are of another workgroup here (`Waiting.wgs`), so the write wakes it alone. It is due
+    now, ahead of every one due again, also of those a pass took and did not reach."""
+    model, values = scene_of(checkpoints, owner, monkeypatch)
+    numbers, links = SIZES[280]
+    seeded(model, values, numbers, links)
+    number = numbers[0]
+    started(model, monkeypatch)
+    pull = (values["repo"], number)
+
+    def at(sweep: int) -> None:
+        if sweep != STEADY:
+            return
+        waiting = getattr(hubdecide, "WAITING", {})
+        for other, entry in list(waiting.items()):
+            if other != pull and hasattr(entry, "wgs"):
+                waiting[other] = entry._replace(wgs=frozenset({"another workgroup"}))
+        model.turn_ready(number)
+        hubdecide.again(wg=model.wg)
+
+    taken = swept(checkpoints, model, number, STEADY, at)
+    print()
+    print("order: wake-old 280 sweeps", taken)
     assert taken is not None
     assert taken <= FIRST_SWEEPS
 

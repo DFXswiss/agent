@@ -452,7 +452,7 @@ def test_a_builds_pass_that_decides_only_one_of_two_links_makes_its_pull_request
 ) -> None:
     """Review 1 of #4209 at 75dffb98, (a): `DECIDE_PER_PASS` (here one) ends a build's pass before the second link of
     its pull request; the pull request is due and the next sweep, with the real limit, goes through it in full. Red on
-    75dffb98. The build's pass reads a newer build than the entry's: the entry takes it (`hubdecide._settle`)."""
+    75dffb98. No entry is in the waiting list before the build's pass: it puts one in with the link it decided."""
     limit = hubdecide.DECIDE_PER_PASS
     monkeypatch.setattr(hubdecide, "DECIDE_PER_PASS", 1)
     pull = ready_one(checkpoints, monkeypatch)
@@ -471,8 +471,8 @@ def test_a_builds_pass_that_decides_only_one_of_two_links_makes_its_pull_request
     monkeypatch.setattr(hubdecide, "DECIDE_PER_PASS", limit)  # the real limit
     hubdecide._FINISHED_AFTER["pulls"] = pull  # the cursor has passed it
     assert hub_pass(checkpoints) == 1
-    # gone through in full: the link the build's pass decided on the same build is not decided twice (`Waiting.decided`;
-    # before the follow-up of #4209 the entry kept its older build, so the sweep decided it again)
+    # gone through in full: the link the build's pass decided on the same build and generation is not decided twice
+    # (`Waiting.decided`, since #4209); the expectation [TAG, TAG, other] was red on develop since #4209 as well
     assert decided == [TAG, other[2]]
 
 
@@ -1052,6 +1052,21 @@ def test_a_split_pull_request_due_again_is_due_now_in_its_turn() -> None:
 
 
 @pytest.mark.usefixtures("woken")
+def test_a_pull_request_a_pass_took_but_never_reached_stays_due_again() -> None:
+    """Review 1 of #4320 at 3eb9e02f, finding 1: a pass took a pull request that was due again but ended (a lock,
+    `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`) before its first link; it stays due again, so one a write wakes later
+    stands ahead of it."""
+    pull, woken = (uuid4(), 1), (uuid4(), 2)
+    hubdecide.WAITING[pull] = hubdecide.Waiting(NOW, 1, again=True, until=NOW - timedelta(seconds=1))
+    taken = hubdecide.Read(taken=[pull], pulled={pull: NOW}, examined={pull: {FIRST, SECOND}})
+    hubdecide._settle(taken, set(), set(), NOW, hubdecide._generation(), mark=hubdecide._mark())
+    entry = hubdecide.WAITING[pull]
+    assert (entry.again, entry.until, entry.turn) == (True, NOW - timedelta(seconds=1), 1)
+    hubdecide.WAITING[woken] = hubdecide.Waiting(NOW - timedelta(hours=1), 2)  # woken with an older build
+    assert hubdecide._taken(NOW) == [woken, pull]
+
+
+@pytest.mark.usefixtures("woken")
 def test_an_older_pass_never_lets_a_split_a_builds_pass_left_due_wait() -> None:
     """Review 1 of #4209 at ac436270, finding 4a: after the hub's Ready the build carries its facts (`hubfacts._carry`)
     and its own pass splits the pull request after a sweep took its snapshot; the sweep, which decided both links on the
@@ -1060,6 +1075,22 @@ def test_an_older_pass_never_lets_a_split_a_builds_pass_left_due_wait() -> None:
     generation, mark = hubdecide._generation(), hubdecide._mark()  # the sweep, before its snapshot
     hubdecide._settle(split(pull), {FIRST}, set(), NOW, hubdecide._generation(), mark=hubdecide._mark())
     hubdecide._settle(through(pull), {FIRST, SECOND}, set(), NOW, generation, mark=mark)
+    assert hubdecide._taken(NOW) == [pull]
+
+
+@pytest.mark.usefixtures("woken")
+def test_a_newer_pass_that_settles_after_an_older_one_is_kept() -> None:
+    """Review 1 of #4320 at 3eb9e02f, finding 2: the reversed order. A sweep takes its mark, then a build's own pass
+    takes a later one and sees newer facts; the sweep settles first (on the older state its pull request waits), the
+    build's pass after it splits the pull request: its result counts, as its snapshot is the newer one
+    (`Waiting.settled` holds the settling pass's mark, not the turn of its settling), so the ready link waits no
+    `TRIED_SECONDS`."""
+    pull = (uuid4(), 1)
+    generation, mark = hubdecide._generation(), hubdecide._mark()  # the sweep, before its snapshot
+    builds, later = hubdecide._generation(), hubdecide._mark()  # the build's pass, after it
+    hubdecide._settle(through(pull), {FIRST, SECOND}, set(), NOW, generation, mark=mark)
+    assert hubdecide._taken(NOW) == []  # the sweep let it wait
+    hubdecide._settle(split(pull), {FIRST}, set(), NOW, builds, mark=later)
     assert hubdecide._taken(NOW) == [pull]
 
 

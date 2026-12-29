@@ -414,6 +414,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A pull request whose links a pass decided without an order waits on the same build for `TRIED_SECONDS`, the safety net for what no write announces, and is then due again.
    Each pass takes first the newest build, due now before due again, and then the longest due: those due now in the order they became due, then those due again (`_taken`, Review 2 of #4209 at ac436270).
    So a pull request that turns ready with the newest build comes in the first sweeps whatever else is due, and nothing starves.
+   One a write wakes stands behind those due now and ahead of every one due again, whatever its build: a pass promotes to due now only a pull request it split, never one it took and did not reach (Review 1 of #4320 at 3eb9e02f).
    A write that may let a waiting link pass makes the pull requests it concerns due now, in the order they were due, and wakes the job (`hubdecide.again`): the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    A pass that such a write overtook lets none of its pull requests wait.
    A pull request with a live attempt is not due; up to `LIVE_LIMIT` of them are asked per pass, in turn, whether the attempt ended, and one whose attempt ended is due now, in the order they were asked.
@@ -425,9 +426,10 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A pass ends after `DECIDE_PER_PASS` decided links, after `HAND_OVERS_PER_PASS` tried hand-overs, refused ones included, or at another transaction's lock.
    The pull request it splits stays due now with its turn and the links the pass decided of it, also one that was due again, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state; a newer build clears them.
    A build's own pass skips nothing and starts them anew, because a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready), so it still decides every link of its pull request at once.
-   A pass with a snapshot older than what another pass settled leaves that entry as it is (`_mark`, `Waiting.settled`), unless it ordered or took the outcome of an attempt of it itself.
+   An entry keeps the mark of the pass that settled it, the turn at which that pass's snapshot began; a pass whose snapshot began earlier leaves that entry as it is (`_mark`, `Waiting.settled`), unless it ordered or took the outcome of an attempt of it itself.
    The simulations prove these bounds, and no others are claimed.
    In the scenes of `test_hubdecide_order.py` the ready one with the newest build is decided in the sweep of the event or the next: a freeze ended, a restart, a wake of a workgroup, and a new build whose own pass a lock ended, each at 280 finished pull requests of two links and at 12,500 of one, and 100 refused hand-overs ahead of it.
+   So is the one with the oldest build that a write of its workgroup wakes alone among 280 that wait or are due again in turn.
    In the scene of `test_hubdecide_progress.py` every pull request that turns is decided within its 46 sweeps.
    Before #4209 every sweep read all finished pull requests, the newest build first, with statements over 100 ms at 12,500; a ready one the windows have not found yet now comes one sweep later.
 

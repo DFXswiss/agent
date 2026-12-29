@@ -163,9 +163,10 @@ class Waiting(NamedTuple):
     generation: int = -1
     """The generation (`_GENERATION`) of the pass that decided `decided`."""
     settled: int = 0
-    """The turn (`_TURNS`) at which a pass last settled it (`_settle`); 0: no pass did. A pass whose snapshot began
-    before it (`_mark`) leaves it as it is unless that pass ordered or took the outcome of an attempt of it itself: what
-    a newer pass settled - a live attempt, a split it did not finish after a carried Ready - is never overwritten with a
+    """The mark (`_mark`) of the pass that last settled it (`_settle`): the turn at which that pass's snapshot began,
+    not the one at which it settled (Review 1 of #4320 at 3eb9e02f); 0: no pass did. A pass whose snapshot began before
+    it leaves it as it is unless that pass ordered or took the outcome of an attempt of it itself: what a newer pass
+    settled - a live attempt, a split it did not finish after a carried Ready - is never overwritten with a
     decision of an older state (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
 
 
@@ -302,20 +303,22 @@ at the start.
 Progress (Review 2 of #4209 at 75dffb98 and at ac436270). A round of the windows takes ceil(N / 500) sweeps for N
 finished keys of a statement's index (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`): 12,500 take 25. A pass ends
 after `DECIDE_PER_PASS` decided links or `HAND_OVERS_PER_PASS` tried hand-overs, those the executor's queue refused
-included (`store.decide` counts a try before the queue answers), or at another transaction's lock (`AuditHeld`); what
-it did not go through stays due now with its turn (`_settle`), and the next sweep skips the links it decided of it
-while build and generation are the same (`Waiting.decided`). Each pass takes the newest build and then the longest
-due (`_taken`), so a pull request that turns ready with the newest build comes in the first sweeps whatever else is
-due, and the rest keeps the order in which it became due. The simulations prove these
-bounds, and no others are claimed: in the scenes of `test_hubdecide_order.py` - a freeze ended, a restart, a wake of a
-workgroup and a new build whose own pass a lock ended, at 280 finished pull requests of two links each and at 12,500 of
-one, and 100 refused hand-overs ahead of it - the ready one is decided in the sweep of the event or the next; in the
-scene of `test_hubdecide_progress.py` (141 finished pull requests, renewed builds, restarts, ended attempts) every one
-that turns is decided within its 46 sweeps. A pull request just finished is decided at once by the build that found it
-(`decide_finished` with `pulls`); one with a live attempt is asked in turn (`LIVE_LIMIT` per pass) and due now once it
-ended; a member's or one without a task link never enters the list, the window passes it at the cost of one key. Before
-#4209 every sweep read all finished pull requests, the newest build first, and its statements went over 100 ms at
-12,500; so a ready one the windows have not found yet (key 501 of 12,500 after a restart) now comes one sweep later."""
+included (`store.decide` counts a try before the queue answers), or at another transaction's lock (`AuditHeld`); one
+it split is due now with its turn (`_settle`), and the next sweep skips the links it decided of it while build and
+generation are the same (`Waiting.decided`); one it took and did not reach stays as it was. Each pass takes the
+newest build and then the longest due (`_taken`), so a pull request that turns ready with the newest build comes in
+the first sweeps whatever else is due, and the rest keeps the order in which it became due. The simulations prove
+these bounds, and no others are claimed: in the scenes of `test_hubdecide_order.py` - a freeze ended, a restart, a
+wake of a workgroup and a new build whose own pass a lock ended, at 280 finished pull requests of two links each and at
+12,500 of one, and 100 refused hand-overs ahead of it - the ready one is decided in the sweep of the event or the
+next, and so is one with the oldest build that a write of its workgroup wakes alone among 280 that wait in turn; in
+the scene of `test_hubdecide_progress.py` (141 finished pull requests, renewed builds, restarts, ended attempts)
+every one that turns is decided within its 46 sweeps. A pull request just finished is decided at once by the build
+that found it (`decide_finished` with `pulls`); one with a live attempt is asked in turn (`LIVE_LIMIT` per pass) and
+due now once it ended; a member's or one without a task link never enters the list, the window passes it at the cost
+of one key. Before #4209 every sweep read all finished pull requests, the newest build first, and its statements went
+over 100 ms at 12,500; so a ready one the windows have not found yet (key 501 of 12,500 after a restart) now comes
+one sweep later."""
 LIVE_LIMIT = 100
 """The most pull requests with a live attempt one pass asks whether it ended (`_asked_live`, `_LIVE_OF`), the longest
 asked first: a statement of the size `test_hubdecide_timing.py` measures."""
@@ -681,7 +684,9 @@ def _taken(now: datetime) -> list[Pull]:
     longest due (`_place`). They stay in it, and the pass says where each goes next (`_settle`). The first place is the
     fixed share of every pass for the newest build, so a pull request that just turned ready - a new build, or woken
     with the newest build - is decided in the first sweeps whatever else is due; the rest goes to the longest due, so
-    nothing starves and everything else keeps the order of #4209 (Review 2 of #4209 at ac436270)."""
+    nothing starves and everything else keeps the order of #4209: one a write wakes stands behind those due now and
+    ahead of every one due again, whatever its build (Review 2 of #4209 at ac436270, Review 1 of #4320 at
+    3eb9e02f)."""
     with _WAITING_LOCK:
         due = [(pull, entry) for pull, entry in WAITING.items() if _due(entry, now)]
     if not due:
@@ -961,10 +966,11 @@ def _settle(
     handed an attempt of, or went through in full (every link of it to decide decided, or none) with a live attempt, is
     asked in turn whether the attempt ended (`_asked_live`). One it went through in full otherwise waits `TRIED_SECONDS`
     on this build, with the workgroups of its links (`again`) - but not when a write overtook the pass (`_GENERATION`):
-    what it decided on the state before the write is decided again in the next sweep. Every other one is due now: one
-    due already keeps its turn, also one that was due again (it is no longer, Review 2 of #4209 at ac436270), with the
-    links the pass decided of it (`Waiting.decided`); one that waited, or that a build named, is due now with a new
-    turn. `mark` (`_mark`, taken before the pass's snapshot): an entry another pass settled after it
+    what it decided on the state before the write is decided again in the next sweep. One due already that the pass
+    split keeps its turn and is due now, also one that was due again (Review 2 of #4209 at ac436270), with the links
+    the pass decided of it (`Waiting.decided`); one due already that the pass took but never reached stays as it was
+    (Review 1 of #4320 at 3eb9e02f); one that waited, or that a build named, is due now with a new turn. `mark`
+    (`_mark`, taken before the pass's snapshot): an entry settled by a pass whose snapshot began after it
     (`Waiting.settled`) is left as it is unless this pass ordered (`ordered`) or took the outcome of an attempt of it
     (`ended`) itself, which makes it due now - so a pass with an older snapshot never lets a live attempt or a split
     after a carried Ready wait, and one that saw the attempt end leaves it to no further round of `_asked_live`
@@ -977,7 +983,8 @@ def _settle(
             through.setdefault(pull, set()).add(key)
     with _WAITING_LOCK:
         overtaken = generation != _GENERATION[0]
-        stamp = next(_TURNS)
+        # the turn at which this pass's snapshot began (`_mark`): a later settling of an older snapshot is never newer
+        stamp = mark if mark is not None else next(_TURNS)
         for pull in read.taken:
             if pull not in read.pulled:
                 WAITING.pop(pull, None)
@@ -999,11 +1006,16 @@ def _settle(
                 WAITING[pull] = Waiting(built, next(_TURNS), again=True, until=until, wgs=of, settled=stamp)
             elif entry is None or not _due(entry, now):
                 WAITING[pull] = Waiting(built, next(_TURNS), wgs=of, decided=gone, generation=generation, settled=stamp)
-            elif entry.built <= built:  # keeps its turn; overtaken, the generation no longer matches: nothing skipped
-                # a build's own pass may read a newer build than the entry's: its order is by that build (`_newest`)
+            elif entry.built <= built and gone:  # keeps its turn; overtaken, the generation no longer matches: nothing
+                # skipped. Split by this pass: due now, also one that was due again (Review 2 of #4209 at ac436270)
                 WAITING[pull] = entry._replace(
                     built=built, again=False, until=None, decided=gone, generation=generation, settled=stamp
                 )
+            elif entry.built <= built:
+                # taken but not reached (a lock, `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`): it stays as it was, so it
+                # never stands ahead of one a write wakes later (Review 1 of #4320 at 3eb9e02f); a build's own pass may
+                # have read a newer build, by which it is ordered (`_newest`)
+                WAITING[pull] = entry._replace(built=built, decided=frozenset(), generation=generation)
         _bounded(now)
 
 
