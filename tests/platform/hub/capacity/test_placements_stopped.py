@@ -315,8 +315,8 @@ def test_a_resume_on_a_device_that_is_rolled_back_is_stopped_again(
 def test_a_late_report_of_a_resume_on_a_device_that_is_rolled_back_starts_nothing(
     scene: Moves, state: str, event: str, version: int | None
 ) -> None:
-    """The target received the resume at `KEPT_DISK_VERSION` and falls below it before its report, also of a VM that booted:
-    the answer is `stopped` with the first time, so it stops that VM and keeps the disk."""
+    """The target received the resume at `KEPT_DISK_VERSION` and falls below it before its report, also of a VM that
+    booted: the answer is `stopped` with the first time, so it stops that VM and keeps the disk."""
     session, placement, until = resuming(scene, state)
     runs(scene, scene.room, version)
     for _ in range(2):  # the answer may be lost
