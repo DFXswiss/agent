@@ -394,6 +394,18 @@ def test_the_socket_is_read_while_the_connect_hooks_run(
     run(body)
 
 
+def test_every_request_names_what_this_runner_does_with_handed_renewals(harness: Harness) -> None:
+    """Also before the live channel announced anything: after a rollback the hub tells the runners apart by it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await env.sync.client.request("GET", "/v1/device/state")
+            assert env.hub.ws_features == []
+            assert env.hub.renewal_features == ["central.program_renewal,central.renewal_freshness"]
+
+    run(body)
+
+
 def test_codex_feature_tracks_the_attested_current_ready_golden_on_reconnect(harness: Harness, tmp_path: Path) -> None:
     async def body() -> None:
         async with harness.env() as env:

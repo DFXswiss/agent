@@ -16,6 +16,7 @@ import {
   kindOfProvider,
   listedProvider,
   loadSubscriptions,
+  loggedOut,
   loginDevices,
   logoutSubscription,
   MAX_ORGS,
@@ -631,6 +632,27 @@ describe('changes', () => {
     expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
     const kinds = hub.puts.map((put) => (put.body.record as Sealed).header as Record<string, unknown>);
     expect(new Set(kinds.map((header) => header.kind))).toEqual(new Set([kind]));
+  });
+
+  it.each(KINDS)('of the login of a $kind itself are no word of its owner, and no logout', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    await hub.add(A, login({ name: 'Old' }), { kind });
+    await changeSubscription(t.context, A, (found) => void (found.token = 'another-token-not-real'));
+    expect(await hub.opened(A)).toEqual(login({ name: 'Old', token: 'another-token-not-real' }));
+    // the hub takes a write that says neither for a new login
+    const sent = hub.puts.at(-1)!.body;
+    expect(['same_login', 'logout'].filter((said) => said in sent)).toEqual([]);
+  });
+
+  it('of a logout invent no address for a login of the second provider that names none', () => {
+    const left = (found: Record<string, unknown>) => {
+      loggedOut(found, 'openai', false);
+      return found;
+    };
+    const words = { name: 'Seat', note: 'n' };
+    expect(left(programBody(words))).toEqual({ ...words, relogin: 'logged_out' });
+    const email = 'team@example.com';
+    expect(left(programBody({ ...words, email }))).toEqual({ ...words, relogin: 'logged_out', email });
   });
 
   it.each(KINDS)('of a $kind take a use as well when they serve the own sessions', async (one) => {

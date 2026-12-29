@@ -322,12 +322,8 @@ export function readingOf(value: unknown): SubscriptionReading | null {
   };
 }
 
-/** The user's own subscriptions of both providers (`ownList`); a malformed answer is `unavailable`. */
-export async function listSubscriptions(context: RequestsContext): Promise<Meta[]> {
-  return readList(await ownList(context)).metas;
-}
-
-/** The rows of the list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered). */
+/** The rows of the list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered); a
+ *  malformed answer is `unavailable`. */
 interface Listed {
   readonly metas: Meta[];
   readonly held: unknown;

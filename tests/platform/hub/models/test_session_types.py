@@ -641,12 +641,13 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
         with keys.hub.pool.connection() as connection, connection.transaction():
             row = lock_task(connection, task)
             assert row is not None
-            facts = dict(model_kinds.facts_of(connection, failed, case.reason))
+            facts, now = dict(model_kinds.facts_of(connection, failed, case.reason)), keys.hub.clock()
+            kinds = frozenset({case.kind})
             return (
                 model_kinds.pooled(connection, {failed: facts}),
-                recovery._model_credential(connection, row, failed, case.reason),
-                model_retry.planned(connection, row, failed, case.reason, keys.hub.clock()) is attempt,
-                model_retry._served(connection, row, session_id=failed, facts=facts, kinds=frozenset({case.kind})),
+                recovery._model_credential(connection, row, failed, case.reason, now),
+                model_retry.planned(connection, row, failed, case.reason, now) is attempt,
+                model_retry._served(connection, row, session_id=failed, facts=facts, kinds=kinds, now=now),
             )
 
     def stored(record: str, minutes: int) -> None:

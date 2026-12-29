@@ -1456,8 +1456,16 @@ async def put_device_subscription(
                 replace=account,
                 required=(owner_id,) if account and org else (),
             )
+            if found is not None:
+                claims.written(
+                    connection,
+                    record_id,
+                    device,
+                    login=change.version if account else None,
+                    renewed=body.renewed is True,
+                    now=now,
+                )
             if found is not None and not account:
-                claims.carry(connection, [record_id], writer=device, renewed=body.renewed is True)
                 accounts.login_renewed(
                     connection, record_id, version=found.version, stored_at=found.updated_at, now=now
                 )

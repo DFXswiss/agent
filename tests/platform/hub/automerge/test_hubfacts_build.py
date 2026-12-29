@@ -319,6 +319,25 @@ def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, s
     assert build(read).facts == EXPECTED
 
 
+@pytest.mark.parametrize("conclusion", [None, "failure", "success"])
+@pytest.mark.parametrize("name", ["test", "check", "agent/light-checks"])
+def test_a_check_run_that_only_shows_a_run_is_no_check_of_the_head(
+    rules: Rules, name: str, conclusion: str | None
+) -> None:
+    """ADR-3794: it neither holds the head nor stands in for a check, also under the name of a required one."""
+    read = world()
+    shown = {
+        **run_(name, "", ident=77, suite=9, status="in_progress" if conclusion is None else "completed"),
+        "conclusion": conclusion,
+        "app": {"id": 6080269, "slug": "dfx-agent"},
+    }
+    for sha in (HEAD, MERGE):
+        read.answers[f"/repos/{REPO}/commits/{sha}/check-runs"]["check_runs"].append(shown)
+    assert build(read).facts == EXPECTED
+    read.pulls = [pull(mergeable_state="unstable")]  # GitHub counts it in its own word
+    assert build(read).facts == EXPECTED
+
+
 @pytest.mark.parametrize("entry", ["pending", "failure", "error", "success", None])
 @pytest.mark.parametrize(
     ("change", "other"),
@@ -720,6 +739,43 @@ def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
         assert (facts["checks"], facts["red_checks"], facts[checks.ROWS]) == (other, True, "success")
         kept = {"runs": [21], "suites": [9], "red_checks": other == "failure"}
         assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
+
+
+@pytest.mark.parametrize(
+    ("path", "conclusion", "expected"),
+    [("cancel.yml", "skipped", "success"), ("more.yml", "skipped", "failure"), ("more.yml", "failure", "failure")],
+    ids=["ignored", "not ignored, skipped", "not ignored, failed"],
+)
+def test_an_ignored_run_linked_only_to_a_stacked_pull_request_holds_no_head(
+    rules: Rules, path: str, conclusion: str, expected: str
+) -> None:
+    """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: a pull request stacked on this branch gets a
+    canceller's run of its own at this head. Red without the change: its skipped check run made `checks` a `failure`.
+    Any other workflow still counts."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"].append(
+        {"id": 4, "path": f".github/workflows/{path}", "status": "completed", "conclusion": conclusion,
+         "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 12, "pull_requests": [{"number": 99}]}
+    )  # fmt: skip
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("check", ident=20),
+            run_("cancel older test run", "skipped", suite=9, ident=21),
+            run_("cancel older test run", conclusion, suite=12, ident=22),
+        ]
+    }
+    read.answers.update({f"/repos/{REPO}/check-runs/{n}/annotations": [] for n in (21, 22)})
+    assert build(read).facts["checks"] == expected
+
+
+def test_a_run_linked_only_to_another_pull_request_is_no_run_of_a_required_workflow(rules: Rules) -> None:
+    """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: only the ignored workflows look at such runs; a
+    required workflow with no other run has not run for this pull request."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"][0].update(pull_requests=[{"number": 99}])
+    facts = build(read).facts
+    assert facts["light_missing"] is True
+    assert facts["checks"] != "success"
 
 
 def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:

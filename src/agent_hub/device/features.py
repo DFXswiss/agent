@@ -608,6 +608,28 @@ def announced(connection: Connection, device_id: object, feature: str) -> bool:
     return row is not None and bool(row[0])
 
 
+RENEWAL_HEADER = "agent-renewal-features"
+"""The header of a request in which the asking runner names those of `RENEWAL_ABILITIES` it has."""
+RENEWAL_ABILITIES = frozenset({PROGRAM_RENEWAL, RENEWAL_FRESHNESS})
+
+
+def renewal_abilities(value: str | None) -> frozenset[str] | None:
+    """What the header `RENEWAL_HEADER` of a request names; None without the header, from a runner of before it."""
+    return None if value is None else RENEWAL_ABILITIES.intersection(parse_features(value))
+
+
+def asking(connection: Connection, device_id: object, named: frozenset[str] | None) -> frozenset[str]:
+    """Those of `RENEWAL_ABILITIES` the runner has that sent the present request, which named `named`
+    (`renewal_abilities`). `device.features` holds what the last live channel announced, and after a rollback the older
+    runner asks before its channel is back: so `RENEWAL_FRESHNESS` counts only when the request names it. A runner that
+    announces it names its abilities in every request, so a request without them is another, older runner's and has
+    none. Only while the last announcement is one of before both does it still tell `PROGRAM_RENEWAL`."""
+    if named is not None:
+        return named
+    announced_before = features_of(connection, device_id)
+    return frozenset() if RENEWAL_FRESHNESS in announced_before else announced_before & {PROGRAM_RENEWAL}
+
+
 OTHER_ANNOUNCED = (
     "SELECT EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
     " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND a.device_id <> %s AND d.state = 'active'"

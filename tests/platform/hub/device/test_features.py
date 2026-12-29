@@ -66,6 +66,11 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PROGRAM_OPTIONS in runner_ws.FEATURES  # ADR-1027 as amended 2026-12-27
     assert OWN_WORDS in runner_ws.FEATURES  # ADR-1882 as amended 2026-12-29, read by the clients
     assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(runner_ws.CENTRAL_FEATURES)  # ADR-538 step P2
+    # the same two in every request of the runner's hub client
+    assert set(runner_ws.RENEWAL_FEATURES) == features.RENEWAL_ABILITIES
+    assert runner_ws.RENEWAL_HEADER.lower() == features.RENEWAL_HEADER
+    assert features.renewal_abilities(",".join(runner_ws.RENEWAL_FEATURES)) == features.RENEWAL_ABILITIES
+    assert (features.renewal_abilities(None), features.renewal_abilities("log.admit")) == (None, frozenset())
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
 

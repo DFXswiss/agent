@@ -11,8 +11,9 @@ when the hub's own records (ADR-1137, no GitHub read) show:
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
-- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`), and the organization is not frozen
-  (`409 conflict`, reason `frozen`).
+- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`) - an active admin of the organization
+  needs none into a base that is no release branch, and the request then names no grant (`grants.admin_merges`,
+  ADR-1660, amendment of 2026-12-29) -, and the organization is not frozen (`409 conflict`, reason `frozen`).
 
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
@@ -29,7 +30,7 @@ acts for (KONZEPT E-72), and admits only what an authorized integration-branch m
   alone (`OWN`) -, never another task's of the workgroup (`not_found`);
 - its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
-  a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
+  set for that person, never a role or a membership, also for an admin), and the person's write rights (H2 of the
   registration); the session's rights profile allows `github.merge` (H2b);
 - the person's opt-outs hold: no link of the pull request is set `off` (`opt_out`, `hub.pr_link_auto_merge`: the link
   the registration names by its tag, and every link of every session and task the hub keeps for the pull request,
@@ -95,7 +96,7 @@ BLOCKERS_MAX = 20
 """The most codes `blockers` holds (migration `20261219171500_merge_request_blockers`)."""
 REASON_TEXTS: dict[str, str] = {
     "no_grant": "No merge grant covers you, this repository and this base.",
-    "rights_lost": "The person who asked no longer has write rights in the workgroup.",
+    "rights_lost": "The person who asked no longer has the rights the merge needs.",
     "grant_revoked": "The merge grant that covered the request was revoked or ended.",
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
@@ -103,6 +104,8 @@ REASON_TEXTS: dict[str, str] = {
     "task_closed": "No open task of the workgroup holds a link that auto-merge would still take.",
     "no_merge_account": "The workgroup has no merge account.",
     "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
+    "link_opened": "A task link of the pull request is open again; auto-merge of that link decides it.",
+    "owner_changed": "The merge owner's exemption no longer holds; the hub assesses the head again.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -138,6 +141,15 @@ REASON_TEXTS: dict[str, str] = {
     "github_refused": "GitHub refused the merge.",
     "workflows_permission_missing": (
         "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
+    ),
+    "merge_unconfirmed": (
+        "GitHub refused a merge that may have gone through; the hub waited up to 10 minutes for its own facts to show"
+        " the merge and leaves this request unconfirmed, never refused, and auto-merge may ask again with a new"
+        " request."
+    ),
+    "merge_unconfirmed_workflows": (
+        "GitHub refused a merge for the workflows permission that may have gone through; the hub waits up to 10 minutes"
+        " for its own facts to show it."
     ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
@@ -660,6 +672,52 @@ listed, coordinated repository (`PULL`): an unlisted row of the same name keeps 
 count in every row of the name, as `PULL_OFF` takes an opt-out: a link tagged before the listing still asks for them."""
 
 
+CONDITIONS = (
+    "EXISTS (SELECT 1 FROM hub.pr_link_auto_merge a JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
+    " AND l.tag = a.tag AND l.outcome IS DISTINCT FROM 'merged'"
+    " WHERE a.repo_id IN (SELECT o.id FROM hub.core_repo o WHERE o.org_id = r.org_id AND o.full_name = r.full_name)"
+    " AND a.number = {number}"
+    " AND (COALESCE((a.conditions ->> 'github_approvals')::integer, 0) > 0"
+    " OR COALESCE((a.conditions ->> 'quiet_minutes')::integer, 0) > 0"
+    " OR COALESCE(a.conditions -> 'checks', '[]'::jsonb) <> '[]'::jsonb))"
+)
+"""Whether a link of the core pull request `{number}` of the repository `r` that is not `merged` has conditions of its
+own - required approvals, a quiet time or named checks - of every session, task and workgroup, also of a task that was
+closed since: the probe of `COORDINATOR_HOLD`, by `pr_link_auto_merge_by_pull`."""
+OWNER_HOLD = (
+    f"SELECT EXISTS (SELECT 1 FROM {OPEN_LINK.format(repo='r.id', number='%(number)s')}),"
+    " EXISTS (SELECT 1 FROM hub.auto_merge_release s JOIN hub.credential k ON k.id = s.identity_id"
+    " JOIN hub.github_enablement g ON g.identity_id = k.id AND g.wg_id = s.wg_id"
+    " WHERE s.wg_id = %(wg)s AND k.kind = 'github' AND k.owner_kind = 'org' AND k.owner_id = r.org_id), "
+    + CONDITIONS.format(number="%(number)s")
+    + " FROM hub.core_repo r"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""What `owner_hold` judges, in one statement by the keys of the pull request: whether any workgroup has a link of it
+that auto-merge would take (`OPEN_LINK`, of every workgroup: the link decides then), whether the request's workgroup -
+the organization's default one - has its merge account, and the link conditions (`CONDITIONS`), the probes of
+`COORDINATOR_HOLD`."""
+OWNER_HELD = {0: "link_opened", 1: "no_merge_account", 2: "link_conditions"}
+"""The reason of each column of `OWNER_HOLD` that holds the merge, in their order."""
+
+
+def owner_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> str | None:
+    """Why the hub's merge of an owner's pull request no task links (`OWNER`) may not be written, None when nothing
+    holds it (ADR-695, addendum of 2026-12-29): `link_opened` when a link auto-merge would take appeared since the
+    handover - that link decides the pull request, with its own conditions -, `no_merge_account`, and `link_conditions`
+    when a link that outlived its task still asks for approvals, a quiet time or checks, which this path does not judge.
+    The executor asks it with every check, also at each look in GitHub's merge queue."""
+    row = connection.execute(OWNER_HOLD, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
+    if row is None:
+        return "pull_unknown"
+    opened, account, conditions = row
+    if opened:
+        return OWNER_HELD[0]
+    if not account:
+        return OWNER_HELD[1]
+    return OWNER_HELD[2] if conditions else None
+
+
 def coordinator_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> str | None:
     """Why the merge the orchestration handed over (`COORDINATOR`) may not be written, None when nothing holds it:
     `task_closed`, `no_merge_account` or `link_conditions`. Its assessor takes all three as given (ADR-1661 step 3), as
@@ -780,6 +838,7 @@ def _for_task(
                 head_sha=target.head_sha,
                 key=key,
                 now=now,
+                granted=True,
             )
     except HubError as refused:
         return _task_refusal(refused)
@@ -830,9 +889,10 @@ def _request(
     head_sha: str,
     key: str,
     now: datetime,
+    granted: bool = False,
 ) -> dict[str, Any]:
     """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
-    rights."""
+    rights. `granted`: only a grant covers it, also for an admin (a session's request)."""
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
@@ -847,9 +907,11 @@ def _request(
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         unchanged()
         return view(again)
-    grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
-    if grant is None:
-        raise HubError("forbidden", detail={"reason": "no_grant"})
+    grant = None
+    if granted or not grants.admin_merges(connection, org, user, base):
+        grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
+        if grant is None:
+            raise HubError("forbidden", detail={"reason": "no_grant"})
     _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})

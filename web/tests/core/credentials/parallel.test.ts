@@ -431,10 +431,20 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
       { subscriptionId: A, mode: 'manual' as const, ownMailbox: true },
       { subscriptionId: A, mode: 'automatic' as const, account: { name: 'x' } },
       { subscriptionId: A, mode: 'automatic' as const, mailbox: MAILBOX },
+      // an older device logs the first provider in automatically, the second one by link and code alone
+      ...(program === 'openai' ? [{ subscriptionId: A, mode: 'automatic' as const }] : []),
     ])
       await expect(startSubscriptionLogin(t.context, t.device.id, { ...of, ...input })).rejects.toMatchObject({
         code: 'no_device_available',
       });
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+  });
+
+  it('starts nothing for an entry whose provider has no device', async () => {
+    const { t } = await world();
+    accept(t);
+    const none = addSubscriptions(t.context, {}, [{ ...of, name: 'One' }]);
+    await expect(none).rejects.toMatchObject({ code: 'no_device_available' });
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
   });
 

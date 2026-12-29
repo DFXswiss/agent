@@ -10,16 +10,14 @@ import { ordered } from './orders';
 
 const PATH = '/v1/me/subscriptions/summary?part=urgency_holds';
 
-/** The page after the cursor `before` (null: the first one), at most `limit` organizations; it is asked for until
- *  `live` is false. */
+/** The page after the cursor `before` (null: the first one), at most `limit` organizations. */
 export async function readOrgHolds(
   context: RequestsContext,
   before: string | null,
   limit: number,
-  live: () => boolean = () => true,
 ): Promise<ListPage<OrgHolds>> {
   const from = before === null ? '' : `&before=${encodeURIComponent(before)}`;
-  const body = await ordered(context, `${PATH}&limit=${limit}${from}`, live);
+  const body = await ordered(context, `${PATH}&limit=${limit}${from}`, () => true);
   if (!isRecord(body) || !Array.isArray(body.entries)) throw new HubError('unavailable', 200);
   const next = body.next_before;
   return {

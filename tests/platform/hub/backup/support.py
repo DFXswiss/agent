@@ -738,6 +738,12 @@ class Estate:
                 (core_repo, "b" * 40, org, now),
             ),
             (
+                # the check run that shows a dispatched run on that head (ADR-3794)
+                "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state,"
+                " posted_at) VALUES (%s, 2, %s, %s, 1, 'Tests', 3, 'in_progress', %s)",
+                (core_repo, org, "b" * 40, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),
@@ -1384,6 +1390,14 @@ class Estate:
                 "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
                 (org, writer.id, writer.id, now, now),
+            ),
+            (
+                # a push that moved a branch of the core repository, with its boundary commits (ADR-695, addendum of
+                # 2026-12-29): every column filled that a move allows, `created` belongs to a new branch alone
+                "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha,"
+                " created, boundaries, at) VALUES (%s, %s, %s, %s, 'work', repeat('b', 40), repeat('a', 40), false,"
+                " ARRAY[repeat('c', 40)], %s)",
+                (new_id(), org, self.task, core_repo, now),
             ),
             # the organization's unique name and a former one (ADR-2813)
             (

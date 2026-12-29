@@ -394,6 +394,10 @@ describe('a menu with more than ten targets', () => {
     expect(search).toHaveFocus();
     expect(screen.getAllByRole('menuitem')).toHaveLength(10);
     expect(screen.getByTestId('menu.a.list.found')).toHaveTextContent('Showing 10 of 12');
+    // a key that is typed is the field's own: the menu stays as it is
+    expect(fireEvent.keyDown(search, { key: 's' })).toBe(true);
+    expect(search).toHaveFocus();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(10);
     // the arrow down leads into the menu, the arrow up from its first item back
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     expect(screen.getAllByRole('menuitem')[0]).toHaveFocus();

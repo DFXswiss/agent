@@ -110,8 +110,11 @@ def test_no_workflow_of_another_repository_is_plain() -> None:
 
 
 def test_the_hub_measures_the_branch_it_names() -> None:
-    """`platform-hub-volume.yml` checks out develop unless its input names another branch."""
-    assert dispatch_inputs("platform-hub-volume.yml")["ref"]["default"] == "develop"
+    """`platform-hub-volume.yml` measures the branch it is started on and refuses an input that names another one
+    (ADR-3794), so the hub, which starts it on the branch it names, is never refused."""
+    assert dispatch_inputs("platform-hub-volume.yml")["ref"]["default"] == ""
+    text = (ROOT / ".github/workflows/platform-hub-volume.yml").read_text(encoding="utf-8")
+    assert "        if: inputs.ref != '' && inputs.ref != github.ref_name\n" in text
     entry = catalog.find(AGENT, "platform-hub-volume.yml")
     assert entry is not None
     assert dict(entry.inputs) == {"ref": "{branch}"}

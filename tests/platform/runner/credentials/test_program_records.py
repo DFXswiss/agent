@@ -866,7 +866,7 @@ def test_a_read_by_an_id_never_undoes_what_a_later_read_of_the_owner_found(
 ) -> None:
     """The hub answers the read of the primary record by its ID. Before this device caches it, the record is deleted, or
     another one takes its place, and the read of the organization, or of the other record by its ID, says so: that
-    stays, and the organization is read again."""
+    stays, and the organization is read again. The answer of a deleted record is refused (`cache.dropped`)."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         record = hub.add(login("former", **RELEASED), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=4)
@@ -883,7 +883,11 @@ def test_a_read_by_an_id_never_undoes_what_a_later_read_of_the_owner_found(
             assert (await cache.fetch(env.context, ORG_A, PROGRAM_KIND) is None) is (found == "deleted")
 
         _meanwhile(monkeypatch, subscriptions, "verify", meanwhile)
-        assert await subscriptions.fetch(env.context, record, PROGRAM_KIND) is not None
+        refused: Any = contextlib.nullcontext()
+        if found == "deleted":
+            refused = pytest.raises(RecordRefused, match="version_conflict")
+        with refused:
+            assert await subscriptions.fetch(env.context, record, PROGRAM_KIND) is not None
         assert ORG_A in cache.unread(env.context)
         async with env.pool.connection() as conn:
             held = await cache.cached(conn, ORG_A, PROGRAM_KIND)

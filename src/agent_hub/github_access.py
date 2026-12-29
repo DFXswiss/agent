@@ -908,11 +908,22 @@ def refresh(context: Any, connection: Any) -> Scope | None:
     return found
 
 
-TOKEN_RENEW_SECONDS = 1800
-"""A token of the installation is used for at most half of GitHub's hour."""
 TOKEN_EXPIRY_MARGIN = 300
 """A token GitHub gives with no more than this left before its `expires_at` is refused on every path (`_minted`, the
 shared provider's `RENEW_MARGIN_SECONDS`), and a kept writer token is exchanged again once less than this remains."""
+KEPT_SECONDS = 300.0
+"""The merge executor's token source (`InstallationTokens`) hands a kept token out at most this long after its exchange
+began, then exchanges it anew at the next ask, so GitHub itself judges the installation's present grant (ADR-1759
+section 3, follow-up of #4357): the bound of a withdrawn permission or a suspended installation, without any request of
+its own."""
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """A kept writer token: its value (never shown) and when it is exchanged again."""
+
+    value: str = field(repr=False)
+    renew_at: float
 
 
 class InstallationTokens(_AppHttp):
@@ -928,7 +939,17 @@ class InstallationTokens(_AppHttp):
     lasting refusal the writer acts on (`github_writer.WORKFLOWS_TOKEN_REFUSALS`); a `5xx`, a rate limit or a malformed
     answer stays `scope_refused` and is asked again. A token of `workflows: write` is never kept: it is exchanged for
     each write that asks for it, as the shared provider does (`dfx_app.provider.UNKEPT`). Used in the executor's job
-    only, never in a request."""
+    only, never in a request.
+
+    Withdrawn permissions (finding 6 of Review 2 of #4187; Review 2 of #4357): this source asks GitHub nothing but the
+    exchange, and nothing at all while nothing is asked of it - no read of the installation, also not to verify it
+    (KONZEPT E-93). Every token it keeps, a write token and the token of the writer's reads alike, is handed out at most
+    `KEPT_SECONDS` (300 seconds) after its exchange began, and only up to `TOKEN_EXPIRY_MARGIN` before its expiry;
+    after that the next ask exchanges anew, and GitHub refuses the exchange of a permission the installation no longer
+    grants (`422`, `not_granted`) and every exchange of a suspended or removed one (`scope_refused`), and keeps nothing.
+    So no token is handed out later than 300 seconds after its exchange, whatever was withdrawn meanwhile; a request it
+    was handed to before runs to its end. It costs at most one exchange per repository and permission set per
+    `KEPT_SECONDS` while the executor writes, and none while it writes nothing."""
 
     def __init__(
         self,
@@ -941,7 +962,7 @@ class InstallationTokens(_AppHttp):
         super().__init__(installation, transport=transport, clock=clock)
         self._scope = scope
         self._lock = threading.Lock()
-        self._tokens: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, float]] = {}
+        self._tokens: dict[tuple[str, tuple[tuple[str, str], ...]], _Kept] = {}
 
     def __repr__(self) -> str:
         return f"InstallationTokens(org={self._installation.org_id})"
@@ -967,8 +988,10 @@ class InstallationTokens(_AppHttp):
         now = self._clock()
         with self._lock:
             kept = self._tokens.get(key)
-            if kept is not None and kept[1] > now:
-                return kept[0]
+            # a kept token only before its renewal, at most `KEPT_SECONDS` after its exchange
+            if kept is not None and kept.renew_at > now:
+                return kept.value
+            self._tokens.pop(key, None)
         try:
             status, minted = self._exchanged(permissions, repo)
         except (httpx.HTTPError, ValueError):
@@ -979,16 +1002,18 @@ class InstallationTokens(_AppHttp):
             raise TokenUnavailable("scope_refused")
         token, until = minted
         if permissions.get("workflows") == "write":
-            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 sec. 3)
+            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 s. 3)
         with self._lock:
-            # kept at most `TOKEN_RENEW_SECONDS` and exchanged again once less than `TOKEN_EXPIRY_MARGIN` remain
-            self._tokens[key] = (token, min(now + TOKEN_RENEW_SECONDS, until - TOKEN_EXPIRY_MARGIN))
+            # kept at most `KEPT_SECONDS` after the exchange began, and exchanged again once less than
+            # `TOKEN_EXPIRY_MARGIN` remain
+            self._tokens[key] = _Kept(token, min(now + KEPT_SECONDS, until - TOKEN_EXPIRY_MARGIN))
         return token
 
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         key = (repo.lower(), tuple(sorted(permissions.items())))
         with self._lock:
-            if self._tokens.get(key, ("", 0.0))[0] == token:
+            kept = self._tokens.get(key)
+            if kept is not None and kept.value == token:
                 del self._tokens[key]
 
 

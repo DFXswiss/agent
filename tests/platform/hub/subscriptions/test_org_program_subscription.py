@@ -1740,6 +1740,33 @@ def test_a_claimed_renewal_holds_the_move_up_in_both_directions(desk: Any, kind:
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_renewal_opened_again_holds_the_move_up_for_a_limited_time(desk: Any, kind: str) -> None:
+    """A renewal the hub opened again (`hub.renewal_handover.reopened`) may be the only copy of the new refresh token,
+    and its executor drops it once the record is another owner's: the item waits as for a claim, at most as long
+    (`claims.reopened_waits`)."""
+    studio = Studio(desk)
+    admin, device = studio.promote(studio.scene.writer), studio.scene.device
+    _first_key(studio, admin)
+    own = desk.record(admin, kind, body=PROGRAM_LOGIN)
+    record_id, now = str(own["header"]["id"]), studio.hub.clock()
+    stored = admin.browser.put(f"/v1/me/credentials/{kind}", json={"record": own, "expected_version": 0})
+    assert stored.status_code == 200, stored.text
+    studio.execute(
+        "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
+        " base_version, sealed, sig, created_at, kind, generation, generation_sig, confirmed_at, confirmed_by, outcome,"
+        " confirmed_generation, reopened, reopened_at)"
+        " VALUES (%s, %s, %s, 1, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, 'gone', %s, true, %s)",
+        *(uuid7(), device.id, device.id, record_id, admin.id, b"\x00" * 64, b"\x00" * 64, now, kind),
+        *("0" * 64, b"\x00" * 64, now, device.id, "0" * 64, now),
+    )
+    job, moved = _job(studio, admin, "to_org", record_id), _sealed(studio, admin, kind, record_id, 2)
+    held = _item(studio, admin, job, moved, 1)
+    assert (held.status_code, held.json()) == IN_USE
+    studio.execute("UPDATE hub.renewal_handover SET reopened_at = %s", now - claims.FINISH)
+    assert _item(studio, admin, job, moved, 1).json() == {"state": "done", "version": 2}
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
 @pytest.mark.parametrize("direction", ["to_org", "to_user"])
 def test_a_claim_of_a_device_that_may_not_write_any_more_holds_no_move_up(desk: Any, direction: str, kind: str) -> None:
     """Follow-up to #4174: a lost device never gives its claim back. Once it left the workgroup it may write nothing for

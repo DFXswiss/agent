@@ -306,7 +306,10 @@ The review does not change files.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   A record the hub carried over to a new head names that head, so nothing asks for a new Review 1 there.
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
-  The commit status `agent/light-checks` shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The check run `agent/light-checks` of the App shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The hub also shows every run started with `workflow_dispatch` on the head as a check run of the App, `in_progress` while it runs and then with its result; it is a display, and no gate and no rule reads it as a check ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
+  Post no commit status `pending` for something that runs: GitHub draws it as the yellow dot of something that waits.
+  The one exception is a run that repeats an earlier one on the same commit: its first step replaces the earlier result by `pending`, because GitHub deletes no status and a red one must not stand for a run that goes.
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
@@ -358,7 +361,7 @@ The review does not change files.
   So the new head has no run of `release source branch`, and where the branch protection requires that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required check never passes.
   The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` or `staging` cancels the light run of the older head.
   So `develop` -> `staging` reads the light run of the newest head of `develop`, which is the head it carries, and the hub's own merge of it needs that run green.
-  Every head of `develop` also carries the commit status `light checks of develop`, so a head without a finished run shows on the release pull request as not passed ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md) names the exceptions under "Limits"); no ruleset requires it.
+  Every head of `develop` also carries the commit status `light checks of develop`, so a head for which no run goes or has finished shows on the release pull request as not passed ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md) names the exceptions under "Limits"); no ruleset requires it.
   A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
   the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
   The gate dispatches nothing for such a branch.
@@ -406,9 +409,9 @@ The review does not change files.
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
   The start on push that ADR-1478 built for that mode is no exception to this rule any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
   While that switch is off, and for a task without the mode always, the platform refuses a session's dispatch of a light check (`light_not_coordinated`).
-  GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and every heavy suite except `platform-hub-volume` posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
-  The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
-  It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
+  GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and every heavy suite except `platform-hub-volume` posts its result at its end as a commit status `... (workflow_dispatch)` on its head ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+  The gate posts that status of a light check as `error` when GitHub refuses the dispatch.
+  It posts none for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
@@ -446,7 +449,8 @@ The review does not change files.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
   The release pull request `develop` -> `staging` needs nothing more ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, and only merges through the hub wait for it, because nobody applies [main.json](docs/platform/runbooks/ci-rules/main.json) as it stands; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, and only merges through the hub wait for it, because nobody applies [main.json](docs/platform/runbooks/ci-rules/main.json) as it stands; a light check not started and a review not recorded yet are `pending`, never `failure`.
+  While nothing but running light checks is open, the gate posts no status on a head without one, because a `pending` is the yellow dot of something that waits; a status that already stands there becomes `pending` ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, and GitHub holds its first `pull_request` runs until a person approves them.
   So the automation starts the gate itself, once, by a dispatch on `staging` with the number of the pull request it opened, and nobody has to approve a held run.
@@ -552,7 +556,8 @@ The review does not change files.
   - `github.merge` merges nothing on the device: the hub asks its own merge request of the task owner under that person's merge grant, the link's opt-out and the workgroup's switch, pins its answer, and its executor merges exactly the pinned head once every condition holds.
   - An agent takes a draft out of draft once Review 1 and a clean Review 2 name exactly the current head, and asks for the merge when its instructions ask for the merge and the light checks passed on that head.
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
-  - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends the merge manager this needs, on its person's word and with that person's rights at the hub.
+  - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
+    Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
   - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, the release route, and **A person's own act** above.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
@@ -802,10 +807,10 @@ Every row of `KNOWN_OVER` names its entry and the evidence of a run that showed 
 The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a violation entry `Vn.md` of the inventory, the route file of that method and route marks it `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
 A failure of the hub's measurement itself (`Timings.failures`) fails the test.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
-The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
+The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml --ref <branch>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
 It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
-Give the branch as `ref`: its job then waits in the queue of that branch's heavy jobs, while a commit gets a queue of its own.
+It measures the branch it is started on, in the queue of that branch's heavy jobs, and refuses an input `ref` that names another one ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
 What it is not: a hosted runner is shared with other work, so an overrun in its report names the code or the machine.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
@@ -862,7 +867,8 @@ The platform tests of every light run skip that guard (`LAUNCHER_CHECK=skipped`)
 A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web checks and the release build checks.
 A person starts it for a staging head whose push run did not end green, and the release gate counts it as that head's `check`; the parts left out are covered by the required results of the jobs of `platform-web`.
 A manual run of `check` on develop or main still runs every part.
-Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
+Every heavy suite runs only on an explicit manual start: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
+Start it on the branch of the pull request itself: its first step refuses every branch that is not the head of an open pull request of this repository, except `develop`, `staging` and `main` ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md) point 9).
 Such a run enters no result by itself: `heavy-results.yml` (below) does, and otherwise a pull request with the rows of the run's reports.
 The hub's measuring run is the one start without a person: it runs the heavy test runs of `develop` every night in test VMs, never on GitHub ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md)).
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on.
@@ -914,7 +920,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
     There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
     `n/a` says that the two cannot be compared (a savepoint, a wait of a pipeline, a whole `executemany`), so it says nothing about the server.
     Such a run always ends red (`combine`), posts no commit status, and the release gate does not count it.
-    Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head.
+    Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head; it alone may run on a branch without one.
     It cancels a running `platform-runner` of the same ref, so never start it on `staging`.
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root, and the other tests marked `linux` (the terminal over a real sshd and tmux, the installation block for a new user) in the job `linux-root`; also part of `platform-runner`.
@@ -927,7 +933,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 - Suite: `platform-hub-volume`
   - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
-  - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
+  - Start by hand: `gh workflow run platform-hub-volume.yml --ref <branch>` (Actions -> platform-hub-volume -> Run workflow)
   - What sets it apart: It posts no commit status; its results are required like those of every other suite.
 
 Which heavy tests a pull request or a release needs, how they run and where their results go says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
@@ -944,6 +950,7 @@ What exists only here:
 - `gh workflow run due-tests.yml --ref <branch>` (Actions -> due-tests -> Run workflow) runs on one GitHub runner, one after the other, exactly the runs the branch touches ([ADR-2968](docs/platform/adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md)).
   With `-f runs="<run>; <run>"` it runs the named ones instead; the names are separated by `;`.
   A person starts it, or an agent on a person's order, and only after Review 1 and the light checks of the head; no event starts it, and it is no suite.
+  Start it on the branch of the pull request itself, never on a helper branch: its first step refuses every other ref, also `develop`, `staging` and `main` while they are the head of no open pull request ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
   Its job summary, its log and its artifact `due-tests` hold the lines of the runs: enter them with `python3 scripts/due_tests.py enter` in a checkout of the branch and commit the rows.
   A run that failed or cannot start there is named in the summary and stops no other; the workflow is red then, commits nothing and posts no commit status.
   A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.

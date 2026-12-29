@@ -30,9 +30,9 @@ from agent_hub.centralbuilds import jobs as centraljobs
 from agent_hub.centralbuilds import store as centralstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool
-from agent_hub.features import FEATURES, Switches
+from agent_hub.features import FEATURES, MERGE_EXECUTOR, Switches
 from agent_hub.github_budgets import hub_meter
-from agent_hub.merging import grants
+from agent_hub.merging import executor, grants, jobs, policy
 from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned, TokenUnavailable
 from agent_hub.pulls import core_repos, reader, sync
@@ -360,9 +360,10 @@ def _exchanging(case: str, calls: list[str]) -> httpx.MockTransport:
 
 def _writer_tokens(lifetime: float, now: list[float], calls: list[str]) -> github_access.InstallationTokens:
     """`InstallationTokens` on an exchange that answers exactly the asked token, expiring `lifetime` seconds after the
-    exchange (by the clock `now`)."""
+    exchange (by the clock `now`); it asks GitHub nothing else (follow-up of #4357: no read of the installation)."""
 
     def github(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST", request.url.path
         calls.append(request.url.path)
         answer = _exchange("exact", json.loads(request.content))
         answer["token"] = f"ghs_{len(calls):04d}" + "t" * 32
@@ -392,12 +393,12 @@ def test_a_writer_token_expiring_within_the_margin_is_never_used() -> None:
 
 
 def test_a_writer_token_is_exchanged_again_once_less_than_the_margin_remains() -> None:
-    """A token valid for 20 minutes is used and kept until `TOKEN_EXPIRY_MARGIN` before its expiry (not
-    `TOKEN_RENEW_SECONDS`, which is later), then exchanged again."""
+    """A token valid for 500 seconds is used and kept until `TOKEN_EXPIRY_MARGIN` before its expiry (200 seconds, before
+    `KEPT_SECONDS`), then exchanged again."""
     now, calls = [NOW_EPOCH], list[str]()
-    tokens = _writer_tokens(1200.0, now, calls)
+    tokens = _writer_tokens(500.0, now, calls)
     first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
-    now[0] += 1200.0 - github_access.TOKEN_EXPIRY_MARGIN - 1  # just over the margin left: still the kept one
+    now[0] += 500.0 - github_access.TOKEN_EXPIRY_MARGIN - 1  # just over the margin left
     assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
     assert len(calls) == 1
     now[0] += 2  # less than the margin left: exchanged again
@@ -405,6 +406,190 @@ def test_a_writer_token_is_exchanged_again_once_less_than_the_margin_remains() -
     assert second != first
     assert len(calls) == 2
     tokens.close()
+
+
+@pytest.mark.parametrize("permissions", ["write", "read"])
+def test_a_kept_token_older_than_300_seconds_is_exchanged_anew(permissions: str) -> None:
+    """Review 2 of #4357: a token valid for an hour is handed out up to `KEPT_SECONDS` (300 seconds) after its exchange
+    and never later, the writer's write token and the token of its reads alike; the next ask exchanges anew, so GitHub
+    judges the present grant. Nothing but the exchange is asked. Red on develop: kept up to `CONFIRM_SECONDS` (600
+    seconds) after the last confirmation and up to `TOKEN_RENEW_SECONDS` (1,800 seconds) in all."""
+    asked = WRITE if permissions == "write" else READ_ONLY
+    assert github_access.KEPT_SECONDS == 300.0
+    now, calls = [NOW_EPOCH], list[str]()
+    tokens = _writer_tokens(3600.0, now, calls)
+    first = tokens.token("synthetic-org/alpha", asked, org=ORG_A)
+    now[0] = NOW_EPOCH + github_access.KEPT_SECONDS - 1
+    assert tokens.token("synthetic-org/alpha", asked, org=ORG_A) == first
+    now[0] = NOW_EPOCH + github_access.KEPT_SECONDS  # 300 seconds after the exchange: no longer handed out
+    second = tokens.token("synthetic-org/alpha", asked, org=ORG_A)
+    assert second != first
+    assert calls == [calls[0]] * 2  # two exchanges, nothing else
+    tokens.close()
+
+
+READ_ONLY = {"metadata": "read", "pull_requests": "read"}
+"""The permissions of the writer's read (`merge.read`)."""
+
+
+class Installed:
+    """The organization's own installation as GitHub answers its exchanges (finding 6 of Review 2 of #4187): its
+    permissions, whether it is suspended or gone, and whether GitHub answers at all. Every other request is counted in
+    `others`, which no test lets grow (Review 2 of #4357: no read of the installation)."""
+
+    def __init__(self, now: list[float]) -> None:
+        self.now = now
+        self.permissions = {"metadata": "read", "contents": "write", "pull_requests": "write"}
+        self.suspended = False
+        self.gone = False
+        self.status = 201
+        self.down = False
+        self.others: list[str] = []
+        self.exchanges = 0
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method != "POST" or not path.endswith("/access_tokens"):
+            self.others.append(f"{request.method} {path}")
+            return httpx.Response(500, json={"message": "not asked for"})
+        self.exchanges += 1
+        if self.down:
+            raise httpx.ConnectError("down")
+        body = json.loads(request.content)
+        if self.gone:
+            return httpx.Response(404, json={"message": "Not Found"})
+        if self.suspended:
+            return httpx.Response(403, json={"message": "This installation has been suspended"})
+        if self.status != 201:
+            return httpx.Response(self.status, json={"message": "error"})
+        if any(self.permissions.get(name) not in (level, "write") for name, level in body["permissions"].items()):
+            return httpx.Response(422, json={"message": "The permissions requested are not granted"})
+        answer = _exchange("exact", body)
+        answer["token"] = f"ghs_{self.exchanges:04d}" + "t" * 32
+        answer["expires_at"] = datetime.fromtimestamp(self.now[0] + 3600, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return httpx.Response(201, json=answer)
+
+
+def _verifying(installed: Installed) -> github_access.InstallationTokens:
+    """`InstallationTokens` of the organization's own installation behind `installed`, for `synthetic-org/alpha`."""
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    return github_access.InstallationTokens(
+        found, scope, transport=httpx.MockTransport(installed.handler), clock=lambda: installed.now[0]
+    )
+
+
+def test_a_withdrawn_permission_ends_the_writers_kept_token_300_seconds_after_its_exchange() -> None:
+    """Finding 6 of Review 2 of #4187 (security), as Review 2 of #4357 decided: the organization takes `contents:
+    write` back from its own installation. The writer's kept token of it is handed out at most `KEPT_SECONDS` after its
+    exchange; then each ask exchanges anew, GitHub refuses it (`not_granted`) and nothing is kept. The token of the
+    reads, still granted, is exchanged anew as well. No request but the exchanges is sent."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    write = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    reads = tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A)
+    installed.permissions["contents"] = "read"
+    installed.now[0] = NOW_EPOCH + github_access.KEPT_SECONDS - 1
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == write  # within the bound
+    installed.now[0] = NOW_EPOCH + github_access.KEPT_SECONDS
+    for exchanges in (3, 4):  # refused and nothing kept: each ask exchanges again
+        with pytest.raises(TokenUnavailable, match="not_granted"):
+            tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+        assert installed.exchanges == exchanges
+    assert tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A) != reads
+    assert [key[1] for key in tokens._tokens] == [tuple(sorted(READ_ONLY.items()))]
+    assert installed.others == []
+    assert "ghs_" not in repr(tokens) + repr(list(tokens._tokens.values()))
+    tokens.close()
+
+
+@pytest.mark.parametrize(
+    ("refusal", "code"),
+    [("suspended", "scope_refused"), ("gone", "scope_refused"), ("error", "scope_refused"), ("down", "unreachable")],
+)
+def test_a_refused_new_exchange_keeps_nothing_and_hands_out_no_older_token(refusal: str, code: str) -> None:
+    """Review 2 of #4357: 300 seconds after the exchange GitHub refuses the new one - the installation suspended or
+    removed, a `500` - or does not answer. No older token is handed out in its place and nothing is kept, the write
+    token and the reads' token alike; each later ask exchanges again."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A)
+    if refusal == "error":
+        installed.status = 500
+    else:
+        setattr(installed, refusal, True)
+    installed.now[0] = NOW_EPOCH + github_access.KEPT_SECONDS
+    for permissions in (WRITE, READ_ONLY):
+        for _ in range(2):
+            with pytest.raises(TokenUnavailable) as refused:
+                tokens.token("synthetic-org/alpha", permissions, org=ORG_A)
+            assert refused.value.code == code
+    assert tokens._tokens == {}
+    assert (installed.exchanges, installed.others) == (6, [])
+    tokens.close()
+
+
+def test_an_unchanged_grant_costs_one_exchange_per_300_seconds_and_no_read() -> None:
+    """The budget (inventory H-02): a writer that asks every pass of 10 seconds for an hour costs 12 exchanges of its
+    permission set and nothing else."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    for second in range(0, 3600, 10):
+        installed.now[0] = NOW_EPOCH + second
+        tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    assert (installed.exchanges, installed.others) == (12, [])
+    tokens.close()
+
+
+def test_an_executor_pass_without_a_write_asks_github_nothing(pool: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4357, findings 1 and 2: on the organization's own installation the executor's passes ask GitHub
+    nothing about the writer's tokens - no read of the installation (KONZEPT E-93) -, also for ten minutes after a
+    kept token's exchange while GitHub answers nothing. Red on develop: from 300 seconds after the exchange each pass of
+    10 seconds read the installation (`verify_due`), and a failed read was asked again at the next pass."""
+    installed = Installed([NOW_EPOCH])
+    made: list[github_access.InstallationTokens] = []
+    original = github_access.InstallationTokens
+
+    def wired(found: Any, scope: Any) -> github_access.InstallationTokens:
+        tokens = original(
+            found, scope, transport=httpx.MockTransport(installed.handler), clock=lambda: installed.now[0]
+        )
+        made.append(tokens)
+        return tokens
+
+    monkeypatch.setattr(github_access, "InstallationTokens", wired)
+    # the scope's own read of the installation's repositories (H-02 and H-03 every 300 s) is not the writer's
+    monkeypatch.setattr(github_access.Scope, "refresh_installed", lambda self: None)
+    monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
+    monkeypatch.setattr(jobs._Wired, "done", False)
+    monkeypatch.setattr(jobs._Wired, "scope", None)
+    config = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR})), github_api_url=API, github_writer=True)
+    context = SimpleNamespace(pool=pool, clock=FixedClock(), config=config)
+    assert jobs.source_of(context, config) == (jobs.INSTALLATION, jobs.INSTALLATION)
+    before = (policy.current(), policy.writer())
+    try:
+        assert jobs.execute(context) == 0
+        (tokens,) = made
+        scope = jobs._Wired.scope
+        assert scope is not None
+        scope.set_installed(frozenset({"synthetic-org/alpha"}))
+        scope._listed = frozenset({"synthetic-org/alpha"})
+        tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+        installed.down = True  # GitHub answers nothing any more
+        for _ in range(60):  # ten minutes of passes, none of which writes
+            installed.now[0] += jobs.INTERVAL_SECONDS
+            assert jobs.execute(context) == 0
+        assert (installed.exchanges, installed.others) == (1, [])
+    finally:
+        closing = getattr(policy.writer(), "close", None)
+        if callable(closing):
+            closing()
+        policy.configure(assessor=before[0], writer_=before[1])
+        github_access.reset()
 
 
 @pytest.mark.parametrize("case", ["exact", *EXCHANGE_CASES])

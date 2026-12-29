@@ -1568,7 +1568,8 @@ def test_the_regular_list_decides_whether_the_primary_record_is_read(store_dsn: 
         assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
         assert await org_token(env, other) == "access-b"
         del hub.served[other], env.hub.records[(ORG_A, KIND)]
-        assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
+        # an empty list counts once the state says that the hub serves the kind
+        assert [await asked(), await asked()] == [[LIST, STATE, PRIMARY], [LIST]]
         assert await env.cache_rows() == []
 
     run_org(store_dsn, body)

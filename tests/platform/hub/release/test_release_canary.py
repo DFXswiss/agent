@@ -396,6 +396,25 @@ def test_a_record_of_an_excluded_writer_is_no_access_where_only_platform_devices
     assert _says(checkpoints)["model_access"] is True
 
 
+@BOTH
+def test_a_logged_out_subscription_of_the_organization_is_no_access_for_the_canary(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
+) -> None:
+    """The access decision of a pinned session leaves such a record out until a login is stored in it. Red before: the
+    page promised an access the canary could not start on."""
+    desk = checkpoints.outbox.desk
+    scene_release(checkpoints)
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: True)
+    walk = _walk(program, family, "subscription")
+    by_default(desk, walk)
+    record = released(desk, desk.org) if walk.program is None else program_record(desk, desk.org, "org")
+    assert _says(checkpoints)["model_access"] is True
+    desk.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", record)
+    assert _says(checkpoints)["model_access"] is False
+    desk.execute("UPDATE hub.credential SET version = version + 1, ended_version = NULL WHERE id = %s", record)
+    assert _says(checkpoints)["model_access"] is True
+
+
 def test_without_the_agent_programs_the_persons_setting_decides(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

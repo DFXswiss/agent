@@ -533,6 +533,16 @@ def _own_kind(facts: Facts, seen: Seen, asked: Asked) -> str | None:
     return _held_kind(own, keys, ended, crossing=crossing, hosted=asked.hosted)
 
 
+def bars_api_key(connection: Connection, asked: Asked) -> bool:
+    """Whether an own subscription the creator logged out of keeps a task of `auto` from an own API key: the choice
+    would take the kind of that subscription (`_own_kind`)."""
+    ahead = _ahead(connection, asked)
+    if not ahead.facts.ended:
+        return False
+    opened = owners_by_device(connection, [device.id for device in ahead.devices], {asked.user})
+    return _own_kind(ahead.facts, Seen(ahead.devices, opened, str(asked.org)), asked) != combinations.API_KEY
+
+
 def _kind(
     connection: Connection,
     asked: Asked,

@@ -15,7 +15,9 @@ Where this decision says a link "keeps the device's way" or "the device gets the
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
 The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge through their own GitHub account past these conditions ([amendment](#amendment-2026-12-28-a-persons-own-act-beside-the-merge-request)).
-Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge grant names person, repository and base without the workgroup, the merge constraints are rules of the repository instead of a published copy per workgroup, and the executor also checks that the session's workgroup or the asking person may write to the repository (amendment at the end).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, [amendment](#amendment-of-2026-12-28-adr-3765)): a merge grant names person, repository and base without the workgroup, and the merge constraints are rules of the repository instead of a published copy per workgroup.
+The executor also checks that the session's workgroup or the asking person may write to the repository.
+Amended on 2026-12-29 by the owner's decision that every admin has the same means: an admin manages merges by the role and needs no merge grant for a base that is no release branch ([amendment](#amendment-of-2026-12-29-every-admin-has-the-same-means)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -125,6 +127,8 @@ What existed before this decision:
     `task_closed` when the workgroup has no link of the pull request that auto-merge would still take (owned by an open task, without an outcome, not ended; a task that only read the pull request owns none), `no_merge_account` when the workgroup has no merge account.
     `link_conditions` when a link of the pull request has conditions of its own (approvals, named checks, a quiet time).
     The executor does not judge those conditions: auto-merge decides such a link of an open task at every report;
+  - for a request of the origin `owner`, a merge owner's pull request without a link (ADR-695 addendum of 2026-12-29), the same probes: `link_opened` when a link of any workgroup that auto-merge would take is open again (that link decides then), `no_merge_account` if the default workgroup has no merge account, `link_conditions` when a link of the pull request has conditions of its own;
+  - `owner_changed` puts a request back to `queued` without an attempt when its assessment lifted a merge owner's exemption and that person's authority no longer holds the pull request right before the write or at a look in GitHub's merge queue (ADR-695 addendum of 2026-12-29); its next claim assesses the head again under the rules of everybody else;
   - `pull_unknown` when the hub's reader no longer holds the pull request linked to the workgroup;
   - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
   - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;
@@ -151,9 +155,16 @@ What existed before this decision:
 - After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).
 - When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after one minute, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
+  Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
+  A refusal that cannot hide a merge - the first write's definite refusal, or one before any write - is recorded at once.
+  One that may hide a merge - an earlier write of the request may still have merged, or the answer to a sent enqueue was unclear and GitHub's queue no longer held it (`queue_refused`) - is decided by the hub's own synced facts alone: the reader's row merged at exactly the pinned head and the mirror of GitHub's deliveries with its merge commit (`hub.core_pull`, `hub.gh_pull`) end it `merged`.
+  Until they do it waits `queued` with `merge_unconfirmed` (`merge_unconfirmed_workflows` for a refusal for `workflows`), without an attempt and without a write.
+  After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts rules a merge out.
+  `refused` stays only where no write was sent, or where GitHub's answer is the clear refusal of exactly the write just sent with no earlier unclear one.
+  Auto-merge counts such an end as unclear against the head (`automerge.store._against_head`) and orders the open head again, so `MAX_REFUSALS` bounds its requests; a merge the facts show later leaves the pull request closed, and nothing is ordered for it.
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
-- A read that fails in a look at an enqueued request, or before a refusal of a retried request is recorded, leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it.
+- A read that fails in a look at an enqueued request leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it (since Review 2 of #4187 at 515e2272 no read comes before a refusal is recorded).
 
 ### 5. The decision engine decides, the executor obeys
 
@@ -321,3 +332,27 @@ Nothing of it is built yet; until its packages are deployed, the sections above 
   Where several workgroups with a repository differ, the strictest value holds, and admins see each difference before the cutover.
   The verdict profile has no stricter value, so an admin chooses it.
   Because this executor refuses every merge while passed verdicts are asked for or separate duties are on, an admin also chooses where the strict value would stop the merges of another workgroup.
+
+## Amendment of 2026-12-29: every admin has the same means
+
+The owner, 2026-12-29, verbatim: "er ist genauso admin wie ich, da darf es nichts geben was er kann und ich nicht".
+On that day the hub refused a merge owner's order to merge finished pull requests of another repository with `no_grant`, and the grant that was missing with `not_merge_manager`, while another admin of the same organization could set it.
+Nothing but a row of `hub.merge_manager` separated the two, and either could write that row for themself.
+This amends sections 1, 2, 4 and 6 and the amendment of 2026-12-18; every other section stays as it is.
+
+- **Managing** (sections 1 and 6): every active admin of the organization sets and revokes grants and freezes and thaws, by the role and without a row (`merging.managers.is_manager`).
+  A merge manager stays the way to give this right to a member who is no admin; an admin appoints and ends one as before.
+  A member who is neither is refused `403 forbidden` with the reason `not_merge_manager`, and a session `403 mode_needs_instruction`.
+- **Requesting** (sections 1 and 2): an active admin needs no grant for their own request into a base that is no release branch (`merging.grants.admin_merges`).
+  Release branches are `staging`, `main` and every name of the organization's own list ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md), `hub.org_release_branches`; without that row every branch counts as one).
+  Such a request names no grant (`grant_id` null, migration `20261229150000_admin_merge_request`), also where one exists, so revoking that grant stops nothing the role allows.
+  A merge owner (ADR-695) is always an active admin, so this covers them in every repository the hub keeps for the organization.
+- **Before the write** (section 4): the executor asks the same again for a request without a grant.
+  An admin who lost the role, or a base that became a release branch, ends it `rights_lost`.
+- **Unchanged**: every check of the head, `wg:write` in the workgroup, the freeze, the link to a task and the release route.
+  A request of a session (`github.merge`, [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)) still needs a grant of its task owner, also of an admin, so no agent gains a right.
+- **Why this gives nobody more power**: an admin could already appoint themself and then grant themself every base.
+  The two steps protected nothing and made equal admins differ by what each had clicked.
+- **Alternative rejected**: a row for every admin written by a migration and with every new admin.
+  It would be a second copy of the role that can drift from it, which is the defect itself.
+- Measured in `test_merge_managers_timing.py` and `test_merging_timing.py` of `tests/platform/hub/merging` (ADR-1191).
