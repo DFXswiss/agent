@@ -1456,6 +1456,40 @@ def test_a_newer_failure_stays_beside_an_older_success_when_the_waiting_one_goes
     assert _results(github) == ["success", "failure"]
 
 
+@pytest.mark.parametrize("scene", ["taken", "refused", "late"])
+def test_a_pending_after_a_newer_failure_lets_no_older_success_follow(tmp_path: Path, scene: str) -> None:
+    """Reviews 1 and 2 of #4148 (security): 8 passed, the `failure` of 7 waits and GitHub takes a newer one of 9. A new
+    pull request 10 then reports a `pending`, which GitHub has `taken` or `refused`, or which it took before it took the
+    `failure` of 9 (`late`). A `pending` is no result: when 7, 9 and 10 close, 8 does not post its older `success`."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    link.finish(checks[9], "failed")
+    github.fail["status"] = ["server_error"] * (2 if scene == "late" else 1)  # the `failure` of 7, and first that of 9
+    _tick(control, poll=False)
+    link.pulls[10] = PR_OWNER
+    github.open = [*github.open, Pull(10, SHA, "main")]
+    github.fail["status"] = ["server_error"] * (100 if scene == "refused" else 0)
+    asyncio.run(control.poll())
+    assert (_of(github, SHA, "agent/unit")[-1][0] == "pending") == (scene != "refused")
+    if scene == "late":
+        github.fail["status"] = ["server_error"]
+        _tick(control, poll=False)
+    assert _waiting(control) == [("failure", 7)]
+    assert _results(github) == ["success", "failure"]
+    github.open = [pull for pull in github.open if pull.number == 8]
+    asyncio.run(control.poll())
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github)[:2] == ["success", "failure"]
+    assert "success" not in _results(github)[1:]
+    assert _of(github, SHA, "agent/unit")[-1][0] in {"failure", "error"}
+
+
 @pytest.mark.parametrize("ending", ["expired", "closed"])
 def test_a_newer_failure_of_a_closed_pull_request_stays_when_the_waiting_one_goes(tmp_path: Path, ending: str) -> None:
     """Review 2 of #4148 (security): 8 passed and the `failure` of 7 waits. GitHub takes a newer `failure` of 9, and 9
@@ -1594,7 +1628,7 @@ def test_a_success_is_kept_only_while_an_older_failure_may_give_way_to_it(tmp_pa
     for _ in range(2):
         _tick(control)
     assert control.passed == {}
-    assert control.settled == set()
+    assert control.settled == {}
 
 
 def test_a_success_that_is_not_posted_replaces_no_failure(tmp_path: Path) -> None:
