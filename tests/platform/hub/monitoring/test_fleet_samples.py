@@ -934,7 +934,7 @@ def test_a_build_between_two_pages_by_name_moves_no_device(direction: str) -> No
     named = {**long, 5: "mini", 6: "mini", 7: "zz"}
 
     def page(names: dict[int, str], before: str | None = None, limit: int = 1) -> tuple[list[int], str | None]:
-        devices = [
+        devices: list[dict[str, Any]] = [
             {
                 **{"device_id": f"0190f000-0000-7000-8000-00000000000{number}", "host_name": name, "kind": "org"},
                 **{"state": "active", "online": True, "pause": None, "capacity_low": False, "latest": None},
