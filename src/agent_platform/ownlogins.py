@@ -27,15 +27,13 @@ from typing import Any
 
 from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
-from agent_platform.credentials import ReadFirst, Told, put_record, whom
+from agent_platform.credentials import FULL_LOGIN, ReadFirst, Told, lost_renewal, put_record, whom
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.quota.program_account import account_of
 
 COMPARISONS = 3
 """How often a login is compared with the own records while the one that holds it changes before the write."""
-FULL_LOGIN = "oauth_login"
-"""The kind of a login that renews itself."""
 
 
 def token_digest(token: str) -> str:
@@ -147,7 +145,9 @@ def into(
     """Write `login` into the own record `held` of `kind` by its ID, with everything its owner set on it and nothing
     more: one that seals no use stays without, since a further record is released only by its owner's choice. None when
     the record is not in the state it was compared in any more, or gone: nothing is written then. `verified`: the
-    provider named the account of the login's address."""
+    provider named the account of the login's address. The answer names whom the record serves and that it held a login
+    that renewed itself (`credentials.lost_renewal`), by the body the last attempt replaced; so does the
+    `addresses_incomplete` of a login that is stored."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     # the address as the record names it, which this write leaves; for a record that names none the one the provider
@@ -156,9 +156,12 @@ def into(
     known = subaddresses.body_address(kind, dict(login))
     email = held.email or (known if verified else None) or held.address or known
     use: dict[str, Any] = {}
+    lost: dict[str, str] = {}
 
     def edit(body: dict[str, Any]) -> None:
         kept = {name: body[name] for name in subscriptions.KEPT if name in body}
+        lost.clear()
+        lost.update(lost_renewal(body))
         body.clear()
         body.update({**login, **kept})
         if "email" in login:  # else the token itself names the address
@@ -172,9 +175,11 @@ def into(
     except PlatformError as error:
         if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
             return None
-        subaddresses.add_stored(error, stored=True, email=email, use=use)
+        # its `next` stays the command that stores the addresses still due
+        said = {name: value for name, value in whom(held.id, use).items() if name != "next"}
+        subaddresses.add_stored(error, stored=True, email=email, **lost, **said)
         raise
-    return {"stored": True, **stored, "email": email, **whom(held.id, use)}
+    return {"stored": True, **stored, "email": email, **lost, **whom(held.id, use)}
 
 
 def store_token(

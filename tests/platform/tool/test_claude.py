@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from agent_doubles.login_cli import codes
-from agent_platform import claude, ownlogins, subaddresses, subscriptions
+from agent_platform import claude, credentials, ownlogins, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
@@ -62,9 +62,12 @@ def stored_body(hub: HubFake, user: User, kind: str = claude.KIND) -> dict[str, 
 
 
 def _told(record_id: str, use: object = "own_sessions") -> dict[str, Any]:
-    """What an answer says of the record that holds the login (`credentials.whom`)."""
+    """What an answer says of the record that holds the login (`credentials.whom`); `use` names the own sessions or
+    leaves them out."""
     step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
-    return {"subscription_id": record_id, "use": use, "next": step}
+    if use == "own_sessions":
+        return {"subscription_id": record_id, "use": use, "next": step}
+    return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": credentials.OWN_LOGIN + step}
 
 
 def _first_id(hub: HubFake, user: User) -> str:
@@ -899,10 +902,12 @@ def test_an_own_record_of_another_login_is_kept_unless_replace(  # noqa: PLR0917
             "setup_token_kept",
             LOCAL_ADDRESS,
         )
-        assert document["subscription_id"] == held
+        assert document | _told(held, CHOSEN["use"]) == document
+        assert "replaced" not in document  # nothing was
     assert len(profile.requests) == 2  # the address is compared once the provider was asked, by each command
     assert stored(hub, account, held)["kind"] == kind
-    assert tool.run("claude", "sync", "--replace")[1]["stored"] is True
+    document = tool.run("claude", "sync", "--replace")[1]
+    assert (document["stored"], document.get("replaced")) == (True, None if refresh is None else "oauth_login")
     body = stored(hub, account, held)
     assert (body["kind"], body["token"], body["use"]) == ("login_token", TOKEN, CHOSEN["use"])
     assert "refresh_token" not in body

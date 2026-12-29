@@ -1937,7 +1937,11 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # false: it is not released for your user's own sessions; `next` says what
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
-                                             # answer names that one, and its `use` stays as it is
+                                             # answer names that one, and its `use` stays as it is; when that leaves
+                                             # the own sessions out, `next` names the login that serves them first.
+                                             # `replaced` `oauth_login`: the token took the place of a login that
+                                             # renewed itself, which this subscription does not do any more: tell your
+                                             # user; a new login on a device renews itself again
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox

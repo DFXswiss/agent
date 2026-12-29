@@ -1471,6 +1471,15 @@ The answer also named the subscription, its use and the command that changes it 
    An organization's record is never written this way.
    The hub refuses an account that already is an organization's (`subscription_duplicate_account`) at the write of a primary record alone, for both programs.
    A further record is no such duplicate, since it never comes first in the selection.
+6. **The answer names a login that renewed itself and was replaced.**
+   The token takes the place of a full login with its refresh token, so the record does not renew itself any more, and nothing said so.
+   The answer has `replaced` with the kind of that login, `oauth_login`, for both programs, for a primary and a further record, and also when only an address is still due.
+   It comes from the body the stored write replaced, so nothing is read for it; a login that had lost its refresh token before is not named.
+   The web says the same after a token was saved (`StoredCredential.replacedLogin`), and what is written stays as in the points above.
+7. **When the use of a further record leaves the own sessions out, the next step names what gives them a login.**
+   The answer has `own_sessions` false beside the `use`, and `next` names `claude login` and `program login` before the command that releases the record to an organization.
+   That command cannot name the own sessions, and "My subscriptions" offers them only for a record whose use names them already.
+   A login without an ID finds no primary record then and stores one, which serves them.
 
 What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
 The web writes the primary record of either program and looks for no further one.
@@ -1531,7 +1540,8 @@ The primary records are alike since the sections above; this one closes what was
    A reviewer on its task's program stores none and is placed only on a device that opens its access, at its request and at every retry; it may still run beside its parent when that device opens it.
    A reviewer of the first program beside a task of another one names the devices of its subscription as well (`review_child.opened`).
    Since then the records of both programs are judged before their reviewer exists, each per kind of device (`review_child._verified`).
-   The kinds are those of every session device of the organization, also of one that lacks the program: a login that works only there gives the reason `no_device`, and only one that works on none gives `credential`.
+   The kinds are those of every session device of the organization, also of one that lacks the program: a login that works only there gives the reason `no_device`, and one that works on none gives `credential`.
+   A login of the operator's pool alone is the exception: it is judged as on a platform device, so in an organization without one it gives `no_device` as well.
    While none is usable it names no device, because the base's model is the last one a review has: it starts, and its access decision says what it waits for.
    One on an API key keeps that key at every retry.
    In a test workgroup a retry never falls back to the first program, as a request does not: without an access or a device the reviewer ends, and the parent's next request is judged anew.

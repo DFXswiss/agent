@@ -307,12 +307,14 @@ def login_with(kind: str, **words: Any) -> dict[str, Any]:
 
 def told(hub: HubFake, user: User, kind: str, *, own: bool, version: int = 2) -> dict[str, Any]:
     """The whole answer to a token entered by hand whose record serves the own sessions (`own`) or not, the same for
-    every provider but for its kind."""
+    every provider but for its kind. A token over the login of `login_with`, which renews itself, says that it replaced
+    one; a first version replaced none."""
     record_id = hub.credentials[(user.id, kind)]["record"]["header"]["id"]
     serves = {"use": "own_sessions", "next": f"agent-platform subscriptions use --id {record_id} --org <org_id>"}
     left_out = {"own_sessions": False, "next": credentials.CHOOSE_USE}
     said = {"stored": True, "version": version, "kind": kind, "subscription_id": record_id, "email": "seat@example.com"}
-    return {"ok": True, **said, **(serves if own else left_out)}
+    replaced = {"replaced": "oauth_login"} if version > 1 else {}
+    return {"ok": True, **said, **replaced, **(serves if own else left_out)}
 
 
 OTHERS = {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}
@@ -510,6 +512,10 @@ def test_a_token_entered_by_hand_goes_into_the_own_record_of_its_account(
     said = {"stored": True, "version": 2, "kind": subscription_kind, "email": "seat@example.com"}
     expected = {**said, **credentials.whom(held, words.get("use", NOBODY))}
     assert (code, answer | expected) == (0, answer), answer
+    # its use leaves the own sessions out: a login of their own comes before the command for an organization
+    assert (answer["own_sessions"], "replaced" in answer) == (False, False)
+    assert answer["next"].startswith(credentials.OWN_LOGIN)
+    assert answer["next"].endswith(f"agent-platform subscriptions use --id {held} --org <org_id>")
     assert further_body(hub, account, held) == {**new, **words}
     assert version_of(hub, other) == 1
     assert (account.id, subscription_kind) not in hub.credentials
@@ -566,12 +572,92 @@ def test_of_two_own_records_of_the_account_one_takes_the_token(  # noqa: PLR0917
 
 
 @each_kind()
-def test_a_full_login_alone_of_its_account_takes_the_token(
+@pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
+@pytest.mark.parametrize("own", [True, False])
+def test_a_full_login_alone_of_its_account_takes_the_token(  # noqa: PLR0917 - the cases
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    own: bool,
+    due: bool,
+    subscription_kind: str,
+) -> None:
+    """The answer names that the login it replaced renewed itself, and whom the record serves, also when an organization
+    did not get the address yet."""
+    acme, key = team(tool, "Acme"), subaddresses.Opener.key
+    use = {"pool": False, "orgs": [account.id] if own else [OTHERS["orgs"][0]]}
+    login = {**full_login(subscription_kind), "use": use}
+    if due:
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+        # the same token in a record that names no address, as each provider's form leaves it out
+        nameless = {"email": None} if "email" in body_of(subscription_kind) else {}
+        login = {**{name: value for name, value in login.items() if name != "email"}, "token": STORED_TOKEN, **nameless}
+    held = further(hub, account, subscription_kind, login)
+    token = STORED_TOKEN if due else pasted(subscription_kind)["token"]
+    code, answer = paste(tool, subscription_kind, token)
+    body = further_body(hub, account, held)
+    assert (body["token"], body["use"], "refresh_token" in body) == (token, use, False)
+    shown = {"pool": False, "own": True, "orgs": []} if own else use
+    expected = {"stored": True, "version": 2, "replaced": "oauth_login", **credentials.whom(held, shown)}
+    if due:
+        assert (code, answer["reason"]) == (1, "addresses_incomplete")
+        assert "subscriptions addresses" in answer["next"]
+        expected["next"] = answer["next"]
+    assert answer | expected == answer
+    assert ("own_sessions" in answer, code) == (not own, int(due))
+
+
+@each_kind()
+@pytest.mark.parametrize("primary", [True, False])
+def test_only_a_login_that_renewed_itself_is_named_as_replaced(
+    tool: Tool, hub: HubFake, account: User, primary: bool, subscription_kind: str
+) -> None:
+    """A login the provider refused to renew holds no refresh token any more, so nothing is lost with it."""
+    ended = {**full_login(subscription_kind), "relogin": "renewal_refused"}
+    del ended["token"], ended["refresh_token"]
+    if primary:
+        seal(hub, account, subscription_kind, ended)
+    else:
+        further(hub, account, subscription_kind, ended)
+    code, answer = paste(tool, subscription_kind, pasted(subscription_kind)["token"])
+    assert (code, answer["stored"], answer["version"], "replaced" in answer) == (0, True, 2, False), answer
+
+
+@each_kind()
+def test_the_replaced_login_is_the_one_of_the_last_attempt(
     tool: Tool, hub: HubFake, account: User, subscription_kind: str
 ) -> None:
-    held, new = further(hub, account, subscription_kind, full_login(subscription_kind)), pasted(subscription_kind)
-    assert paste(tool, subscription_kind, new["token"])[1]["subscription_id"] == held
-    assert further_body(hub, account, held) == new
+    """Another device logs in between the read and the write: the token replaced its full login, not the pasted one the
+    first attempt read."""
+    slot = (account.id, subscription_kind)
+    seal(hub, account, subscription_kind, pasted(subscription_kind, "old"))
+    record_id = hub.credentials[slot]["record"]["header"]["id"]
+    attempts: list[Any] = []
+
+    def conflict(body: Any, _request: Any) -> tuple[int, Any] | None:
+        attempts.append(body)
+        if len(attempts) > 1:
+            return None
+        header = new_header(
+            id=record_id,
+            owner=account.id,
+            kind=subscription_kind,
+            version=2,
+            epoch=1,
+            author=account.id,
+            ts=now_ms_text(),
+        )
+        changed = body_json(full_login(subscription_kind))
+        record = seal_credential(account.cred_keys[1], header, changed, account.identity.sig)
+        hub.credentials[slot] = {"record": record, "version": 2}
+        return 409, {"error": "version_conflict"}
+
+    hub.hooks[("PUT", f"/v1/me/credentials/{subscription_kind}")] = conflict
+    code, answer = paste(tool, subscription_kind, pasted(subscription_kind)["token"])
+    assert (code, answer["version"], answer.get("replaced"), len(attempts)) == (0, 3, "oauth_login", 2), answer
 
 
 @each_kind()

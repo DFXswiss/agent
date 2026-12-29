@@ -30,7 +30,8 @@
 //   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new token of a
 //   subscription of either kind keeps the owner's words and the mailbox of the record it replaces (`withKept`,
 //   PR-3381), as every login on a device does, and names its owner when it has a name or a note and serves them (`withSaidUse`).
-//   `storeCredential` says as well whether the stored login serves the own sessions, by the body it sealed.
+//   `storeCredential` says as well whether the stored login serves the own sessions, by the body it sealed, and whether
+//   it replaced one that renewed itself, by the body it opened for that.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
@@ -915,6 +916,17 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
  *  names, never the replaced record's. */
 const KEPT: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 
+/** Whether the subscription `body` holds a login that renews itself: one made on a device, with its refresh token. */
+const renews = (body: Record<string, unknown>): boolean =>
+  body.kind === 'oauth_login' && typeof body.refresh_token === 'string';
+
+/** What a write seals (`content`), and whether it takes the place of a login that renewed itself while the new one does
+ *  not (`replacedLogin`). */
+interface Content {
+  readonly content: unknown;
+  readonly replacedLogin: boolean;
+}
+
 /** `body` with the words of the stored record it replaces (`KEPT`) and whom it serves by them (`withSaidUse`), never
  *  more: one with a name and no use may be measured only, and a new token does not release it. A record that does not
  *  open is replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no
@@ -925,19 +937,22 @@ async function withKept(
   body: unknown,
   stored: unknown,
   { keys, owner }: { readonly keys: readonly OwnKey[]; readonly owner: string },
-): Promise<unknown> {
-  if (!isSubscriptionKind(kind) || stored === null) return body;
-  let previous: unknown;
+): Promise<Content> {
+  const alone = { content: body, replacedLogin: false };
+  if (!isSubscriptionKind(kind) || stored === null) return alone;
+  let previous: Record<string, unknown>;
   try {
-    previous = (await openRecord(context, kind, stored, keys)).body;
+    previous = (await openRecord(context, kind, stored, keys)).body as Record<string, unknown>;
   } catch (error) {
     const { me, orgs } = context.store.getState();
     const ids = meOrgs(me.profile).map((item) => item.org_id);
     if (openCode(error) === 'author_not_writer' && logsIncomplete(orgs, ids)) throw error;
-    return body;
+    return alone;
   }
-  const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => KEPT.includes(name));
-  return withSaidUse(kind, { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) }, owner);
+  const login = body as Record<string, unknown>;
+  const kept = Object.entries(previous).filter(([name]) => KEPT.includes(name));
+  const content = withSaidUse(kind, { ...Object.fromEntries(kept), ...login }, owner);
+  return { content, replacedLogin: renews(previous) && !renews(login) };
 }
 
 /** The record a write read first, over all its attempts: a later attempt that finds another record in its place is
@@ -1026,10 +1041,12 @@ async function signedTime(context: RequestsContext, kind: CredentialKind, stored
 }
 
 /** What a write stored: the new version, and for a subscription whether the body it sealed serves the own sessions of
- *  its owner (`leavesOwnOut`), so nobody reads the record again to say so; true for every other kind. */
+ *  its owner (`leavesOwnOut`), so nobody reads the record again to say so; true for every other kind. `replacedLogin`: it
+ *  took the place of a login that renewed itself, which the new one does not (`Content`). */
 export interface StoredCredential {
   readonly version: number;
   readonly ownSessions: boolean;
+  readonly replacedLogin: boolean;
 }
 
 /** Stores `body` over the record that was read. */
@@ -1051,7 +1068,8 @@ async function putOver(
   const address = isSubscriptionKind(kind)
     ? await addressFields(state, sealedFor, bodyEmail(kind, body), [], ownOrgs(state))
     : {};
-  const content = await withKept(context, kind, body, stored, { keys: owned.opening, owner: userId });
+  const sealing = { keys: owned.opening, owner: userId };
+  const { content, replacedLogin } = await withKept(context, kind, body, stored, sealing);
   const record = await sealRecord({
     id,
     owner: userId,
@@ -1071,7 +1089,7 @@ async function putOver(
   const answer = await putKnown(context, `/v1/me/credentials/${kind}`, put);
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   const leftOut = isSubscriptionKind(kind) && leavesOwnOut(kind, content as Record<string, unknown>, userId);
-  return { version: expected + 1, ownSessions: !leftOut };
+  return { version: expected + 1, ownSessions: !leftOut, replacedLogin };
 }
 
 /** Stores `body` as the user's `kind` credential (module comment); returns the new version. */
