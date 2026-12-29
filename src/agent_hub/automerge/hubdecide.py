@@ -96,7 +96,8 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, NamedTuple
@@ -157,8 +158,9 @@ class Waiting(NamedTuple):
        read no longer finished, only while `seen` is at most m. Otherwise the entry holds a newer read, and the pass
        leaves it as it is. Every pass that read it finished raises `seen` to its mark.
     3. What a pass wrote to the database itself it writes whatever the entry holds: one it handed an attempt of is
-       asked in turn (`live`) on the newer of both builds, with the turn after the hand-over's commit; one of which it
-       took an attempt's outcome and ordered nothing is due now on the newer build when it was not due, its mark kept.
+       asked in turn (`live`) on the newer of both builds, with the turn `_settle` takes after the hand-over's commit;
+       one of which it took an attempt's outcome and ordered nothing is, only where rule 2 leaves the entry to a newer
+       read, due now on the newer build when it was not due, its mark kept (elsewhere rule 2 settles it).
     4. A pass that reached no link of a due entry leaves it as it was - its place, due now or due again, its mark -
        unless it read a newer build or it is a build's own pass, whose build may carry facts under the same build time
        (`hubfacts._carry`): that pass takes its build as `_enter` takes a newer one and writes its mark.
@@ -198,11 +200,12 @@ class Waiting(NamedTuple):
     settled: int = 0
     """The highest mark written into it (rules 1 and 2): the mark of the pass that last settled it, a turn that pass
     took before its snapshot began - not the turn at which it settled (Review 1 of #4320 at 3eb9e02f) -, or, for one
-    that pass handed an attempt of, the turn after the hand-over's commit (Review 1 of #4320 at 2fed9df8); 0: no pass
+    that pass handed an attempt of, the turn `_settle` takes after the hand-over's commit (rule 3, Review 1 of #4320 at
+    2fed9df8); 0: no pass
     did. A pass with a lower mark leaves it as it is but for rule 3 (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
     seen: int = 0
-    """The highest mark of a read that found it finished (rule 2): a pass that read it, whether it reached it or not, and
-    the windows that found it (`_enter`); never below `settled`. A pass with a lower mark that reads it no longer
+    """The highest mark of a read that found it finished (rule 2): a pass that read it, whether it reached it or not,
+    and the windows that found it (`_enter`); never below `settled`. A pass with a lower mark that reads it no longer
     finished leaves it in the list, so no older read removes what a newer one found (Review 1 of #4320, finding 6)."""
 
 
@@ -345,7 +348,8 @@ after `DECIDE_PER_PASS` decided links or `HAND_OVERS_PER_PASS` tried hand-overs,
 included (`store.decide` counts a try before the queue answers), or at another transaction's lock (`AuditHeld`) but
 at the first place, which it sets aside; one
 it split is due now with its turn (`_settle`), and the next sweep skips the links it decided of it while build and
-generation are the same (`Waiting.decided`); one it took and did not reach stays as it was. Each pass takes the
+generation are the same (`Waiting.decided`); one it took and did not reach stays as it was, unless it read a newer
+build of it or it is a build's own pass (`Waiting` rule 4). Each pass takes the
 newest build and then the longest due (`_taken`), so a pull request that turns ready with the newest build comes in
 the first sweeps whatever else is due, and the rest keeps the order in which it became due. The simulations prove
 these bounds, and no others are claimed: in the scenes of `test_hubdecide_order.py` - a freeze ended, a restart, a
@@ -1106,18 +1110,51 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
     now = clock()
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
     mark = _mark()  # before the snapshot: what another pass settles after it is kept (`_settle`)
+    read = _read_pass(transaction, pool, now, mark, pulls)
+    went = _decide_links(pool, read, now, pulls=pulls, patient=patient)
+    _settle(read, went.decided, went.ordered, now, generation, mark=mark, ended=went.ended)
+    handed = went.handed + _decide_unlinked(transaction, pool, now, pulls)
+    if handed:
+        wake(EXECUTE_JOB)
+        LOG.info("automerge.hub_decide handed=%d", handed)
+    return handed
+
+
+Opener = Callable[[Any], AbstractContextManager[Connection]]
+"""The hub's pool helper `agent_hub.db.pool.transaction`, which `decide_finished` imports and hands to its helpers."""
+
+
+@dataclass
+class _Went:
+    """What the links of one pass came to (`_decide_links`), for `_settle` and the count of `decide_finished`."""
+
+    tried: list[bool] = field(default_factory=list)
+    """The hand-overs the pass tried, shared by its links (`_decide_one`)."""
+    handed: int = 0
+    """The attempts handed to the merge executor."""
+    decided: set[Key] = field(default_factory=set)
+    """Every link the pass went through, whatever it decided."""
+    ordered: set[Pull] = field(default_factory=set)
+    """The pull requests of which the pass handed an attempt over."""
+    ended: set[Pull] = field(default_factory=set)
+    """The pull requests of which the pass took an attempt's outcome."""
+
+
+def _read_pass(transaction: Opener, pool: Any, now: datetime, mark: int, pulls: Collection[Pull] | None) -> Read:
+    """The reads of a pass in one snapshot (`decide_finished`, `transaction` its pool helper): the windows and the live
+    attempts in a sweep, then the candidates."""
     with transaction(pool) as connection:
         connection.execute(SNAPSHOT)
         connection.execute(NO_JIT)
         if pulls is None:
             _scan(connection, now, mark=mark)
             _asked_live(connection)
-        read = _candidates(connection, now, pulls)
-    tried: list[bool] = []
-    handed = 0
-    decided: set[Key] = set()  # every link the pass went through, whatever it decided
-    ordered: set[Pull] = set()
-    ended: set[Pull] = set()
+        return _candidates(connection, now, pulls)
+
+
+def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pull] | None, patient: bool) -> _Went:
+    """Decide the links the pass read, in their order (`decide_finished`), until a bound or a lock ends the pass."""
+    went = _Went()
     # the first place of a sweep (`_taken`): the newest build, set aside at a lock or its share of hand-overs
     first = read.taken[0] if pulls is None and len(read.taken) > 1 else None
     aside: set[Pull] = set()
@@ -1125,13 +1162,13 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
         if pull in aside:
             continue
         share = HAND_OVERS_PER_PASS - 1 if pull == first else HAND_OVERS_PER_PASS
-        if len(tried) >= share:
+        if len(went.tried) >= share:
             if pull == first:  # its share used: one try is always left for the longest due
                 aside.add(pull)
                 continue
             break
         try:
-            events = _decided(pool, key, now, tried, patient=patient)
+            events = _decided(pool, key, now, went.tried, patient=patient)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             # another transaction holds the audit lock or the link's row: this link's transaction is rolled back; the
             # next pass (`SWEEP_SECONDS`) decides it and the rest of this one, which stay due at their place. A lock
@@ -1140,30 +1177,36 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
                 aside.add(pull)
                 continue
             break
-        decided.add(key)
-        if events is REMOVED or events is None:
-            continue
-        for event in events:
-            metrics.count(event)
-        if OUTCOMES.intersection(events):
-            ended.add(pull)  # this pass took the outcome of an attempt of it: settled here whoever settled it before
-        if "ordered" not in events:
-            # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
-            # nothing on these facts
-            if store.READIED in events:
-                wake(READY_JOB)
-            continue
-        ordered.add(pull)  # its attempt is live now: asked in turn whether it ended (`_asked_live`)
-        handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
-    _settle(read, decided, ordered, now, generation, mark=mark, ended=ended)
+        went.decided.add(key)
+        if events is not REMOVED and events is not None:
+            _count(went, pull, events)
+    return went
+
+
+def _count(went: _Went, pull: Pull, events: list[str]) -> None:
+    """Note what one kept decision of the pass did (`_decide_links`)."""
+    for event in events:
+        metrics.count(event)
+    if OUTCOMES.intersection(events):
+        went.ended.add(pull)  # this pass took the outcome of an attempt of it: settled here whoever settled it before
+    if "ordered" not in events:
+        # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
+        # nothing on these facts
+        if store.READIED in events:
+            wake(READY_JOB)
+        return
+    went.ordered.add(pull)  # its attempt is live now: asked in turn whether it ended (`_asked_live`)
+    went.handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
+
+
+def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Collection[Pull] | None) -> int:
+    """After the links (`decide_finished`, `transaction` its pool helper): the pull requests without a link
+    (`agent_hub.automerge.unlinked`); the attempts handed over."""
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)
     seen: list[tuple[UUID, int]] = []
-    handed += unlinked.decide(pool, now, owned, seen)
+    handed = unlinked.decide(pool, now, owned, seen)
     _advance(windows, seen)
-    if handed:
-        wake(EXECUTE_JOB)
-        LOG.info("automerge.hub_decide handed=%d", handed)
     return handed
 
 
