@@ -24,7 +24,10 @@ the organizations for which a subscription may serve the session -
   the verified log
   (`orgs.book.private_refusal`: private, the owner its only active user member - the test of the main orchestrator's
   keys, ADR-082 section 9.6): every organization of the verified logs this device acts in where the owner is an
-  active user member (`orgs.book.user_member`).
+  active user member (`orgs.book.user_member`);
+- besides, for every session with an owner: that person's own sessions (`operator.own`, ADR-1882, "Built: the own
+  sessions as a use"), for which only a record of that person whose sealed use names the person serves
+  (`operator.sealed_allows`) - no organization, and no membership is asked for it.
 
 `model.ordered.entry` and the renewal of `model.gateways` then check the ordered entry against these organizations:
 the hub's list must release it for one of them, and the sealed use must allow that one. They test membership; they
@@ -51,6 +54,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.model import operator
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.orgs.book import OrgBook, admin_member, book_for, private_refusal, user_member
 from agent_runner.orgs.db import session as store_session
@@ -137,11 +141,14 @@ async def served_for(
     owner_id: str | None,
     desired: Mapping[str, Any] | None = None,
 ) -> frozenset[str]:
-    """The organizations a subscription may serve the session for (module docstring): its own, for a session of an
+    """What a subscription may serve the session for (module docstring): the own sessions of its owner
+    (`operator.own`), and the organizations - its own, for a session of an
     admin's private organization while the hub's switch is on those its owner is an active admin of
     (`private_served`, by `desired` or the daemon's newest desired state), and for the hosted orchestrator's main
     session those its owner is an active user member of."""
     own = frozenset({org_id}) | private_served(context, org_id, owner_id, desired)
+    if owner_id is not None:
+        own |= {operator.own(owner_id)}
     if depth != 0 or owner_id is None or context is None:
         return own
     book = _book(context)
