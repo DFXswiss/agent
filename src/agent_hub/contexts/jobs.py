@@ -21,7 +21,11 @@ also when no report arrives after its agent went idle (`completion.pulls_ended`)
 `contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch
 `pr_outcomes_compare` or `pr_outcomes_book` is on, derives the outcome of every covered link from the hub's own state
 and keeps it beside the booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books only while `pr_outcomes_book` is on
-(second slice, `agent_hub.tasks.hub_booking`)."""
+(second slice, `agent_hub.tasks.hub_booking`).
+
+`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS`, after a member's change of a
+link and once before the hub serves requests, stores the state of each linked pull request and the figures of each
+workgroup's links (`agent_hub.contexts.linkstates`)."""
 
 from __future__ import annotations
 
@@ -31,7 +35,7 @@ from functools import partial
 from typing import Any
 
 from agent_hub.attention import store as attention
-from agent_hub.contexts import watch
+from agent_hub.contexts import linkstates, watch
 from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
@@ -152,4 +156,5 @@ JOBS = (
     Job("contexts.pr_watch_outcomes", UNTOLD_INTERVAL_SECONDS, pr_watch_outcomes),
     Job("contexts.pulls_done", UNTOLD_INTERVAL_SECONDS, pulls_done),
     Job("contexts.pr_outcomes_compare", hub_outcomes.INTERVAL_SECONDS, hub_outcomes.sweep),
+    Job(linkstates.JOB, linkstates.SECONDS, linkstates.LinkStates(), at_start=True, wakeable=True),
 )

@@ -105,6 +105,8 @@ NOT_PROJECTED = frozenset(
         "model_name",
         "operation_count",
         "operation_count_delta",
+        "pr_link_figure",
+        "pr_link_state",
         "session_figure",
         "session_figure_delta",
         "session_open_count",
@@ -137,6 +139,9 @@ fold of the job `analysis.session_figures`, migrations `20261226123000_session_f
 `20261227073010_session_figure_locked`).
 Neither is `task_figure` a projection to compare: the job `consumption.task_figures` computes the figures of the tasks
 again all the time, those of a running session with the hub clock (migration `20261229023000_task_figures`).
+Nor are the states and figures of the linked pull requests `pr_link_state` and `pr_link_figure`: the job
+`contexts.link_states` works them out again all the time, their ages with the hub clock (migration
+`20261229143000_pr_link_state`).
 Nor is `model_name`: the job `models.names` writes it from the configuration (migration `20261229060700_model_name`).
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and

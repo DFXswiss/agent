@@ -25,7 +25,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["pr_link_milestones", "O", ["row", "insert", "delete"], "milestone_pr_state_kept"],
-    ["pr_link_milestones_outcome", "O", ["row", "update"], "milestone_pr_state_kept"]
+    ["pr_link_milestones_outcome", "O", ["row", "update"], "milestone_pr_state_kept"],
+    ["pr_link_state_new", "A", ["row", "insert"], "pr_link_state_new"]
   ],
   "notes": {
     "columns": [
@@ -41,7 +42,8 @@
       "the links marked with the oldest link of their pull request, migration 20261222135500_pr_link_same"
     ],
     "triggers": [
-      "the kept state of the link's pull request in its milestones (migration 20261226105659_milestone_pr_state)"
+      "the kept state of the link's pull request in its milestones (migration 20261226105659_milestone_pr_state)",
+      "pr_link_state_new: the row of a new link in hub.pr_link_state (migration 20261229143000_pr_link_state)"
     ]
   }
 }

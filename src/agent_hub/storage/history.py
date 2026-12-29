@@ -1298,6 +1298,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
             " reservation_counter rows, computed by the job consumption.task_figures (20261229023000_task_figures)",
         ),
+        "pr_link_state": (
+            "3c",
+            "one row per link of a pull request with the state, reason, person, age class and facts the lists read,"
+            " computed by the job contexts.link_states from pr_link, pr_link_watch, pr_link_pull, auto_merge_state,"
+            " core_pull and core_repo (20261229143000_pr_link_state)",
+        ),
+        "pr_link_figure": (
+            "3c",
+            "the numbers of links per workgroup, person, age bound and figure, counted from pr_link_state by the job"
+            " contexts.link_states (20261229143000_pr_link_state)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"

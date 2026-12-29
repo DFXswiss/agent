@@ -41,10 +41,16 @@
       }
     },
     "total": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 10001,
-      "description": "contracts/changes/LISTS-LINKED-PULLS.md: only on the first page of a request with total - the links of the list with all its filters; 10001 says more than 10000; absent from an older hub"
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: only on the first page of a request with total - the stored number of links of the list with all its filters, null where no figure with exactly these filters is stored (kept together with auto, a task's list, the list of every link); absent from an older hub"
     },
     "stale_people_total": {
       "type": "integer",
@@ -58,7 +64,7 @@
     },
     "counts": {
       "type": "object",
-      "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only on the first page of a workgroup's open list (state=open, no task, no cursor) - over every open pull request of the workgroup, its counted link only (contracts/changes/PR-LINK-SAME.md: one per pull request linked under several key epochs), not only the page's: open, conflict (kept watch state conflict), untold (past the bound of ADR-608), waiting (auto-merge waiting) and stale (older than 24 hours); absent from an older hub",
+      "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only on the first page of a workgroup's open list (state=open, no task, no cursor) - over every open pull request of the workgroup, its counted link only (contracts/changes/PR-LINK-SAME.md: one per pull request linked under several key epochs), not only the page's: open, conflict (kept watch state conflict), untold (past the bound of ADR-608), waiting (auto-merge waiting) and stale (older than 24 hours); beside them unknown (state unknown), unknown_reasons (per reason, they add up to unknown) and obligation (a merge left an obligation open), each absent from an older hub; every figure is stored by the hub's background job and is the total of the list with its filter (contracts/changes/PULLS-LINK-STATES.md); absent from an older hub",
       "properties": {
         "open": {
           "type": "integer",
@@ -77,6 +83,42 @@
           "minimum": 0
         },
         "stale": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown_reasons": {
+          "type": "object",
+          "properties": {
+            "not_core": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_tied": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_read_yet": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "read_failed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "not_core",
+            "not_tied",
+            "not_read_yet",
+            "read_failed"
+          ],
+          "additionalProperties": false
+        },
+        "obligation": {
           "type": "integer",
           "minimum": 0
         }

@@ -5496,6 +5496,19 @@
         "$ref": "#/$defs/pr_link_place"
       }
     },
+    "pr_link_state": {
+      "type": "string",
+      "enum": ["open", "ended", "unknown"],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: the stored state of the link's pull request - open while the hub holds it as open, ended when it is merged or closed, unknown when the hub never read it or cannot read it; absent from an older hub"
+    },
+    "pr_link_state_reason": {
+      "enum": ["merged", "closed", "not_core", "not_tied", "not_read_yet", "read_failed", null],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: null while open; merged or closed when ended; when unknown: not_core (the hub does not read its repository), not_tied (nobody named the pull request to the hub), not_read_yet or read_failed; absent from an older hub"
+    },
+    "pr_link_age": {
+      "enum": ["24h", "3d", "7d", null],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: the stored age class, the largest bound the pull request is open for longer than, null within the first 24 hours; absent from an older hub"
+    },
     "pr_link_row": {
       "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
@@ -5567,7 +5580,20 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+              "description": "contracts/changes/PULLS-LINK-STATES.md: only in the list and in the read of one link - state is open and age is not null, so the pull request is open for longer than 24 hours (an open pull request should not be); one that ended or whose state is unknown is never flagged"
+            },
+            "state": {
+              "$ref": "#/$defs/pr_link_state"
+            },
+            "state_reason": {
+              "$ref": "#/$defs/pr_link_state_reason"
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "age": {
+              "$ref": "#/$defs/pr_link_age"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -5655,7 +5681,20 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+              "description": "contracts/changes/PULLS-LINK-STATES.md: only in the list and in the read of one link - state is open and age is not null, so the pull request is open for longer than 24 hours (an open pull request should not be); one that ended or whose state is unknown is never flagged"
+            },
+            "state": {
+              "$ref": "#/$defs/pr_link_state"
+            },
+            "state_reason": {
+              "$ref": "#/$defs/pr_link_state_reason"
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "age": {
+              "$ref": "#/$defs/pr_link_age"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -5736,7 +5775,20 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+              "description": "contracts/changes/PULLS-LINK-STATES.md: only in the list and in the read of one link - state is open and age is not null, so the pull request is open for longer than 24 hours (an open pull request should not be); one that ended or whose state is unknown is never flagged"
+            },
+            "state": {
+              "$ref": "#/$defs/pr_link_state"
+            },
+            "state_reason": {
+              "$ref": "#/$defs/pr_link_state_reason"
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "age": {
+              "$ref": "#/$defs/pr_link_age"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",

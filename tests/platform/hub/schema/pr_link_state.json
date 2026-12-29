@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["counted", "boolean"],
+    ["person_id", "uuid"],
+    ["opened_at", "timestamp with time zone"],
+    ["age_hours", "smallint"],
+    ["kept", "text"],
+    ["untold", "boolean"],
+    ["auto", "text"],
+    ["rank", "smallint"],
+    ["obligated", "boolean"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": [
+    "(wg_id, state, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (counted AND (state <> 'ended'::text))",
+    "(wg_id) WHERE ((state <> 'ended'::text) OR obligated)",
+    "(wg_id, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE obligated"
+  ],
+  "writer": ["SELECT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one row per link with what the lists filter, order and count by (migration 20261229143000_pr_link_state)"
+    ],
+    "indexes": [
+      "the open and the unknown list of a workgroup",
+      "the links the job contexts.link_states looks at in every pass",
+      "the list of the open obligations"
+    ]
+  }
+}

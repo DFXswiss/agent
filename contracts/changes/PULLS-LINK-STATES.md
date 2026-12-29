@@ -33,11 +33,11 @@ Any other combination is `400 request_invalid` at the name of the parameter.
 - `state=open` holds only links whose stored state is `open`.
 - The default order of every list with `state` and without `task` is newest first by `opened_at`, the order of the organization's list; the cursor is one of this order.
 - A list without `state`, and a task's list, keep their order by the link's `created_at`.
-- A cursor made before this change is `400 request_invalid` at `/cursor`; a client starts again at the first page.
+- In a list with `state` and without `task` the `created_at` of a row equals its `opened_at`, as the open list already answered the age of the pull request there.
 
 ## Rows
 
-Each field is present in every row of the route and absent from an older hub.
+Each field is present in every row of the route and in the read of one link (`GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`), and absent from an older hub.
 
 - `state`: `open`, `ended` or `unknown`.
 - `state_reason`: null while `open`; `merged` or `closed` while `ended`; while `unknown` one of
@@ -97,3 +97,9 @@ Hub and web ship in one hub image and one release.
 
 - The web client of this change reads a null `total` and shows no new field; the page is rebuilt on them by a pull request of its own.
 - `agent-platform pr list` prints the stored state and its reason.
+
+## Fixtures
+
+- `workgroup-pr-links.request`: `valid/unknown.json`, `invalid/reason-merged.json`.
+- `workgroup-pr-links.response`: `valid/states.json`, `valid/total-not-stored.json`, `invalid/state-merged.json`, `invalid/unknown-reasons-partial.json`.
+- `workgroup-pr-link.response`: `valid/state.json`, `invalid/age-one-day.json`.

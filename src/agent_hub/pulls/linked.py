@@ -107,8 +107,8 @@ installation's, a delivery the organizations whose installation reaches its repo
 organization's row naming the same pull request keeps its state.
 
 **Settling** (`settle`, in the same job, after the read): a link of a closed task without an outcome, whose watch does
-not hold it `merged`, takes the state of its named pull request on its watch row (`hub.pr_link_watch`, the state the
-open list and every figure read, `agent_hub.contexts.store.OPEN_FILTER`): `merged` or `closed` when it ended, and
+not hold it `merged`, takes the state of its named pull request on its watch row (`hub.pr_link_watch`, an input of the
+state `agent_hub.contexts.linkstates` stores for the lists and figures): `merged` or `closed` when it ended, and
 `checking` (open again) for a stored `closed` the hub now reads open (a reopened pull request); a stored `merged` is
 final. A settled row drops the conflict and the device's earlier `reason` with it. At most `SETTLE_MAX` links per
 pass, one statement in a transaction of its own (`_SETTLE`, "Locks" below); the live frame `pr_watch` of each is sent

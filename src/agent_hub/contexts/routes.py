@@ -56,7 +56,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
-from agent_hub.contexts import ci_runs, involvement, same, store, took_part, watch, who
+from agent_hub.contexts import ci_runs, involvement, linkstates, same, store, took_part, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import snapshot
@@ -90,10 +90,10 @@ MAX_SAFE = 2**53 - 1
 LIST_MAX = 1000
 UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
-STATE_RE = re.compile("open|obligation")
-"""`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
-(`store.OPEN_FILTER`; without `task` the counted link of each pull request only, `same.counted_link`), `obligation` only
-the links whose merge obligation is open (`obligations.OPEN_LINKS`, ADR-1153); absent lists every link."""
+STATE_RE = re.compile("open|obligation|unknown")
+"""`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` and `unknown` list the links with that stored state
+(`agent_hub.contexts.linkstates`; without `task` the counted link of each pull request only), `obligation` the links
+whose merge left an obligation open (ADR-1153); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
@@ -680,6 +680,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found = store.pr_link(connection, wg, epoch, tag)
         # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
         now, online = context.clock(), context.config.device_online_seconds
+        found.update(store.states(connection, wg, [(epoch, tag)])[(epoch, tag)])
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
         found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
@@ -716,39 +717,28 @@ def _pr_links(
     task: str | None,
     cursor: str | None,
     limit: int,
-    state: str | None = None,
-    person: str | None = None,
-    older: str | None = None,
     choice: store.Choice,
-    total: bool = False,
-    people: int | None = None,
+    total: bool,
+    people: int | None,
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        task_id = None if task is None else UUID(task)
-        person_id = None if person is None else UUID(person)
         return store.list_links(
             connection,
             wg,
-            older=older,
-            task_id=task_id,
+            task_id=None if task is None else UUID(task),
             cursor=cursor,
             limit=limit,
             now=context.clock(),
             online_seconds=context.config.device_online_seconds,
-            open_only=state == "open",
-            obligation_only=state == "obligation",
-            by_person=_by_person(context),
-            person=person_id,
-            open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),
             choice=choice,
+            by_person=_by_person(context),
+            open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),
             total=total,
-            people=people,
+            first_people=people,
         )
 
-
-PERSON_STATES = ("open", "obligation")
-"""The lists of a workgroup that take the query `person` (`get_pr_links`): `state=open` and `state=obligation`."""
+    return snapshot.read(context.pool, work)  # the rows and the figures of one pass of the job
 
 
 def _one_of(name: str, value: str | None, allowed: tuple[str, ...]) -> str | None:
@@ -800,36 +790,50 @@ async def get_pr_links(
     sort: str | None = None,
     kept: str | None = None,
     auto: str | None = None,
+    reason: str | None = None,
     total: str | None = None,
     people: str | None = None,
 ) -> dict[str, Any]:
-    """The links of a workgroup (03-api.md); `person` (the feature `pulls_one_page`, a parameter of the route only while
-    it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person; `age` (the
-    feature `pulls_age_filter`, likewise, one of `agent_hub.pulls.age.AGES`) keeps the links whose pull request is
-    older than that (ADR-1516 section 11). `sort`, `kept`, `auto` and `people` belong to the workgroup's open list,
-    `sort` by time to its open obligations as well, `total` to every list (contracts/changes/LISTS-LINKED-PULLS.md)."""
+    """The links of a workgroup (03-api.md, contracts/changes/PULLS-LINK-STATES.md); `person` (the feature
+    `pulls_one_page`, a parameter of the route only while it is on: off, the pipeline refuses it like any unknown one)
+    keeps the links of one responsible person; `age` (the feature `pulls_age_filter`, likewise, one of
+    `agent_hub.pulls.age.AGES`) those whose pull request is open for longer than that (ADR-1516 section 11). Both and
+    `sort` belong to a workgroup's lists by state, `need`, `kept`, `auto` and `people` to its open list, `reason` to its
+    list of unknown links, `total` to every list."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
-    if age is not None and age not in pull_age.AGES:
-        raise HubError("request_invalid", detail={"pointers": ["/age"]})
-    if (found_person is not None or age is not None) and (found_task is not None or found_state not in PERSON_STATES):
-        # `person` and `age` are parameters of the workgroup's open list and its list of open obligations only (the two
-        # lists the one page reads, each measured, PULLS-ONE-PAGE, PULLS-AGE-FILTER): with any other list they are
-        # refused like an unknown query
-        raise HubError("request_invalid")
     choice = store.Choice(
+        state=found_state,
         sort=_one_of("sort", sort, store.SORTS) or store.NEWEST,
         kept=_one_of("kept", kept, store.KEPT),
         auto=_one_of("auto", auto, store.AUTO),
+        reason=_one_of("reason", reason, store.REASONS),
+        person=None if found_person is None else UUID(found_person),
+        older=_one_of("age", age, tuple(pull_age.AGES)),
     )
     found_people, counted = _people(people), _one_of("total", total, ("true",)) is not None
-    chosen = any(value is not None for value in (sort, kept, auto, people))
-    # the open obligations of a workgroup take the orders by the time of the links, and nothing else of these
-    owed = found_state == "obligation" and sort in store.OWED_SORTS and (kept, auto, people) == (None, None, None)
-    if chosen and (found_task is not None or (found_state != "open" and not owed)):
-        # the facts these parameters order, filter and count by are read for the open links of a workgroup only
-        raise HubError("request_invalid")
+    belongs = {
+        "person": store.LISTED,
+        "age": store.LISTED,
+        "sort": store.LISTED if sort in store.TIME_SORTS else ("open",),
+        "kept": ("open",),
+        "auto": ("open",),
+        "people": ("open",),
+        "reason": ("unknown",),
+    }
+    given = {
+        "person": person,
+        "age": age,
+        "sort": sort,
+        "kept": kept,
+        "auto": auto,
+        "people": people,
+        "reason": reason,
+    }
+    for name, value in given.items():
+        if value is not None and (found_task is not None or found_state not in belongs[name]):
+            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
     count = _count(limit, store.LIST_DEFAULT, store.LIST_MAX)
     work = functools.partial(
         _pr_links,
@@ -839,9 +843,6 @@ async def get_pr_links(
         task=found_task,
         cursor=found_cursor,
         limit=count,
-        state=found_state,
-        person=found_person,
-        older=age,
         choice=choice,
         total=counted,
         people=found_people,
@@ -866,6 +867,7 @@ def _link(context: HubContext, user: UUID, wg: UUID, body: LinkRequest, now: dat
             by_person=_by_person(context),
         )
     effects.flush()
+    linkstates.wake()
     return found
 
 
@@ -900,6 +902,7 @@ async def post_pr_links_same(
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     places = _tags(body.places, "/places")
     changed = await asyncio.to_thread(_same, context, user, wg_id, places, context.clock())
+    linkstates.wake()
     return {"changed": changed}
 
 
@@ -918,6 +921,7 @@ async def delete_pr_link(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
+    linkstates.wake()
     return {"deleted": True}
 
 
@@ -939,7 +943,9 @@ async def put_pr_link_assignee(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     assignee = None if body.assignee_id is None else UUID(body.assignee_id)
-    return await asyncio.to_thread(_assign, context, user, _link_path(wg, epoch, tag), assignee, context.clock())
+    answer = await asyncio.to_thread(_assign, context, user, _link_path(wg, epoch, tag), assignee, context.clock())
+    linkstates.wake()
+    return answer
 
 
 def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, now: datetime) -> dict[str, int]:
@@ -961,7 +967,9 @@ async def post_pr_link_pulls(
     """A member names the pull requests of the workgroup's links in the clear (ADR-1316 D-2,
     `agent_hub.pulls.linked.named_by_member`): `{named, unchanged, kept, no_link}`."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
-    return await asyncio.to_thread(_name_pulls, context, user, wg_id, body, context.clock())
+    answer = await asyncio.to_thread(_name_pulls, context, user, wg_id, body, context.clock())
+    linkstates.wake()
+    return answer
 
 
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------

@@ -1214,6 +1214,15 @@ EXCLUDED: Mapping[str, str] = {
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
         " the job consumption.task_figures computes them again"
     ),
+    "pr_link_state": (
+        "the state of each linked pull request (migration 20261229143000_pr_link_state), derived from the links, their"
+        " watch rows and the pull requests the hub reads: a restore's trigger gives every link its row, and the first"
+        " pass of the job contexts.link_states works them out before a restored hub serves"
+    ),
+    "pr_link_figure": (
+        "the figures of a workgroup's links (migration 20261229143000_pr_link_state), derived from hub.pr_link_state:"
+        " the job contexts.link_states counts them with its first pass"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"
