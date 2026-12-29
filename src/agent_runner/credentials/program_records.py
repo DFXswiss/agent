@@ -37,8 +37,8 @@ that record:
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
   written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`).
-  A login of a further record, and one a request asks for, is stored with its account's address (`addresses`, ADR-1892
-  section 6e); the platform's own login of a primary record sends none, and the hub keeps the one of the same account.
+  Every login is stored with its account's address (`addresses`, ADR-1892 section 6e), by which the hub tells the
+  platform's own one from a renewal.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """
@@ -51,7 +51,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import cache, identities, subscriptions
+from agent_runner.credentials import addresses, cache, identities, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED
@@ -283,8 +283,10 @@ async def _store_primary(
         return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
     for _attempt in range(cache.PUT_ATTEMPTS):
         version, current, sig, body = await slot()
-        sealed = await cache.seal(context, owner, kind, current, version=version, body=body)
-        stored = await cache.put_renewal(context, owner, kind, sealed, version, sig=sig)
+        body = await addresses.named(context, kind, body)
+        record = await cache.seal(context, owner, kind, current, version=version, body=body)
+        sealed = await addresses.sealed(context, record, str(body["email"]), body)
+        stored = await cache.put_renewal(context, owner, kind, record, version, sig=sig, sealed=sealed)
         if stored is not None:
             return stored
     raise CredentialUnavailable("refused", "version_conflict")

@@ -148,7 +148,7 @@ def weighed_mib(capacity: Capacity, need: int) -> int:
 
 def never(capacity: Capacity, need: int) -> bool:
     """Whether the clone (`clone_mib`) of a work VM of the class disk `need` is larger than the most the device gives
-    one VM (`MAX`): `judge` answers `NEVER`, whatever is free."""
+    one VM (`MAX`): `judge` answers `NEVER`, whatever is free, once its reservations fit the figures."""
     most = capacity.optional.get(MAX)
     return most is not None and clone_mib(capacity, need) > most
 
