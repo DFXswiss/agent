@@ -486,6 +486,7 @@ def test_a_replayed_transition_without_a_null_is_followed_by_nothing(harness: Ha
 def test_the_acknowledgement_is_never_stored_without_the_final_state_that_follows(
     harness: Harness,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     subscription_kind: str,
     state: str,
     reason: str | None,
