@@ -2280,7 +2280,7 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   browser keeps.
 - **The sorts are not sent yet.**
   Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10).
-  A page of it read and sorted every task of the workgroup until #4177 repaired it (hub-call-inventory `V16`).
+  A page of it took over 100 ms at 100,000 tasks until #4177 repaired it (hub-call-inventory `V16`).
   The table still keeps its sorts (three descending hub orders, the rest over the loaded rows); this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
   history entries and import columns, and the agent tool's list.
 - **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
