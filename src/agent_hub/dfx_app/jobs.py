@@ -89,7 +89,7 @@ def _granted(
 ) -> None:
     """An installation whose level of `workflows` became `write` in this pass - also the first pass after a start that
     finds it, since the hub cannot tell whether it came while the hub was down -: auto-merge's refusals for the missing
-    permission in its repositories that ended before this pass are decided again, exactly once (`automerge.granted`,
+    permission in its repositories that ended before the grant (`found`) are decided again, once (`automerge.granted`,
     ADR-1759 section 3), and the hub's decisions are woken (`hubdecide.again`). `found` is per account the time of the
     verification that found its grant (`verify`): the provider's own right after `DfxAppProvider.verify`, a further
     one's right after `verify_further`, so a refusal that ends later in the pass is no refusal before this grant. A pass
