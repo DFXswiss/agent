@@ -21,9 +21,9 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 - the head is not the head the hub keeps for it: `stale_head`;
 - the session's task has no link of the pull request (`hub.core_pull_task`, `core_pull_task_pull`, any role, as the
   hub ties every task that worked on, read or reviewed it): `not_reviewer`;
-- the head adds nothing to its base by the reader's count of its changed files, or while it has none of the head by the
-  kept facts of auto-merge (`agent_hub.pulls.unchanged.known`), so there is nothing a review could pass:
-  `no_change_yet`, for both runs, never while neither knows it of the head;
+- the head adds nothing to its base by the reader's count of its changed files or by the kept facts of auto-merge, the
+  newer of the two (`agent_hub.pulls.unchanged.known`), so there is nothing a review could pass: `no_change_yet`, for
+  both runs, never while neither knows it of the head;
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
   `review_recorded`.
 
@@ -227,8 +227,7 @@ PULL = (
 )
 """The kept head of the pull request, whether the session's task has a link of it (key
 `core_pull_repo_id_number_key`, then the links of the pull request by `core_pull_task_pull`) and, last, whether the
-head adds nothing to its base, by the reader's count or without one the kept facts
-(`agent_hub.pulls.unchanged.known`)."""
+head adds nothing to its base, by the reader's count or the kept facts (`agent_hub.pulls.unchanged.known`)."""
 PULL_HELD = PULL + " FOR NO KEY UPDATE OF p"
 """`PULL`, the row held to the end of the registration (module docstring)."""
 PULL_RESPONSIBLE_HELD = (

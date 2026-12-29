@@ -19,13 +19,14 @@ def unchanged(pull: LiteralString) -> LiteralString:
 
 
 def known(pull: LiteralString) -> LiteralString:
-    """`unchanged`, or while the reader has no count of the head the kept facts of auto-merge name it for exactly the
-    head and base of the row `pull` (one probe of the primary key of `hub.core_pull_facts`): their build reads GitHub by
-    itself, so it may know it before the reader's count (`agent_hub.automerge.hubfacts`). A count of the head decides
-    alone: a base that moved on can give the same head a change again, and the kept facts may still be older ones."""
+    """`unchanged`, or the kept facts of auto-merge name it for exactly the head and base of the row `pull` (one probe
+    of the primary key of `hub.core_pull_facts`): their build reads GitHub by itself, so it may know it before the
+    reader (`agent_hub.automerge.hubfacts`). Against a count of the head they stand only when they were built after the
+    row was read: a base that moved on can take the head's change in or give it one again, so the newer answer decides.
+    The time of a failed build is none of its facts, which are then older ones."""
     return (
-        "(" + unchanged(pull) + " OR " + pull + ".changed_files_head IS DISTINCT FROM " + pull + ".head_sha"
-        " AND EXISTS (SELECT 1 FROM hub.core_pull_facts k WHERE k.repo_id = " + pull + ".repo_id"
+        "(" + unchanged(pull) + " OR EXISTS (SELECT 1 FROM hub.core_pull_facts k WHERE k.repo_id = " + pull + ".repo_id"
         " AND k.number = " + pull + ".number AND k.head_sha = " + pull + ".head_sha AND k.base_ref = " + pull + ".base"
-        " AND k.facts ->> 'no_change_yet' = 'true'))"
-    )
+        " AND k.facts ->> 'no_change_yet' = 'true' AND (" + pull + ".changed_files_head IS DISTINCT FROM "
+        + pull + ".head_sha OR k.failure IS NULL AND k.built_at > " + pull + ".read_at)))"
+    )  # fmt: skip
