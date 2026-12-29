@@ -40,9 +40,11 @@ def _serving(
     *,
     detail: str | None = "credential",
     preference: str | None = None,
+    chosen_again: bool = False,
 ) -> set[str]:
     pinned = None if pin is None else [pin.program, pin.family, pin.kind]
-    return set(model_kinds.serving({"reason": reason, "detail": detail, "pinned": pinned, "preference": preference}))
+    facts = {"reason": reason, "detail": detail, "pinned": pinned, "preference": preference, "open": chosen_again}
+    return set(model_kinds.serving(facts))
 
 
 def test_the_kinds_of_both_programs_are_named() -> None:
@@ -58,6 +60,29 @@ def test_a_pinned_task_takes_exactly_its_kind(
     _bound(monkeypatch, on=True)
     expected = KIND_OF.get((pin.family, pin.kind), set())
     assert _serving(reason, pin, preference="api_key") == _serving(reason, pin) == expected
+
+
+@pytest.mark.parametrize("pin", [item for item in combinations.ALLOWED if (item.family, item.kind) in KIND_OF], ids=str)
+@pytest.mark.parametrize(
+    ("preference", "expected"),
+    [
+        (None, set().union(*KIND_OF.values())),
+        ("auto", set().union(*KIND_OF.values())),
+        ("subscription", {"claude_subscription", "openai_subscription"}),
+        ("api_key", {"anthropic_api_key", "openai_api_key"}),
+        ("platform", None),
+    ],
+)
+def test_a_task_whose_program_the_hub_chooses_again_takes_the_kinds_of_both_programs(
+    monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination, preference: str | None, expected: set[str] | None
+) -> None:
+    """Whichever program it has: what its owner's preference walks, of either one. An owner who prefers DFX access is
+    left with the pin (None). A failure for another reason is answered by no login all the same."""
+    _bound(monkeypatch, on=True)
+    alone = KIND_OF[pin.family, pin.kind]
+    assert _serving(PINNED, pin, preference=preference, chosen_again=True) == (alone if expected is None else expected)
+    assert _serving(PINNED, pin, preference=preference) == alone
+    assert _serving(PINNED, pin, preference=preference, detail="device_runtime", chosen_again=True) == set()
 
 
 @pytest.mark.parametrize("pin", combinations.ALLOWED, ids=str)
@@ -110,6 +135,23 @@ def test_a_hosted_orchestrator_accepts_the_subscription_of_its_program_whatever_
         "openai_subscription" if further else "claude_subscription"
     }
     assert model_kinds.accepted({**facts, "hosted": True, "detail": "device_runtime"}) == set()
+
+
+@pytest.mark.parametrize("preference", ["auto", "api_key", "platform"])
+@pytest.mark.parametrize("pin", [None, combinations.ALLOWED[0]], ids=["unpinned", "pinned"])
+def test_a_hosted_orchestrator_whose_program_the_hub_chooses_again_accepts_the_subscriptions_of_both(
+    monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination | None, preference: str
+) -> None:
+    """Also without a combination, as the hub leaves one with the first program. While the switch is off only the first
+    program runs, so only its subscription counts."""
+    pinned = None if pin is None else [pin.program, pin.family, pin.kind]
+    facts = {"reason": PINNED, "detail": "credential", "pinned": pinned, "preference": preference, "hosted": True}
+    _bound(monkeypatch, on=True)
+    assert model_kinds.accepted({**facts, "open": True}).intersection(KINDS) == set(KINDS)
+    assert model_kinds.accepted({**facts, "open": False}).intersection(KINDS) == {FIRST_PROGRAM[0]}
+    assert model_kinds.accepted({**facts, "open": True, "detail": "device_runtime"}) == set()
+    _bound(monkeypatch, on=False)
+    assert model_kinds.accepted({**facts, "open": True}).intersection(KINDS) == {FIRST_PROGRAM[0]}
 
 
 ORG, ADMINED, POOLED, ELSEWHERE = (str(uuid4()) for _ in range(4))

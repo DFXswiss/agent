@@ -340,6 +340,21 @@ def test_the_freer_program_serves_a_hosted_orchestrator_nobody_chose_one_for(key
 
 
 @EITHER
+def test_the_owners_own_login_decides_the_program_of_a_hosted_orchestrator_no_organization_serves(
+    keys: Keys, bound: None, second: bool
+) -> None:
+    """It walks its owner's own accesses then, so an own login of the second program is never left out for the first
+    one. A subscription of the organization goes before it, whichever program it is of."""
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    found = _hosted(keys)
+    assert found == CHOSEN[second]
+    assert found[0] is None or found[0].by_hub
+    _subscription(keys, not second, 90)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
 def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_orchestrator(
     keys: Keys, second: bool
 ) -> None:

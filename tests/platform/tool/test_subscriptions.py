@@ -1605,6 +1605,9 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     logged_out = tool.run("subscriptions", "logout", "--id", record_id)[1]
     assert (logged_out["status"], logged_out["revoke_at"]) == ("not_logged_in", page)
     assert stored(hub, account, record_id) == kept
+    # the hub cannot open the record: each write says what became of the login, the one after a conflict as well
+    said = [(put.get("same_login"), put.get("logout")) for put in state_of(hub).puts]
+    assert said == [*[(True, None)] * 3, *[(None, True)] * 2]
     state_of(hub).conflicts = 2
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "X")[1]["hub_error"] == "version_conflict"
     for argv in (

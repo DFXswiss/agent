@@ -36,8 +36,9 @@ like the attempt of a main session:
   program's `claude`). While the devices
   that could take the attempt are closed for new sessions, offline or full, it keeps its combination and waits like
   every attempt, also one held by the limit below; the sweep asks what its access needs then (`needed`). Only
-  when no other device of the workgroup could ever start it (`startable`) it falls back (ADR-1882 amendments of
-  2026-12-23 and 2026-12-26, reason `no_device`): the attempt is an ordinary child of the task on the base's
+  when no device of the workgroup could ever start it (`startable`; the parent's own one counts as soon as it announced
+  `subagent.beside`) it falls back (ADR-1882 amendments of 2026-12-23, 2026-12-26 and 2026-12-29, reason `no_device`):
+  the attempt is an ordinary child of the task on the base's
   `review2_model`, without the combination, placed as any child's attempt, and the task keeps the fallback
   (`agent_hub.agents.review2_fallback`);
 - a reviewer of the preferred model that runs its task's own combination (`review_child.Kept`, `Reviewer.keeps`) stores
@@ -653,22 +654,23 @@ def _kept_fallback(connection: Connection, reviewer: Reviewer, now: datetime, re
 
 
 def startable(connection: Connection, task: TaskRow, plan: Plan, now: datetime) -> bool:
-    """Whether another device of the workgroup could ever start the attempt of a child with its own combination: one
+    """Whether a device of the workgroup could ever start the attempt of a child with its own combination: another one
     that announced `subagent.retry`, the runtime of the child's own program and what its access needs
     (`Plan.access`), is one of those that open it, and that the scheduler's conditions that do not depend on the moment
     let through (`agent_hub.scheduler.load.other_structural`) - closed for new sessions, offline or full now or not, as
-    `agent_hub.operations.placement.other_mover` asks it for a first child. For a subagent whose program the hub chose
-    a device that also opens an access of that program (`_ever`), the parent's own one included once it takes a child
-    placed later (`subagent.beside`, ADR-2928): its entry of the device state names the program. A reviewer on its
-    task's program (`Plan.keeps`) runs there as well, where that device opens its access."""
+    `agent_hub.operations.placement.other_mover` asks it for a first child -, or the parent's own one by the same
+    features once it takes a child placed later (`agent_hub.operations.placement.waits_beside`, ADR-2928): its entry of
+    the device state names the program. For a subagent whose program the hub chose a device that also opens an access of
+    that program (`_ever`), the parent's own one included in the same way. A reviewer on its task's program
+    (`Plan.keeps`) is judged by the same question, with that program's runtime and the devices that open its access."""
     if plan.reviewer is not None and plan.reviewer.model is None:
         return _ever(connection, plan.reviewer, str(plan.parent_device), now)
     needs, devices = (None, None) if plan.access is None else (plan.access.needs, plan.access.devices)
     asked = [item for item in (SUBAGENT_RETRY, plan.runtime, needs) if item is not None]
-    beside = plan.keeps and (devices is None or str(plan.parent_device) in devices)
-    if beside and announced(connection, plan.parent_device, SUBAGENT_BESIDE):
+    if load.other_structural(connection, task.wg_id, plan.parent_device, asked, devices):
         return True
-    return load.other_structural(connection, task.wg_id, plan.parent_device, asked, devices)
+    # the parent's device announced `subagent.retry`: without it there is no attempt (`planned`)
+    return placement.waits_beside(connection, plan.parent_device, runtime=plan.runtime, needs=needs, devices=devices)
 
 
 def _operation_of(connection: Connection, session: UUID) -> UUID | None:
@@ -682,7 +684,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     its ID. The caller holds the task row."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     # ADR-1882 amendments of 2026-12-23 and 2026-12-26: a review child of the second program that has no usable access
-    # now, or that no other device could ever start, falls back - its attempt is an ordinary child of the task on the
+    # now, or that no device could ever start, falls back - its attempt is an ordinary child of the task on the
     # base's `review2_model`; while its devices are only closed for new sessions, offline or full, or while it is held,
     # it keeps its own combination and waits as any attempt
     fallback = None if plan.unusable is None else _fallback(connection, plan, now, plan.unusable)

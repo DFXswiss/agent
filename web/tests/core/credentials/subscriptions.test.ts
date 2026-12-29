@@ -606,9 +606,12 @@ describe('changes', () => {
     // logged out it keeps what its owner set: the name and whom it serves
     const use = { pool: false, orgs: [t.org] };
     await setSubscriptionUse(t.context, A, NOBODY, use);
+    expect(hub.puts.some(({ body: sent }) => 'logout' in sent)).toBe(false);
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', use });
-    expect(hub.puts.at(-1)!.body.use).toEqual(use);
+    // the hub, which cannot open the record, is told that the login ended
+    expect(hub.puts.at(-1)!.body).toMatchObject({ use, logout: true });
+    expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
     const kinds = hub.puts.map((put) => (put.body.record as Sealed).header as Record<string, unknown>);
     expect(new Set(kinds.map((header) => header.kind))).toEqual(new Set([kind]));
   });

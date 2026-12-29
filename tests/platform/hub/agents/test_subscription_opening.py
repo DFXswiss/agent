@@ -283,21 +283,45 @@ def test_the_choice_judges_a_model_for_a_subscription(monkeypatch: pytest.Monkey
 def test_a_view_without_a_device_judges_by_the_devices_of_the_sessions_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`reach._opened`: a record another organization releases as well counts only while a device of the session's own
-    one opens it, as `shared.startable` judges."""
+    """`reach._opened`: a record counts while one device of the session's organization meets every condition of it. The
+    organization's own one that every device opens needs none."""
     here, there = str(ORG), str(UUID(int=8))
-    opens: set[tuple[str, str | None, bool]] = {(there, PROGRAM_PERSONAL, False), (there, PROGRAM_PERSONAL, True)}
+    announced: dict[str, frozenset[str]] = {}  # by device of the session's organization
+    admitted: dict[str, tuple[str, ...]] = {}
+    platforms: set[str] = set()
 
-    def taking(_connection: Any, orgs: Any, feature: str | None, *, platform: bool = False) -> set[str]:
-        assert set(orgs) == {here}
-        return {org for org in orgs if (org, feature, platform) in opens}
+    def devices(_connection: Any, org: str) -> list[str]:
+        assert org == here
+        return sorted(announced)
 
-    monkeypatch.setattr(shared, "taking_further", taking)
+    monkeypatch.setattr(shared, "session_devices", devices)
+    monkeypatch.setattr(shared, "admin_orgs_by_device", lambda *_args, **_switch: admitted)
+    monkeypatch.setattr(reach, "_taking", lambda *_: announced)
+    monkeypatch.setattr(reach, "_on_platform", lambda *_: platforms)
+    own = reach._Record("own", "m", frozenset({here}))
     named = reach._Record("named", "m", frozenset({here, there}), needs=PROGRAM_PERSONAL)
     pooled = reach._Record("pooled", "m", frozenset(), pooled=frozenset({here}), needs=PROGRAM_PERSONAL)
     plain = reach._Record("plain", "m", frozenset({there}))
-    assert reach._opened(NONE, here, [named, pooled, plain]) == [plain]
-    opens.add((here, PROGRAM_PERSONAL, False))
-    assert reach._opened(NONE, here, [named, pooled, plain]) == [named, plain]
-    opens.add((here, PROGRAM_PERSONAL, True))
-    assert reach._opened(NONE, here, [named, pooled, plain]) == [named, pooled, plain]
+    further = reach._Record("further", "m", frozenset({there}), needs=PROGRAM_RECORDS)
+    records = [own, named, pooled, plain, further]
+    ids = frozenset(record.id for record in records)
+    state: Any = SimpleNamespace()
+    asked = reach._Session(here, OWNER, private=True, task=None, session=None, platform=state)
+
+    def opened(on_platform: frozenset[str] = ids) -> list[str]:
+        judged = reach._Judged(records, there=on_platform, elsewhere=ids)
+        return [record.id for record in reach._opened(NONE, asked, judged, [there])]
+
+    assert opened() == ["own"]
+    announced[A] = frozenset({PROGRAM_PERSONAL, PROGRAM_RECORDS})
+    assert opened() == ["own", "named"]
+    announced[B], admitted[B] = frozenset(), (there,)  # B serves the other organization, A announced the feature
+    assert opened() == ["own", "named", "plain"]
+    admitted[A] = (there,)
+    assert opened() == ["own", "named", "plain", "further"]
+    platforms.add(B)  # a platform device whose runner opens no such record
+    assert opened() == ["own", "named", "plain", "further"]
+    platforms.add(A)
+    assert opened() == ["own", "named", "pooled", "plain", "further"]
+    # a record that verifies on the other kind of device alone counts on none of these
+    assert opened(ids - {"further"}) == ["own", "named", "pooled", "plain"]
