@@ -47,7 +47,7 @@ OUTCOMES = frozenset({"taken", "refused"})
 REASONS = frozenset({"unknown_check"})
 """The one reason the controller refuses a start with; the head and the open pull request the hub judges itself."""
 STARTS_MAX = 20
-"""The most starts one answer of `starts` relays in its three lists (the hub's
+"""The most starts one answer of `starts` relays in its four lists (the hub's
 `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
 `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the

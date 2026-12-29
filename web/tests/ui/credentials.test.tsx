@@ -1090,17 +1090,26 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
   });
 
+  // only an automatic login of a stored record is compared with the account it had
   it.each([
-    [true, 'own account'],
-    [false, 'the account you want to add'],
-  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
+    [true, 'automatic', 'own account'],
+    [true, 'manual', 'the account you want to add'],
+    [false, 'automatic', 'the account you want to add'],
+    [false, 'manual', 'the account you want to add'],
+  ] as const)('names the way after a login the device did not store (stored: %s, %s)', async (held, mode, words) => {
     const t = await programWorld();
     const d = device(t);
+    await seed(t, 'mailbox', MAILBOX);
     if (held) await seed(t, kind, body);
     credentialsPage(t);
+    await screen.findByTestId('credentials.item.mailbox');
     if (held) await screen.findByTestId(`credentials.item.${kind}`);
     await open();
-    await start();
+    fireEvent.click(await screen.findByTestId(at(`mode.${mode}`)));
+    const address = screen.queryByTestId(at('email'));
+    if (address !== null) fireEvent.change(address, { target: { value: 'seat@example.com' } });
+    fireEvent.click(await screen.findByTestId(at('start')));
+    await screen.findByTestId(at('waiting'));
     await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
     expect(await screen.findByTestId(at('failed'))).toHaveTextContent(words);
   });

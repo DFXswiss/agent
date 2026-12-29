@@ -36,6 +36,8 @@ export const REFUSALS = [
   ADDRESS_KEY_MISSING,
   /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
   'removal_hub_outdated',
+  /** A hub that does not compare the signature could replace a record created again under the same ID (`newer.ts`). */
+  'signature_hub_outdated',
   /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
   'use_changed',
 ] as const;
