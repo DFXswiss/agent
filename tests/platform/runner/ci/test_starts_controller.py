@@ -2050,8 +2050,12 @@ def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None
 def test_the_ledger_keeps_an_admins_start_with_its_workgroup() -> None:
     kept = StartIntent(*KEY, SHA, ("lint",), member=True, wg=WG, past=True, version=version_of(MIXED))
     assert start_intent_of(kept.entry(OTHER)) == (OTHER, kept)
-    for broken in ({"wg": None}, {"names": ["!lint"]}, {"past": False}, {"version": "x"}):
+    for broken in ({"wg": None}, {"names": ["!lint"]}, {"past": False}):
         assert start_intent_of({**kept.entry(OTHER), **broken}) is None
+    for unknown in ("x", None):  # the start stays, but it names no definition any more, so it releases nothing
+        found = start_intent_of({**kept.entry(OTHER), "version": unknown})
+        assert found is not None
+        assert (found[1].past, found[1].version) == (True, None)
 
 
 def test_the_review_1_after_an_admins_start_still_starts_the_gate(tmp_path: Path) -> None:

@@ -190,7 +190,7 @@ def busy(after: int = 1) -> HubError:
     needs still to be verified, and does not wait for it: `503 unavailable` with `Retry-After` of `after` seconds; the
     request changed nothing and is sent again (the workflow of a status change, `agent_hub.workflows.status`; a pull
     request's auto-fix rows, `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`).
-    A review record that waits for an observation of the hub is answered the same (`agent_hub.records.awaited.Waits`)."""
+    A review record that waits for an observation of the hub gets the same answer (`agent_hub.records.awaited`)."""
     return HubError("unavailable", headers={"Retry-After": str(after)})
 
 

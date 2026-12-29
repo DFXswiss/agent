@@ -24,8 +24,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
   repository's claim lock taken before the row's (`tasks.lock_claims`). A new head makes the review records given for it
-  before the hub kept it count, in the same transaction (`agent_hub.records.unseen`, ADR-4405). A payload that takes the pull request out of
-  draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
+  before the hub kept it count, in the same transaction (`agent_hub.records.unseen`, ADR-4405). A payload that takes the
+  pull request out of draft and changes nothing else is noted with the row's `changed_at` before and after it
+  (`Read.readied`, ADR-3487).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a

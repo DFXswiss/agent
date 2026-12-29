@@ -34,6 +34,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       (`tests/platform/hub/records/test_review_plan.py`).
     - The records of a pull request outside the core are written by `records/outside.py`, only while
       `pull_records_all_repositories` is on.
+    - A record given for a head the hub did not keep yet counts once a writer of the head keeps it
+      (`records/unseen.py`, ADR-4405); without such a record, which only the switches above let in, it finds nothing
+      (`tests/platform/hub/contexts/test_records_true_head.py`).
     - The hub's own Ready outside the core reads and marks that row by `records/outside_ready.py`, only while
       `pull_records_outside_hub` is on (`tests/platform/hub/contexts/test_ready_outside_hub.py`).
     - The hub's own read outside the core asks for the light checks of a head whose Review 1 record came before the row
@@ -120,5 +123,6 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "records/routes.py",
         "records/store.py",
         "records/todos.py",
+        "records/unseen.py",
         "tasks/completion.py",
     ]

@@ -29,8 +29,8 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 
 `not_core`, `not_kept` and `other_task` (`ACCEPTING`) refuse nothing. For the first two the hub keeps no row of the
 pull request, so it has nowhere to store a record; for the third the row belongs to another task ("Outside the core
-repositories"). After `not_core` and `other_task` the review stays a comment, and after `not_kept` the session rules
-say what follows. The verdict is decided as without the field and, accepted, answers the reason
+repositories"). After `not_core` the review stays a comment, after `other_task` only a record of the row's task or of an
+admin's task counts, and after `not_kept` the session rules say what follows. The verdict is decided as without the field and, accepted, answers the reason
 (`review_record: {refused}`) so the session knows that no record was stored. Every other reason (`REFUSING`) is about
 the facts the session named: the registration is `rejected` with `CODE` (`params_invalid`) and answers its reason, so
 the session corrects them; nothing is stored. H3f decides after the dedupe slot
@@ -1007,7 +1007,8 @@ def refusal(decision: Decision | None) -> tuple[str, str] | None:
 def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | None:
     """What the record's check decided for the registration's decision `state` (module docstring): its reason when it
     itself refused (`refused`), the decision's `accepted_as` for an accepted registration that stores its record or
-    confirms the stored one, the reason of an accepted one that stores none (`ACCEPTING`); None when it decided nothing or another check decided."""
+    confirms the stored one, the reason of an accepted one that stores none (`ACCEPTING`); None when it decided nothing
+    or another check decided."""
     if decision is None:
         return None
     if refused:
@@ -1045,9 +1046,7 @@ def replayed(
     return next((field(found, name, notes, details=details) for name, found in kept.items() if found is not None), {})
 
 
-def _seen(
-    connection: Connection, pull: UUID, head: str, began: datetime, switches: Switches, now: datetime
-) -> None:
+def _seen(connection: Connection, pull: UUID, head: str, *, began: datetime, switches: Switches, now: datetime) -> None:
     """The row `pull` takes the head of a session's read (`outside.seen`), and each record that counts from now on asks
     for the light checks as one given at the kept head does (`outside_light.mark`)."""
     for confirmed in outside.seen(connection, pull, head, began=began, now=now):
@@ -1073,7 +1072,8 @@ def record(
         return
     if decision.confirms is not None and decision.moved is not None:
         # the verdict repeats a stored record: the row takes the head of its read, and that record counts
-        _seen(connection, decision.confirms.pull, decision.confirms.head, decision.moved[1], switches, now)
+        moved = decision.confirms
+        _seen(connection, moved.pull, moved.head, began=decision.moved[1], switches=switches, now=now)
         return
     if decision.record is None:
         return
@@ -1093,7 +1093,8 @@ def record(
         return
     if decision.moved is not None:
         # the row takes the head of the session's read before the record is stored there, so its counts are the row's
-        _seen(connection, decision.record.repo, decision.record.head, decision.moved[1], switches, now)
+        given = decision.record
+        _seen(connection, given.repo, given.head, began=decision.moved[1], switches=switches, now=now)
     # the review record with the to-dos of its findings (`records.review.store_review`): while findings open to-dos
     # (`review.classes`) the task the registration held (`todo_task`, None when no finding opens a to-do) and the
     # findings with their `reopens`; off neither, and the statements are those of before the switches
@@ -1111,8 +1112,8 @@ def record(
             outside_light.mark(connection, found, switches=switches, now=now)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
-    # the record as its source and the review columns of `hub.core_pull`, in this transaction; off, and for a record of a
-    # head the hub does not keep yet, it writes nothing and nothing below follows
+    # the record as its source and the review columns of `hub.core_pull`, in this transaction; off, and for a record of
+    # a head the hub does not keep yet, it writes nothing and nothing below follows
     decided = store.decide_review(connection, stored, switches=switches, now=now)
     if decided.changed:
         effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})

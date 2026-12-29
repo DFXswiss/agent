@@ -136,8 +136,8 @@ READ: LiteralString = (
 GitHub only after it; no time a device names (`created_at`) counts. The hub knows neither the repository in clear nor
 the answer of GitHub, only the opaque tag of the pull request (ADR-650), which a workgroup's key of one epoch makes. A
 read of the workgroup and epoch of the row's newest registration (`noted_by`) must carry its tag. Tags of two
-workgroups or epochs never compare, and a row older than `noted_by` has none: such a read - of an administrator's task in
-another workgroup, or after a change of the key - counts on the word of the device, as the head of a registered push
+workgroups or epochs never compare, and a row older than `noted_by` has none: such a read - of an administrator's task
+in another workgroup, or after a change of the key - counts on the word of the device, as the head of a registered push
 does, and only for a task that may give the record (`agent_hub.operations.review_records._decide_outside`)."""
 HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true', false), head_read_at,"

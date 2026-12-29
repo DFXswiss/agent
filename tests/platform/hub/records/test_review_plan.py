@@ -30,7 +30,7 @@ from agent_hub.automerge import admins
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
-from agent_hub.records import lists, outside, review, store
+from agent_hub.records import awaited, lists, outside, review, store
 from agent_hub.records.store import Finding
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -473,7 +473,9 @@ def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
     assert (decided.reason, decided.record) == (reason, None)
     accepting = reason in review_records.ACCEPTING
     assert review_records.refusal(decided) == (None if accepting else ("rejected", "params_invalid"))
-    assert connection.sent == [outside.HELD, *([admins.OWNER] if reason == "other_task" else [])]
+    waits = row is not None and row[1] != HEAD  # another head: when the verdict first came is read
+    expected = [admins.OWNER] if reason == "other_task" else [awaited.SINCE] if waits else []
+    assert connection.sent == [outside.HELD, *expected]
 
 
 def test_outside_a_head_nobody_reads_is_stored_where_the_verdict_names_it() -> None:

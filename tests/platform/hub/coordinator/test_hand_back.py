@@ -1036,13 +1036,15 @@ HAND_BACK_OUTSIDE_BEFORE = (
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
     " workflows run on their own triggers, Ready and the merge are refused to you there, so request neither: once"
     " both records of the head exist without a merge blocker, say in your answer that you did neither."
-    " Where the platform answers review_record not_core - it keeps no row of the pull request - or other_task - the"
-    " pull request belongs to the task it names -, the review stays a comment."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
+    " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
+    " its place."
     " Where it refuses review_record=stale_head, read the head with github.get_pull_request and give the verdict once"
     " more when GitHub still names the head you reviewed; after a second refusal the review stays a comment."
 )
 """Steps 2 and 2a of a hand-back outside the core repositories before the switch `pull_records_outside_hub`, which
-hand nothing to a person (ADR-2911): with that switch off the hand-back stays exactly these."""
+hand nothing to a person (ADR-2911): with that switch off the hand-back stays exactly these; who gives a counting record
+after `other_task` is ADR-4405's."""
 
 
 @pytest.mark.parametrize(

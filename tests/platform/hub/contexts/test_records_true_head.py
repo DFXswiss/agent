@@ -434,7 +434,7 @@ def test_neither_a_restart_nor_other_verdicts_move_the_end_of_a_wait(ops: Ops, w
     if what == "restart":
         importlib.reload(awaited)
     elif hasattr(awaited, "FIRST"):  # the old state: as many other verdicts as it kept
-        for _ in range(awaited.KEPT_MAX):
+        for _ in range(vars(awaited)["KEPT_MAX"]):
             awaited.FIRST.first(uuid4(), ops.hub.clock())
     else:
         ops.desk.execute(
@@ -565,7 +565,7 @@ def outside_reviews(ops: Ops) -> tuple[Any, ...]:
     return row[0], row[1], row[2], [(run, blockers) for run, blockers, _models, _at in found]
 
 
-NOTHING = (0, None, None, [])
+NOTHING: tuple[Any, ...] = (0, None, None, [])
 
 
 @pytest.mark.parametrize("by", ["push", "read of the hub", "read of a session"])

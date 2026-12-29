@@ -50,9 +50,8 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch end -->
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
-- A refused record stores nothing, and its reason names what to correct.
-  After `stale_head`, call `github.get_pull_request`: the head you reviewed, give it once more, else review the new.
-- A record answered with `counts` false counts for nothing until the platform keeps its head: follow its `message`.
+- A refused record names what to correct. After `stale_head` read the pull request: same head, give it once more, else
+  review the new one. With `counts` false it counts for nothing until the platform keeps its head: see its `message`.
 - `models` of the record holds the model number each lane really ran with.
   Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.
 <!-- switch end -->

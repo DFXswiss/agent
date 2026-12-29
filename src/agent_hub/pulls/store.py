@@ -723,7 +723,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
     confirmed: list[Any] = []
     if before is not None and before["head_sha"] != pull.head_sha:
-        # the review records given for this head before the hub kept it count from now on, and the columns below with them
+        # the review records given for this head before the hub kept it count from now on, with the columns below
         confirmed = unseen.confirm(
             connection, repo.id, pull.number, pull.head_sha, decides=context.records_decide, now=now
         )

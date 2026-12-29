@@ -758,7 +758,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pull_record_wait": (
             "record",
-            "at most one per registration of a verdict that waited for an observation of the hub, append-only (ADR-4405)",
+            "at most one per verdict that waited for an observation of the hub, append-only (ADR-4405)",
         ),
         "pull_record_comparison": (
             "record",

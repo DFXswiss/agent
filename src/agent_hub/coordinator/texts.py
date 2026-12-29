@@ -318,8 +318,9 @@ HAND_BACK_OUTSIDE = (
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
     " workflows run on their own triggers, Ready and the merge are refused to you there, so request neither: once"
     " both records of the head exist without a merge blocker, say in your answer that you did neither."
-    " Where the platform answers review_record not_core - it keeps no row of the pull request - or other_task - the"
-    " pull request belongs to the task it names -, the review stays a comment."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
+    " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
+    " its place."
     " Where it refuses review_record=stale_head, read the head with github.get_pull_request and give the verdict once"
     " more when GitHub still names the head you reviewed; after a second refusal the review stays a comment."
 )
@@ -365,8 +366,9 @@ HAND_BACK_OUTSIDE_HUB = (
     " Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold (a"
     " person set it back to draft, and only a person's Ready ends that hold) it stays a draft: say so in your"
     " answer with the refusal, and ask nobody."
-    " Where the platform answers review_record not_core - it keeps no row of the pull request - or other_task - the"
-    " pull request belongs to the task it names -, the review stays a comment."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
+    " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
+    " its place."
     " Where it refuses review_record=stale_head, read the head with github.get_pull_request and give the verdict once"
     " more when GitHub still names the head you reviewed; after a second refusal the review stays a comment."
 )

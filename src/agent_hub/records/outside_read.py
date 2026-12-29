@@ -54,12 +54,13 @@ that read, and the writer decides it from them, as `prflow.ready` does with the 
 another way names no registration, and the row would keep the old head for good. No verdict, start or other request
 asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
 reads this schedule makes anyway (`agent_hub.operations.review_records`). A review record stored for a head before the
-row kept it counts from the read that names the head (`agent_hub.records.unseen`), and a Review 1 without a merge blocker
-then asks for the light checks of that head (`LIGHT`), as `outside_light.MARK` does for a record at the kept head.
+row kept it counts from the read that names the head (`agent_hub.records.unseen`), and a Review 1 without a merge
+blocker then asks for the light checks of that head (`LIGHT`), as `outside_light.MARK` does for a record at the kept
+head.
 
 Three statements per row besides `DUE`: `WRITE`, `unseen.CONFIRM_OUTSIDE` (two more only when it confirms a record) and
-`LIGHT`, each by the row's primary key, in a transaction of their own after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its
-history trigger).
+`LIGHT`, each by the row's primary key, in a transaction of their own after the call, so no call holds a row. A change
+of `read_at` or `read_due_at` alone keeps no version of the row (its history trigger).
 """
 
 from __future__ import annotations

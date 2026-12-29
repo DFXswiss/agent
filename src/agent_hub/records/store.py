@@ -1641,7 +1641,8 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
 
 def write_review_row(connection: Any, record: Record, now: datetime) -> bool:
     """The row of `hub.core_review` of the review record (`INSERT_REVIEW`); False when it has one already."""
-    blockers, run, models = (record.counts or {}).get("merge_blocker", 0), int(record.run or 0), set(record.models or ())
+    blockers = (record.counts or {}).get("merge_blocker", 0)
+    run, models = int(record.run or 0), set(record.models or ())
     values = {
         "id": _new_id(now),
         "record": record.id,

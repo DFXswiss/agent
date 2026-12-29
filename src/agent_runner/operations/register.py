@@ -317,8 +317,9 @@ class Decision:
     comment."""
     record_refused: str | None = None
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
-    refusal, with an accepted verdict `not_core` or `other_task` (the review stays a comment) or `not_kept` (the session
-    rules say what follows); the session reads its sentence (`operations.review_record.message`)."""
+    refusal, with an accepted verdict `not_core` (the review stays a comment), `other_task` (another task gives the
+    record) or `not_kept` (the session rules say what follows); the session reads its sentence
+    (`operations.review_record.message`)."""
     record_named: dict[str, str] | None = None
     """What the hub named beside `record_refused`: the head it keeps, the task the pull request belongs to
     (`operations.review_record.names`); None without it."""

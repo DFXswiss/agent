@@ -1287,8 +1287,8 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     names = began if isinstance(began, list) else []
     served = tuple(name for name in names if isinstance(name, str) and NAME.fullmatch(name))
     member, version = value.get("member") is True, value.get("version")
-    if version is not None and (not past or not isinstance(version, str) or VERSION.fullmatch(version) is None):
-        return None
+    if not past or not isinstance(version, str) or VERSION.fullmatch(version) is None:
+        version = None  # only a start past the review rule names it; one taken without releases nothing
     intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, past=past, version=version)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
@@ -1330,8 +1330,8 @@ def exemption_of(value: object) -> tuple[tuple[str, int], Exemption] | None:
         return None
     if not all(NAME.fullmatch(name) for name in {*given[3], *runs} - {ALL_HEAVY}):
         return None
-    # the first run of a check has the attempt 0, unlike the counts `_attempts_of` reads
-    if not all(isinstance(attempt, int) and not isinstance(attempt, bool) and attempt >= 0 for attempt in runs.values()):
+    # the first run of a check has the attempt 0, unlike the counts `_attempts_of` reads; `type` leaves a boolean out
+    if not all(type(attempt) is int and attempt >= 0 for attempt in runs.values()):
         return None
     return given[:2], Exemption(given[2], wg, version, set(given[3]), runs)
 
@@ -3129,8 +3129,8 @@ class Controller:
         )
 
     def _exempt(self, head: Head) -> Exemption | None:
-        """What an admin's starts released of exactly this head under its definition for the workgroup that bears its run
-        now, None without; one of another head, definition or bearer is dropped, since its start counts there alone.
+        """What an admin's starts released of exactly this head under its definition for the workgroup that bears its
+        run now, None without; one of another head, definition or bearer is dropped, since its start counts there alone.
         `given` holds only while the start's order waits (`pending`), so no later order finds it; a start without names
         released the heavy checks the head's definition names."""
         key, bearer = (head.repository.key, head.number), head.attribution
@@ -3193,9 +3193,9 @@ class Controller:
             del self.past_review[(head.repository.key, head.number)]
 
     def _apply_exempt(self, head: Head) -> None:
-        """The pending orders of the head were applied (`_handled`, before they go): each check an admin's start released
-        is bound to the one run the head has of it now - queued, running, or ended without a reason to run again -,
-        except one whose order stays pending because the runner did not answer (`Head.unanswered`). A run of
+        """The pending orders of the head were applied (`_handled`, before they go): each check an admin's start
+        released is bound to the one run the head has of it now - queued, running, or ended without a reason to run
+        again -, except one whose order stays pending because the runner did not answer (`Head.unanswered`). A run of
         `Exemption.runs` the head no longer has under that attempt is over."""
         found = self._exempt(head)
         if found is None or not head.checks:

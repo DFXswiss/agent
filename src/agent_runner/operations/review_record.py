@@ -19,8 +19,8 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
   `operations.records.pull_read`). The hub decides with them whether its kept head lags behind (ADR-4405).
 - `parse(value)` / `parse_refused(value)`: the hub's answer `review_record` - to an accepted registration
   `{accepted: true}` (the record is stored) or `{refused: <reason>}` (the verdict is accepted, but the hub stored no
-  record: `not_core` and `other_task`, the review stays a comment; `not_kept`, the session rules say what follows), to
-  a rejection `{refused: <reason>}`; any reason of the form `REASON_RE` (a later hub may name one this runner does not
+  record: `not_core`, the review stays a comment; `other_task`, the record is given by the row's task or an admin's
+  task; `not_kept`, the session rules say what follows), to a rejection `{refused: <reason>}`; any reason of the form `REASON_RE` (a later hub may name one this runner does not
   know). Beside a reason the hub names the head it keeps (`head_sha`) and the task the pull request belongs to
   (`task_id`), read by `names(value)`. `message(reason, named)` is the session's sentence,
   `review_record=<reason>: ...`, with a generic sentence for a reason it does not know. A record stored for a head the

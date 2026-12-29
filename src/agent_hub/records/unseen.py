@@ -2,8 +2,8 @@
 `20261229201500_unseen_review`).
 
 Such a record is stored under a kind of its own (`lists.UNSEEN`, `store.NewRecord.unseen`). Every statement that decides
-something names the kinds it counts and none names this one, so the record decides nothing: no blocker, no review column,
-no carry-over, no start, no Ready and no merge, and no read of GitHub follows from it (KONZEPT E-93).
+something names the kinds it counts and none names this one, so the record decides nothing: no blocker, no review
+column, no carry-over, no start, no Ready and no merge, and no read of GitHub follows from it (KONZEPT E-93).
 
 It counts from the moment the hub keeps its head. Whoever moves the kept head calls this module in the same transaction,
 with the pull request's row held, and the module writes the `review` with the facts, the time, the giver and the
@@ -17,9 +17,9 @@ findings of the unseen record beside it (`hub.pull_record` is append-only, so no
   its row - a registration of the platform (`outside.note`), the hub's own read (`outside_read.read_due`) and the read
   of a session (`outside.seen`).
 
-A confirmation asks for no read and sends no signal: the head came with one. A to-do a finding opened when the record was
-given stays the same one, so nothing is opened or counted twice. A `review` of the run that stands at the head already
-stays, and the unseen record beside it goes on counting for nothing.
+A confirmation asks for no read and sends no signal: the head came with one. A to-do a finding opened when the record
+was given stays the same one, so nothing is opened or counted twice. A `review` of the run that stands at the head
+already stays, and the unseen record beside it goes on counting for nothing.
 
 Statements: the unseen records of one head (at most one per run, one range of `pull_record_unseen` or
 `pull_record_outside_unseen`); only when there is one, its findings by their primary key and the counts of the row.

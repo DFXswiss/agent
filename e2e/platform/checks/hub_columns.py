@@ -648,6 +648,7 @@ core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
+  form:code check_run_id:number
 core_head_write: corepulls | operation_id:uuid org_id:uuid task_id:uuid repo_id:uuid branch:clear head_sha:code
   before_sha:code created:flag boundaries:codes at:time
 core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clear seen_sha:code seen_at:time
@@ -702,6 +703,8 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
+core_run_check: corepulls | repo_id:uuid run_id:number org_id:uuid head_sha:code attempt:number name:clear
+  check_run_id:number state:code conclusion:code posted_at:time tries:number next_at:time failure:code
 core_skip: corelists | org_id:uuid repo_id:uuid path:clear line:number kind:code gone_at:time
 core_skip_read: corelists | org_id:uuid repo_id:uuid branch:clear started_at:time head_sha:code markers:number
   read_at:time failed_at:time failure:code
@@ -793,7 +796,7 @@ gh_total: webhooks | figure:code label:code name:code count:number
 gh_workflow_run: webhooks | id:number repository_id:number head_sha:code attempt:number workflow_file:clear
   check_suite_id:number status:code conclusion:code linked_numbers:numbers created_at:time fact_digest:bytes seq:number
   as_of:time written_at:time source:code owner:code event:code head_branch:clear head_repository_id:number
-  linked_head_sha:code linked_base_sha:code
+  linked_head_sha:code linked_base_sha:code workflow_name:clear
 github_app_word: webhooks | device_id:uuid slug:code events:codes received_at:time
 github_budget_count: metrics | identity:code resource:code minute:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
