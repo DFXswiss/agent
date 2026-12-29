@@ -362,7 +362,7 @@ after M1.
   - State: open
 - Area: M10 Pull-request links
   - Pull request: #699
-  - State: done (merged); #608 (ADR-608) also serves the stored state of an open pull request as `watch` on the link rows, which the CLI follows - the web's move of that part is open
+  - State: done (merged); #608 (ADR-608) also serves the stored state of an open pull request as `watch` on the link rows, which the CLI follows; #4394 moves the web to the stored state of the link row (`state` with `state_reason`, #4393), so it derives neither "open" nor "unknown" from a missing or failed read
 - Area: M11 Audit filters
   - Pull request: #653
   - State: open
