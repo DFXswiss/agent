@@ -2253,7 +2253,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
    head is not the current one, and applies once it is (it is read again every poll); a check already run on the head
-   is not started twice, except one whose run ended `error` (a fault of the platform) and a heavy one whose run ended
+   is not started twice, except one whose status is `error` (a fault of the platform, or a run that ended `cancelled`) and a heavy one whose run ended
    `failure`: a new command that names it
    replaces that run (`controller.Controller._order_again`; within one run of the controller never after `success`, nor
    a light check after `failure`, after its restart a new command runs a heavy check again whatever its end, `Controller._new_run`, the

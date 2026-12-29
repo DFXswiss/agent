@@ -446,3 +446,5 @@ Until now a check that failed or passed never ran again on its head: only an `er
    It gives nobody a new right, because the same member may start every heavy check of the head by a plain start.
    Unlike a rerun (point 4), a plain start counts from every workgroup with a task of the pull request, so a member of a second one may repeat such a check too.
    A check that passed and a light check that failed still run again only by a rerun.
+8. A run that ended `cancelled` while its head is still the followed one, such as by used-up credit, shows the status `error`, and a plain start or the comment command treats it like an `error`: the check, light or heavy, runs again under its next key, also after a restart of the controller, whose ledger keeps such an end.
+   Nothing runs it again by itself, because the hub's retry schedule names faults only.

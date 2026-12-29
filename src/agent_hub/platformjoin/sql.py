@@ -20,5 +20,5 @@ def not_excluded(org: str, device: str) -> str:
     """A condition on the same expressions: the device is none that joined the organization by itself while the
     organization has no platform access. Every verifier leaves such a device out, so the scheduler and the central store
     place nothing on it, although its assignment still stands. It is only this part of `PlatformState.excluded`: a
-    device whose certification ended is excluded too, so what shows devices asks that method, not this condition."""
+    device whose certification ended is excluded too, which this condition does not see."""
     return f"NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = {org}) AND {self_joined(org, device)})"
