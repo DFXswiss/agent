@@ -9,6 +9,7 @@ statement is also held to 100 ms by `tests/platform/hub/statement_budget.py`."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import psycopg
@@ -66,10 +67,16 @@ def test_the_holds_of_the_largest_report_are_read_below_100_ms(
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
         for name, records in (("the largest report", False), ("the largest report, records", True)):
+            started = time.perf_counter()
             found = hubfacts.kept_many(connection, keys, now, records=records)
+            first = time.perf_counter() - started
             assert len(found) == LINKS
             assert all(holds.held(kept.facts) == (True, True) for kept in found.values())
-            measured[name] = timed(lambda records=records: hubfacts.kept_many(connection, keys, now, records=records))
+            print("ms the first call of", name, round(first * 1000, 1))
+            measured[name] = [
+                first,
+                *timed(lambda records=records: hubfacts.kept_many(connection, keys, now, records=records)),
+            ]
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: [value for value in durations if value >= BOUND_SECONDS] for name, durations in measured.items()}

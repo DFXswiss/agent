@@ -1251,7 +1251,8 @@ def prefetch(
     connection: Connection, keys: Iterable[Key], now: datetime, *, fresh: frozenset[Key] = frozenset()
 ) -> Prefetched:
     """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads, the links (`links`) and the locked states
-    (`_locked_many`) of every link of a report in four statements, whatever the number of links (ADR-1191: one
+    (`_locked_many`) of every link of a report in four statements and the JIT setting before the first
+    (`hubfacts._NO_JIT`), whatever the number of links (ADR-1191: one
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))

@@ -176,7 +176,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -3589,6 +3589,13 @@ _KEPT_MANY_RECORDED = (
 """`_KEPT_MANY` with the review columns of each pull request, the classes their records confirm and the time of the
 Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), read only while the switch
 `records_decide` is on."""
+_NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""`kept_many` runs without JIT compilation, local to the caller's transaction (one statement, so psycopg may prepare
+it; as `agent_hub.automerge.hubdecide.NO_JIT` and `agent_hub.contexts.store.NO_JIT` for theirs). With a plan of the
+values of the largest report (100 links) the estimate of `_KEPT_MANY_RECORDED`, with its subplans of the review
+columns per link, passed `jit_above_cost`, and compiling took about 310 ms on each of the first calls of a connection,
+until the generic plan with its smaller estimate took over (`test_holds_timing.py`, the measuring run of #4209, where
+every call is timed); the read itself takes about 10 ms."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
@@ -3642,6 +3649,7 @@ def kept_many(
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
+    connection.execute(_NO_JIT)
     rows = connection.execute(
         _KEPT_MANY_RECORDED if records else _KEPT_MANY,
         {

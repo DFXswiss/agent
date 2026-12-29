@@ -58,13 +58,13 @@ Now the hub also decides a link whose pull request may be finished by its own re
   (`agent_hub.jobs.wake`); the sweep's period stays the safety net.
 - **Bounds**: each statement of the pull requests - one while the switch `hub_self_merge` is off, three while it is on
   (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`) - reads a window of at most `FINISHED_WINDOW_LIMIT` pull
-  requests with a task link after its cursor, in the order of the keys, which never passes one of the hub's the pass did not go
-  through in full (`_FINISHED_AFTER`); of the hub's pull requests of the windows the pass takes at most `SCAN_LIMIT`,
-  those a pass examined in full on the same build without an order after all others (`TRIED_PULLS`, `_TRIED_PULL`:
-  every link of it to decide was decided without one, or it had none), so ones that wait or have nothing to decide
-  never hide one that is ready, and a pull request with a link not decided yet or with a live attempt (`_LIVE_OF`) is
-  never put back -, then at most
-  `SCAN_LIMIT` links of them - of each pull request its `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
+  requests with a task link after its cursor, in the order of the keys, which never passes one of the hub's the pass
+  did not go through in full (`_FINISHED_AFTER`); of the hub's pull requests of the windows the pass takes at most
+  `SCAN_LIMIT`, those a pass examined in full on the same build without an order after all others (`TRIED_PULLS`,
+  `_TRIED_PULL`: every link of it to decide was decided without one, or it had none), so ones that wait or have
+  nothing to decide never hide one that is ready, and a pull request with a link not decided yet or with a live
+  attempt (`_LIVE_OF`) is never put back -, then at most `SCAN_LIMIT` links of them - of each pull request its
+  `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
   decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
   `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
@@ -206,11 +206,11 @@ _FINISHED_PULLS = (
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): a window of at
 most `FINISHED_WINDOW_LIMIT` after the statement's cursor in the order of their keys, through the partial index
 `core_pull_finished`, the facts of each by their key (`_FINISHED_FACTS`), each with whether a pass examined it in full
-on the same build (`_TRIED_PULL`) and whether the hub may merge it by itself (`BY_ADMIN`). `_candidates` keeps the hub's,
-at most `SCAN_LIMIT`, those examined in full last and the newest build first, so those of a member, which wait for a
-person, take no place of an admin's. No statement reads more than its window, however many pull requests are finished;
-`_FINISHED_AFTER` says why none is hidden behind the others, and a pull request that has just become finished is decided
-at once by the build that found it (`decide_finished` with `pulls`)."""
+on the same build (`_TRIED_PULL`) and whether the hub may merge it by itself (`BY_ADMIN`). `_candidates` keeps the
+hub's, at most `SCAN_LIMIT`, those examined in full last and the newest build first, so those of a member, which wait
+for a person, take no place of an admin's. No statement reads more than its window, however many pull requests are
+finished; `_FINISHED_AFTER` says why none is hidden behind the others, and a pull request that has just become finished
+is decided at once by the build that found it (`decide_finished` with `pulls`)."""
 _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 """The same for the drafts, read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_finished_draft`."""
@@ -371,8 +371,8 @@ _LIVE_OF = (
     f" WHERE s.outcome IS NULL AND s.state = 'merging' AND ({_ENDED_ATTEMPT}) IS NOT TRUE"
 )
 """The pull requests a pass examined in full with a link whose attempt is live (`merging`, its request not ended,
-`_ENDED_ATTEMPT`): `_LINKS_OF` leaves such a link out, and no write wakes the sweep when its request ends, so such a pull
-request is never read after the others (`_examined_in_full`, Review 2 of #4109, finding B). Read only for the pull
+`_ENDED_ATTEMPT`): `_LINKS_OF` leaves such a link out, and no write wakes the sweep when its request ends, so such a
+pull request is never read after the others (`_examined_in_full`, Review 2 of #4109, finding B). Read only for the pull
 requests of `_LINKS_OF` (at most `SCAN_LIMIT`), by the same probes by key, `ROWS_PER_PULL` task links each."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
