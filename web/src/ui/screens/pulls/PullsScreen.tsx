@@ -33,7 +33,6 @@
 //
 // Only the ten rows on the screen read their state through a device (one request for them, `core/pulls/status.ts`).
 import { type FormEvent, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
@@ -45,14 +44,13 @@ import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
-import { LinkForm } from '../../pulls/LinkForm';
 import { InvolvedLookup } from '../../pulls/Involved';
 import { type LinkEntry, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { ReleaseCard } from '../../release/ReleaseCard';
-import { Sheet } from '../../responsive/Sheet';
 import { Unlocking } from '../../unlock/Unlocking';
-import { BUTTON, PRIMARY } from '../members/ActionDialog';
+import { BUTTON } from '../members/ActionDialog';
+import { LinkControl } from './LinkControl';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 import { StalePeople } from './StalePeople';
 
@@ -63,7 +61,7 @@ const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
 /** The ring of a tile: what needs a person in the bad tone, what waits in the warn tone. */
-export const FIGURE_RING: Readonly<Record<OpenFigure, Tone>> = {
+const FIGURE_RING: Readonly<Record<OpenFigure, Tone>> = {
   open: 'busy',
   conflict: 'bad',
   untold: 'warn',
@@ -73,41 +71,6 @@ export const FIGURE_RING: Readonly<Record<OpenFigure, Tone>> = {
 
 export function PullsScreen() {
   return <ScopeGate>{(scope) => <Landing key={scope.wg} scope={scope} />}</ScopeGate>;
-}
-
-/** "Link a pull request": the one control that opens the form in a dialog (C11: a control, not a standing form); the
- *  one page "Pull Requests" (ADR-1516 section 9) shows the same control. */
-export function LinkControl({ scope }: { readonly scope: PullsScope }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className={PRIMARY}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-        data-testid="pulls.link.open"
-      >
-        {t('pulls.link.title')}
-      </button>
-      {open &&
-        createPortal(
-          <Sheet title={t('pulls.link.title')} testId="pulls.link.sheet" onClose={() => setOpen(false)}>
-            <LinkForm org={scope.org} wg={scope.wg} framed={false} />
-            <button
-              type="button"
-              className={`${BUTTON} self-start`}
-              onClick={() => setOpen(false)}
-              data-testid="pulls.link.close"
-            >
-              {t('pulls.link.close')}
-            </button>
-          </Sheet>,
-          document.body,
-        )}
-    </>
-  );
 }
 
 /** The design's filter card of the landing page: the search, the state and the order of the full list `all`; a

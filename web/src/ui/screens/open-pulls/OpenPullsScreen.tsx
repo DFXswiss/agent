@@ -75,7 +75,8 @@ import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { AgeFilter } from './age';
 import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
-import { REPO_KEY } from './onePage';
+import { REPO_KEY, WG_KEY } from './onePage';
+import { PersonWorkgroup } from './PersonWorkgroup';
 
 /** `path` with the chosen person's query and the chosen age (ADR-1516 section 11) as `useNamedChoices` names them, so a
  *  link keeps the choices ('' adds nothing). */
@@ -237,16 +238,19 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are; `wg` is the workgroup
+ *  a chosen person is counted in ('' for the default one). */
 export function useOpenCounts(
   org: string,
   person: string | null,
   age: string | null = null,
   ready = true,
   limit: number | null = null,
+  wg = '',
 ): OpenCountsRead {
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit, wg);
+  const place = person === null ? '' : `${person} ${wg}`;
+  return useOrgRead(org, `${place} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -451,9 +455,10 @@ function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: 
   const { app } = useAppEnv();
   const listed = useStore(pullsOnePageOn, app.store);
   const { person, age } = useNamedChoices();
-  const to = repoPullsPath(org, repo, person, age, listed);
+  const [wg] = useQueryParam(WG_KEY);
+  const path = repoPullsPath(org, repo, person, age, listed);
   const { name } = splitRepo(repo);
-  if (to === null) {
+  if (path === null) {
     return (
       <span className="font-medium text-blue-800" data-testid={testId}>
         {name}
@@ -461,7 +466,12 @@ function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: 
     );
   }
   return (
-    <Link to={to} className={REPO_LINK} aria-label={t('repos.open.repo.open', { repo })} data-testid={testId}>
+    <Link
+      to={addressWith(path, { [WG_KEY]: wg })}
+      className={REPO_LINK}
+      aria-label={t('repos.open.repo.open', { repo })}
+      data-testid={testId}
+    >
       {name}
     </Link>
   );
@@ -676,16 +686,22 @@ function All({ org }: { readonly org: string }) {
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const named = useNamedChoices();
-  const read = useOpenCounts(org, person, age, ready);
+  const [wg] = useQueryParam(WG_KEY);
+  const read = useOpenCounts(org, person, age, ready, null, wg);
   const total = read.answer?.total ?? null;
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.title') }}
+      back={{
+        to: addressWith(openPullsPath(org, named.person, named.age), { [WG_KEY]: wg }),
+        label: t('repos.open.back'),
+      }}
       intro={
         <>
+          {/* the hub counts a person within one workgroup, which the page names (ADR-1516 section 14) */}
+          {person !== null && <PersonWorkgroup wg={wg} />}
           <AgeFilter />
           {total !== null && (
             <p className="text-sm text-gray-700" data-testid="open-pulls.all.total" data-total={total}>

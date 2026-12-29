@@ -1,31 +1,36 @@
 // The chart at the top of the Pull Requests page (ADR-1516 section 8): how many pull requests were open at each time -
-// an absolute stock, never creations, merges or net changes - in exactly the repositories and pull requests the page's
-// table counts, from the hub's own snapshots (`GET /v1/orgs/{org}/pulls/open-history`, `core/repos/openHistory.ts`).
+// an absolute stock, never creations, merges or net changes - in the repositories of the organization's overview setting,
+// from the hub's own snapshots (`GET /v1/orgs/{org}/pulls/open-history`, `core/repos/openHistory.ts`).
 //
 // - Everyone, or with a chosen person (the responsible-person filter of the page, `filters.ts`: on the one page the
-//   reader's own pull requests by default) the hub's figures of that person, within the workgroups the reader reads. The
-//   page attributes nothing itself: no GitHub author and no person of today.
+//   reader's own pull requests by default) the hub's figures of that person within the chosen workgroup. The page
+//   attributes nothing itself: no GitHub author and no person of today.
+// - The title and the legend name what the points count - the person, the workgroup and the age - as the hub's answer
+//   names it (`counts`), never as the page asked for it.
 // - The window is 24 hours, 7 or 30 days (`?history=`, default 30 days), with the monitoring's range switch.
 // - The shared chart of the monitoring (`ui/charts/Chart`): a time axis, a localized tooltip of date and count, below
 //   the wide breakpoint the drawing across the card with its value and time range (ADR-3670), the theme's colours in light and dark, and "Data table" as the accessible alternative. A
 //   partial or missing slot is null: the line breaks there, never a zero and never a line across a gap.
 // - Honest states: reading, a failed read with "Reload", no snapshot yet, one snapshot (its figure in a sentence, no
 //   line), no complete slot in the window; beside the chart the freshness (the newest snapshot and since when the hub
-//   takes them) and how many slots are gaps. A newest snapshot older than two slots is said. A history of one single
-//   snapshot is a sentence; every other window with a complete slot is the chart, a count between gaps as a dot.
+//   takes them) and how many slots are gaps. A newest snapshot that is out of date is said. A history of one single
+//   snapshot is a sentence; every other window with a complete slot is the chart, a count between gaps as a dot. How
+//   many slots there are, are complete, are gaps or are from before the figures by age, and whether the newest snapshot
+//   is out of date, is the hub's answer: the page counts no point and compares no time with a clock of its own.
 //
 // The chart reads again when its window, person or org changes, on "Reload", every five minutes while the page is
 // visible and when it becomes visible again (the shared `useFreshReload`); an answer of an older read is dropped.
+import '../../../core/i18n/lazy/pulls';
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { logTime } from '../../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import type { Range } from '../../../core/monitoring/series';
 import {
-  completePoints,
   DEFAULT_HISTORY_DAYS,
   HISTORY_DAYS,
   type HistoryDays,
+  type HistoryScope,
   historyChartData,
   loadOpenHistory,
   type OpenHistory,
@@ -40,8 +45,12 @@ import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useUnits } from '../monitoring/units';
+import { AGE_CHOICES } from '../../../core/pulls/age';
 import { namedPerson } from '../../../core/pulls/filters';
+import { personName } from '../../names/names';
+import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useAgeChoice, usePersonChoice } from './filters';
+import { WG_KEY } from './onePage';
 
 /** The key of the window in the address. */
 export const HISTORY_KEY = 'history';
@@ -75,15 +84,17 @@ interface HistoryRead {
   readonly reload: () => void;
 }
 
-/** The history of `org` for the window and the person, one read at a time; an older answer is dropped. */
+/** The history of `org` for the window, the person in the workgroup `wg` ('': the default one) and the age, one read at
+ *  a time; an older answer is dropped. */
 export function useOpenHistory(
   org: string,
   days: HistoryDays,
   person: string | null,
-  age: string | null = null,
+  age: string | null,
+  wg: string,
 ): HistoryRead {
   const { app } = useAppEnv();
-  const key = `${org} ${days} ${person ?? ''} ${age ?? ''}`;
+  const key = `${org} ${days} ${person ?? ''} ${age ?? ''} ${wg}`;
   const [state, setState] = useState<{
     readonly key: string;
     readonly answer: OpenHistory | null;
@@ -95,7 +106,7 @@ export function useOpenHistory(
   const read = useCallback(() => {
     seq.current += 1;
     const mine = seq.current;
-    loadOpenHistory(app.tasks, org, days, person, age).then(
+    loadOpenHistory(app.tasks, org, days, person, age, wg).then(
       (answer) => {
         if (alive.current && seq.current === mine) setState({ key, answer, readAt: Date.now(), error: null });
       },
@@ -104,7 +115,7 @@ export function useOpenHistory(
           setState({ key, answer: null, readAt: null, error: sendErrorCode(failure) });
       },
     );
-  }, [app, org, days, person, age, key]);
+  }, [app, org, days, person, age, wg, key]);
   useEffect(() => {
     alive.current = true;
     read();
@@ -122,27 +133,43 @@ export function useOpenHistory(
   };
 }
 
+/** What the points of an answer count, in words after the name of the chart: the person, the workgroup and the age the
+ *  hub names, each only where it names one; nothing before the first answer. */
+function useScopeWords(org: string): (counts: HistoryScope | undefined) => readonly string[] {
+  const { t } = useI18n();
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  return (counts) => {
+    if (counts === undefined) return [];
+    const age = AGE_CHOICES.find((choice) => choice === counts.age);
+    return [
+      ...(counts.person === null ? [] : [personName(t, directory, counts.person)]),
+      ...(counts.wg === null ? [] : [directory.workgroups.get(counts.wg) ?? t('pulls.wg.unnamed')]),
+      ...(age === undefined ? [] : [t(`pulls.one.age.${age}`)]),
+    ];
+  };
+}
+
 /** The chart with its states (module comment). */
 export function OpenPullHistory({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const [range, setRange] = useQueryParam(HISTORY_KEY);
+  const [wg] = useQueryParam(WG_KEY);
   const days = daysOf(range);
   const person = personOf(usePersonChoice().choice);
   const { age } = useAgeChoice();
-  const read = useOpenHistory(org, days, person, age);
+  const read = useOpenHistory(org, days, person, age, wg);
   const answer = read.answer;
   const data = useMemo(() => (answer === null ? null : historyChartData(answer)), [answer]);
   const readAt = read.readAt ?? 0;
   const time = (at: number) => logTime(at, { locale, timeZone: localTimeZone(), now: readAt });
   const count = (value: number) => formatNumber(value, locale);
-  const title = t(person === null ? 'repos.open.history.title' : 'repos.open.history.title.person');
-  // with an age, the slots from before the hub counted per age are a gap of their own, said once with since when the
-  // figures exist (ADR-1516 section 11): never a zero, never an estimate
-  const absent = answer === null ? 0 : answer.points.filter((item) => item.state === 'absent').length;
-  const complete = answer === null ? [] : completePoints(answer);
-  const gaps = answer === null ? 0 : answer.points.length - complete.length;
-  const stale = answer?.latestAt != null && readAt - answer.latestAt > 2 * answer.slotSeconds * 1000;
+  const words = useScopeWords(org)(answer?.counts);
+  const title = [t('repos.open.history.title'), ...words].join(' · ');
+  // the history is one snapshot only when the window has one slot with a count: the hub starts the slots at the later of
+  // the window's start and the first snapshot and ends them at the newest one
+  const single = answer !== null && answer.slots === 1 && answer.complete === 1 ? answer.points[0] : undefined;
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -183,46 +210,46 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
           <span data-testid="open-pulls.history.freshness">
             {t('repos.open.history.freshness', { at: time(answer.latestAt), since: time(answer.firstAt) })}
           </span>
-          {gaps > 0 && complete.length > 0 && (
+          {answer.gaps > 0 && answer.complete > 0 && (
             <>
               <span aria-hidden="true"> · </span>
               <span data-testid="open-pulls.history.gaps">
-                {t('repos.open.history.gaps', { count: count(gaps), total: count(answer.points.length) })}
+                {t('repos.open.history.gaps', { count: count(answer.gaps), total: count(answer.slots) })}
               </span>
             </>
           )}
         </p>
       )}
-      {age !== null && answer !== null && answer.ageSince !== undefined && absent > 0 && (
+      {/* with an age, the slots from before the hub counted per age are a gap of their own, said once with since when
+          the figures exist (ADR-1516 section 11): never a zero, never an estimate */}
+      {answer !== null && answer.ageSince !== undefined && answer.absent > 0 && (
         <p className="text-sm text-gray-700" data-testid="open-pulls.history.age-gap">
           {answer.ageSince === null
             ? t('repos.open.history.age.none')
             : t('repos.open.history.age.since', { at: time(answer.ageSince) })}
         </p>
       )}
-      {stale && (
+      {answer !== null && answer.stale && (
         <p className="text-sm text-amber-900" role="status" data-testid="open-pulls.history.stale">
           {t('repos.open.history.stale')}
         </p>
       )}
-      {answer !== null && answer.firstAt !== null && complete.length === 0 && (
+      {answer !== null && answer.firstAt !== null && answer.complete === 0 && (
         <p className="text-sm text-gray-700" data-testid="open-pulls.history.none-complete">
           {t('repos.open.history.none-complete')}
         </p>
       )}
-      {/* the whole history is one snapshot only when the answer holds one slot: the hub starts the points at the later
-          of the window's start and the first snapshot and ends them at the newest slot */}
-      {answer !== null && answer.points.length === 1 && complete.length === 1 && (
+      {single !== undefined && single.open !== null && (
         <p className="text-sm text-gray-700" data-testid="open-pulls.history.one">
-          {t('repos.open.history.one', { count: count(complete[0]!.open!), at: time(complete[0]!.at) })}
+          {t('repos.open.history.one', { count: count(single.open), at: time(single.at) })}
         </p>
       )}
-      {answer !== null && data !== null && complete.length > 0 && answer.points.length > 1 && (
+      {answer !== null && data !== null && answer.complete > 0 && answer.slots > 1 && (
         <Chart
           id="open-pulls-history"
           title={title}
           data={data}
-          labels={[t('repos.open.history.series')]}
+          labels={[[t('repos.open.history.series'), ...words].join(' · ')]}
           format={count}
           formatAxis={wholeCounts(count)}
           formatTime={(seconds) => units.time(seconds * 1000)}
