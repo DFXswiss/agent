@@ -472,7 +472,7 @@ async def read_primary(context: Any, owner: str, former: Mapping[str, Any]) -> b
     it no more; False when it was not read: the owner is read again with the next reconcile."""
     header = former["header"]
     try:
-        await cache.fetch(context, owner, header["kind"], gone=header["id"])
+        await cache.fetch(context, owner, header["kind"])
     except Exception as exc:
         _line(context, f"primary_fetch_failed owner={owner} id={header['id']} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)

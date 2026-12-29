@@ -4116,7 +4116,7 @@ An entry under `models` opens no access: the second program's models are listed 
   When its owner chooses its use while a renewal waits or is under way, the record is no primary one any more: the row moves to the table of the records by ID and is written there, for both programs, only over the login it was made of (`quota.renewal`, step 8).
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   The marks of the owner's list decide which record is the primary one, for both programs alike: a marked record takes the place of the cached one also while that is still listed, as a further one, and whether or not a renewal of it waits.
-  Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
+  Without a waiting renewal the new record takes the old one's place as soon as the device reads it, after a change notice, for a renewal or with the next list of its owner, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
