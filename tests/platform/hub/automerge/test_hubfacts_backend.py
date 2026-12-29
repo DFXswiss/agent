@@ -753,40 +753,73 @@ def files_moved(read: Compared, judged: list[Any], base: object = MOVED) -> bool
 
 FILE = {"filename": "src/a.ts", "status": "modified"}
 RENAMED = {"filename": "src/b.ts", "status": "renamed", "previous_filename": "src/a.ts"}
-MALFORMED: list[Any] = [
-    "src/a.ts",
-    None,
-    {"filename": 7, "status": "modified"},
-    {"filename": "", "status": "modified"},
-    {"status": "modified"},
-    {"filename": "src/a.ts"},
-    {"filename": "src/a.ts", "status": 7},
-    {"filename": "src/a.ts", "status": ""},
-    {"filename": "src/b.ts", "status": "renamed", "previous_filename": 7},
-    {"filename": "src/b.ts", "status": "renamed", "previous_filename": None},
-    {"filename": "src/b.ts", "status": "renamed", "previous_filename": ""},
+OLD_NAMES: list[tuple[str, dict[str, Any]]] = [
+    ("no old name", {}),
+    ("a null old name", {"previous_filename": None}),
+    ("an empty old name", {"previous_filename": ""}),
+    ("an old name of another kind", {"previous_filename": 7}),
+    ("an old name", {"previous_filename": "migration/1700000000000-Old.js"}),
 ]
-MALFORMED_IDS = [
-    "no object",
-    "null",
-    "a name that is no text",
-    "an empty name",
-    "no name",
-    "no state",
-    "a state that is no text",
-    "an empty state",
-    "an old name that is no text",
-    "a null old name",
-    "an empty old name",
+"""The forms of `previous_filename` an entry can have."""
+MOVED_STATES = ("renamed", "copied")
+PLACED_STATES = ("added", "removed", "modified", "changed", "unchanged")
+"""The states of GitHub's diff entry (REST API, `status`): the first with an old name, the others without."""
+FORMS: list[tuple[str, Any, bool]] = [
+    *(
+        (f"{state}, {label}", {"filename": "migration/1700000000001-New.js", "status": state, **old}, proves)
+        for state in (*MOVED_STATES, *PLACED_STATES)
+        for label, old in OLD_NAMES
+        # GitHub names the old name of a renamed or copied file, and none of any other
+        for proves in [(label == "an old name") is (state in MOVED_STATES)]
+    ),
+    *(
+        (f"an unknown state, {label}", {"filename": "src/a.ts", "status": "moved", **old}, False)
+        for label, old in OLD_NAMES
+    ),
+    ("no object", "src/a.ts", False),
+    ("null", None, False),
+    ("a name of another kind", {"filename": 7, "status": "modified"}, False),
+    ("an empty name", {"filename": "", "status": "modified"}, False),
+    ("no name", {"status": "modified"}, False),
+    ("no state", {"filename": "src/a.ts"}, False),
+    ("a state of another kind", {"filename": "src/a.ts", "status": 7}, False),
+    ("a state that is a list", {"filename": "src/a.ts", "status": ["modified"]}, False),
+    ("an empty state", {"filename": "src/a.ts", "status": ""}, False),
 ]
+"""Every form GitHub's list of changed files can give for the three fields the notice reads (`hubfacts.NOTICED_FILE`),
+and whether it proves the file (Review 2 of #4245): a state GitHub documents, with the old name exactly where GitHub
+names one; everything else is doubtful and held."""
 
 
-@pytest.mark.parametrize("entry", MALFORMED, ids=MALFORMED_IDS)
-def test_the_same_entry_out_of_form_on_both_sides_moves_the_build(entry: Any) -> None:
-    """Review 2 of #4212: an entry out of form proves no file, so two lists that name the same one are no proof that
-    the moved base left the judged files as they were. Before, both read as the same names and states and the build
-    was kept."""
-    assert files_moved(Compared([entry]), [entry]) is True
+@pytest.mark.parametrize(("entry", "proves"), [form[1:] for form in FORMS], ids=[form[0] for form in FORMS])
+def test_every_form_of_a_changed_file_proves_it_only_as_github_sends_it(entry: Any, *, proves: bool) -> None:
+    """Review 2 of #4212 and of #4245, one table: an entry proves its file only in a form GitHub sends. One out of form
+    is judged as a cut list (`_judged_files`), and the same one on both sides of the comparison of a moved base moves
+    the build (`_files_moved`). Before, a renamed migration without its old name proved the files on both sides: the
+    missing key read as an old name, and the migration renamed away stayed hidden from the notice."""
+    assert hubfacts._formed(entry) is proves
+    assert (hubfacts._judged_files([entry]) is not None) is proves
+    assert files_moved(Compared([entry]), [entry]) is not proves
+
+
+@pytest.mark.parametrize(
+    ("files", "proves"),
+    [
+        ([FILE, FILE], False),
+        ([FILE, {**FILE, "status": "removed"}], False),
+        ([RENAMED, {**RENAMED, "previous_filename": "src/c.ts"}], False),
+        ([RENAMED, {"filename": "src/a.ts", "status": "added"}], True),
+        ([FILE, RENAMED], True),
+    ],
+    ids=["the same entry twice", "a path with two states", "a path with two old names", "a new file at the old path",
+         "two paths"],
+)  # fmt: skip
+def test_a_list_that_names_a_path_twice_proves_no_file(files: list[Any], *, proves: bool) -> None:
+    """GitHub lists each path once (Review 2 of #4245): a list that names one twice proves nothing and is judged as cut,
+    on both sides of the comparison as well. A new file at the old path of a renamed one is two paths, as git names
+    them, and proves its files."""
+    assert (hubfacts._judged_files(files) is not None) is proves
+    assert files_moved(Compared(files), files) is not proves
 
 
 def test_an_entry_out_of_form_on_one_side_moves_the_build_where_it_reads_as_the_same() -> None:
@@ -810,12 +843,21 @@ def test_a_moved_base_whose_sha_is_out_of_form_moves_the_build_without_a_read(ba
     assert read.asked == []
 
 
-def test_a_list_out_of_form_is_judged_as_cut_and_ends_the_build(rules: JudgedRules) -> None:
-    """Review 2 of #4212: a build whose own list names an entry out of form judges the notice on the worst case of a
+@pytest.mark.parametrize(
+    "files",
+    [
+        [{"filename": "src/example/example.service.ts"}],
+        [{"filename": "src/example/example.service.ts", "status": "renamed"}],
+        [{"filename": "src/example/example.service.ts", "status": "modified"}] * 2,
+    ],
+    ids=["no state", "a renamed file without its old name", "a path named twice"],
+)
+def test_a_list_out_of_form_is_judged_as_cut_and_ends_the_build(rules: JudgedRules, files: list[Any]) -> None:
+    """Review 2 of #4212 and of #4245: a build whose own list is out of form judges the notice on the worst case of a
     cut list, as for a list that does not read, and compares nothing at its last read (the world has no comparison: a
     read of it would fail the build), so a moved base cannot move it again and again for the same answer."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED))
-    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = [{"filename": "src/example/example.service.ts"}]
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = files
     facts = build(read)
     assert held(facts) == [[NOTICE.name, database_notice.MISSING]]
     assert facts["checks"] == "failure"

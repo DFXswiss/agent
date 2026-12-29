@@ -2143,15 +2143,17 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-EVIDENCE_VERSION = "login-form-formed-files"
+EVIDENCE_VERSION = "login-form-file-states"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
 holds an entry of the aggregate's context whose creator does not read, or reads as no login a GitHub account can have,
 as unread (`_newest_own`), moves a build whose moved base may have changed the files the notice was judged on
-(`_files_moved`), and judges a list of files with an entry out of form as cut (`_formed`). Facts of an older version,
-or of a hub before the version, may say green where this one holds the head, so no decision takes them (`fresh`) and
-they are due at once (`_UNNAMED`). A change of what that judgement accepts takes a new version: the forms of a login and
-of a file entry of Review 2 of #4212 took this one after `unidentified-creator-moved-files`."""
+(`_files_moved`), and judges a list of files out of form as cut (`_formed_files`: a renamed or copied file without its
+old name, an old name on another state, an unknown state, a path named twice). Facts of an older version, or of a hub
+before the version, may say green where this one holds the head, so no decision takes them (`fresh`) and they are due
+at once (`_UNNAMED`). A change of what that judgement accepts takes a new version: the forms of a login and of a file
+entry of Review 2 of #4212 took `login-form-formed-files` after `unidentified-creator-moved-files`, the states of a
+file of Review 2 of #4245 took this one."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
@@ -2349,23 +2351,46 @@ NOTICED_FILE = ("filename", "previous_filename", "status")
 """What the judgement of the notice reads of a changed file (`database_notice.evaluate`): its names and its state."""
 
 
+MOVED_STATES = frozenset({"renamed", "copied"})
+"""The states of a changed file GitHub documents with an old name (`previous_filename`, its diff entry): the file came
+from another path, which the notice reads as well (`database_notice.triggers_database_change`)."""
+PLACED_STATES = frozenset({"added", "removed", "modified", "changed", "unchanged"})
+"""The other states GitHub documents for a changed file: GitHub names no old name for them."""
+
+
 def _formed(item: object) -> bool:
-    """Whether a changed file reads as GitHub names one (`NOTICED_FILE`): an object with a name and a state that are
-    text and not empty, and an old name only as such a text where it has one (Review 2 of #4212). An entry out of form
-    proves nothing of the files: the build judges its list as cut (`_judged_files`), and a comparison that names one
-    moves the build (`_files_moved`)."""
+    """Whether a changed file reads as GitHub names one (`NOTICED_FILE`, GitHub's diff entry): an object with a name
+    that is text and not empty and a state GitHub documents; a renamed or copied file (`MOVED_STATES`) with its old name
+    as such a text, any other (`PLACED_STATES`) without the key of an old name, which GitHub sends only where there is
+    one and the hub keeps only where GitHub sent it (`_bare_files`). An entry out of form proves nothing of the files
+    (Review 2 of #4212 and of #4245): a renamed file without its old name may hide a migration renamed away, an old
+    name on any other state or an unknown state says what GitHub does not, so the build judges its list as cut
+    (`_judged_files`), and a comparison that names one moves the build (`_files_moved`)."""
     if not isinstance(item, Mapping):
         return False
-    name, state, old = item.get("filename"), item.get("status"), item.get("previous_filename", "-")
-    return all(isinstance(value, str) and value for value in (name, state, old))
+    name, state = item.get("filename"), item.get("status")
+    if not isinstance(name, str) or not name or not isinstance(state, str):
+        return False
+    if state in MOVED_STATES:
+        old = item.get("previous_filename")
+        return isinstance(old, str) and bool(old)
+    return state in PLACED_STATES and "previous_filename" not in item
+
+
+def _formed_files(files: list[Any]) -> bool:
+    """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
+    path once, so a list that names a path twice proves no file (Review 2 of #4245)."""
+    if not all(map(_formed, files)):
+        return False
+    return len({item["filename"] for item in files}) == len(files)
 
 
 def _judged_files(files: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """The files the notice is judged on: GitHub's list, or None, as a list that did not read, where an entry of it is
-    out of form (`_formed`), so the judgement takes the worst case of a cut list (`database_notice.judge`) and the last
+    """The files the notice is judged on: GitHub's list, or None, as a list that did not read, where the list is out of
+    form (`_formed_files`), so the judgement takes the worst case of a cut list (`database_notice.judge`) and the last
     read compares nothing (`_files_moved`): the build ends there as it ends for an unread list, never in a new build
     for the same answer."""
-    return files if files is not None and all(map(_formed, files)) else None
+    return files if files is not None and _formed_files(files) else None
 
 
 def _noticed(files: Iterable[object]) -> list[str]:
@@ -2384,9 +2409,9 @@ async def _files_moved(
     `database_notice.judge`), need nothing more. Else the comparison of the new base's SHA with the head
     (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
     exactly the judged files; one that does not read, names another number of files or more than one page holds
-    (`COMPARE_FILES`) moves the build, and the next build judges the new list. An entry out of form (`_formed`) on
+    (`COMPARE_FILES`) moves the build, and the next build judges the new list. A list out of form (`_formed_files`) on
     either side moves it as well, also where both sides name the same one: it proves no file (Review 2 of #4212). The
-    build hands only a list without such an entry (`_judged_files`), so its own answer never moves it again and again.
+    build hands only a list in form (`_judged_files`), so its own answer never moves it again and again.
     Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
     moved = _obj(again.get("base")).get("sha")
     if files is None or moved == _obj(pull.get("base")).get("sha"):
@@ -2402,8 +2427,8 @@ async def _files_moved(
         _swallow(error)
         return True
     found = answer.get("files")
-    # an entry out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212)
-    if not isinstance(found, list) or len(found) != count or not all(map(_formed, [*found, *files])):
+    # a list out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212)
+    if not isinstance(found, list) or len(found) != count or not _formed_files(found) or not _formed_files(files):
         return True
     return _noticed(found) != _noticed(files)
 
