@@ -5364,6 +5364,8 @@ German addresses the person as "du" and says "Session".
   When the device the hub prefers is an older one, the first online one in the hub's order is preselected; the start checks the device once more (`no_device_available`, nothing is sent).
   A login keeps the record's use.
   When that use does not name the person, or the first provider's record has a name or a note and no use, the section says after the login, and as long as it is so, that the own sessions do not run on it and that the person chooses its use again on "My subscriptions" (`credentials.login.choose-use`), for either provider.
+  Alternatively its long-lived token (`claude setup-token`) is pasted (password type) with the address of its account, a required field, because this token does not name it; the (i) of that field says so.
+  The browser stores it as `setup_token`, without an expiry, in the same form as the token of a ChatGPT login (`ProgramSubscription.tsx`).
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
   mailbox of the subscription's record, for either provider; then
   `claude.login` with "automatic" mode (a check for humans waits for the person, `extended`); progress responses are displayed; fallback to the manual relay on
@@ -5384,7 +5386,7 @@ German addresses the person as "du" and says "Session".
   A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
-  Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
+  Both keep the name, the note and the use of the record they replace (PR-3381), and so does a pasted Claude token; the address of a pasted token replaces the stored one.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).

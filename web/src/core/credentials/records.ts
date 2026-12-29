@@ -389,6 +389,14 @@ export const isSubscriptionBody = (value: unknown): value is SubscriptionBody =>
     ([key, found]) => Object.hasOwn(SUBSCRIPTION_CONTRACT, key) && SUBSCRIPTION_CONTRACT[key]!(found),
   );
 
+/** The body of a long-lived token of the first provider entered by hand (`setup-token` of its program; both texts
+ *  trimmed), or null when the contract does not allow it or no address is entered: such a token names neither its account
+ *  nor an expiry, and no subscription is stored without its address (ADR-1892 section 6e). */
+export function longTokenBody(token: string, email: string): SubscriptionBody | null {
+  const body = { token: token.trim(), email: email.trim(), kind: 'setup_token' };
+  return isSubscriptionBody(body) ? body : null;
+}
+
 /** The DFX debug sign-in (ADR-110 section 2): wallet address, signature, API URL and the release to workgroups. */
 export interface DfxDebugBody {
   readonly address: string;

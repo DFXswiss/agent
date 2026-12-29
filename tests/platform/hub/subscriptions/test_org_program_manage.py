@@ -60,7 +60,7 @@ from tests.platform.hub.subscriptions.test_org_program_subscription import _logi
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.walking import walk
-from tests.platform.kind_cases import body_of
+from tests.platform.kind_cases import body_of, each_kind
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
@@ -1463,6 +1463,52 @@ def test_a_login_names_a_subscription_of_its_owner(desk: Any) -> None:
     assert [desk.state(item) for item in (one, two, again)] == ["pending", "failed", "pending"]
     assert _store(studio, _sealed(studio, device, primary, 2), 1, request_id=one).json() == {"version": 2}
     assert _write(studio, _sealed(studio, device, further, 2), 1, request_id=again).json() == {"version": 2}
+
+
+@each_kind()
+def test_a_login_of_a_primary_record_writes_that_record_alone(desk: Any, subscription_kind: str) -> None:
+    """A login on a device writes one record, for both kinds: the one its request names (`slot`), else the one its first
+    write named (`bind_record`). A record stored in its place meanwhile is never overwritten by that login."""
+    kind, studio = subscription_kind, _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    _announce(studio, device)
+    client, path = desk.client(device), f"/v1/me/credentials/{kind}"
+
+    def stored() -> str:
+        record = desk.record(admin, kind, body=body_of(kind))
+        answer = admin.browser.put(path, json={"record": record, "expected_version": 0})
+        assert answer.status_code == 200, answer.text
+        return str(record["header"]["id"])
+
+    def login(slot: str | None) -> str:
+        first = kind == first_program.KIND
+        body = {"mode": "automatic"} if first else LOGIN_BODY
+        envelope = desk.request(admin, device, "claude.login" if first else "program.login", body=body)
+        sent = {"envelope": envelope, **({} if slot is None else {"slot": slot})}
+        answer = admin.browser.post("/v1/device-requests", json=sent)
+        assert answer.status_code == 200, answer.text
+        return str(envelope["header"]["id"])
+
+    def write(record_id: str, version: int, request_id: str) -> Any:
+        record = desk.record(admin, kind, author=device, record_id=record_id, version=version, body=body_of(kind))
+        body = {
+            "record": record,
+            "expected_version": version - 1,
+            "request_id": request_id,
+            "address": own_address(),
+        }
+        return client.put(f"/v1/device/credentials/{admin.id}/{kind}", json=body)
+
+    for named in (True, False):
+        own = stored()
+        request_id = login(own if named else None)
+        if not named:
+            assert write(own, 2, request_id).json() == {"version": 2}  # the request is bound to it now
+        assert admin.browser.delete(path).status_code == 200
+        other = stored()
+        _refused(write(other, 2, request_id), 400, "request_invalid", "/record/header/id")
+        assert _mark(studio, other) == [(admin.id, "user", True, 1)]
+        assert admin.browser.delete(path).status_code == 200
 
 
 def test_a_step_of_a_login_needs_no_subscription(desk: Any) -> None:
