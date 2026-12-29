@@ -1060,6 +1060,9 @@ That write, a write by the kind and a move back to a person bring the address, s
 What the hub still names due of the record then, whatever kept it from the organization, is `addresses_incomplete` with those organizations; `agent-platform subscriptions addresses` stores them.
 This holds below 50 organizations as well, for one whose member key is missing or whose log cannot be read (amendment of 2026-12-29, from Review 1 of #4258).
 A move back of several subscriptions names the organizations and the cause for each of them, and the items that failed.
+The tool reads the person's organizations before the write and asks for them no more after it, and nothing that fails after a stored write hides that it is stored (amendment of 2026-12-29, from Review 2 of #4258).
+The refusal names the fields of the stored result, for a move also the records that moved, and one entry `{id, orgs, cause}` for each cause, in the same form for a single change and a move.
+An organization the step before the write had to leave out is compared after the write as well, although that write names no address.
 A record whose body names no address is known by the one the hub keeps beside it, and only while it is the record the hub kept that one for.
 The list names a version and no signature, so the tool reads the list after the record and the record once more after the list, and compares again from the start when the signature changed.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
@@ -1308,6 +1311,7 @@ It also found that a login was taken back although the record it was compared wi
    After `version_conflict` it opens the ID again, and what lies there may be a record created again for another account, which a repeated logout or move would then change.
    A later version is one of a higher version with the same login, or with the same address and no two different accounts, as a renewal leaves it.
    Anything else ends a change as `subscription_replaced` and the item of a move as `failed` with that reason, so the job never moves it later either.
+   A login stored by its kind is repeated by the same rule (from Review 2 of #4258): the record's ID alone does not tell one created again, whose new signature the repeated write would name.
 
 ### The platform logs every primary record in again (2026-12-29)
 

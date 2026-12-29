@@ -71,7 +71,7 @@ from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
-from agent_platform.subaddresses import token_address
+from agent_platform.subaddresses import add_stored, token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
@@ -387,7 +387,12 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
 def cmd_set_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials set-subscription`: the token of a subscription login (stdin) as the owner's primary record of its
     provider, `--family` (`TOKEN_WRITERS`)."""
-    return {**TOKEN_WRITERS[args.family](account, args, context), "kind": BY_FAMILY[args.family].kind}
+    kind = BY_FAMILY[args.family].kind
+    try:
+        return {**TOKEN_WRITERS[args.family](account, args, context), "kind": kind}
+    except PlatformError as error:
+        add_stored(error, kind=kind)  # the login is stored when only addresses are due
+        raise
 
 
 def _set_long_token(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -420,16 +425,21 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
         body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
+    return _store_program(account, kind, body, named)
+
+
+def _store_program(account: Account, kind: str, body: dict[str, Any], named: dict[str, str]) -> dict[str, Any]:
+    """The write of `_set_program_token` with the account reference `named`, repeated without it at a hub that does not
+    know the field."""
     first = ReadFirst()  # both writes are over the one record the first of them read
     try:
-        stored = put_record(account, kind, body, plain=lambda: named, first=first)
+        return put_record(account, kind, body, plain=lambda: named, first=first)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
-        if ref is None or error.fields.get("hub_error") != "params_invalid":
+        if not named or error.fields.get("hub_error") != "params_invalid":
             raise
-        stored = put_record(account, kind, body, first=first)
-    return {**stored, "kind": kind}
+    return put_record(account, kind, body, first=first)
 
 
 TOKEN_WRITERS: dict[str, Work] = {"claude": _set_long_token, "openai": _set_program_token}

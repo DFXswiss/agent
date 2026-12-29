@@ -1143,8 +1143,59 @@ def test_an_organization_that_misses_the_address_of_a_stored_login_is_named(
     tool.claude_keychain(login())
     code, document = tool.run("claude", "connect")
     assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
-    assert (document["cause"], document["orgs"]) == ("forbidden", many_orgs[subaddresses.MAX_WRITE :])
+    assert document["addresses_incomplete"] == _due(held, "forbidden", many_orgs[subaddresses.MAX_WRITE :])
+    assert document | _said(held, ADDRESS, version=2, use=CHOSEN["use"]) == document
     assert stored(hub, account, held)["email"] == ADDRESS
+
+
+def _due(record_id: str, cause: str, orgs: list[str]) -> list[dict[str, Any]]:
+    """`addresses_incomplete` of a login whose address did not reach `orgs`."""
+    return [{"id": record_id, "orgs": orgs, "cause": cause}]
+
+
+def _said(record_id: str, email: str, *, version: int, use: object, kind: str = "login_token") -> dict[str, Any]:
+    """What the refusal says of the stored login all the same, as a successful answer does."""
+    return {
+        "stored": True,
+        "subscription_id": record_id,
+        "version": version,
+        "email": email,
+        "use": use,
+        "kind": kind,
+    }
+
+
+def test_watch_counts_a_login_whose_address_is_still_due_as_stored(
+    tool: Tool, hub: HubFake, account: User, many_orgs: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hint of Review 1 of #4258: the login is stored, so the service neither counts it as failed nor says so."""
+    state_of(hub).refuse_addresses = 1
+    tool.claude_keychain(login())
+    capsys.readouterr()
+    assert tool.run("claude", "watch", "--iterations", "1")[1] == {"ok": True, "runs": 1, "stored": 1}
+    said = capsys.readouterr().err
+    assert "claude sync stored the login; only its address is still due for 1 of your organizations (forbidden)" in said
+    assert ("claude sync failed" in said, "agent-platform subscriptions addresses" in said) == (False, True)
+    assert (stored_body(hub, account)["token"], len(many_orgs)) == (TOKEN, subaddresses.MAX_WRITE + 1)
+
+
+@pytest.mark.parametrize("command", ["sync", "setup-token"])
+def test_a_stored_primary_login_whose_address_is_still_due_names_its_result(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, many_orgs: list[str], command: str
+) -> None:
+    async def token(*_args: object) -> str:
+        return "new-" + "n" * 30
+
+    monkeypatch.setattr(claude, "claude_program", lambda _environ: "claude")
+    monkeypatch.setattr(claude, "_run_setup_token", token)
+    state_of(hub).refuse_addresses = 1
+    tool.claude_keychain(login())
+    named = ("--email", LOCAL_ADDRESS) if command == "setup-token" else ()
+    code, document = tool.run("claude", command, *named)
+    assert (code, document["reason"]) == (1, "addresses_incomplete")
+    held, kind = _first_id(hub, account), "login_token" if command == "sync" else "setup_token"
+    assert document["addresses_incomplete"] == _due(held, "forbidden", many_orgs[subaddresses.MAX_WRITE :])
+    assert document | _said(held, LOCAL_ADDRESS, version=1, use="own_sessions", kind=kind) == document
 
 
 def test_a_record_renamed_before_its_remaining_addresses_names_what_is_due(
@@ -1167,8 +1218,8 @@ def test_a_record_renamed_before_its_remaining_addresses_names_what_is_due(
     profile.answer = _profile_of(ACCOUNT)
     tool.claude_keychain(login())
     code, document = tool.run("claude", "connect")
-    assert (code, document["reason"], document["cause"]) == (1, "addresses_incomplete", "version_conflict")
-    assert document["orgs"] == missing
+    assert (code, document["reason"]) == (1, "addresses_incomplete")
+    assert document["addresses_incomplete"] == _due(held, "version_conflict", missing)
     assert not set(missing) & state_of(hub).sealed[held]
 
 
@@ -1188,8 +1239,9 @@ def test_the_primary_record_reaches_every_organization_beyond_one_request(
     assert [item["org_id"] for item in rest["addresses"]] == many_orgs[subaddresses.MAX_WRITE :]
     if refused:
         assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
-        assert (document["cause"], "subscriptions addresses" in document["next"]) == ("forbidden", True)
-        assert document["orgs"] == many_orgs[subaddresses.MAX_WRITE :]
+        missing, record_id = many_orgs[subaddresses.MAX_WRITE :], record["header"]["id"]
+        assert document["addresses_incomplete"] == _due(record_id, "forbidden", missing)
+        assert "subscriptions addresses" in document["next"]
     else:
         assert (code, document["stored"]) == (0, True)
 
@@ -1210,7 +1262,7 @@ def test_an_organization_whose_member_key_is_missing_is_named_after_the_login(
     tool.claude_keychain(login())
     code, document = tool.run("claude", "connect")
     assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
-    assert (document["cause"], document["orgs"]) == ("no_key", [missing])
+    assert document["addresses_incomplete"] == _due(held or _first_id(hub, account), "no_key", [missing])
     assert "subscriptions addresses" in document["next"]
     assert state_of(hub).address_puts == []
     [put] = state_of(hub).kind_puts if held is None else state_of(hub).puts
