@@ -368,6 +368,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the current address of a subscription per organization (ADR-1892 section 6c, migration
             # 20261224090137_subscription_address_head)
             ("subscription_address_head",),
+            ("task_figure_task",),  # ADR-477, migration 20261229023000_task_figures: the kept figures of a new task
             # the token use of a subscription per hour (ADR-103 section 6, migration
             # 20261225031248_subscription_usage_hour)
             ("subscription_usage_hour",),

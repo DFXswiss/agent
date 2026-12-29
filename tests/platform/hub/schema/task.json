@@ -95,7 +95,8 @@
     ["task_reopen_sprint", "A", ["row", "update"], "task_reopen_sprint"],
     ["task_core_pull_claims", "O", ["row", "update"], "core_pull_claimed"],
     ["task_core_pull_titles", "O", ["row", "insert"], "core_pull_claimed"],
-    ["task_zcount_mark", "O", ["row", "before", "insert", "update"], "task_count_mark"]
+    ["task_zcount_mark", "O", ["row", "before", "insert", "update"], "task_count_mark"],
+    ["task_figure_task", "A", ["row", "insert"], "task_figure_task"]
   ],
   "notes": {
     "columns": [
@@ -181,7 +182,8 @@
       "and the stored responsible task of a core pull request: before an update of its title, after the insert",
       "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
       "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)",
-      "task_zcount_mark: the mark of a change of state, status or urgency, after every other BEFORE trigger (migration 20261223094944_task_counts_kept)"
+      "task_zcount_mark: the mark of a change of state, status or urgency, after every other BEFORE trigger (migration 20261223094944_task_counts_kept)",
+      "task_figure_task: the row of a new task in hub.task_figure (ADR-477, migration 20261229023000_task_figures)"
     ]
   }
 }

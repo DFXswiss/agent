@@ -11,7 +11,8 @@
   `order="urgency"` (ADR-108) puts the most urgent first, then the latest activity; its cursor adds the rank.
   `order` = a consumption figure (`tokens`, `value`, `core_time`, `memory_peak`, `runtime`, `equivalent`; ADR-477
   sections 4 and 7) puts the largest first, then the ID; every row then carries `consumption`, the six figures (a CPU
-  or memory never measured is null and orders last, as -1), and the cursor the figure.
+  or memory never measured is null and orders last, as -1), and the cursor the figure. The figures are the kept ones
+  (`agent_hub.consumption.figures`).
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `working`)
@@ -66,7 +67,7 @@ from agent_hub.attention.derive import (
 from agent_hub.attention.read import situation_clause, work_state_clause
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.attention.store import with_attention
-from agent_hub.consumption import read as consumption
+from agent_hub.consumption import figures
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
@@ -302,7 +303,6 @@ def list_tasks(
     limit: int,
     order: str = "created",
     ticket: TicketFilter | None = None,
-    now: datetime = EPOCH,
     where: Condition = NO_CONDITION,
     sort: Sequence[tuple[str, bool]] = (),
 ) -> dict[str, Any]:
@@ -322,8 +322,8 @@ def list_tasks(
         return _by_urgency(connection, clauses, params, before=before, limit=limit)
     if order == RANK:
         return _by_rank(connection, wg, clauses, params, before=before, limit=limit)
-    if order in consumption.ORDERS:
-        return _by_figure(connection, clauses, params, order, before=before, limit=limit, now=now)
+    if order in figures.ORDERS:
+        return _by_figure(connection, wg, clauses, params, order, before=before, limit=limit)
     column, at_index = ORDERS[order]
     if before is not None:
         at, task = decode_cursor(before)
@@ -510,46 +510,43 @@ def _by_urgency(
 
 def _by_figure(
     connection: Connection,
+    wg: UUID,
     clauses: list[str],
     params: list[Any],
     order: str,
     *,
     before: str | None,
     limit: int,
-    now: datetime,
 ) -> dict[str, Any]:
     """An order by a consumption figure (ADR-477 section 4): the largest first, then the ID (both descending); every row
     carries the task's `consumption` figures, so a merge of several lists keeps the order. A CPU or memory never
-    measured is null in the row and orders as -1: after every measured one."""
-    figures = consumption.order_figures(now)
-    key = f"coalesce(f.figure_{order}, -1)"
+    measured is null in the row and orders as -1: after every measured one.
+
+    The figures are the kept ones (`agent_hub.consumption.figures`), and only the page's tasks get their columns. All
+    tasks of the workgroup are read in the index of the order, which ends with the page. The tasks of a filter
+    (`clauses` beside the workgroup's) are read first and then ordered: a walk along the index finds none of them until
+    its end when they are few or have the smallest figures, as the tasks nobody started. One statement: one snapshot,
+    so the cursor's figure is the order's."""
+    key = figures.order_key(order)
+    matched, source = "", "hub.task_figure f"
+    values: list[Any] = [wg]
+    if len(clauses) > 1:
+        matched = f"matched AS MATERIALIZED (SELECT t.id FROM hub.task t WHERE {' AND '.join(clauses)}), "
+        source, values = "matched m JOIN hub.task_figure f ON f.task_id = m.id", [*params, wg]
+    behind = ""
     if before is not None:
-        value, task = decode_figure_cursor(before)
-        clauses.append(f"({key}, t.id) < (%s, %s)")
-        params.extend([value, task])
-    params.append(limit + 1)
-    # the rows, their order and their figures in one statement: one snapshot, so the cursor's figure is the order's
-    named = ", ".join(f"{figures[name]} AS figure_{name}" for name in consumption.ORDERS)
-    picked = ", ".join(f"f.figure_{name}" for name in consumption.ORDERS)
+        behind = f" AND ({key}, f.task_id) < (%s, %s)"
+        values.extend(decode_figure_cursor(before))
     found = connection.execute(
-        f"WITH {consumption.LIVE} SELECT {rows.TASK_COLUMNS}, {picked} FROM {consumption.ORDER_FROM}"
-        f" CROSS JOIN LATERAL (SELECT {named}) f WHERE {' AND '.join(clauses)} ORDER BY {key} DESC, t.id DESC LIMIT %s",
-        params,
+        f"WITH {matched}page AS MATERIALIZED (SELECT f.task_id AS id, {key} AS place, {figures.picked()} FROM {source}"
+        f" WHERE f.wg_id = %s{behind} ORDER BY {key} DESC, f.task_id DESC LIMIT %s)"
+        f" SELECT {rows.task_columns('pl')}, {figures.picked('page')} FROM page"
+        f" JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
+        " ORDER BY page.place DESC, page.id DESC",
+        [*values, limit + 1],
     ).fetchall()
-    width = len(consumption.ORDERS)
-    page = [
-        (
-            row[:-width],
-            dict(
-                zip(
-                    consumption.ORDERS,
-                    (None if value is None else int(value) for value in row[-width:]),
-                    strict=True,
-                )
-            ),
-        )
-        for row in found[:limit]
-    ]
+    width = len(figures.ORDERS)
+    page = [(row[:-width], dict(zip(figures.ORDERS, row[-width:], strict=True))) for row in found[:limit]]
     last = page[-1] if len(found) > limit else None
     return {
         "tasks": with_attention(

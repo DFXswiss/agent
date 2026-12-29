@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["tokens", "bigint"],
+    ["value_micro_usd", "bigint"],
+    ["core_ms", "bigint"],
+    ["memory_peak_bytes", "bigint"],
+    ["runtime_ms", "bigint"],
+    ["equivalent_micro_usd", "bigint"]
+  ],
+  "primary_key": ["task_id"],
+  "indexes": [
+    "(wg_id, tokens DESC, task_id DESC)",
+    "(wg_id, value_micro_usd DESC, task_id DESC)",
+    "(wg_id, COALESCE(core_ms, ('-1'::integer)::bigint) DESC, task_id DESC)",
+    "(wg_id, COALESCE(memory_peak_bytes, ('-1'::integer)::bigint) DESC, task_id DESC)",
+    "(wg_id, runtime_ms DESC, task_id DESC)",
+    "(wg_id, equivalent_micro_usd DESC, task_id DESC)"
+  ],
+  "writer": ["SELECT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one row per task with the figures a task list is ordered by (ADR-477, migration 20261229023000_task_figures)"
+    ],
+    "indexes": [
+      "one per order of the task list; a figure never measured is null and orders as -1"
+    ]
+  }
+}
