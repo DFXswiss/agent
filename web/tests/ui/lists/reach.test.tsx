@@ -80,11 +80,15 @@ it('names a list that does not reach its end', () => {
       <div data-testid="list.older" />
     </>,
   );
-  // an end that is watched and brings no row
-  const onStep = vi.fn();
-  const observer = new IntersectionObserver(onStep);
+  // an end that is watched and brings no row; without the limit of `toEnd` the step after it ends the loop, which no
+  // time limit of the test could
+  let steps = 0;
+  const observer = new IntersectionObserver(() => {
+    steps += 1;
+    if (steps > 60) throw new Error('a step after the limit');
+  });
   onTestFinished(() => observer.disconnect());
   observer.observe(screen.getByTestId('list.older'));
   expect(() => toEnd('list')).toThrow('list does not reach its end');
-  expect(onStep).toHaveBeenCalledTimes(60);
+  expect(steps).toBe(60);
 });
