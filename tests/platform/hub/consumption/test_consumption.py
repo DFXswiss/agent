@@ -945,9 +945,19 @@ def _large(watch: Watch) -> Scene:
 
 
 def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1191: a task with more live entities than `ENTITIES` is read in parts, each of one statement with at most
-    that many; its figures are those of one statement and of the tab "Consumption", live, half folded and folded."""
+    """ADR-1191: a task with more live entities than `ENTITIES` or more sessions than `SESSIONS` is read in parts, each
+    of one statement with at most that many; its figures are those of one statement and of the tab "Consumption", live,
+    half folded and folded."""
     scene = _large(watch)
+    for session, quantity in ((scene.main, 3_600_000), (scene.child, 1_234_567), (scene.failed, 7_654_321)):
+        _execute(
+            watch.hub,
+            "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+            " SELECT %s, 'wvm-0000000a', 'work', p.resource, p.id, %s FROM hub.market_price p"
+            " WHERE p.resource IN ('vcpu', 'memory')",
+            session,
+            quantity,
+        )
     named = figures._named
     parts: list[int] = []
 
@@ -961,18 +971,31 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
         " runtime_ms = 0, equivalent_micro_usd = 0"
     )
 
-    def kept(entities: int) -> dict[str, Any]:
+    large = figures._refresh_large
+    in_parts: list[UUID] = []
+
+    def noted(connection: Any, task: UUID, *named: Any) -> int:
+        in_parts.append(task)
+        return large(connection, task, *named)
+
+    monkeypatch.setattr(figures, "_refresh_large", noted)
+
+    def kept(entities: int, sessions: int) -> dict[str, Any]:
         _execute(watch.hub, clear)
         parts.clear()
+        in_parts.clear()
         monkeypatch.setattr(figures, "ENTITIES", entities)
+        monkeypatch.setattr(figures, "SESSIONS", sessions)
         return _kept(watch, scene.task)
 
     def same_in_parts() -> dict[str, Any]:
-        whole = kept(1000)
-        assert len(parts) == 1
-        for entities in (1, 3):
-            assert kept(entities) == whole, entities
-            assert max(parts) <= entities
+        whole = kept(1000, 1000)
+        assert (len(parts), in_parts) == (1, [])
+        # the task has five sessions: too many of them, of the live entities, or of both
+        for entities, sessions in ((1000, 4), (1, 2), (3, 1)):
+            assert kept(entities, sessions) == whole, (entities, sessions)
+            assert in_parts == [UUID(scene.task)]
+            assert max(parts, default=0) <= entities
         total = scene.body()["total"]
         assert whole["equivalent"] == total["equivalent"]["total_micro_usd"]
         assert whole["core_time"] == round(total["cpu"]["core_seconds"] * 1000)
@@ -990,7 +1013,8 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
         assert figures.refresh(connection, [UUID(scene.task)], watch.hub.clock()) == 0
     _execute(watch.hub, "UPDATE hub.metric_rollup SET cpu_ratio_avg = NULL, mem_used_bytes_max = NULL")
     _execute(watch.hub, "DELETE FROM hub.metric_total")
-    unmeasured = kept(1)
+    unmeasured = kept(1, 2)
+    assert in_parts
     assert (unmeasured["core_time"], unmeasured["memory_peak"]) == (None, None)
 
 
@@ -1070,7 +1094,9 @@ def test_the_statements_for_a_task_with_hundreds_of_live_work_vms(watch: Watch, 
             (task,),
         )
     with migrated_db.admin() as admin:
-        for table in ("session", "usage_counter", "metric_total", "reservation_counter", "metric_rollup"):
+        for table in (
+            *("session", "usage_counter", "metric_total", "reservation_counter", "metric_rollup", "metric_latest"),
+        ):
             admin.execute(f"ANALYZE hub.{table}")
     taken: list[float] = []
 
