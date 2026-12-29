@@ -448,7 +448,7 @@ Who may read the task reads the page; nobody else.
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
   and only into a run it wrote first.
   A pull request of a release rule is attributed to the repository's fixed task:
-  its main session must run on this device or have registered a link, or its page stays empty.
+  its main session must run on this device, also when the hub moved its work away since (ADR-691, amendment of 2026-12-29), or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
   head by this device, and the address of an older run says it was replaced and links to the newest.
   The restart also

@@ -37,8 +37,8 @@ that record:
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
   written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`).
-  A login of a further record, and one a request asks for, is stored with its account's address (`addresses`, ADR-1892
-  section 6e); the platform's own login of a primary record sends none, and the hub keeps the one of the same account.
+  Every login is stored with its account's address (`addresses`, ADR-1892 section 6e), by which the hub tells the
+  platform's own one from a renewal.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """
@@ -51,7 +51,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import cache, identities, subscriptions
+from agent_runner.credentials import addresses, cache, identities, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED
@@ -242,24 +242,25 @@ async def _store_primary(
     *,
     request_id: str | None,
     same_account: bool,
-    started: int | None,
+    started: subscriptions.State | None,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
     """The login of an owner's primary record; with `record_id` only while the primary record is that one, with
     `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and with
-    `started` only over that version (`subscriptions.check_started`)."""
+    `started` only over that record (`subscriptions.check_started`)."""
     kind = KIND
 
-    async def slot() -> tuple[int, str, Mapping[str, object]]:
+    async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         kept: dict[str, object] = {}
         other = False
         try:
             record = await cache.fetch(context, owner, kind)
             if record is None:
-                version, current = 0, uuid7()
+                version, current, sig = 0, uuid7(), None
             else:
                 version, current = int(record["header"]["version"]), str(record["header"]["id"])
+                sig = cache.signature(record)
                 previous = await cache.open_record(context, owner, kind, record)
                 try:
                     kept = subscriptions.kept_fields(kind, previous, fields)
@@ -270,20 +271,22 @@ async def _store_primary(
             if same_account:
                 raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
             # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
-            version, current = await cache.current_slot(context, owner, kind)
-        subscriptions.check_started(started, version)
+            version, current, sig = await cache.current_slot(context, owner, kind)
+        subscriptions.check_started(started, (version, sig))
         if other:
             raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
         if record_id is not None and current != record_id:  # also a new one at the version of `started`
             raise CredentialUnavailable("refused", "not_found")
-        return version, current, {**kept, **fields}
+        return version, current, sig, {**kept, **fields}
 
     if request_id is not None:
         return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
     for _attempt in range(cache.PUT_ATTEMPTS):
-        version, current, body = await slot()
-        sealed = await cache.seal(context, owner, kind, current, version=version, body=body)
-        stored = await cache.put_renewal(context, owner, kind, sealed, version)
+        version, current, sig, body = await slot()
+        body = await addresses.named(context, kind, body)
+        record = await cache.seal(context, owner, kind, current, version=version, body=body)
+        sealed = await addresses.sealed(context, record, str(body["email"]), body)
+        stored = await cache.put_renewal(context, owner, kind, record, version, sig=sig, sealed=sealed)
         if stored is not None:
             return stored
     raise CredentialUnavailable("refused", "version_conflict")
@@ -297,7 +300,7 @@ async def store_login(
     request_id: str | None,
     *,
     same_account: bool = False,
-    started: int | None = None,
+    started: subscriptions.State | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
@@ -305,7 +308,7 @@ async def store_login(
     one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - the
     address of the record stay unless `fields` names them. With `same_account` a login of another account than the
     record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no longer
-    the version the login began with (`subscriptions.check_started`)."""
+    the one the login began with (`subscriptions.check_started`)."""
     how: dict[str, Any] = {"same_account": same_account, "started": started, "delays": delays, "sleep": sleep}
     if record_id is not None:
         try:

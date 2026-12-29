@@ -1098,7 +1098,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: workflow-run-start
-  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
+  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, and re-runs any run of a repository it does not coordinate for an admin (ADR-3800), contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
   - Command: `workflow-run start --repo --workflow --branch --org --key`, `workflow-run rerun --repo --run --all --org --key`
   - State: done
 - Action: workflow-run-view
@@ -1524,6 +1524,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls --repair-ignores`
+  - State: done
+- Action: merge-owners
+  - Screen: none yet (whose finished pull requests the hub merges at once, ADR-695, addendum of 2026-12-28: the order that brought the setting named no web page; the routes `GET` and `PUT /v1/orgs/{org}/merge-owners` and the tool carry it, and a page follows as its own order)
+  - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
@@ -2681,4 +2685,10 @@ persons.
   - Kind: built
 - Step: next:orchestrator_only
   - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
+  - Kind: built
+- Step: next:workflow_run_session
+  - Way without a person: `workflow-run start --repo --workflow --branch`, `workflow-run rerun --repo --run` (a local agent of the user or the user's hosted orchestrator, outside a session); the agent of a task's session uses its operations github.rerun and github.workflow_dispatch (ADR-3800)
+  - Kind: built
+- Step: next:org_admin
+  - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
   - Kind: built

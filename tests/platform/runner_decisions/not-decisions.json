@@ -658,6 +658,7 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "CHECKPOINT_SECONDS": "bound",
+      "KEEP_END_LEAST": "transport",
       "KEEP_END_SECONDS": "transport",
       "POLL_SECONDS": "transport",
       "SETTLED_SECONDS": "transport"

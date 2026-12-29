@@ -35,7 +35,7 @@ import { deviceName } from './parts';
 import { devicePath, devicesPath, RETIRED_STATE, STATE_KEY } from './paths';
 
 const EVERY: DeviceQuery = {};
-const RETIRED: DeviceQuery = { retired: 'only' };
+const RETIRED: DeviceQuery = { retired: 'only', kind: 'org' };
 
 const NO_HUB: readonly HubDevice[] = [];
 const NO_FILTERS: readonly FilterDef[] = [];

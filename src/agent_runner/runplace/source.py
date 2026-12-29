@@ -66,7 +66,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
 from agent_runner.workvm import resultfiles
-from agent_runner.workvm.manager import QUEUE_POLL, poll_after  # asked as every other ticket of the work VM queue
+from agent_runner.workvm.manager import ASK_AGAIN_S, QUEUE_POLL, poll_after  # as every ticket of the work VM queue
 
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
@@ -100,7 +100,10 @@ UNPLACED = {
     "busy": "no device that has the disk for it has the memory and the cores free now",
     "disk": "no device of the workgroup has the disk for it now",
     "refused": "the only devices that could take it refused it or lost it a short while ago",
-    "ineligible": "no device of the workgroup takes test runs of this size now",
+    "ineligible": (
+        "no device of the workgroup may take it now - its size, vault items or model access, or the devices' keys or"
+        " versions"
+    ),
 }
 """What each reason of the hub's answer `unplaced` means for the session; an unknown one is named as it is."""
 SWITCHED_OFF = "switched_off"
@@ -179,13 +182,20 @@ class Order:
 
 
 def why_unplaced(reason: object, order: Order) -> str:
-    """The sentence of a run the hub has not placed: its `reason` and what the run needs."""
+    """The sentence of a run the hub has not placed: its `reason` and what the run needs. What its command does not
+    declare the hub adds by the size (`agent_hub.capacity.starts`); this device names no figure for it (rule E-76)."""
     needs = [f"{order.cpus} core{'' if order.cpus == 1 else 's'}"]
-    declared = order.declared or {}
+    declared, open_ = order.declared or {}, []
     if declared.get("memory_mib"):
         needs.append(f"{declared['memory_mib'] / 1024:.1f} GiB of memory")
+    else:
+        open_.append("memory")
     if declared.get("disk_gib"):
         needs.append(f"{declared['disk_gib']} GiB of disk")
+    else:
+        open_.append("disk")
+    if open_:
+        needs.append(f"the {' and '.join(open_)} the platform gives a test VM of that size")
     why = UNPLACED.get(str(reason), f"the hub names the reason {reason}")
     return f"Waiting for a device that takes the test run: {why}. The run needs {', '.join(needs)}."
 
@@ -335,7 +345,7 @@ class Source:
                     raise OperationFailed(
                         "timeout",
                         retryable=True,
-                        retry_after=60,
+                        retry_after=ASK_AGAIN_S,  # the operation ends at the time the session read (`wait_said`)
                         message=f"No device could take the test run in time ({answer.get('reason')}). {said}",
                     )
                 if answer.get("reason") != PENDING:
@@ -450,7 +460,9 @@ class Source:
         meanwhile goes on after that task, and the `_leave` it leads to waits for the same one. The daemon's stop bounds
         the wait: it cancels the task as well (`agent_runner.lifecycle`). Each request is one try. After a crash, a
         failed close, a close that overtakes the ticket's first ask or a hub client the stop already closed
-        (`agent_runner.sync.shutdown`), the hub's lease of the ticket and `source_gone` end what is left."""
+        (`agent_runner.sync.shutdown`), the hub's lease of the ticket and `source_gone` end what is left. The session
+        reads no wait any more while they go (`wait_said`)."""
+        self.wait_said(str(body["operation_id"]), None, self.wall())
         if follow.ending is None:
             if not follow.asked:
                 return
@@ -714,7 +726,7 @@ def _impossible(answer: Mapping[str, Any]) -> Unstarted:
     return Unstarted(
         "workvm_unavailable",
         retryable=waited,
-        retry_after=60 if waited else None,
+        retry_after=ASK_AGAIN_S if waited else None,
         message=str(answer.get("message") or "No device can ever hold this VM size.")[:400],
     )
 

@@ -516,6 +516,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
     TableRule("workflow_run_request", "org_id = %(org)s"),
+    # an admin's re-runs outside the coordinated repositories (20261228190500_workflow_run_outside)
+    TableRule("workflow_run_outside", "org_id = %(org)s"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
@@ -571,6 +573,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_current_name", ORG_ROWS),
     # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
     TableRule("core_merge_rule", "org_id = %(org)s"),
+    # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
+    TableRule("org_merge_owner", "org_id = %(org)s"),
     # who a pull request waits for (`agent_hub.personwaits`)
     TableRule("pull_person_wait", "org_id = %(org)s"),
     # the history of the open pull requests of the overview's list, append-only (`agent_hub.pulls.history`)

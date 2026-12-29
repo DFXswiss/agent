@@ -265,18 +265,6 @@ const phone = (info: Run): boolean => info.project.name.endsWith('-mobile');
 /** The end of a shared list (`ui/lists/WindowedList.tsx`) that has further rows, hidden or on the server: they come by
  *  themselves when it is scrolled into view. */
 const END = '[data-list-end="older"]';
-/** The controls for further rows that are still open (`tests/scripts/ten-entries/`); they go with their areas. */
-const GROW = [
-  'button[data-testid$=".older"]',
-  'button[data-testid$=".load-more"]',
-  'button[data-testid="chat.earlier"]',
-  'button[data-testid="notifications.more"]',
-  'button[data-testid="operations.more"]',
-];
-/** Every usable window control. */
-const ANY_GROW = GROW.map((control) => `${control}:not([disabled])`).join(', ');
-/** The usable window controls outside the task's fields panel (`task.fields`, above every task tab but "Details"). */
-const OWN_GROW = GROW.map((control) => `${control}:not([disabled]):not([data-testid="task.fields"] *)`).join(', ');
 /** The largest window of the shared list (`maxRows` of every `WindowedList`, ADR-086 §1): no list shows more rows. */
 export const MAX_SHOWN = 200;
 /** Upper bound of the steps after "usable" (window moves, quiet windows, heap, scrolling) on an answering page. */
@@ -294,12 +282,12 @@ async function answers(page: Page, ms: number): Promise<boolean> {
 const QUIET_TRIES = 3;
 /** After this long without an answer (times the slowdown) the page counts as frozen. */
 const FROZEN_MS = 20_000;
-/** How often `measure` uses the window controls before it counts: with pages of 50 or more rows, five moves hold
+/** How often `measure` moves the window before it counts: with pages of 50 or more rows, five moves hold
  * more rows than the largest window (`MAX_SHOWN`), so a list that renders all it holds exceeds the row bound. */
 const GROW_STEPS = 5;
 
-/** Scrolls to the end of the first shared list with further rows, the view's own before the task's fields panel, as
- *  `OWN_GROW`; its name, or null when no list has further rows. A list whose rows scroll in a box of their own is
+/** Scrolls to the end of the first shared list with further rows, the view's own before the task's fields panel;
+ *  its name, or null when no list has further rows. A list whose rows scroll in a box of their own is
  *  scrolled there: its last row comes into view. */
 async function scrollToEnd(page: Page): Promise<string | null> {
   return page.evaluate((selector) => {
@@ -316,47 +304,21 @@ async function scrollToEnd(page: Page): Promise<string | null> {
 }
 
 /**
- * Uses the window controls of the view up to `GROW_STEPS` times (each until the page changed): the view then holds
- * many more rows than it shows, and a list that is not windowed shows them all (the element bound fails). Returns the
- * number of uses.
+ * Moves the window of the view's list up to `GROW_STEPS` times (each until the page changed): the view then holds many
+ * more rows than it shows, and a list that is not windowed shows them all (the element bound fails). Returns the number
+ * of moves.
  */
 async function grow(page: Page, waitMs: number, moves: string[] = []): Promise<number> {
   let used = 0;
   for (let step = 0; step < GROW_STEPS; step += 1) {
     const length = await page.evaluate(() => document.body.innerHTML.length);
     const list = await scrollToEnd(page);
-    if (list !== null) {
-      moves.push(list);
-      used += 1;
-      await expect
-        .poll(() => page.evaluate(() => document.body.innerHTML.length), {
-          timeout: waitMs,
-          intervals: [100, 200, 400],
-        })
-        .not.toBe(length)
-        .catch(() => undefined);
-      continue;
-    }
-    // the view's own list first: a task tab shows the task's fields panel with its links (ADR-455) above the tab, and
-    // its window controls come first in the page; they count only where they are the view's content (tab "Details")
-    const own = page.locator(OWN_GROW).first();
-    const control = (await own.isVisible().catch(() => false)) ? own : page.locator(ANY_GROW).first();
-    if (!(await control.isVisible().catch(() => false))) break;
-    const before = await page.evaluate(() => document.body.innerHTML.length);
-    // the control may be replaced meanwhile (a page that is still loading re-renders it): every call is bounded, a
-    // vanished control ends the moves instead of waiting until the safety bound (which reads as a frozen page)
-    const name = await control.getAttribute('data-testid', { timeout: waitMs }).catch(() => null);
-    if (name === null) break;
-    const clicked = await control.click({ timeout: waitMs }).then(
-      () => true,
-      () => false,
-    );
-    if (!clicked) break;
-    moves.push(name);
+    if (list === null) break;
+    moves.push(list);
     used += 1;
     await expect
       .poll(() => page.evaluate(() => document.body.innerHTML.length), { timeout: waitMs, intervals: [100, 200, 400] })
-      .not.toBe(before)
+      .not.toBe(length)
       .catch(() => undefined);
   }
   return used;

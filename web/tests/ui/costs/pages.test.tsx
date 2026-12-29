@@ -214,17 +214,32 @@ describe("one person's page", () => {
     );
   });
 
-  it('orders by its heads while the ten are the whole list, and shows zeros for a person without costs', async () => {
+  it('orders by its heads while the ten are the whole list, leads to its search, and shows zeros for a person without costs', async () => {
     const two = personAnswer(ADA, [personTask(TASK_A, 1, true), personTask(TASK_B, 2, true)]);
     open(`${COSTS}/people/${ADA}`, () => ({ ...two, totals: { ...(two.totals as object), tasks: 2 } }));
     await waitFor(() => expect(screen.getAllByTestId('costs.person.tasks.list.sort').length).toBeGreaterThan(0));
-    expect(screen.queryByTestId('costs.person.tasks.overview.show-all')).toBeNull();
+    // the full list has the search and the state of a task on every width: the way there stands below a whole list too
+    const all = screen.getByTestId('costs.person.tasks.overview.show-all');
+    expect(all).toHaveTextContent('Show all 2');
+    expect(all).toHaveAttribute('href', `${COSTS}/people/${ADA}/tasks`);
     cleanup();
     open(`${COSTS}/people/${BOB}`, () => personAnswer(BOB, []));
     expect(await screen.findByTestId('costs.person.tasks.none')).toHaveTextContent(
       'No task of this person has costs in this period.',
     );
     expect(screen.getByTestId('costs.headline')).toBeVisible();
+  });
+
+  it.each([
+    ['?period=7d&sort=computed', ''],
+    ['', '#q=41'],
+  ])('leads an address of before with an order or a search (%s%s) to the list of the tasks', async (search, hash) => {
+    const { router } = open(`${COSTS}/people/${ADA}${search}${hash}`, () =>
+      personAnswer(ADA, [personTask(TASK_A, 41, true), personTask(TASK_B, 42, true)]),
+    );
+    await screen.findByTestId('costs.person.tasks.page.title');
+    const { pathname, search: kept, hash: words } = router.state.location;
+    expect([pathname, kept, words]).toEqual([`${COSTS}/people/${ADA}/tasks`, search, hash]);
   });
 
   it('is reached from the overview and leads on to a task', async () => {

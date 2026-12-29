@@ -504,7 +504,7 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     assert subscriptions.pop("family_elected") is True  # whatever the switch
     assert "admin_private" not in subscriptions
     named = {"api", "shared", "duplicates", "usage_unknown", "primary_renewal", "outcomes", "addresses"}
-    assert set(subscriptions) == {*named, "renewal_claims"}
+    assert set(subscriptions) == {*named, "renewal_claims", "read_copies"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
@@ -2138,8 +2138,8 @@ def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list
         reads.append((sorted(orgs), found))
         return found
 
-    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any) -> Any:
-        found = prepared(connection, org, platform, now, key, admin=admin)
+    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any, **kwargs: Any) -> Any:
+        found = prepared(connection, org, platform, now, key, admin=admin, **kwargs)
         reads.append((sorted({str(org), *(str(other) for other in admin)}), list(found.releases)))
         return found
 

@@ -21,6 +21,7 @@ bounds. The test of every run (ADR-3753) reads the same answer and the same plan
 from __future__ import annotations
 
 import json
+import sys
 import time
 from types import SimpleNamespace
 from typing import Any, cast
@@ -115,7 +116,7 @@ def _named(
             owner.execute(statement, values)
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(database, *SEEDED)
-    mains = [
+    mains: list[dict[str, Any]] = [
         {"session_id": new_id(), "task_id": _task_id(n), "org_id": desk.org, "state": STATES[n % len(STATES)]}
         for n in range(1, listed + 1)
     ]
@@ -123,6 +124,8 @@ def _named(
         request = cast(StateRequest, SimpleNamespace(connection=conn))  # the provider reads only the connection
         device_state._pull_repos(request, mains)  # warm
         found = {item["session_id"]: item["pull_repos"] for item in mains if "pull_repos" in item}
+        listing = "SELECT full_name FROM hub.core_repo WHERE org_id = %s ORDER BY id"  # the order of the seed's array
+        repos_of_org = [str(row[0]) for row in conn.execute(listing, (desk.org,)).fetchall()]
         plan = _plan(conn, [desk.org])
         seconds = []
         for _ in range(runs):
@@ -140,18 +143,35 @@ def _named(
         f" ({resting} of them at rest); runs={runs} median_ms={ordered[runs // 2] * 1000:.2f}"
         f" max_ms={ordered[-1] * 1000:.2f}\nplan: {json.dumps(plan)}"
     )
+    assert len(repos_of_org) == REPOS
+    # each session names the repositories of the open pull requests the seed gave its task, and no other session any
+    expected: dict[str, set[str]] = {}
+    for n in range(1, pulls + 1):
+        session = str(mains[(n * 37) % listed]["session_id"])  # of the task `1 + (n * 37) % listed`
+        expected.setdefault(session, set()).add(repos_of_org[n % REPOS])
+    assert found == {session: sorted(repos) for session, repos in expected.items()}
     assert len(found) == len({1 + (n * 37) % listed for n in range(1, pulls + 1)}), len(found)
     assert resting, "no session at rest named its repositories"
     assert all(1 <= len(repos) <= pull_repos.MAX_REPOS for repos in found.values())
-    assert not any(
-        node.get("Node Type") == "Seq Scan" and node.get("Relation Name") == "core_pull" for node in _nodes(plan)
-    ), plan
+    # only the index of the open pull requests with a task: never the ended ones, never a walk without its condition
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == "core_pull"]
+    assert [node.get("Index Name") for node in scans] == ["core_pull_open_responsible"], plan
+    assert "(responsible_task IS NOT NULL)" in scans[0].get("Index Cond", ""), plan
     return seconds
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_the_pull_repos_name_the_open_pull_requests_of_the_listed_sessions_and_read_them_by_an_index(
-    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any]
+    world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     _named(world, migrated_db, owner, FEW_PULLS, listed=FEW_LISTED, runs=1)
 
 

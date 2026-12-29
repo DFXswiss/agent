@@ -42,6 +42,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    Runs that go on may hold all the room of a device, so the proof after an update ([runbook](../runbooks/platform-release.md) section 2) then answers `occupied` instead of a fault, and the rollout goes on.
 4. **A run that is lost says so and is started again.**
    When the VM or the job is gone, the run's record ends `error` with the reason `restart` and the output up to there.
+   A run whose end was kept before its VM went is not lost: the operation is answered with that end.
    The next attempt runs on the workspace that was exported for the first one, never on a later state of the session, and its output begins with a note about the lost run and the end of its output.
    The attempts are those the pipeline already has (four), so a run that every restart kills still ends; its last answer names the reason and the output.
    Until then the operation keeps its turn: a heavy run requested meanwhile for the same pull request is refused as if the lost one still went.
@@ -94,6 +95,6 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 - A placed run whose VM does not outlive the restart of its device, or whose device stays away longer than the lease, still ends `vm_lost` once it has started: the hub gives its one authorization to a run once (ADR-1776 section 3).
   In the first case its device reports that end at once, with the output kept last; in the second the hub ends it without output.
 - A placed run cut off after the hub's authorization and before its job was noted also ends `vm_lost` when the deletion of its VM takes longer than the stop of the runner.
-- A placed run settled by the next runner from its kept end has no result files; the session's device says so.
+- A placed run settled by the next runner from its kept end has its result files only while its VM still runs; else the session's device says that there are none.
 - The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).

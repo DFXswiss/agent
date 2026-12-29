@@ -29,6 +29,7 @@ import {
   deviceRows,
   hasPlatformAccess,
   type HubDevice,
+  hasPlatformDevice,
   listedRows,
   type RetiredDevice,
   retiredOrgDevices,
@@ -56,7 +57,10 @@ export type { Open } from './DeviceCard';
 export { POLL_MS } from './device-org';
 
 const NEWEST: DeviceQuery = { retired: 'none', limit: PREVIEW };
-const RETIRED: DeviceQuery = { retired: 'only', limit: PREVIEW };
+const RETIRED: DeviceQuery = { retired: 'only', kind: 'org', limit: PREVIEW };
+/** The retired platform devices still in the log: no removal is owed for them, they are only left out of the list. Ten
+ *  are enough: while the hub has more, the list shows only the devices the hub names (`partial`). */
+const LEAVING: DeviceQuery = { retired: 'only', kind: 'platform', limit: PREVIEW };
 
 const NO_HUB: readonly HubDevice[] = [];
 const NO_RETIRED: readonly RetiredDevice[] = [];
@@ -168,15 +172,21 @@ export function DevicesScreen() {
   const newest = useHubDevices(org, view.head, NEWEST, true);
   // whom nobody expects back has no presence to poll: read again only when the log changes, and after a failure
   const gone = useHubDevices(org, view.head, RETIRED, false);
-  const hubRows = useMemo(() => [...(newest.rows ?? NO_HUB), ...(gone.rows ?? NO_HUB)], [newest.rows, gone.rows]);
+  const serves = useMemo(() => state !== null && hasPlatformDevice(state), [state]);
+  const leaving = useHubDevices(org, serves ? view.head : null, LEAVING, false);
+  const hubRows = useMemo(
+    () => [...(newest.rows ?? NO_HUB), ...(gone.rows ?? NO_HUB), ...(leaving.rows ?? NO_HUB)],
+    [newest.rows, gone.rows, leaving.rows],
+  );
   // rebuilt when the log, the platform log, the hub's lists or the labels change, not on every render
   const all = useMemo(
     () => (state === null ? [] : deviceRows(state, verified, hubRows, labels)),
     [state, verified, hubRows, labels],
   );
-  // a device the hub names in neither list stands here once both are whole: until then it may be a further or a
+  // a device the hub names in none of the lists stands here once they are whole: until then it may be a further or a
   // retired one
-  const partial = newest.rows !== null && (newest.more || gone.rows === null || gone.more);
+  const open = (list: typeof gone) => list.rows === null || list.more;
+  const partial = newest.rows !== null && (newest.more || open(gone) || (serves && open(leaving)));
   const rows = useMemo(() => listedRows(all, partial).slice(0, PREVIEW), [all, partial]);
   // the removals the admins owe for retired org devices (members who are no admins see nothing of it)
   const retired = useMemo(
@@ -222,7 +232,7 @@ export function DevicesScreen() {
     </>
   ) : undefined;
   // the retired devices are the admins' matter: nobody else sees them, nor that they could not be read
-  const code = newest.code ?? (admin ? gone.code : null);
+  const code = newest.code ?? (admin ? (gone.code ?? leaving.code) : null);
   return (
     <Page head={<PageHead title={t('devices.title')} tools={tools} />} testId="devices.screen">
       {platform === false && <PlatformDenied />}

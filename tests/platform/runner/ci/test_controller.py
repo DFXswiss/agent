@@ -1372,6 +1372,49 @@ def test_a_head_that_comes_back_without_checks_drops_its_last_word_only_for_a_st
     assert [item.sha for item in control.leftovers] == left
 
 
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize("ended", [False, True])
+@pytest.mark.parametrize(
+    ("statuses", "contexts"), [("checks", ["agent/unit", "agent/lint"]), ("aggregate", ["agent/ci"])]
+)
+def test_a_pull_request_that_moves_on_leaves_the_commit_the_status_of_the_other_one(
+    tmp_path: Path, statuses: str, contexts: list[str], ended: bool, refused: bool
+) -> None:
+    """Review 2 of #4105 and of #4120: pull requests 7 and 8 share a commit and 7 moves on. Its last word never replaces
+    the status of 8, whose checks still run or `ended`: 8 posts its own status again, since the newest one GitHub has
+    may be of 7, until GitHub takes it (`refused`: it refuses the first time)."""
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, statuses)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    _tick(control)
+    if ended:
+        for run in control.heads[(REPO, 8)].runs:
+            link.finish(str(run.check_id))
+        _tick(control, poll=False)
+        assert control.heads[(REPO, 8)].done
+    github.open = [Pull(7, NEW, "develop"), Pull(8, SHA, "develop")]
+    before = len(github.statuses)
+    asyncio.run(control.poll())
+    asyncio.run(control.poll())
+    assert control.leftovers == []
+    github.fail["status"] = ["server_error"] * (len(contexts) if refused else 0)
+    _tick(control, poll=False)
+    _tick(control, poll=False)
+    again = [(context, state) for sha, context, state, _text, _url in github.statuses[before:] if sha == SHA]
+    assert again == [(context, "success" if ended else "pending") for context in contexts]
+
+
+def test_two_pull_requests_that_leave_a_commit_together_end_its_statuses(tmp_path: Path) -> None:
+    """Pull requests 7 and 8 leave their shared commit in one poll: the last word of the one that ends first is handed
+    to the other, which still ends the statuses of the commit, so none stays `pending`."""
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop"), Pull(8, "c" * 40, "develop")]
+    _tick(control)
+    ends = {context: state for sha, context, state, _text, _url in github.statuses if sha == SHA}
+    assert ends == dict.fromkeys(["agent/unit", "agent/lint", "agent/ci"], "error")
+
+
 def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
     """A leftover GitHub refuses for good, one older than `LEFTOVER_KEEP_S` and the oldest beyond `LEFTOVER_MAX` are
     dropped; a passing refusal keeps it; a newly superseded head posts only its own leftover at once."""
@@ -1629,11 +1672,19 @@ def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
     control, link, github, _clock, _logs = _restarted(tmp_path, before)
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest -q", "cpus": 4}]}).encode()
+    unit = {"name": "unit", "kind": "light", "command": "pytest -q", "cpus": 4}
+    github.files["develop"] = json.dumps({"checks": [unit]}).encode()
     _tick(control)
     assert [body["reason"] for body in link.ops("cancel")] == ["superseded", "superseded"]
     changed = f"{STAMP}superseded by a changed .agent/ci.json on the base"
     assert (SHA, "agent/lint", "error", changed) in [status[:4] for status in github.statuses]
+    # Review 2 of #4120: the new turn reports `unit` and the aggregate itself, and no old `error` replaces them
+    [run] = control.heads[(REPO, 7)].runs
+    link.finish(str(run.check_id))
+    _tick(control)
+    for context in ("agent/unit", "agent/ci"):
+        assert "error" not in [state for state, _text in _statuses(github, context)]
+        assert _statuses(github, context)[-1][0] == "success"
 
 
 @pytest.mark.usefixtures("tick_order")

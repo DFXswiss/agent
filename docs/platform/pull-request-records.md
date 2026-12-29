@@ -824,7 +824,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the reviews of the current head: run, model, passes, counts per class, and the findings, merge blockers first.
 - Then the task and its to-do list, with the to-dos this pull request left marked.
 - Then the checks, and the other records of the head.
-- Then the earlier heads, folded, newest first, a page at a time.
+- Then the earlier heads, folded, newest first: the newest ten, with a link to the page of all of them.
 - Then, in a card of their own, the newest five notes of tasks and the link to all of them.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 - A pull request open at the activation whose reviews are only comments shows the one sentence of the section "What follows a record instead of a comment" until its reviews are records at its current head.
@@ -856,7 +856,7 @@ What the web client decides for the page and for the list of a task (behind `pul
   A session's to-do keeps its operation reference and opens with the event that operation names.
 - The stored decision is shown only while its `on_head` is true.
 - The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
-- The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.
+- The earlier heads show the newest ten records by their clear facts; "Show all" leads to their list page, which reads the older ones from the hub while scrolling.
 
 ## Shapes
 
@@ -1028,6 +1028,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Held for good are such a head, a release base, a merge only a person gives and a pair of branches off the profile's path (`held:release_base`, `held:person`, `held:stage`), since none of them changes while the head and the read stay (#2687), and so is a wait for a person (`held:waits_for`), until a person ends it on agent.dfx.swiss.
   A row held for an earlier pull request (`held:earlier_open`) is built again for its age only once that pull request is no longer open.
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
+  A pull request whose creating tasks all belong to a merge owner of the organization (addendum of 2026-12-28) is held neither `held:not_admin` nor for a protected path; a fork still is, and a `held:person` row of such a pull request is built again for its age once, when its person was named after that build (`owners.NAMED_SINCE`).
+  A task of anybody else that pushed to it, rebased it or fixed its conflicts through a named link makes it nobody's again.
+  A pull request here that no platform task created has no row of the hub, so the owner's decision cannot reach it: a person merges it.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
   A name a member gave a link by hand (`agent-platform pr name`) alone does not prove it either: at least one of these rows must be named by a device.
   A row the installation no longer reaches, or one the organization lists, is kept `out_of_scope` without a call to GitHub and spends none of the hour's builds.

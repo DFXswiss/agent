@@ -15,7 +15,7 @@ import '../../../core/i18n/lazy/measuring';
 import '../../../core/i18n/lazy/repos';
 import { type FormEvent, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { addressWith, SEARCH_KEY } from '../../../core/calm/query';
+import { addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import {
   type RepoRow,
@@ -28,7 +28,7 @@ import {
 import { Card } from '../../calm/Card';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { asGiven, byText } from '../../calm/orders';
+import { asGiven } from '../../calm/orders';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
@@ -295,14 +295,20 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
   );
 }
 
+/** The orders of the list page after the hub's own one: the hub makes them too. */
+const ALL_SORTS: Readonly<Record<string, RepoSort>> = { name: 'name_asc', open: 'open_desc' };
+
 function All({ org }: { readonly org: string }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [showing] = useQueryParam(SHOW_KEY);
   // every repository the filter holds: the hub's list of core repositories, which its one statement reads whole
   const show = showOf(showing);
-  const { status: read, reload } = useSummary(org, { show });
-  // the repositories and the number of one filter never stand under another one
-  const status: SummaryStatus = read.kind === 'ready' && read.show !== show ? { kind: 'loading' } : read;
+  const [sortValue] = useQueryParam(SORT_KEY);
+  const sort = Object.hasOwn(ALL_SORTS, sortValue) ? ALL_SORTS[sortValue] : undefined;
+  const { status: read, reload } = useSummary(org, { show, sort });
+  // the repositories and the number of one filter never stand under another one, nor the rows of one order
+  const other = read.kind === 'ready' && (read.show !== show || read.sort !== sort);
+  const status: SummaryStatus = other ? { kind: 'loading' } : read;
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -313,14 +319,14 @@ function All({ org }: { readonly org: string }) {
     ],
     [t],
   );
-  // the whole list is here, so the page orders it; the hub's order first
+  // the hub orders the list, its own order first: the page keeps the rows as they come (KONZEPT E-101)
   const sorts = useMemo(
     (): readonly SortDef<RepoRow>[] => [
       { id: 'hub', label: t('repos.all.sort.hub'), compare: asGiven },
-      { id: 'name', label: t('repos.all.sort.name'), compare: byText(repoLabel, locale) },
-      { id: 'open', label: t('repos.all.sort.open'), compare: (a, b) => b.counts.open - a.counts.open },
+      { id: 'name', label: t('repos.all.sort.name'), compare: asGiven },
+      { id: 'open', label: t('repos.all.sort.open'), compare: asGiven },
     ],
-    [t, locale],
+    [t],
   );
   const items = status.kind === 'ready' ? status.summary.repos.map((row) => ({ ...row, org })) : [];
   return (

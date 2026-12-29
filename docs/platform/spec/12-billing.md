@@ -298,6 +298,7 @@ sessions on own access there are never touched.
   each row (the one place of the consumption per person; "Who used how much" links here, ADR-642).
   Each of these lists, the model prices and the market prices included, shows its first ten rows (`?limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/billing/<credits|days|workgroups|people|prices|market-prices>`, which reads on while it is scrolled ([06-web.md section 12.3c](06-web.md#123c-calm-pages), C3).
   The chart of the days shows every day (`series`); a table's heads order its rows only while it shows the whole list.
+  A list page keeps the hub's order and offers no other: an order made of the pages read so far would be computed while the page asks (KONZEPT E-101).
   No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its

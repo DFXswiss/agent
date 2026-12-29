@@ -31,6 +31,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.automerge import review_columns
+from agent_hub.automerge.rules import checks
 from agent_hub.cistart import store as cistart
 from agent_hub.coordinator import carry, machine, store
 from agent_hub.ghmirror import compare
@@ -119,6 +120,10 @@ def _head(ops: Ops, *, records: bool) -> tuple[str, str, str]:
         given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {"comment": 700 + run}
         _review(ops, repo, run, "no_defect", at=_now(ops), author=author, **given)
     return task, session, repo
+
+
+ROWS_GREEN = {checks.ROWS: "success"}
+"""The kept facts of a head whose heavy runs have their rows (ADR-3478)."""
 
 
 def _switches(ops: Ops, records: bool) -> features.Switches:
@@ -260,7 +265,9 @@ def _asks(ops: Ops, repo: str) -> dict[str, Any]:
         answer = device_reviews.device_reviews(
             connection, view, str(ops.desk.org), asked, switches=_switches(ops, records=True)
         )
-    merge = prflow_facts.assessment_of(prflow_facts.from_records(PASSING, (None,) * 13 + columns), DECIDED_AT)
+    merge = prflow_facts.assessment_of(
+        prflow_facts.from_records(PASSING, (None,) * 13 + columns), DECIDED_AT, ROWS_GREEN
+    )
     ready = replace(merge, review2_model_read=True, ready_hold={"state": "none"})
     device = review_records._parsed(answer, HEAD, NUMBER)
     assert device is not None

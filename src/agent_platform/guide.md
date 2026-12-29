@@ -496,7 +496,7 @@ Why a platform check of a task failed - the task's tab CI as JSON:
 agent-platform task ci --task <task_id>                   # newest runs, each check's state, exit code, job, check_id
 agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
 agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
-agent-platform task ci --task <task_id> --run <run> [--limit 100] [--before <next_before>]
+agent-platform task ci --task <task_id> --run <run> --log # exactly this run, also an old one (the run= of its page)
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
@@ -1375,6 +1375,8 @@ Only an admin of the organization sets it; the hub refuses everyone else and an 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
 An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
+A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path and without a class; in a core repository also without a link to a task, which it orders itself with the origin `owner`.
+A push, rebase or conflict fix of a task of anybody else makes it nobody's again; outside the core repositories only a pull request a platform task created counts.
 The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
@@ -1448,7 +1450,10 @@ One heavy run at a time holds a branch, whoever started it: a second one is refu
 `runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
 A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
 The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
-Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`mode_needs_instruction`).
+Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`workflow_run_session`).
+In a repository the hub does not coordinate but its GitHub installation reaches, an admin of the organization re-runs any run by its ID, also of a release (ADR-3800): GitHub judges it, and `refused` with `http_403` or `http_404` is GitHub's answer.
+`workflow-run list` shows there the runs GitHub's deliveries named, so an older one may be missing; `workflow-run start` is refused (`start_outside`).
+`workflow-run show` names no run of such a request, because GitHub does not say which attempt it made: look at the newest attempt in `workflow-run list`.
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
@@ -1505,7 +1510,20 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off
+```
+
+**Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
+For a pull request such a person opened on github.com from an own confirmed account, or that a task of such a person created, neither a protected path, nor the class, nor the author's role holds the merge.
+The reviews as the merge rule asks them, green checks, no conflict, no requested change, the text, the merge method, the workgroup's switch and criteria, a fork, `off` on any link, a draft hold, `waits_for`, an open earlier pull request, the merge freeze, `staging`, `main` and a base outside `auto_merge.bases` still do.
+A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub is not seen.
+Such a pull request of a core repository without a task that links it is merged in the organization's default workgroup, asked once per head and again only after a refusal whose reason passes, at most three times.
+Outside the core repositories only a pull request a platform task created counts; the hub has no row of any other there.
+A session never changes the setting; an org admin does:
+
+```sh
+agent-platform repo merge-owner list --org <org_id>                  # the persons and whether each counts now
+agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges on|off   # org admins, never a session
 ```
 
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
@@ -1535,6 +1553,8 @@ stays off on staging and production -, whatever the pull request's setting or th
 Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
 request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
 person merges it.
+Since the owner's decision of 2026-12-28 a merge owner's pull request (`repo merge-owner`) waits for neither
+`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze and a fork still hold it.
 A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line

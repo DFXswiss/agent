@@ -52,6 +52,7 @@ import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { ownStored } from '../subscriptions/addresses';
 import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
+import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 import { isContractUse, type SubscriptionUse } from './use';
@@ -868,9 +869,10 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     body: await withKept(context, kind, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
-  const answer = await context.client.request('PUT', `/v1/me/credentials/${kind}`, {
-    body: { record, expected_version: expected, ...address },
-  });
+  // only over the record that was read: one deleted and created again may have its ID and its version
+  const read = isSubscriptionKind(kind) && isRecord(stored) ? { expected_sig: stored.sig } : {};
+  const put = { record, expected_version: expected, ...read, ...address };
+  const answer = await putKnown(context, `/v1/me/credentials/${kind}`, put);
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   return expected + 1;
 }

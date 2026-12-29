@@ -105,7 +105,10 @@ measure only). The token is created on the device and never printed here.
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed. A `use` that names an organization
-  the record was not released to before brings the account's address sealed for its members (`_released`).
+  the record was not released to before brings the account's address sealed for its members (`_released`). A record
+  whose use also names the user itself is one for the user's own sessions (ADR-1882, "Built: the clients name the own
+  sessions in a use"): it is shown as `own` true, never as an organization, and stays so until `--measure`; the
+  user's own ID is refused as an organization of `use`, `add` and `add-many` (`_only_organizations`).
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
@@ -759,7 +762,9 @@ def _entry(
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if meta["primary"] else body.get("use") or meta["use"] or {"pool": False, "orgs": []},
+        use="own_sessions"
+        if meta["primary"]
+        else shown_use(account, body.get("use") or meta["use"] or {"pool": False, "orgs": []}),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
@@ -1088,6 +1093,21 @@ def org_use(org: str) -> dict[str, Any]:
     return {"pool": False, "orgs": [org]}
 
 
+def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
+    """A use of the user's own subscription as the tool shows it: `own` true and the organizations alone when it names
+    the user itself, the use for the own sessions; every other one as it is."""
+    if account.user_id not in use["orgs"]:
+        return use
+    return {**use, "own": True, "orgs": [org for org in use["orgs"] if org != account.user_id]}
+
+
+def _only_organizations(account: Account, orgs: list[str]) -> None:
+    """Refuses the user's own ID among the organizations of `--org` or an entry: it stands for the own sessions, which
+    no option gives (ADR-1882, "Built: the clients name the own sessions in a use")."""
+    if account.user_id in orgs:
+        raise PlatformError("invalid_argument", reason="use")
+
+
 def _seal_put(
     account: Account,
     record_id: str,
@@ -1106,8 +1126,8 @@ def _seal_put(
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
-    so there is a stored version. The user's own primary login of the second provider (`primary`) goes where the hub
-    takes it, which knows no use, and says whether its login is the stored one (`same_login`, `sublist.store`)."""
+    so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
+    The user's own primary login of the second provider (`primary`) goes where the hub takes it, which knows no use."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -1266,7 +1286,7 @@ def _run_login(
     screen = getattr(args, "vnc", False) is True
     wide = parallel or entry["extended"] or screen or (kind == PROGRAM_KIND and entry["mode"] == "automatic")
     target = _device(account, args.device, parallel=wide, screen=screen, org=org, kind=kind)
-    prepared = _send(account, target, record_id, {**entry, "vnc": screen}, org)
+    prepared = {**_send(account, target, record_id, {**entry, "vnc": screen}, org), "stored": known}
     try:
         found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
         taken = None
@@ -1344,6 +1364,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
             found["consents"] = sorted(set(args.consent), key=CONSENTS.index)
         raw["account"] = found
     entry = entry_of(raw)
+    _only_organizations(account, entry.get("orgs", []))
     if owner is not None:
         _ensure_key(account, owner)
     return _run_login(account, args, context, uuid7(), entry, org=owner)
@@ -1367,7 +1388,8 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`subscriptions login`: with `--id` the login of an existing subscription of either program, the user's own or an
     organization's the user is an active admin of (ADR-1892: every admin logs it in alike); with `--request` the login
     an earlier call started (`_follow`). The primary record of the second program is logged in as `program login` does,
-    which every device takes, unless an organization's holds something to keep."""
+    unless an organization's holds something to keep. Every login of a stored record goes only to a device that takes
+    the options (`parallel`): another one stores its login without a mailbox the record holds by then."""
     _wait_option(args)
     request, code = getattr(args, "request", None), getattr(args, "code", False) is True
     if (args.id is None) == (request is None) or (code and request is None):
@@ -1389,9 +1411,9 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     # the device itself keeps what a person's primary record holds, without its ID (`program_records.store_login`)
     named = org is not None and (held is None or bool(held & set(KEPT)) or not _plain(entry, args))
     by_id = answer.get("primary") is not True or named
-    parallel = held is None or "mailbox" in held
     slot = record_id if by_id else None
-    found = _run_login(account, args, context, slot, entry, parallel=parallel, known=True, org=org)
+    # only a device that keeps every field: what the record holds may change until the login is stored
+    found = _run_login(account, args, context, slot, entry, parallel=True, known=True, org=org)
     return {"subscription_id": record_id, **found}
 
 
@@ -1403,8 +1425,7 @@ def managed(answer: dict[str, Any]) -> bool:
 
 def _held(account: Account, record_id: str, answer: dict[str, Any]) -> tuple[str | None, set[str] | None]:
     """The organization of the record (None: the user's own) and the names of the fields it holds, None for one that
-    does not open here: what it holds is unknown, so only a login by its ID on a device that keeps a mailbox is certain
-    to leave it as it is."""
+    does not open here: what it holds is unknown, so only a login by its ID is certain to leave it as it is."""
     org, keys = owner_keys(account, answer)
     try:
         _header, body = open_own(account, record_id, answer, keys, org=org, kind=sublist.kind_of(answer))
@@ -1435,7 +1456,7 @@ def _follow(account: Account, request: str, seconds: int, code: str | None) -> d
     return result
 
 
-def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
+def _entries(account: Account, args: Any, context: Context) -> list[dict[str, Any]]:
     """The checked entries of `add-many --file` (all of them before anything is sent)."""
     try:
         text = context.read_stdin() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")[: MAX_FILE + 1]
@@ -1448,6 +1469,7 @@ def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
     for index, item in enumerate(raw):
         try:
             entries.append(entry_of(item))
+            _only_organizations(account, entries[-1].get("orgs", []))
         except PlatformError as error:
             error.fields["entry"] = index
             raise
@@ -1474,7 +1496,7 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     waits its `retry_after` and is read again in the next round. The use of every subscription whose login is done is
     set at the end (`_used`). Every result names its `provider`."""
     _wait_option(args)
-    entries = _entries(args, context)
+    entries = _entries(account, args, context)
     kinds = sorted({entry["kind"] for entry in entries})
     if any(login_form(kind).switched for kind in kinds):
         _require_program(account)
@@ -1658,8 +1680,9 @@ def _released(
     """`addresses` of a change that releases the record to organizations its use did not name `before`: their members
     see it from this write on, so its address comes with it (ADR-1892 section 6e). The account stays, so nothing else is
     sent and the addresses stored for other organizations stay. A record whose account nobody names is refused
-    (`address_unknown`): logging it in stores the address."""
-    new = [item for item in _used_orgs(body) if item not in before]
+    (`address_unknown`): logging it in stores the address. The user itself, the use for the own sessions, is no
+    organization: nobody else sees the record by it."""
+    new = [item for item in _used_orgs(body) if item not in before and item != account.user_id]
     if not new:
         return {}
     email = subaddresses.record_address(account, header, body, org)
@@ -1693,6 +1716,7 @@ def change(
     program_edit: Any = None,
     released: bool = False,
     only: sublist.Seen | None = None,
+    compared: sublist.Compared | None = None,
 ) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1701,9 +1725,10 @@ def change(
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
     the first provider is not changed here (`primary`); one of the second is managed by its ID like a further one
     (`managed`). `released`: the edit names whom the record serves, which the owner chooses for every record: the
-    primary one of either provider is written by its ID with that use, and the hub ends its mark. `only` (never for the
-    user's own primary login, whose route compares no signature): the change is made to the record in this state alone,
-    in every attempt; any other is `version_conflict`."""
+    primary one of either provider is written by its ID with that use, and the hub ends its mark. Every write names the
+    signature of the record it opened, so one deleted and created again meanwhile is `version_conflict` like a newer
+    version. `only`: the change is made to the record in this state alone, in every attempt; `compared`: and only while
+    that other record is in its state (`sublist.Compared`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1731,8 +1756,9 @@ def change(
             named = _released(account, header, body, before, org)
             if primary and org is None and not same:
                 named = _new_login(account, header, email, keys)
-            if only is not None:
-                named = {**named, "expected_sig": only[1]}
+            named = {**named, "expected_sig": answer["record"]["sig"]}
+            if compared is not None:
+                named["compared"] = {"id": compared[0], "version": compared[1][0], "sig": compared[1][1]}
             stored = _seal_put(
                 account,
                 record_id,
@@ -1810,14 +1836,21 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     orgs = sorted({uuid_argument(org) for org in args.org or []})
     if args.measure == bool(args.pool or orgs) or len(orgs) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
-    wanted = {"pool": bool(args.pool), "orgs": orgs}
+    _only_organizations(account, orgs)
+    wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
+        # the own sessions stay a use of the record: only `--measure` ends them
+        keeps = not args.measure and account.user_id in _used_orgs(body)
+        named = sorted({*orgs, account.user_id}) if keeps else orgs
+        if len(named) > MAX_ORGS:
+            raise PlatformError("invalid_argument", reason="use")
+        wanted["orgs"] = named
         # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
         body["use"] = dict(wanted)
 
     result = change(account, uuid_argument(args.id), edit, released=True)
-    return {**result, "use": wanted}
+    return {**result, "use": shown_use(account, wanted)}
 
 
 def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:

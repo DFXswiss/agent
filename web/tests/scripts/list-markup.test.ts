@@ -139,10 +139,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the three auto-merge settings of a link (on, off, as the task; ADR-695)',
   },
-  'src/ui/pulls/Involved.tsx': {
-    count: 1,
-    reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
-  },
   'src/ui/pulls/Responsible.tsx': {
     count: 1,
     reason:
@@ -168,11 +164,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the first ten workgroups of one release, with a link to the page of all of them (ADR-099 section 3)',
   },
-  'src/ui/settings/sections/github/Accounts.tsx': {
-    count: 2,
+  'src/ui/settings/sections/github/own.tsx': {
+    count: 1,
     reason:
-      'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set), and the' +
-      ' workgroups of a release that could not follow the primary mark (at most 50, `MAX_GITHUB_WGS`, ADR-636)',
+      'the workgroups of a release that could not follow the primary mark, one page of OVERVIEW_LIMIT = 10 after the ' +
+      'other in the same place (`usePlacePages`)',
   },
   // how a task is handled (ADR-1012)
   'src/ui/composer/HandlingChoice.tsx': {
@@ -291,6 +287,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the card of one device and at most ten entries of each opened level (`Cut`), with a link to every one, and ' +
       'the reads of its opened VMs, which render nothing',
   },
+  'src/ui/screens/devices/DeviceVmsScreen.tsx': {
+    count: 1,
+    reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',
@@ -346,14 +346,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'its caller, `ChartProps.columns`: the two device counts of the platform load) in its header and its rows',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 7,
+    count: 8,
     reason:
-      "the orgs whose names are read, on the overview and on the page of a device's VMs (GET /v1/me, a handful, they " +
-      "render nothing), the hub's three " +
+      "the orgs whose names are read, on the overview and on the pages of a device's VMs and organizations (GET " +
+      "/v1/me, a handful, they render nothing), the hub's three " +
       'hardware sums in the information of the device list (cores, RAM, disk; closed list), the four state tiles ' +
       'and the four states of the filter "State" (offline, paused, restricted, online; closed list), the seven ' +
       'fixed VM ' +
-      'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
+      'groups of one device and the first ten orgs one platform device serves (all are a WindowedList); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
   'src/ui/screens/platform-fleet/FleetState.tsx': {
@@ -646,7 +646,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
-      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+      'blockers of its stored decision, one page of OVERVIEW_LIMIT = 10 after the other in the same place',
   },
   // the acts of a person on GitHub (ADR-3726)
   'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
@@ -660,7 +660,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/personacts/words.tsx': {
     count: 1,
-    reason: 'what one act passes over: a list with its own scroll, whole before the person confirms it (at most 80)',
+    reason:
+      'what one act passes over, one page of OVERVIEW_LIMIT = 10 after the other in the same place; the button of the ' +
+      'act waits for the last page (`usePlacePages`)',
   },
   'src/ui/records/PullNotes.tsx': {
     count: 2,
@@ -839,8 +841,9 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/members/member-org.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
-    count: 3,
-    reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
+    count: 4,
+    reason:
+      'the two times of the merge, the two choices of whose pull requests, the two for ignored test runs and the two for the test rows',
   },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
