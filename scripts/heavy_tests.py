@@ -56,12 +56,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import json
+import multiprocessing
 import re
 import shlex
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -368,21 +372,80 @@ def sources(root: Path, definition: Definition) -> Iterator[tuple[str, Path]]:
             yield kind, path
 
 
-def tests_of(root: Path, definition: Definition) -> Inventory:
+def tests_of(root: Path, definition: Definition, processes: int = 1) -> Inventory:
     """Every test of the source and every job that is a run, and why a file is not readable. An `OSError` is no fact
-    about a file and goes to the caller; so does a source this module cannot follow to its end."""
+    about a file and goes to the caller; so does a source this module cannot follow to its end. With several
+    `processes` each reads its share of the files, and the answer is the same."""
+    files = list(sources(root, definition))
+    read: dict[str, tuple[list[Found], str]] = {}
+    shares = [files[number::processes] for number in range(processes)] if len(files) >= MANY else [files]
+    others = [(share, *started(root, share)) for share in shares[1:]]
+    read.update(tests_in(root, shares[0]))
+    for share, process, answer in others:
+        try:
+            rows = answer.recv()
+        except EOFError:  # it broke: this process reads the files and meets the same error, or none
+            read.update(tests_in(root, share))
+        else:
+            read.update({file: ([unpacked(*test) for test in tests], why) for file, tests, why in rows})
+        process.join()
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
-    for kind, path in sources(root, definition):
+    for _kind, path in files:
         file = path.relative_to(root).as_posix()
+        found, why = read[file]
+        tests.extend(found)
+        if why:
+            unreadable[file] = why
+    return Inventory(root, tests, unreadable)
+
+
+MANY = 200
+"""From how many files on several processes read them: fewer are read before a second process has started."""
+
+
+def tests_in(root: Path, files: Iterable[tuple[str, Path]]) -> dict[str, tuple[list[Found], str]]:
+    """The tests of each of these files, and why it is not readable, empty for one that is."""
+    read: dict[str, tuple[list[Found], str]] = {}
+    for kind, path in files:
+        file = path.relative_to(root).as_posix()
+        tests: list[Found] = []
+        why = ""
         try:
             tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
         except (SourceError, SyntaxError, UnicodeDecodeError) as error:
-            unreadable[file] = f"{type(error).__name__}: {error}"
+            why = f"{type(error).__name__}: {error}"
         except RecursionError as error:
-            why = "a class that inherits one of its own name, or too deep a nesting"
-            raise SourceError(f"{file}: {why}") from error
-    return Inventory(root, tests, unreadable)
+            deep = "a class that inherits one of its own name, or too deep a nesting"
+            raise SourceError(f"{file}: {deep}") from error
+        read[file] = tests, why
+    return read
+
+
+def started(root: Path, files: list[tuple[str, Path]]) -> tuple[BaseProcess, Connection]:
+    """A process that reads these files, and the end of a pipe its answer comes from; the pipe ends without one when
+    the process breaks. It is a copy of this one (`fork`), since a new Python would not find this module by its name;
+    for the same reason the answer holds plain values alone."""
+    context = multiprocessing.get_context("fork")
+    answer, sender = context.Pipe(duplex=False)
+
+    def work() -> None:
+        with contextlib.suppress(Exception):
+            read = tests_in(root, files)
+            sender.send([(file, [packed(test) for test in tests], why) for file, (tests, why) in read.items()])
+
+    process = context.Process(target=work, daemon=True)
+    process.start()
+    sender.close()
+    return process, answer
+
+
+def packed(test: Found) -> tuple[str, str | None, str]:
+    return test.name, None if test.pattern is None else test.pattern.pattern, test.stand_in
+
+
+def unpacked(name: str, pattern: str | None, stand_in: str) -> Found:
+    return Found(name, None if pattern is None else re.compile(pattern, re.DOTALL), stand_in)
 
 
 class Touched(NamedTuple):

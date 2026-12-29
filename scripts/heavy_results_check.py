@@ -253,12 +253,13 @@ def fetched(commit: str, url: str, into: Path) -> Path:
 
     results_file = results.RESULTS.relative_to(results.ROOT)
     kept = (f"/{results_file.as_posix()}", f"/{results.entries.folder(results_file).as_posix()}/")
+    # every root the definition names today, so that one request brings all files; a root it names besides comes after
     try:
         git("init", "--quiet")
         git("config", "core.symlinks", "false")
         git("remote", "add", "origin", url)
         git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
-        git("sparse-checkout", "set", "--no-cone", "/tests/", *kept)
+        git("sparse-checkout", "set", "--no-cone", "/tests/", "/web/tests/", "/web/e2e/", *kept)
         git("checkout", "--quiet", "FETCH_HEAD")
         roots = {place.root for place in heavy.load(into).discovery.values()}
         git("sparse-checkout", "add", *(f"/{root}" for root in sorted(roots)))
@@ -267,9 +268,9 @@ def fetched(commit: str, url: str, into: Path) -> Path:
     return into
 
 
-def read(root: Path) -> tuple[Mapping[str, Any], Any, Any]:
-    """The rows of the result file of the repository `root`, its definition and its tests; an error of `run` for a file
-    that cannot be read or has another form."""
+def read(root: Path, processes: int = 1) -> tuple[Mapping[str, Any], Any, Any]:
+    """The rows of the result file of the repository `root`, its definition and its tests, which so many `processes`
+    read; an error of `run` for a file that cannot be read or has another form."""
     definition = heavy.load(root)
     file = root / results.RESULTS.relative_to(results.ROOT)
     # the bytes: reading as text would turn other line ends into the ones of the script
@@ -277,20 +278,24 @@ def read(root: Path) -> tuple[Mapping[str, Any], Any, Any]:
     if results.text_of(results.table(text), results.apart(text)) != results.completed(text):
         why = "a row twice, the order, the blank lines or the line ends"
         raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
-    return results.held(file), definition, heavy.tests_of(root, definition)
+    return results.held(file), definition, heavy.tests_of(root, definition, processes)
 
 
-def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None, processes: int = 1
+) -> int:
+    """`processes` read the tests; only the script itself asks for several, since a copy of a process with threads may
+    hang."""
     parser = argparse.ArgumentParser(description="Check that every heavy test run has a fresh pass.")
     parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
     parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     args = parser.parse_args(argv)
     with tempfile.TemporaryDirectory() as empty:
-        return run(args, root, Path(empty), now)
+        return run(args, root, Path(empty), now, processes)
 
 
-def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None) -> int:
+def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None, processes: int) -> int:
     """The check itself. `empty` takes the files of `--commit`; the file of `--json` is held against the
     repository `root`, whatever commit is judged."""
     refused = refusal(args.json, root, root / results.RESULTS.relative_to(results.ROOT)) if args.json else ""
@@ -301,7 +306,7 @@ def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None)
             clear(args.json)
         if args.commit is not None:
             root = fetched(args.commit, args.url, empty)
-        rows, definition, inventory = read(root)
+        rows, definition, inventory = read(root, processes)
         verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
         if args.json:
             write(args.json, document(verdict))
@@ -370,4 +375,4 @@ def write(path: Path, data: Mapping[str, Any]) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(processes=os.cpu_count() or 1))
