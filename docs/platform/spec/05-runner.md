@@ -2580,6 +2580,7 @@ The record is bound to the request, never read from what the session runs on whe
   While the session runs on a subscription the request was served by its access before, for example an API key, so the item says `subscription_unknown` as below, except for a session that never held anything but a token file.
 - A `usage` record without the field (an older guest or relay, an entry from before the change, a request nothing was sent for) counts for the session's record while the session held exactly one and never an access without one.
   Otherwise it gives null and nothing is guessed.
+  In the relay form it names none at all, because the relay may have followed an order this device does not know yet.
 - Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
 
 Deltas of different subscriptions are not merged.
@@ -4231,7 +4232,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Every version between the two that the hub serves again is then told as a former one, for example one from before a release was withdrawn.
   Once the very login written over, told by its signature, was itself signed after a login that left both places, that one binds no later write (`Known.replaced`).
   Another login of the same version proves nothing: a renewal that still waits may have been made of one from before the withdrawal.
-  No version this device signs releases more than the newest login it knows at that version or above, in either place or gone from one (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
+  No version this device signs releases more than any login it holds at that version or above, in either place, or than the one signed last when that one is gone (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
   Without a copy of that login only the permission for the owner's own sessions stays.
   The same is asked again right before every request of a write, a repeated one as well (`cache.checked`): when a withdrawal or a reset was read since the write was sealed, it is not sent, and the writer reads the record again and seals anew, as after a `version_conflict`.
   A primary record of the second program that is read by its ID is cached under its owner, except where this device learnt of the owner's record or its deletion after that read began (`subscriptions._as_primary`, `cache.settled`).

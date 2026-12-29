@@ -1416,12 +1416,27 @@ def _as_it_is(body: Mapping[str, object]) -> dict[str, object]:
 async def _narrowing(
     context: Any, owner: str, kind: str, known: Known, binding: Sequence[Mapping[str, Any]]
 ) -> Callable[[Mapping[str, object]], dict[str, object]] | None:
-    """What takes from a body the release the newest login of `binding` does not name (`narrowed`); None without one."""
+    """What takes from a body every release a held login of `binding` does not name (`narrowed`); None without one. All
+    of them count, not the one signed last alone: the author of a withdrawal may have had a clock that was behind. When
+    the one signed last left without a copy, nothing is released."""
     if not binding:
         return None
     copies = zip(known.records, known.primary, strict=True)
-    newest, primary = next((copy for copy in copies if copy[0]["header"] == binding[0]), (None, False))
-    return functools.partial(narrowed, owner, kind, await _words_of(context, owner, kind, newest), primary=primary)
+    held = [(record, primary) for record, primary in copies if record["header"] in binding]
+    steps = [
+        functools.partial(narrowed, owner, kind, await _words_of(context, owner, kind, record), primary=primary)
+        for record, primary in held
+    ]
+    if all(record["header"] != binding[0] for record, _primary in held):
+        steps.append(functools.partial(narrowed, owner, kind, None, primary=False))
+
+    def narrow(body: Mapping[str, object]) -> dict[str, object]:
+        plain = dict(body)
+        for step in steps:
+            plain = step(plain)
+        return plain
+
+    return narrow
 
 
 async def _words_of(context: Any, owner: str, kind: str, record: Mapping[str, Any] | None) -> dict[str, object] | None:

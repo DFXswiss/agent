@@ -241,7 +241,7 @@ from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import rate_pause
 from agent_platform.orgs import find_org
 from agent_platform.reader import excluded
-from agent_platform.resign import Resigner, left
+from agent_platform.resign import Resigner, left, time_of
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json, parse_time
@@ -642,7 +642,7 @@ def _org_author_key(account: Account, org: str, author: object) -> bytes:
 
 def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None, org: str | None = None) -> bytes:
     """The key of the user, the actor, any other active agent of the user (ADR-432) or an entitled device; with
-    `resigner` also of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer`
+    `resigner` also of a replaced agent of the user (`agent_platform.resign`); `author_not_writer`
     otherwise. For an organization's subscription (`org`, ADR-1892) the readers of the organization's key."""
     author = header.get("author")
     if org is not None:
@@ -655,7 +655,7 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]
-    key = None if resigner is None else resigner.key(author, header.get("ts"), header.get("epoch"))
+    key = None if resigner is None else resigner.key(author, time_of(header), header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key
@@ -1379,26 +1379,36 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
     return owner, account.org_cred_keys(owner)
 
 
+def _beside_own(account: Account, body: dict[str, Any], orgs: list[str]) -> list[str]:
+    """What a new use of a record for `orgs` names: the user itself as well where the use of its `body` does by then.
+    The own sessions stay a use of the record whatever else is chosen; only `use --measure` ends them."""
+    named = sorted({*orgs, account.user_id}) if account.user_id in _used_orgs(body) else orgs
+    if len(named) > MAX_ORGS:
+        raise PlatformError("invalid_argument", reason="use")
+    return named
+
+
 def _used(account: Account, record_id: str, entry: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """The result of the login of a new subscription with the use of its entry (`orgs`): set once the login is done,
     for only then the record exists; before that, or when the write fails, `then` names the command that sets it. A
-    failed login leaves nothing to use."""
+    failed login leaves nothing to use. The own sessions another device chose meanwhile stay (`_beside_own`)."""
     orgs = entry.get("orgs")
     if not orgs or result.get("step") in (None, "failed"):
         return result
     then = " ".join([f"agent-platform subscriptions use --id {record_id}", *(f"--org {org}" for org in orgs)])
     if result["step"] != "done":
         return {**result, "then": f"once the login is done: {then}"}
-    wanted = {"pool": False, "orgs": list(orgs)}
+    wanted: dict[str, Any] = {"pool": False}
 
     def edit(body: dict[str, Any]) -> None:
+        wanted["orgs"] = _beside_own(account, body, list(orgs))
         body["use"] = dict(wanted)
 
     try:
         change(account, record_id, edit)
     except PlatformError as error:  # the subscription is logged in: its use alone is missing
         return {**result, "use_failed": {"error": error.code, **error.fields}, "then": then}
-    return {**result, "use": wanted}
+    return {**result, "use": shown_use(account, wanted)}
 
 
 def _start_program(
@@ -2213,12 +2223,7 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        # the own sessions stay a use of the record: only `--measure` ends them
-        keeps = not args.measure and account.user_id in _used_orgs(body)
-        named = sorted({*orgs, account.user_id}) if keeps else orgs
-        if len(named) > MAX_ORGS:
-            raise PlatformError("invalid_argument", reason="use")
-        wanted["orgs"] = named
+        wanted["orgs"] = orgs if args.measure else _beside_own(account, body, orgs)
         # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
         body["use"] = dict(wanted)
 

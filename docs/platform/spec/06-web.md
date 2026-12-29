@@ -5569,7 +5569,8 @@ sends nothing more.
 No subscription of either agent program is stored without the e-mail address of its account (contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md).
 
 - Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
-  A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
+  A change of a stored record (name, note, mailbox, use) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
+  The logout of the primary record names `address` as well, because a hub from before `logout` takes it for a new login.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
 - The first name or note of the person's own login of the first provider is refused (`own_words_device_outdated`) while a device of the person did not announce `subscriptions.own_words`; an older runner would take it for a further subscription (ADR-1882 as amended on 2026-12-29).
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.

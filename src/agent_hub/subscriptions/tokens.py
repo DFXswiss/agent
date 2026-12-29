@@ -19,7 +19,9 @@ kind (`access_of`):
   names neither that subscription nor its kind;
 - else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files of before
   2026-12-27, which `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the
-  session's access kind (`subscription`: `own_subscription`, else `own_key`);
+  access the runner priced the request for (`BY_BASIS`: a list price is an own key's, its equivalent an own
+  subscription's), because the hub may learn of a change of the session's access later than of the usage; with another
+  cost basis the session's access kind (`subscription`: `own_subscription`, else `own_key`);
 - else (an older runner) the session's reported access kind (`api_key`: `own_key`, `subscription`:
   `own_subscription`, `platform`: `platform`), a provider's cost without one counts as `platform` (the rule of
   `agent_hub.usage.outbox.platform_work`), anything else `unknown`.
@@ -136,6 +138,8 @@ Key = tuple[datetime, UUID, UUID, str, str, str]
 """The slot, session, organization, person, access kind and model of a row of `hub.token_usage`."""
 BY_ORIGIN = {"operator": POOL, "platform": PLATFORM}
 """The access kind of a runner's `access_origin` other than `own` (whose kind is the session's)."""
+BY_BASIS = {"list_price": OWN_KEY, "subscription_equivalent": OWN_SUBSCRIPTION}
+"""The own access a cost basis is of (`agent_runner.model.usage.COST_BASIS`)."""
 BY_SESSION = {"api_key": OWN_KEY, "subscription": OWN_SUBSCRIPTION, "platform": PLATFORM}
 """The access kind of a session's reported `model_access`, for an item of an older runner."""
 
@@ -165,7 +169,7 @@ def access_of(
     if unknown:
         return UNKNOWN
     if origin == "own":
-        return OWN_SUBSCRIPTION if session_access == "subscription" else OWN_KEY
+        return BY_BASIS.get(cost_basis) or (OWN_SUBSCRIPTION if session_access == "subscription" else OWN_KEY)
     if origin in BY_ORIGIN:
         return BY_ORIGIN[origin]
     if session_access is None and cost_basis == "provider":

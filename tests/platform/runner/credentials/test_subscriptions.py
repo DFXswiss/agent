@@ -702,6 +702,30 @@ def test_no_renewal_signs_a_release_anew_the_other_copy_saw_withdrawn(store_dsn:
     run(store_dsn, body)
 
 
+@EVERY_KIND
+@EITHER_CACHE
+def test_no_write_goes_beyond_a_withdrawal_signed_before_a_login_the_other_cache_holds(
+    store_dsn: str, kind: str, primary: bool
+) -> None:
+    """One cache holds version 5 with the release, the other version 6, which withdrew it and was signed earlier by a
+    clock that is behind. The hub is back at version 4: the write over it has no release."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        record = uuid7()
+        base = await _take_login(env, hub, record, kind, RELEASED, at=(4, 0, primary))
+        await _take_login(env, hub, record, kind, WITHDRAWN, at=(6, 5, not primary))
+        await _take_login(env, hub, record, kind, RELEASED, at=(5, 10, primary))
+        sealed = await cache.seal(env.context, ALICE, kind, record, version=4, body=RELEASED, over=str(base["sig"]))
+        assert (await cache.open_record(env.context, ALICE, kind, sealed))["use"] == WITHDRAWN["use"]
+        hub.served[record], env.hub.records[(ALICE, kind)] = Served(ALICE, primary, base), base
+        assert await _write_over(env, hub, record, kind, RELEASED, primary=primary) == 5
+        assert hub.opened(record)["use"] == WITHDRAWN["use"]
+
+    run(store_dsn, body)
+
+
 async def _write_over(
     env: Env, hub: SubscriptionHub, record: str, kind: str, body: dict[str, Any], *, primary: bool
 ) -> int:
