@@ -2890,7 +2890,7 @@
    "RULES_MAX": "setting"
   },
   "src/agent_hub/automerge/hubdecide.py": {
-   "ASKED_LIMIT": "size",
+   "FINISHED_WINDOW": "size",
    "SCAN_LIMIT": "size",
    "TRIED_MAX": "size",
    "TRIED_PULLS_MAX": "size",

@@ -545,15 +545,17 @@ def analyzed(admin: psycopg.Connection[Any]) -> None:
 
 def plan(admin: psycopg.Connection[Any], statement: str, now: datetime) -> list[str]:
     """The lines of the plan of one statement of the pull requests to decide, as a sweep that leaves none alone asks
-    it."""
+    it for its first window."""
     values = {
         "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
         "tried_repos": [],
         "tried_numbers": [],
         "tried_builts": [],
-        "limit": hubdecide.SCAN_LIMIT,
+        "after_repo": hubdecide.FINISHED_START[0],
+        "after_number": hubdecide.FINISHED_START[1],
     }
-    return [line for (line,) in admin.execute("EXPLAIN " + statement.replace("{pulls}", ""), values).fetchall()]
+    text = statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW))
+    return [line for (line,) in admin.execute("EXPLAIN " + text, values).fetchall()]
 
 
 def reads_facts_by_key(lines: list[str]) -> None:
@@ -587,8 +589,7 @@ def reads_by_partial_indexes(admin: psycopg.Connection[Any], now: datetime) -> N
             text = "\n".join(lines)
             assert f" {index} " in text, (finished_ones, text)
             assert "Seq Scan on core_pull " not in text, (finished_ones, text)
-            if statement == hubdecide._REVIEWED_ONCE:
-                reads_facts_by_key(lines)
+            reads_facts_by_key(lines)
 
 
 def reads_facts_by_key_under_old_statistics(admin: psycopg.Connection[Any], now: datetime) -> None:
