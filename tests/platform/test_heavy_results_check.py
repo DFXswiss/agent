@@ -714,6 +714,38 @@ def test_several_processes_give_the_verdict_of_one(repository: Repository, file:
     assert verdicts[0] == verdicts[1]
 
 
+KILLED = """
+import importlib.util, os, pathlib, sys
+spec = importlib.util.spec_from_file_location("heavy", sys.argv[1])
+heavy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(heavy)
+root = pathlib.Path(sys.argv[2])
+files, others = list(heavy.sources(root, heavy.load(root))), []
+for number in range(2):
+    others.append(heavy.started(root, files[number::2], [answer for _process, answer in others]))
+os.kill(os.getpid(), 9)
+"""
+
+
+def test_the_processes_end_when_the_one_that_reads_them_is_killed(repository: Repository) -> None:
+    """Their answers are longer than a pipe holds. They keep the output open while they run, so its end is theirs."""
+    names = "".join(f"def test_{'long' * 10}_{number}(): ...\n" for number in range(100))
+    for number in range(40):
+        repository.write(f"tests/many/test_{number}.py", names)
+    repository.save()
+    script = SCRIPT.with_name("heavy_tests.py")
+    call = [sys.executable, "-I", "-c", KILLED, str(script), str(repository.root)]
+    assert subprocess.run(call, check=False, capture_output=True, timeout=30).returncode == -9
+
+
+def test_a_file_of_two_kinds_has_the_tests_of_both(repository: Repository) -> None:
+    repository.definition["discovery"]["playwright"] = {"root": "web/tests/", "files": ["*.test.ts"]}
+    repository.write("web/tests/unit.test.ts", "it(`adds ${name}`, () => {});\n")
+    repository.save()
+    found = heavy.tests_of(repository.root, heavy.load(repository.root)).tests
+    assert [test.pattern is None for test in found if test.name.startswith("web/tests/")] == [True, False]
+
+
 def test_one_request_brings_every_file(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every request of its own costs the release gate GitHub's answer, so the roots of the committed definition are
     asked for together."""

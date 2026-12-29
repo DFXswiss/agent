@@ -377,36 +377,34 @@ def tests_of(root: Path, definition: Definition, processes: int = 1) -> Inventor
     about a file and goes to the caller; so does a source this module cannot follow to its end. With several
     `processes` each reads its share of the files, and the answer is the same."""
     files = list(sources(root, definition))
-    read: dict[str, tuple[list[Found], str]] = {}
-    shares = [files[number::processes] for number in range(processes)] if len(files) >= MANY else [files]
-    others = [(share, *started(root, share)) for share in shares[1:]]
-    read.update(tests_in(root, shares[0]))
-    for share, process, answer in others:
+    count = processes if len(files) >= MANY else 1
+    read: list[tuple[list[Found], str]] = [([], "")] * len(files)
+    others: list[tuple[BaseProcess, Connection]] = []
+    for number in range(1, count):
+        others.append(started(root, files[number::count], [answer for _process, answer in others]))
+    read[::count] = tests_in(root, files[::count])
+    for number, (process, answer) in enumerate(others, start=1):
         try:
-            rows = answer.recv()
+            read[number::count] = [([unpacked(*test) for test in tests], why) for tests, why in answer.recv()]
         except EOFError:  # it broke: this process reads the files and meets the same error, or none
-            read.update(tests_in(root, share))
-        else:
-            read.update({file: ([unpacked(*test) for test in tests], why) for file, tests, why in rows})
+            read[number::count] = tests_in(root, files[number::count])
         process.join()
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
-    for _kind, path in files:
-        file = path.relative_to(root).as_posix()
-        found, why = read[file]
+    for (_kind, path), (found, why) in zip(files, read, strict=True):
         tests.extend(found)
         if why:
-            unreadable[file] = why
+            unreadable[path.relative_to(root).as_posix()] = why
     return Inventory(root, tests, unreadable)
 
 
 MANY = 200
-"""From how many files on several processes read them: fewer are read before a second process has started."""
+"""From how many files on several processes read them; one process alone reads fewer in about half a second."""
 
 
-def tests_in(root: Path, files: Iterable[tuple[str, Path]]) -> dict[str, tuple[list[Found], str]]:
-    """The tests of each of these files, and why it is not readable, empty for one that is."""
-    read: dict[str, tuple[list[Found], str]] = {}
+def tests_in(root: Path, files: Iterable[tuple[str, Path]]) -> list[tuple[list[Found], str]]:
+    """The tests of each of these files in their order, and why it is not readable, empty for one that is."""
+    read: list[tuple[list[Found], str]] = []
     for kind, path in files:
         file = path.relative_to(root).as_posix()
         tests: list[Found] = []
@@ -418,21 +416,23 @@ def tests_in(root: Path, files: Iterable[tuple[str, Path]]) -> dict[str, tuple[l
         except RecursionError as error:
             deep = "a class that inherits one of its own name, or too deep a nesting"
             raise SourceError(f"{file}: {deep}") from error
-        read[file] = tests, why
+        read.append((tests, why))
     return read
 
 
-def started(root: Path, files: list[tuple[str, Path]]) -> tuple[BaseProcess, Connection]:
+def started(root: Path, files: list[tuple[str, Path]], answers: Iterable[Connection]) -> tuple[BaseProcess, Connection]:
     """A process that reads these files, and the end of a pipe its answer comes from; the pipe ends without one when
     the process breaks. It is a copy of this one (`fork`), since a new Python would not find this module by its name;
-    for the same reason the answer holds plain values alone."""
+    for the same reason the answer holds plain values alone. The copy closes its ends of the `answers`, its own and
+    those of the processes before it, so each ends when the process that reads them is gone."""
     context = multiprocessing.get_context("fork")
     answer, sender = context.Pipe(duplex=False)
 
     def work() -> None:
         with contextlib.suppress(Exception):
-            read = tests_in(root, files)
-            sender.send([(file, [packed(test) for test in tests], why) for file, (tests, why) in read.items()])
+            for inherited in (*answers, answer):
+                inherited.close()
+            sender.send([([packed(test) for test in tests], why) for tests, why in tests_in(root, files)])
 
     process = context.Process(target=work, daemon=True)
     process.start()
