@@ -161,6 +161,9 @@ Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_uncha
 | A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
 | The reader's re-read after the push | 19 / 0 | 0 / 0 |
 
+These figures of "Now" are those of a head that carries the entry of the light checks.
+On a head whose mirror holds no entry and no other display of the hub, the first build, the two of the check and the one after a comment each also ask GitHub for the head's check runs, as the ledger has not proven that no delivery of a display was lost (`mirrored.Mirrored._entered`, #4392): 24 / 24, 5 / 2, 5 / 3 and 13 / 2.
+
 One push to a base with 20 reviewed open pull requests, all of them built, together:
 
 | Builds of all 20 | Before | Now |
