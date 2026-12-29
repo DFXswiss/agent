@@ -2341,10 +2341,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
    that context itself, its earlier turn posts no last word there: the newer status stays.
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
-   status is posted again (of several, one that is no `success`).
-   Only the `failure` of a heavy check is posted in any case, and no status of another pull request drops it, while the
-   commit is still the head of its own pull request, since the merge gate refuses that one by it.
-   Once a pull request leaves a commit, by a newer head or closed, the others on that commit post their statuses again.
+   status is posted again (of several, a `failure` or `error` before a `success`, and that before a `pending`).
+   Only the `failure` of a heavy check does not give way while the commit is still the head of its own pull request, since
+   the merge gate refuses that one by it; a new status of the other pull request still drops it.
+   Once its own pull request has a newer head or is closed, it gives way as well, also when GitHub has it already.
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).

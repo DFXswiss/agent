@@ -278,10 +278,9 @@ reason=<expired|full|kind>`). A followed head that posts a status drops the one 
 (`_overtake`), and a restart loses them all. Where the same pull request is followed again on the same commit after a
 restart and reports the context itself, its earlier turn posts no last word there (`_reported`). Where
 another pull request reports the context on the same commit, a last word gives way to it and the other one's status is
-posted again (`_yields`). Only the `failure` of a heavy check is posted in any case while the commit is still its pull
-request's head, since the merge gate refuses that one by it (`Leftover.stays`). Once a pull request leaves a commit,
-by a newer head or closed, the others on it post their statuses again (`_left`). The link of a last word is the head's
-page, as for every status of a check.
+posted again (`_yields`). Only the `failure` of a heavy check does not, while the commit is still its pull request's
+head, since the merge gate refuses that one by it (`Leftover.stays`); it gives way as well once that pull request has a
+newer head or closed (`_left`). The link of a last word is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -736,9 +735,8 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
-    invalid: tuple[str, str, str] | None = None
-    """The base's definition is invalid: the status with the reason the head reports on `agent/ci` (`extra`,
-    `Controller._reported`, `Controller._repeat`)."""
+    invalid: bool = False
+    """The base's definition is invalid: the head reports the reason on `agent/ci` (`extra`, `Controller._reported`)."""
     definition: bytes | None = None
     """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
     reviewed: bool = False
@@ -896,9 +894,13 @@ class Leftover:
     """When the head was superseded (the controller's clock)."""
     stays: int | None = None
     """The pull request whose heavy check's `failure` this is while the commit is still its head (its base changed the
-    definition): the merge gate refuses it by that result, so no status of another pull request drops or replaces it
-    (`Controller._overtake`, `_yields`). None for every other last word, and once that pull request has left the commit
+    definition): the merge gate refuses it by that result, so it does not give way to an older status of another pull
+    request (`Controller._yields`). None for every other last word, and once that pull request has left the commit
     (`Controller._left`)."""
+    taken: bool = False
+    """GitHub took it. Only one with `stays` is kept then, so the others on the commit post their statuses again once
+    its pull request has left (`Controller._left`); a newer status there drops it as any other
+    (`Controller._overtake`)."""
 
 
 LEDGER = "open-heads.json"
@@ -1422,8 +1424,6 @@ class Controller:
     leftovers: list[Leftover] = field(default_factory=list)
     """The last words of superseded heads (a check's own status or the aggregate) that GitHub has not taken yet, posted
     again every tick (`_flush`); in memory only, so a restart loses them."""
-    listed: dict[str, set[tuple[int, str]]] = field(default_factory=dict)
-    """Per repository key the open pull requests of the last poll with their heads (`_left`)."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
@@ -2903,23 +2903,15 @@ class Controller:
         takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
         heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
         without checks, and the last word of another pull request on the same commit while this head's status is
-        unchanged. The `failure` of a heavy check of another pull request whose head the commit still is stays in any
-        case (`Leftover.stays`)."""
+        unchanged."""
         posted = (head.repository.key, head.sha, context)
-        self.leftovers = [
-            item
-            for item in self.leftovers
-            if (item.repository.key, item.sha, item.context) != posted or item.stays not in (None, head.number)
-        ]
+        self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
 
     def _left(self, repository: Repository, pulls: Sequence[Pull]) -> None:
-        """Clear the commits a pull request has left since the last poll, closed or with a newer head, whether the
-        controller followed it or not: another pull request on such a commit posts its own statuses again (`_repeat`),
-        since the newest ones GitHub has may be of the one that left, and a waiting `failure` of that one
-        (`Leftover.stays`) gives way to it as any other last word."""
+        """End the exception of every `failure` whose pull request (`Leftover.stays`) has left the commit, closed or
+        with a newer head, whether the controller follows it or not: it gives way to another pull request on the commit
+        like any other last word, also when GitHub has it already."""
         current = {(pull.number, pull.head_sha) for pull in pulls}
-        gone = self.listed.get(repository.key, set()) - current
-        self.listed[repository.key] = current
         kept: list[Leftover] = []
         for item in self.leftovers:
             number = item.stays
@@ -2927,13 +2919,9 @@ class Controller:
                 kept.append(item)
                 continue
             word = replace(item, stays=None)
-            if not self._yields(word, number):
+            if not self._repeat(word, number) and not word.taken:
                 kept.append(word)
         self.leftovers = kept
-        for sha in {sha for _number, sha in gone}:
-            heads = [head for head in self.heads.values() if (head.repository.key, head.sha) == (repository.key, sha)]
-            for context in {aggregate.CONTEXT, *(run.check.context for head in heads for run in head.runs)}:
-                self._repeat(repository, sha, context)
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
@@ -2972,8 +2960,8 @@ class Controller:
                 self.log(f"ci.definition_deprecated number={pull.number} notice={notice}")
         except DefinitionError as error:
             self.metrics.invalid += 1
-            head.invalid = (DEFINITION_CONTEXT, "error", stamped(head.version, str(error)))
-            head.extra.append(head.invalid)
+            head.invalid = True
+            head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
             self._store(head)
             code = "" if error.code is None else f" code={error.code}"
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}{code}")
@@ -3700,43 +3688,48 @@ class Controller:
         head = self.heads.get((item.repository.key, number))
         if head is None or head.sha != item.sha:
             return False
-        if item.context == aggregate.CONTEXT and (
-            head.invalid is not None or (head.repository.aggregated and head.runs)
-        ):
+        if item.context == aggregate.CONTEXT and (head.invalid or (head.repository.aggregated and head.runs)):
             return True
         return any(run.check.context == item.context and posts_check(head.repository, run) for run in head.runs)
 
     def _yields(self, item: Leftover, number: int) -> bool:
-        """Whether `item`, the last word of the pull request `number`, gives way to another followed pull request that
-        reports the context on the same commit and posts its own status again (`_repeat`): posted late, `item` could
-        hide the other one's `failure`, or stay above its `success`, which nothing would post again. Only the `failure`
-        of a heavy check whose pull request keeps the commit never does (`Leftover.stays`): the merge gate refuses that
-        one by its newest result (`merge.failed_earlier`), which the other one's `success`, posted again, would
-        hide."""
-        return item.stays is None and self._repeat(item.repository, item.sha, item.context, number)
+        """Whether `item`, the last word of the pull request `number`, gives way to another pull request on the commit:
 
-    def _repeat(self, repository: Repository, sha: str, context: str, but: int | None = None) -> bool:
-        """Whether a followed pull request other than `but` reports `context` on the commit. It posts its status there
-        once more on the next tick (`_post`); of several, those whose status is no `success`, so none hides a
-        `failure`."""
-        found: list[tuple[str, Head | Run]] = []
+        - never, when it is the `failure` of a heavy check whose pull request keeps the commit (`Leftover.stays`): the
+          merge gate refuses that one by its newest result (`merge.failed_earlier`), which an older `success` of another
+          one, posted again, would hide;
+        - to such a `failure` of another one, which is posted once more when GitHub had it, since a status of `number`
+          may be newer;
+        - else to a followed one that reports the context and posts its own status again (`_repeat`)."""
+        if item.stays is not None:
+            return False
+        at = (item.repository.key, item.sha, item.context)
+        for place, other in enumerate(self.leftovers):
+            if (other.repository.key, other.sha, other.context) == at and other.stays not in (None, number):
+                self.leftovers[place] = replace(other, taken=False, since=self.clock())
+                return True
+        return self._repeat(item, number)
+
+    def _repeat(self, item: Leftover, number: int) -> bool:
+        """Whether a followed pull request other than `number` reports the context of `item` on its commit. It posts its
+        status there once more on the next tick (`_post`), since the newest one GitHub has may be of `number`. Of
+        several, those that did not pass, so no `success` hides a `failure`, else those that passed: one that still
+        waits posts anyway when it ends."""
+        found: dict[str, list[Head | Run]] = {}
         for head in self.heads.values():
-            if head.number == but or (head.repository.key, head.sha) != (repository.key, sha):
+            if head.number == number or (head.repository.key, head.sha) != (item.repository.key, item.sha):
                 continue
-            if context == aggregate.CONTEXT and head.invalid is not None:
-                found.append((head.invalid[1], head))
-            elif context == aggregate.CONTEXT and repository.aggregated and head.runs:
-                found.append((head.summary()[0], head))
+            if item.context == aggregate.CONTEXT and head.repository.aggregated and head.runs:
+                found.setdefault(head.summary()[0], []).append(head)
             for run in head.runs:
-                if run.check.context == context and run.want is not None and posts_check(repository, run):
-                    found.append((run.want[0], run))
-        for one in [one for state, one in found if state != "success"] or [one for _state, one in found]:
-            if isinstance(one, Run):
-                one.posted = None
-            elif one.invalid is None:
+                if run.check.context == item.context and run.want is not None and posts_check(head.repository, run):
+                    found.setdefault(run.want[0], []).append(run)
+        ended = [*found.get("failure", []), *found.get("error", [])]
+        for one in ended or found.get("success") or found.get("pending", []):
+            if isinstance(one, Head):
                 one.summary_posted = None
-            elif one.invalid not in one.extra:
-                one.extra.append(one.invalid)
+            else:
+                one.posted = None
         return bool(found)
 
     def _drop(self, item: Leftover, reason: str) -> None:
@@ -3745,9 +3738,11 @@ class Controller:
 
     async def _flush(self, only: Leftover | None = None) -> None:
         """Post the leftovers (`Leftover`), or `only` that one, again; each stays until GitHub takes it, refuses it for
-        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed."""
+        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed. One with `stays` is kept as `taken` then."""
         now = self.clock()
         for item in list(self.leftovers) if only is None else [only]:
+            if item.taken:
+                continue
             if now - item.since >= LEFTOVER_KEEP_S:
                 self._drop(item, "expired")
                 continue
@@ -3766,7 +3761,10 @@ class Controller:
                 if error.kind in PERMANENT:
                     self._drop(item, error.kind)
                 continue
-            self.leftovers.remove(item)
+            if item.stays is None:
+                self.leftovers.remove(item)
+            else:
+                self.leftovers[self.leftovers.index(item)] = replace(item, taken=True)
 
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 

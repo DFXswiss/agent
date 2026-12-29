@@ -902,19 +902,15 @@ def test_the_last_status_of_a_heavy_check_survives_a_turn_that_does_not_post_it(
         assert "failure" not in [state for state, _text in _of(github, SHA, "agent/unit")]
         return
     _tick(control, poll=False)
-    assert control.leftovers == []
+    assert all(item.taken for item in control.leftovers)  # none waits any more
     assert _of(github, SHA, "agent/unit")[-1][0] == "failure"
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_commit(
-    tmp_path: Path, late: bool
-) -> None:
+def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_commit(tmp_path: Path) -> None:
     """Review 2 of #4134: pull requests 7 and 8 share a commit on two bases, and `unit` passed for 8. For 7 it is heavy
     and failed, GitHub refused that `failure`, and the base of 7 changes its definition, so nothing runs `unit` for 7
     again. The `failure` is still posted and stays the newest result, by which the merge gate refuses 7
-    (`merge.failed_earlier`); 8 does not post its older `success` again. A `success` that 8 posts only while the
-    `failure` waits (`late`) does not drop it either (Review 1 of #4148)."""
+    (`merge.failed_earlier`); 8 does not post its older `success` again."""
     control, link, github, clock, _logs = _controller(tmp_path, repositories=[_statuses_entry("checks")])
     github.files |= {"develop": ONE_HEAVY, "main": DEFINITION}
     github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "main")]
@@ -926,12 +922,10 @@ def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_c
     _tick(control)
     clock[0] += 10.0
     _tick(control, poll=False)
-    others = [str(run.check_id) for run in control.heads[(REPO, 8)].runs]
-    if not late:
-        for check_id in others:
-            link.finish(check_id)
-        _tick(control, poll=False)
-        assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+    for run in control.heads[(REPO, 8)].runs:
+        link.finish(str(run.check_id))
+    _tick(control, poll=False)
+    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
     [failed] = [run for run in control.heads[(REPO, 7)].runs if run.check.name == "unit"]
     link.finish(str(failed.check_id), "failed")
     github.fail["status"] = ["server_error"]
@@ -940,16 +934,9 @@ def test_the_success_of_another_pull_request_never_hides_a_failure_on_the_same_c
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
     assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
-    if late:
-        for check_id in others:
-            link.finish(check_id)
-        github.fail["status"] = ["server_error"]  # the failure is refused once more, the success of 8 is taken
-        _tick(control, poll=False)
-        assert _of(github, SHA, "agent/unit")[-1][0] == "success"
-        assert [(item.context, item.state) for item in control.leftovers] == [("agent/unit", "failure")]
     for _ in range(2):
         _tick(control)
-    assert control.leftovers == []
+    assert [item.taken for item in control.leftovers] == [True]
     results = [state for state, _text in _of(github, SHA, "agent/unit") if state in ("success", "failure")]
     assert results == ["success", "failure"]
 
@@ -980,17 +967,18 @@ def _beside_a_passed_one(tmp_path: Path, statuses: str) -> tuple[Controller, Fak
 @pytest.mark.parametrize("taken", [False, True])
 @pytest.mark.parametrize("ending", ["newer_head", "draft", "closed"])
 def test_a_failure_gives_way_once_its_pull_request_leaves_the_commit(tmp_path: Path, ending: str, taken: bool) -> None:
-    """Review 1 of #4148: the heavy check of 7 failed and its base changed the definition. Then 7 gets a newer head -
-    followed, or a `draft` that is not - or closes, while the `failure` still waits or GitHub has it (`taken`). The
-    commit is a head of 8 alone then, so the `success` of 8 is the newest status, else 8 could never be merged."""
+    """Review 1 of #4148: the heavy check of 7 failed, GitHub refused the `failure` and the base of 7 changed the
+    definition. Then 7 gets a newer head - followed, or a `draft` that is not - or closes, while the `failure` still
+    waits or once GitHub took it (`taken`). The commit is a head of 8 alone then, so the `success` of 8 is the newest
+    status, else 8 could never be merged."""
     control, link, github, _clock, check_id = _beside_a_passed_one(tmp_path, "checks")
     link.finish(check_id, "failed")
-    github.fail["status"] = [] if taken else ["server_error"]
+    github.fail["status"] = ["server_error"]
     _tick(control, poll=False)
     github.files["develop"] = ONE_HEAVY + b"\n"
     github.fail["status"] = [] if taken else ["server_error"]
     asyncio.run(control.poll())
-    assert [item.state for item in control.leftovers] == ([] if taken else ["failure"])
+    assert [(item.state, item.taken) for item in control.leftovers] == [("failure", taken)]
     assert _of(github, SHA, "agent/unit")[-1][0] == ("failure" if taken else "success")
     moved = {"newer_head": [Pull(7, NEW, "develop")], "draft": [Pull(7, NEW, "develop", draft=True)], "closed": []}
     github.open = [*moved[ending], Pull(8, SHA, "main")]
@@ -1020,9 +1008,36 @@ def test_a_pull_request_that_stays_leaves_the_other_one_all_but_its_failed_heavy
     for _ in range(3):
         _tick(control)
     assert (REPO, 7) not in control.heads
-    assert control.leftovers == []
+    assert [(item.context, item.taken) for item in control.leftovers] == ([("agent/unit", True)] if ended else [])
     newest = {context: _of(github, SHA, context)[-1][0] for context in ("agent/unit", "agent/lint", "agent/ci")}
     assert newest == {"agent/unit": "failure" if ended else "success", "agent/lint": "success", "agent/ci": "success"}
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_third_pull_request_that_leaves_never_hides_a_failed_heavy_check(tmp_path: Path, taken: bool) -> None:
+    """Review 1 of #4148: 7 keeps the commit with the `failure` of its heavy check, waiting or `taken`, and 9 leaves the
+    commit with open checks. The last word of 9 gives way to that `failure`, not to the `success` of 8."""
+    control, link, github, clock, check_id = _beside_a_passed_one(tmp_path, "checks")
+    link.pulls[9] = link.pulls[8]
+    here = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "main")]
+    github.open = [*here, Pull(9, SHA, "main")]
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    link.finish(check_id, "failed")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    github.fail["status"] = [] if taken else ["server_error"]
+    asyncio.run(control.poll())
+    assert [(item.state, item.taken) for item in control.leftovers] == [("failure", taken)]
+    github.open = [*here, Pull(9, NEW, "main")]
+    for _ in range(3):
+        _tick(control)
+    states = [state for state, _text in _of(github, SHA, "agent/unit")]
+    assert states[-1] == "failure"
+    assert states.count("success") == 1
+    assert _of(github, SHA, "agent/lint")[-1][0] == "success"
 
 
 def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path) -> None:
