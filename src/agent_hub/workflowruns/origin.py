@@ -138,8 +138,9 @@ COMPLETE = (
 """Whether GitHub's list, as the ledger compared it, names no push of the repository around a time that the hub missed;
 what it cannot name says the module docstring. A former webhook, a day behind the others, does not count
 (`ghmirror.losses.COMPARED`). The gaps are four entries of the index `gh_delivery_gap_push`, by its whole order and a
-limit; the webhooks are every row of `hub.gh_hook_health`, one per webhook the ledger ever compared. Nothing bounds
-their number but the Apps the hub was ever configured for."""
+limit; the webhooks are every row of `hub.gh_hook_health`, one per webhook the ledger ever took up, made at its first
+claim (`deliveryledger.store.CLAIM`) and so also for one never compared. Nothing bounds their number but the Apps the
+hub was ever configured for."""
 REF_RE = re.compile(rb'\s*\{\s*"ref"\s*:\s*("(?:[^"\\]|\\.)*")\s*,')
 AT_RE = re.compile(rb'(?:\s*"before"\s*:\s*"[0-9a-f]*"\s*,)?\s*"after"\s*:\s*"([0-9a-f]{40}|[0-9a-f]{64})"')
 

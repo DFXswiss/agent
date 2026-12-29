@@ -33,8 +33,10 @@ import {
 import type { Signed } from '../../../src/core/release/releaseApproval';
 import { sealRelease } from '../../../src/core/release/releaseOwn';
 import { checkResponseBody, validRequestBody } from '../../../src/core/requests/bodies';
-import { devicesFor } from '../../../src/core/requests/client';
+import { deviceKeys, devicesFor } from '../../../src/core/requests/client';
+import { setLog } from '../../../src/core/store/slices/orgs';
 import { WEB_DIR } from '../../helpers';
+import { actor } from '../log/world';
 import { taskWorld } from '../tasks/world';
 import {
   ACT_ID,
@@ -500,9 +502,19 @@ describe('the proof of the account', () => {
   it('asks no second executor after an answer of the preferred one', async () => {
     const t = await taskWorld();
     const { device, row } = await withExecutor(t);
-    const next = { ...row, device_id: 'ffffffff-ffff-7fff-bfff-ffffffffffff' };
-    t.client.on('GET /v1/me/devices', () => ({ devices: [row, next], central: [device.id, next.device_id] }));
-    withProof(t, device, false);
+    const second = await actor('dev-central-2');
+    await t.world.admitDevice(t.me, second, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const both = [device, second];
+    // the second one could be asked as well: it is online, and the verified logs confirm its keys
+    for (const { id } of both) expect(deviceKeys(t.store, id)).not.toBeNull();
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: both.map(({ id }) => ({ ...row, device_id: id })),
+      central: both.map(({ id }) => id),
+    }));
+    const { devices, preferred } = await devicesFor(t.context, 'person_act', { org: t.org });
+    expect(devices.map((item) => item.online)).toEqual([true, true]);
+    withProof(t, both.find(({ id }) => id === preferred)!, false);
     expect(await proven(t)).toBe(false);
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(1);
   });

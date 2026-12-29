@@ -68,9 +68,7 @@ WHOLE = (
     "h.compared_at >= %(compared)s OR (h.error = 'hook_missing' AND h.error_at >= %(compared)s), false))"
     " AND bool_or(COALESCE(h.compared_at >= %(compared)s, false))"
     " FROM unnest(%(hooks)s::text[]) AS e (hook) LEFT JOIN hub.gh_hook_health h ON h.hook = e.hook), false)"
-    " AND COALESCE("
-    + losses.newest("%(github)s", "'workflow_run'")
-    + " < %(since)s, true)"
+    " AND COALESCE(" + losses.newest("%(github)s", "'workflow_run'") + " < %(since)s, true)"
 )
 """Whether every webhook the hub expects was compared with GitHub's list a moment ago and none has missed a run's
 delivery of the repository since a time: no gap (`ghmirror.losses.newest`, four entries of the index
