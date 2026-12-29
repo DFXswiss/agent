@@ -329,7 +329,7 @@ class Prepared:
 
     releases: list[Release]
     verdicts: list[str]
-    readings: dict[UUID, dict[str, Any]]
+    readings: Mapping[UUID, dict[str, Any]]
     stale: set[str]
     programs: list[Program] = field(default_factory=list)
     stands: bool = field(default=False, compare=False)

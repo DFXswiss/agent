@@ -1089,6 +1089,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1660 section 4: a look at a request in the merge queue (20261219035921_merge_request_enqueued)
         "merge_request",
         "personal_rules_use",
+        # a further refused reading moves only its time (20261229080600_quota_unreadable_refused_at)
+        "quota_unreadable",
         # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
         "core_repo",
         "core_branch",

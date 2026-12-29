@@ -16,6 +16,8 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/credentials/subscriptions';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
+import { FORMS_ADDRESS, FORMS_SECRETS, MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
+import { programBody } from '../core/credentials/manage-hub';
 import { D, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
 import { type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -242,6 +244,39 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     fireEvent.click(within(row(B)).getByTestId('orgsubs.row.login'));
     fireEvent.click(await screen.findByTestId('sublogin.close'));
     expect(screen.queryByTestId('sublogin.flow')).toBeNull();
+  });
+
+  it.each(
+    [
+      { kind: 'claude_subscription', login: body, base: {}, waiting: 'claude.waiting' },
+      {
+        kind: 'openai_subscription',
+        login: programBody,
+        base: { kind: 'openai_subscription' },
+        waiting: 'openai-login.waiting',
+      },
+    ].flatMap((one) => MAILBOX_FORMS.map((held) => ({ ...one, ...held }))),
+  )('logs a $kind in from its own mailbox with $form only when a device can sign in to it', async (one) => {
+    const { kind, login, base, waiting, mailbox, signsIn } = one;
+    const { t, hub, key } = await orgWorld();
+    const content = login({ email: 'team@example.com', mailbox });
+    const record = await sealed(t, { id: A, owner: t.org, kind, body: content, key });
+    hub.rows.set(A, { ...hub.rows.get(A)!, record });
+    const d = device(t);
+    orgDevices(t, t.device.id, ['program_login', 'program_parallel']);
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
+    await screen.findByTestId(waiting);
+    // by hand it names the subscription too, so its record keeps the mailbox
+    const mode = signsIn ? 'automatic' : 'manual';
+    expect(await d.opened(0)).toEqual({ ...base, mode, subscription_id: A, extended: true, owner: t.org });
+    fireEvent.click(within(row(A)).getByTestId('orgsubs.row.mailbox'));
+    // its address is shown and it can be removed either way
+    expect(await screen.findByTestId('submailbox.current')).toHaveTextContent(FORMS_ADDRESS);
+    expect(screen.getByTestId('submailbox.remove')).toBeEnabled();
+    expect(screen.queryByTestId('submailbox.check') !== null).toBe(signsIn);
+    expect(document.body.innerHTML).not.toMatch(FORMS_SECRETS);
   });
 
   it("sets the own mailbox under the organization's key and checks it on the device of the key", async () => {

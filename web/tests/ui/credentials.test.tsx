@@ -30,6 +30,7 @@ import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptio
 import { UsageSlot } from '../../src/ui/task-tabs/chat/UsageSlot';
 import { UsageStrip } from '../../src/ui/task-tabs/chat/usage-strip';
 import { taskRow } from '../core/tasks/world';
+import { MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
 import { PROGRAM_LOGIN, STORED } from '../core/credentials/stored';
 import {
   API_KEY,
@@ -950,17 +951,32 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('waiting'))).toBeVisible();
   };
   const open = async () => fireEvent.click(await screen.findByTestId(at('connect')));
+  /** Every read of the list from here on waits for its own answer (`true`: it fails). */
+  const heldReads = (t: CredWorld) => {
+    const answers: ((fail: boolean) => Promise<void>)[] = [];
+    t.client.on('GET /v1/me/credentials', async () => {
+      const failed = await new Promise<boolean>((resolve) =>
+        answers.push((value) => act(async () => resolve(value)) as Promise<void>),
+      );
+      if (failed) throw new HubError('unavailable', 503);
+      return t.hub.list();
+    });
+    return answers;
+  };
 
-  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
-    const t = await programWorld();
-    await seed(t, kind, { ...body, ...(own && { mailbox: MAILBOX }) });
-    credentialsPage(t);
-    await screen.findByTestId(`credentials.item.${kind}`);
-    await open();
-    const automatic = await screen.findByTestId(at('mode.automatic'));
-    if (own) expect(automatic).toBeEnabled();
-    else expect(automatic).toBeDisabled();
-  });
+  it.each([{ form: 'no mailbox', mailbox: undefined, signsIn: false }, ...MAILBOX_FORMS])(
+    'counts the mailbox of its own record for the automatic login when a device can sign in to it ($form)',
+    async ({ mailbox, signsIn }) => {
+      const t = await programWorld();
+      await seed(t, kind, { ...body, ...(mailbox && { mailbox }) });
+      credentialsPage(t);
+      await screen.findByTestId(`credentials.item.${kind}`);
+      await open();
+      const automatic = await screen.findByTestId(at('mode.automatic'));
+      if (signsIn) expect(automatic).toBeEnabled();
+      else expect(automatic).toBeDisabled();
+    },
+  );
 
   it('offers no device that cannot run it, names the cause and starts once one can', async () => {
     const t = await programWorld();
@@ -1160,15 +1176,7 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     await open();
     await start();
     await seed(t, kind, body, { author: t.device });
-    // every read of the list from here on waits for its own answer
-    const answers: ((fail: boolean) => Promise<void>)[] = [];
-    t.client.on('GET /v1/me/credentials', async () => {
-      const failed = await new Promise<boolean>((resolve) =>
-        answers.push((value) => act(async () => resolve(value)) as Promise<void>),
-      );
-      if (failed) throw new HubError('unavailable', 503);
-      return t.hub.list();
-    });
+    const answers = heldReads(t);
     await d.respond(0, { step: 'done' }, true);
     await waitFor(() => expect(answers).toHaveLength(1));
     await open();
@@ -1216,6 +1224,99 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     // the next login ends what was said of this one
     await open();
     expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+  });
+
+  it.each([true, false])('keeps the use of a new login when an older read ends last (own: %s)', async (own) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await programWorld();
+    const d = device(t);
+    // the former login and the new one serve the opposite
+    const use = (serves: boolean) => ({ ...body, use: { pool: false, orgs: serves ? [t.me.id] : [] } });
+    await seed(t, kind, use(!own), { author: t.device });
+    credentialsPage(t);
+    await open();
+    await start();
+    // a background read that begins before the login ends has the former record and waits for its answer
+    const late: (() => void)[] = [];
+    t.client.on(`GET /v1/me/credentials/${kind}`, async () => {
+      const { record } = t.hub.records.get(kind)!;
+      if (late.length === 0) await new Promise<void>((resolve) => late.push(resolve));
+      return { record };
+    });
+    act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    // the intervals of `waitFor` stand still here, and nothing on the page changes
+    await vi.waitFor(() => expect(late).toHaveLength(1));
+    await seed(t, kind, use(own), { author: t.device, version: 2 });
+    await d.respond(0, { step: 'done', email }, true);
+    const chosen = () => {
+      if (own) expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+      else expect(screen.getByTestId(at('choose-use'))).toBeVisible();
+    };
+    const version = () => t.store.getState().credentials.entries!.find((entry) => entry.kind === kind)!.version;
+    await vi.waitFor(() => expect(version()).toBe(2));
+    await vi.waitFor(chosen);
+    await act(async () => {
+      late[0]!();
+      // the overtaken read is opened and dropped; it leaves nothing to wait for
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(version()).toBe(2);
+    chosen();
+  });
+
+  it.each([
+    { read: 'the first read', before: 0 },
+    { read: 'a background read', before: 1 },
+  ])('keeps what is open when $read fails after a newer one has succeeded', async ({ before }) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await programWorld();
+    device(t);
+    await seed(t, kind, body);
+    const answers = heldReads(t);
+    const version = () => t.store.getState().credentials.entries?.find((entry) => entry.kind === kind)?.version;
+    // the intervals of `waitFor` stand still here
+    const begun = (count: number) => vi.waitFor(() => expect(answers).toHaveLength(count));
+    const next = async () => {
+      const count = answers.length + 1;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+      await begun(count);
+    };
+    credentialsPage(t);
+    await begun(1);
+    if (before === 1) {
+      await answers[0]!(false);
+      await vi.waitFor(() => expect(version()).toBe(1));
+      await next();
+    }
+    // the read begun after it succeeds first
+    await next();
+    await seed(t, kind, body, { version: 2 });
+    await answers[before + 1]!(false);
+    await vi.waitFor(() => expect(version()).toBe(2));
+    await open();
+    await start();
+    fireEvent.change(screen.getByTestId('api-key.input'), { target: { value: 'half typed' } });
+    const kept = () => {
+      expect(screen.queryByTestId('credentials.load-failed')).toBeNull();
+      expect(screen.getByTestId(`credentials.item.${kind}`)).toBeVisible();
+      expect(screen.getByTestId(at('waiting'))).toBeVisible();
+      expect(screen.getByTestId('api-key.input')).toHaveValue('half typed');
+      expect(version()).toBe(2);
+    };
+    await answers[before]!(true);
+    // the overtaken failure is dropped; it leaves nothing to wait for
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    kept();
+    expect(screen.queryByTestId('credentials.refresh-failed')).toBeNull();
+    // the failure of the newest read is said, until the next answer
+    await next();
+    await answers.at(-1)!(true);
+    expect(await screen.findByTestId('credentials.refresh-failed')).toHaveAttribute('data-code', 'unavailable');
+    kept();
+    await next();
+    await answers.at(-1)!(false);
+    await waitFor(() => expect(screen.queryByTestId('credentials.refresh-failed')).toBeNull());
+    kept();
   });
 
   it('says that it is connected without an address no one names', async () => {
