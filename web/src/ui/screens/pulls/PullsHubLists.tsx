@@ -1,5 +1,5 @@
 // The list pages of a workgroup's pull requests while the hub has the feature `pulls_one_page` on (ADR-1516 section 12):
-// the pages "Show all {n}" of the one page `/o/:org/pulls` leads to, each with one list as its single purpose.
+// the pages the figures of the overview `/o/:org/pulls` lead to, each with one list as its single purpose.
 //
 // - `HubAll` (`/o/:org/w/:wg/pulls/all`): the open pull requests linked to tasks of the workgroup, with the filters
 //   "Responsible person" and "Age" of the one page, "State" and "Auto-merge", and the orders. With `?held=unknown` it

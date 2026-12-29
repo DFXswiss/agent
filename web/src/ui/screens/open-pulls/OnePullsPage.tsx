@@ -1,5 +1,5 @@
 // The page "Pull Requests" of an organization (the owner's orders of 2026-12-21, 2026-12-26 and 2026-12-29, ADR-1516
-// sections 9, 12 and 14; the feature `pulls_one_page`): `/o/:org/pulls` is an overview. It says how many pull requests
+// sections 9, 12 and 15; the feature `pulls_one_page`): `/o/:org/pulls` is an overview. It says how many pull requests
 // are open, how old they are, what holds them and who acts next, and every figure is the link to the list it counts.
 // It shows no single pull request: rows and what a person does with one stand on the list pages (`EveryOpenScreen`,
 // `../pulls/PullsHubLists.tsx`). Top to bottom:

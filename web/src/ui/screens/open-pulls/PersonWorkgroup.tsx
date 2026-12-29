@@ -1,4 +1,4 @@
-// The workgroup in which a page counts the pull requests of a chosen person (ADR-1516 section 14): the hub counts a person
+// The workgroup in which a page counts the pull requests of a chosen person (ADR-1516 section 15): the hub counts a person
 // within one workgroup, the one the address names (`wg`, the default workgroup without it). The page names it in one
 // sentence and leads to the same page of the others with the tabs of the workgroups. Without a person a page holds every
 // repository of the setting and shows neither.

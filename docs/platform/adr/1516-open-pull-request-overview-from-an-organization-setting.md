@@ -338,10 +338,27 @@ On the pages of this ADR it replaces the visible sentences as follows; the text 
 These sentences stay visible, because they are states: the sentence of a setting without a repository, a failed read with its reason, and since when the chart has its figures (sections 4, 8 and 11).
 The pages follow in a pull request of their own.
 
-### 14. One row, one vocabulary and stored totals on the list pages
+### 15. An overview of figures, and list pages with one row, one vocabulary and stored totals
 
 The owner's order of 2026-12-29: the page "Pull Requests" must be correct in content and logic, without duplicate displays, and single pull requests belong on list pages.
-This section says how the list pages answer it; it holds where `pulls_one_page` is on.
+It holds where `pulls_one_page` is on, and it replaces what sections 9, 10 and 12 say about lists on the page itself.
+
+The page `/o/:org/pulls` is an overview:
+
+- It shows no pull request, only figures, and every figure is the link to the list it counts, with the same person, age and workgroup.
+- Every figure is one value the hub stored; the page adds, subtracts and compares none, also not the gaps and the age of the chart, and a figure the hub does not hold is "–".
+- "Open" is what the hub knows as open.
+  A linked pull request whose state the hub does not know has a figure of its own, with one figure per reason, and is in no other one.
+- From top to bottom: the heading with the time of the count, the filters "Responsible person" and "Age", the chart, the figures, the pull requests linked to tasks, and the closed lookup "Who worked on a pull request?".
+- The title and the legend of the chart name the person, the workgroup and the age the hub's answer counts.
+- The figures of the repositories of the setting: how many are open, in all and by age side by side with the chosen age marked, and for the chosen age what holds them (`states`), who acts next (`next`), and their kind, those without a responsible task and the repositories.
+- The figures of the linked ones: open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen.
+  "With a conflict" is not repeated there, because the state "Conflict" stands above, and neither is an age.
+- With a person chosen every figure counts within one workgroup, as the hub counts a person; the workgroup tabs then stand above all of them, else above the linked ones, which alone depend on the workgroup.
+- What acts on a list stands on that list: "Link a pull request" on the open linked ones, the entry of the production release on the release pull requests.
+- An address with a filter or a search of a former list on the page leads to that list page, and one with the fragment of a former section shows the part that took its place.
+
+The list pages:
 
 - A row of `/o/:org/pulls/open` and a row of the linked pull requests have the same columns in the same order: the pull request, "State and what blocks it", "What happens next" and "Opened".
   Both lists start with the newest pull request by the time GitHub opened it.
@@ -358,6 +375,8 @@ This section says how the list pages answer it; it holds where `pulls_one_page` 
 
 ## Rejected alternatives
 
+- The first ten entries of each list on the overview (sections 9 to 12 until 2026-12-29): the same pull request stood in up to three lists of the page, each with a count of its own beside the figures.
+- A table of the repositories on the overview: it repeats the total per repository, and the list page `/o/:org/pulls/repos` has search and order for it.
 - Numbered pages for the list pages: the hub's lists page by cursor, so a page number would need a count and an offset the hub does not have, and a live list would move its rows between the pages.
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.

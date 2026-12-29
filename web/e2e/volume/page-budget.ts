@@ -44,6 +44,9 @@ export const HELD: ReadonlyMap<string, string> = new Map([
     '[data-testid="topics.page"]:has([data-testid="topics.page.read"][data-read="true"]) [data-testid="topics.item"]',
   ],
   ['route:/o/:org/topics/:topic', '[data-testid="topic.shell"][data-read="true"] [data-testid="topic.summary.prefix"]'],
+  // the overview of the pull requests (ADR-1516 section 15): the hub's stored figures of the setting's repositories,
+  // read at every visit, one answer per age side by side (`GET /v1/orgs/{org}/pulls/open-counts`)
+  ['route:/o/:org/pulls', '[data-testid="pulls.one.figures"][data-counted="true"] [data-testid="pulls.count"]'],
 ]);
 
 /** The light page of the shell an in-app visit starts from (never the measured page itself). */

@@ -700,7 +700,7 @@ function All({ org }: { readonly org: string }) {
       }}
       intro={
         <>
-          {/* the hub counts a person within one workgroup, which the page names (ADR-1516 section 14) */}
+          {/* the hub counts a person within one workgroup, which the page names (ADR-1516 section 15) */}
           {person !== null && <PersonWorkgroup wg={wg} />}
           <AgeFilter />
           {total !== null && (

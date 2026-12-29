@@ -112,7 +112,7 @@ export function EveryOpenScreen() {
       title={title}
       info={
         <Info topic={title} testId="pulls.open.info">
-          {t(release ? 'pulls.every.release.intro' : 'pulls.every.info')}
+          {release ? t('pulls.every.release.intro') : t('pulls.every.info')}
         </Info>
       }
       back={{

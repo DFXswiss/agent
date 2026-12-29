@@ -30,7 +30,7 @@
   "list.label": "Pull requests, what needs you first",
   "list.total": "{count} in total",
   "all.title": "Open pull requests linked to tasks of {wg}",
-  "all.back": "Pull requests",
+  "all.back": "Pull Requests",
   "all.search": "Search pull requests",
   "filter.state": "State",
   "filter.state.conflict": "Conflict",

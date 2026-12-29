@@ -2,8 +2,9 @@
 // Pull Requests page, in jsdom against the core task world and a fake hub. The page reads only the Agent API
 // (`GET /v1/orgs/{org}/pulls/open-history`), with the window and the responsible person of its address; it shows the
 // hub's points as they are - a partial or missing slot as a gap (null), never a zero - and says honestly when there is
-// no snapshot yet, only one, or none complete, how fresh the newest is and how many slots are gaps. The core read
-// refuses an answer outside the contract.
+// no snapshot yet, only one, or none complete. How many slots there are and are gaps, whether the newest snapshot is out
+// of date and what the points count are the hub's answer, shown as answered also where the points, the address or the
+// clock of the page say otherwise. The core read refuses an answer outside the contract.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -30,11 +31,26 @@ const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncoun
 
 const slot = (index: number) => new Date(Date.UTC(2026, 11, 19, 10, 0) + index * 1_800_000).toISOString();
 
+/** What an answer says it counts: every pull request of the setting's repositories, or what `named` names. */
+const counted = (named: { wg?: string; person?: string; age?: string } = {}) => ({
+  wg: null,
+  person: null,
+  age: null,
+  ...named,
+});
+
 function answer(points: readonly (readonly [number, number | null, string])[], extra: object = {}) {
+  const complete = points.filter(([, , state]) => state === 'complete').length;
   return {
     slot_seconds: 1800,
     days: 30,
     person: null,
+    counts: counted(),
+    slots: points.length,
+    complete,
+    gaps: points.length - complete,
+    absent: points.filter(([, , state]) => state === 'absent').length,
+    stale: false,
     first_at: points.length === 0 ? null : slot(points[0]![0]),
     latest_at: points.length === 0 ? null : slot(points.at(-1)![0]),
     points: points.map(([index, open, state]) => ({ at: slot(index), open, state })),
@@ -108,11 +124,18 @@ describe('the chart of the open pull requests over time', () => {
 
   it('reads the window and the responsible person of the address', async () => {
     const t = await taskWorld();
-    const queries = serve(t, (query) => ({ ...SERIES, days: Number(query.get('days')), person: query.get('person') }));
-    mount(t, PAGES, `/o/${t.org}/pulls?person=${PERSON}&history=7d`);
+    const queries = serve(t, (query) => ({
+      ...SERIES,
+      days: Number(query.get('days')),
+      person: query.get('person'),
+      counts: counted({ wg: t.wg, person: PERSON }),
+    }));
+    mount(t, PAGES, `/o/${t.org}/pulls?person=${PERSON}&history=7d&wg=${t.wg}`);
     await screen.findByTestId('monitoring.chart');
     expect(queries.at(-1)!.get('days')).toBe('7');
     expect(queries.at(-1)!.get('person')).toBe(PERSON);
+    // the workgroup the address names goes along with a person
+    expect(queries.at(-1)!.get('wg')).toBe(t.wg);
     expect(screen.getByTestId('open-pulls.history')).toHaveAttribute('data-person', PERSON);
     // the (i) says what the line of a person counts
     fireEvent.click(screen.getByTestId('open-pulls.history.info'));
@@ -277,7 +300,7 @@ describe('the chart of the open pull requests over time', () => {
           [0, null, 'absent'],
           [1, null, 'absent'],
         ],
-        { age: '3d', age_since: null },
+        { age: '3d', age_since: null, counts: counted({ age: '3d' }) },
       ),
     );
     mount(
@@ -293,15 +316,54 @@ describe('the chart of the open pull requests over time', () => {
     expect(screen.queryByTestId('monitoring.chart')).toBeNull();
   });
 
-  it('marks a newest snapshot older than an hour as stale', async () => {
+  it("shows the hub's own word on a stale snapshot, also against the clock of the page", async () => {
+    const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    for (const [latest, stale] of [
+      // the hub calls a snapshot of this minute out of date, and one of days ago current
+      [at(0), true],
+      [at(100), false],
+    ] as const) {
+      const t = await taskWorld();
+      serve(t, () => ({ ...SERIES, latest_at: latest, stale }));
+      mount(t, PAGES, `/o/${t.org}/pulls`);
+      await screen.findByTestId('monitoring.chart');
+      if (stale) expect(screen.getByTestId('open-pulls.history.stale')).toHaveAttribute('role', 'status');
+      else expect(screen.queryByTestId('open-pulls.history.stale')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows the hub's number of gaps and of slots, also against the points, and none without a gap", async () => {
     const t = await taskWorld();
-    const old = answer([
-      [0, 1, 'complete'],
-      [1, 2, 'complete'],
-    ]);
-    serve(t, () => ({ ...old, latest_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }));
+    let numbers = { slots: 1440, complete: 1391, gaps: 49 };
+    serve(t, () => ({ ...SERIES, ...numbers }));
     mount(t, PAGES, `/o/${t.org}/pulls`);
-    expect(await screen.findByTestId('open-pulls.history.stale')).toHaveAttribute('role', 'status');
+    expect(await screen.findByTestId('open-pulls.history.gaps')).toHaveTextContent('49 of 1,440 slots');
+    cleanup();
+    // two of the five points have no count, and the hub names no gap: the page counts none itself
+    numbers = { slots: 5, complete: 5, gaps: 0 };
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    await screen.findByTestId('monitoring.chart');
+    expect(screen.queryByTestId('open-pulls.history.gaps')).toBeNull();
+  });
+
+  it('names in its title and its legend what the hub says the points count, not what the page asked for', async () => {
+    const t = await taskWorld();
+    const unknown = '0190f000-0000-7000-8000-0000000000fe';
+    let counts: unknown = counted({ wg: t.wg, person: PERSON, age: '7d' });
+    serve(t, () => ({ ...SERIES, counts }));
+    // the address names neither a person nor an age
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    const title = () => within(screen.getByTestId('monitoring.chart')).getByRole('heading').textContent;
+    await screen.findByTestId('monitoring.chart');
+    expect(title()).toMatch(/^Open pull requests over time · [^·]+ · [^·]+ · Older than 7 days$/);
+    cleanup();
+    // a workgroup without a name the reader holds, and an age this page has no word for
+    counts = counted({ wg: unknown, age: '90d' });
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    await screen.findByTestId('monitoring.chart');
+    expect(title()).toMatch(/^Open pull requests over time · [^·]+$/);
+    expect(title()).not.toContain(unknown);
   });
 });
 
@@ -327,6 +389,16 @@ describe('the core read of the history', () => {
       { ...SERIES, first_at: 5 },
       { ...SERIES, slot_seconds: 0 },
       { ...SERIES, days: 90 },
+      // the hub's own numbers, its word on a stale snapshot and what the points count are required
+      { ...SERIES, slots: undefined },
+      { ...SERIES, complete: 1.5 },
+      { ...SERIES, gaps: -1 },
+      { ...SERIES, absent: null },
+      { ...SERIES, stale: 'no' },
+      { ...SERIES, counts: undefined },
+      { ...SERIES, counts: { ...counted(), wg: 7 } },
+      { ...SERIES, counts: { ...counted(), person: 7 } },
+      { ...SERIES, counts: { ...counted(), age: 7 } },
     ]) {
       const other = await taskWorld();
       other.client.on(`GET /v1/orgs/${other.org}/pulls/open-history`, () => wrong);
@@ -337,6 +409,9 @@ describe('the core read of the history', () => {
   it('names the window and the person in the address, and takes only an ID as the person', () => {
     expect(historyTarget('o', 7, PERSON)).toBe(`/v1/orgs/o/pulls/open-history?days=7&person=${PERSON}`);
     expect(historyTarget('o', 30, null)).toBe('/v1/orgs/o/pulls/open-history?days=30');
+    // a workgroup goes along with a person only
+    expect(historyTarget('o', 7, 'mine', null, 'w')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=mine&wg=w');
+    expect(historyTarget('o', 7, null, null, 'w')).toBe('/v1/orgs/o/pulls/open-history?days=7');
     expect(personOf(PERSON.toUpperCase())).toBe(PERSON);
     expect(personOf('')).toBeNull();
     expect(personOf('alice')).toBeNull();

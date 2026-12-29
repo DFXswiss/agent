@@ -7,9 +7,9 @@ import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
 // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
-// (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the one complete page of
-// ADR-1516 (`pulls_one_page`), where the workgroup's landing page leads with its workgroup (`?wg=`); its sub-pages are the
-// list pages of that page (section 12), and the page of the approval keys stands at its own address as well
+// (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the overview of ADR-1516
+// section 15 (`pulls_one_page`), where the workgroup's landing page leads with its workgroup (`?wg=`); its sub-pages are
+// the lists its figures lead to, and the page of the approval keys stands at its own address as well
 export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
@@ -32,8 +32,9 @@ test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/pulls',
     // every pull request: without the two filters the page starts with the reader's own older than 24 hours
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls?person=all&age=all`),
-    ready: (page) => page.getByTestId('pulls.item').first(),
-    primary: (page) => page.getByTestId('pulls.link.open'),
+    // the hub's figure of the workgroup's open ones, the way to their list
+    ready: (page) => page.getByTestId('pulls.summary.link.open'),
+    primary: (page) => page.getByTestId('open-pulls.title'),
   });
 });
 

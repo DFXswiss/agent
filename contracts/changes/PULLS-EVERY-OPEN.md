@@ -32,6 +32,7 @@ No field of an existing answer changes.
 
 - The web client reads the list on the one page (`web/src/ui/screens/open-pulls/EveryOpenPull.tsx`, `web/src/core/repos/openAll.ts`) while `pulls_one_page` is on: the feature list and the release list, each with the hub's total, filters, order and "Load more" and "Load all" (`docs/platform/spec/06-web.md` section 5.6).
 - Amended 2026-12-26 by [ADR-1516](../../docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the pull request of this area removes "Load more" and "Load all"; with it the page shows at most ten entries of each list, and the new list page `/o/:org/pulls/open` reads the further pages while scrolling.
+- Amended 2026-12-29 by section 15 of the same decision record: only the list page shows these pull requests; the page above it shows the hub's figures of them.
 - The person of the filter at the top of the page is the list's `person`; the client counts nothing and keeps no answer across loads.
 - While `pulls_age_filter` is on, the age of the filter at the top is the list's `age`, and the list's own age control is not shown.
 

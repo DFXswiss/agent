@@ -1,14 +1,13 @@
-// U-WEB-ui-pulls-default-filters (ADR-1516 sections 9 and 11, amendment of 2026-12-26): the one page "Pull Requests"
-// starts with the reader's own pull requests older than 24 hours, in jsdom against the core task world and a fake hub.
-// An address that names no person means "Mine" and one that names no age "> 24h", each for itself; the controls show it
-// and no read of the page goes out without both. "All" is `all` in the address, so it stays with a reload, back and a
-// link. An address with `#people` or with "No task" (`otask=none`) that names no person starts with everyone. When
-// nothing matches, one sentence below the chart offers "Show all", never while the workgroup is locked. Every link of
-// the page names both choices, and an address that promises everything names `all`.
+// U-WEB-ui-pulls-default-filters (ADR-1516 sections 9, 11 and 14): the overview "Pull Requests" starts with the reader's
+// own pull requests older than 24 hours, in jsdom against the core task world and a fake hub. An address that names no
+// person means "Mine" and one that names no age "> 24h", each for itself; the controls show it and no read of the page
+// goes out without the person. The figures by age are always read for every age, so a choice of the age only marks one.
+// "All" is `all` in the address, so it stays with a reload, back and a link. An address with `#people` or with "No task"
+// (`otask=none`) that names no person starts with everyone. When the hub's figure is zero, one sentence below the chart
+// offers "Show all". Every link of the page names both choices, and an address that promises everything names `all`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setQueue } from '../../src/core/store/slices/jobs';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
@@ -21,6 +20,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const OTHER = '0190f000-0000-7000-8000-0000000000e1';
 const START = Date.parse('2026-12-22T10:00:00.000Z');
+const AGES = ['', '24h', '3d', '7d'];
 
 afterEach(() => cleanup());
 
@@ -41,29 +41,30 @@ interface Hub {
   open: (query: URLSearchParams) => number;
   uncounted: number;
   counts: 'answer' | 'fail' | 'wait';
-  links: 'answer' | 'fail' | 'wait';
-  owed: 'none' | 'more';
 }
 
 /** Nothing for a chosen person or age, three pull requests for everyone and every age. */
 const onlyAll = (query: URLSearchParams): number => (query.has('person') || query.has('age') ? 0 : 3);
 
 function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
-  const hub: Hub = { open: onlyAll, uncounted: 0, counts: 'answer', links: 'answer', owed: 'none', ...values };
+  const hub: Hub = { open: onlyAll, uncounted: 0, counts: 'answer', ...values };
   const on = (path: string, answer: (query: URLSearchParams) => unknown) =>
     t.client.on(`GET ${path}`, (_body: unknown, target: string) =>
       answer(new URL(target, 'https://hub.example').searchParams),
     );
-  const gate = (mode: 'answer' | 'fail' | 'wait', answer: () => unknown) => {
-    if (mode === 'fail') throw new HubError('unavailable', 503);
-    return mode === 'wait' ? new Promise(() => undefined) : answer();
-  };
-  on(`/v1/orgs/${t.org}/pulls/open-counts`, (query) =>
-    gate(hub.counts, () => {
-      const open = hub.open(query);
-      return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: hub.uncounted };
-    }),
-  );
+  on(`/v1/orgs/${t.org}/pulls/open-counts`, (query) => {
+    if (hub.counts === 'fail') throw new HubError('unavailable', 503);
+    if (hub.counts === 'wait') return new Promise(() => undefined);
+    const open = hub.open(query);
+    return {
+      repos: [{ repo: 'example-org/app', open }],
+      repos_total: 1,
+      total: open,
+      uncounted: hub.uncounted,
+      figures: null,
+      counted_at: null,
+    };
+  });
   on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
   on(`/v1/orgs/${t.org}/pulls/open-all`, (query) => ({
     total: hub.open(query),
@@ -72,17 +73,20 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
     more: false,
     next: null,
   }));
-  on(`/v1/orgs/${t.org}/pulls/open-list`, (query) => ({
-    repo: 'example-org/app',
-    open: hub.open(query),
-    pulls: [],
-    more: false,
-    next: null,
-  }));
   on(`/v1/orgs/${t.org}/pulls/open-history`, (query) => ({
     slot_seconds: 1800,
     days: 30,
     person: query.has('person') ? t.me.id : null,
+    counts: {
+      wg: query.has('person') ? t.wg : null,
+      person: query.has('person') ? t.me.id : null,
+      age: query.get('age'),
+    },
+    slots: 2,
+    complete: 2,
+    gaps: 0,
+    absent: 0,
+    stale: false,
     first_at: new Date(START).toISOString(),
     latest_at: new Date(START + 1_800_000).toISOString(),
     points: [0, 1].map((slot) => ({
@@ -92,40 +96,37 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
     })),
     ...(query.has('age') && { age: query.get('age'), age_since: new Date(START).toISOString() }),
   }));
-  const links = (query: URLSearchParams) =>
-    gate(hub.links, () => {
-      if (query.get('state') === 'obligation')
-        return { items: [], next_cursor: null, total: hub.owed === 'more' ? 1 : 0 };
-      const open = hub.open(query);
-      return {
-        items: [],
-        next_cursor: null,
-        total: open,
-        counts: { open, conflict: 0, untold: 0, waiting: 0, stale: 0 },
-        stale_people: [],
-        open_people: open === 0 ? [] : [{ person_id: OTHER, count: open }],
-        open_people_total: open === 0 ? 0 : 1,
-      };
-    });
-  on(`/v1/workgroups/${t.wg}/pr-links`, links);
+  on(`/v1/workgroups/${t.wg}/pr-links`, (query) => {
+    const open = hub.open(query);
+    return {
+      items: [],
+      next_cursor: null,
+      total: open,
+      counts: { open, conflict: 0, untold: 0, waiting: 0, stale: 0 },
+      stale_people: [],
+      open_people: open === 0 ? [] : [{ person_id: OTHER, count: open }],
+      open_people_total: open === 0 ? 0 : 1,
+    };
+  });
   return hub;
 }
 
-/** The queries of every read of the page's data. */
-const reads = (t: TaskWorld): URLSearchParams[] =>
+/** The queries of the reads whose address holds `part`. */
+const asked = (t: TaskWorld, part: string): URLSearchParams[] =>
   t.client.calls
-    .filter((call) => /\/pulls\/open-|\/pr-links\?/.test(call.target))
+    .filter((call) => call.target.includes(part))
     .map((call) => new URL(call.target, 'https://hub.example').searchParams);
+/** The queries of every read of the page's data. */
+const reads = (t: TaskWorld) => [...asked(t, '/pulls/open-'), ...asked(t, '/pr-links?')];
+/** The ages of the reads that follow the chosen one: the chart and the figures of the links. */
+const agesOf = (t: TaskWorld) =>
+  new Set([...asked(t, '/open-history'), ...asked(t, '/pr-links?')].map((query) => query.get('age') ?? ''));
 
-/** Each part of the page read once at least: the counts, the chart, both lists of every open one, the workgroup's. */
+/** Each part of the overview read once at least: the figures, the chart and the workgroup's links. */
 async function allRead(t: TaskWorld) {
   await waitFor(() => {
-    const targets = t.client.calls.map((call) => call.target);
-    for (const part of ['/open-counts', '/open-history', '/open-all', 'kind=release', 'state=open', 'state=obligation'])
-      expect(
-        targets.some((target) => target.includes(part)),
-        part,
-      ).toBe(true);
+    for (const part of ['/open-counts', '/open-history', '/pr-links?'])
+      expect(asked(t, part).length, part).toBeGreaterThan(0);
   });
   await act(async () => {
     for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -152,9 +153,10 @@ describe('the page without a choice in the address', () => {
     ).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('open-pulls.filter.chip')).toHaveAttribute('data-key', 'person');
     await allRead(t);
-    expect(reads(t).filter((query) => !query.has('person') || query.get('age') !== '24h')).toEqual([]);
     expect(new Set(reads(t).map((query) => query.get('person')))).toEqual(new Set(['mine', t.me.id]));
-    expect(screen.queryByTestId('pulls.one.people')).toBeNull();
+    expect(agesOf(t)).toEqual(new Set(['24h']));
+    // the figures by age compare the ages, so they are read for each of them
+    expect(asked(t, '/open-counts').map((query) => query.get('age') ?? '')).toEqual(AGES);
     expect(router.state.location.search).toBe('');
   });
 
@@ -165,7 +167,8 @@ describe('the page without a choice in the address', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls?wg=${t.wg}`);
     await allRead(t);
     expect(person()).toHaveValue('mine');
-    expect(reads(t).every((query) => query.has('person') && query.get('age') === '24h')).toBe(true);
+    expect(reads(t).every((query) => query.has('person'))).toBe(true);
+    expect(agesOf(t)).toEqual(new Set(['24h']));
   });
 
   it('reads nothing of everyone while the signed-in person is not known, and theirs once it is', async () => {
@@ -181,7 +184,7 @@ describe('the page without a choice in the address', () => {
     expect(reads(t).every((query) => query.get('person') === 'mine' && query.get('age') === '24h')).toBe(true);
     act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
     await allRead(t);
-    expect(reads(t).every((query) => query.has('person') && query.get('age') === '24h')).toBe(true);
+    expect(reads(t).every((query) => query.has('person'))).toBe(true);
   });
 
   it('starts with the own pull requests of every age while the hub has no age filter', async () => {
@@ -216,7 +219,7 @@ describe('the page with a choice in the address', () => {
     expect(person()).toHaveValue(chosen);
     expect(age()).toBe(chosenAge);
     expect(reads(t).every((query) => query.has('person') === (chosen !== ''))).toBe(true);
-    expect(reads(t).every((query) => (query.get('age') ?? '') === chosenAge)).toBe(true);
+    expect(agesOf(t)).toEqual(new Set([chosenAge]));
     // `all` is a value of the address only
     expect(t.client.calls.filter((call) => /[?&](person|age)=all/.test(call.target))).toEqual([]);
     expect(router.state.location.search).toBe(search);
@@ -248,7 +251,8 @@ describe('the page with a choice in the address', () => {
     mount(fresh, ROUTES, `/o/${fresh.org}/pulls${search}`);
     await allRead(fresh);
     expect([(person() as HTMLSelectElement).value, age()]).toEqual(['', '']);
-    expect(reads(fresh).every((query) => !query.has('person') && !query.has('age'))).toBe(true);
+    expect(reads(fresh).every((query) => !query.has('person'))).toBe(true);
+    expect(agesOf(fresh)).toEqual(new Set(['']));
   });
 
   it('names the default when it is chosen again, and takes the person off with the chip and with "Reset"', async () => {
@@ -291,17 +295,19 @@ describe('an address that leads to the numbers per person', () => {
     }
   }
 
-  it.each(['#people', '#people&q=app'])('%s: shows them of everyone, with the default age', async (hash) => {
+  it('shows how many persons there are with everyone chosen, the default age and the way to their page', async () => {
     const t = await taskWorld();
     serve(t, { open: () => 2 });
     switches(t);
-    const { router, scrolled } = await opened(t, `/o/${t.org}/pulls?wg=${t.wg}${hash}`);
-    expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', OTHER);
-    expect(scrolled).toEqual(['people']);
+    const { router, scrolled } = await opened(t, `/o/${t.org}/pulls?wg=${t.wg}#people`);
+    const link = await screen.findByTestId('pulls.summary.link.people');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls/people?age=24h`);
+    expect(scrolled).toEqual(['list']);
     expect([(person() as HTMLSelectElement).value, age()]).toEqual(['', '24h']);
     // no read of one person's in between
-    expect(reads(t).filter((query) => query.has('person') || query.get('age') !== '24h')).toEqual([]);
-    expect([router.state.location.search, router.state.location.hash]).toEqual([`?wg=${t.wg}`, hash]);
+    expect(reads(t).filter((query) => query.has('person'))).toEqual([]);
+    expect(agesOf(t)).toEqual(new Set(['24h']));
+    expect([router.state.location.search, router.state.location.hash]).toEqual([`?wg=${t.wg}`, '#people']);
   });
 
   it.each([
@@ -313,8 +319,8 @@ describe('an address that leads to the numbers per person', () => {
     switches(t);
     await opened(t, `/o/${t.org}/pulls${search}#people`);
     expect(person()).toHaveValue(chosen);
-    expect(screen.queryByTestId('pulls.one.people')).toBeNull();
-    expect(reads(t).every((query) => query.has('person') && query.get('age') === '24h')).toBe(true);
+    expect(screen.queryByTestId('pulls.summary.figure.people')).toBeNull();
+    expect(reads(t).every((query) => query.has('person'))).toBe(true);
   });
 
   it('keeps the person through the age, and takes "Mine" and "All" chosen there', async () => {
@@ -337,46 +343,27 @@ describe('an address that leads to the numbers per person', () => {
   });
 });
 
-describe('an address that names "No task"', () => {
-  /** The `person` of every read of the list of every open pull request. */
-  const listed = (t: TaskWorld) =>
-    t.client.calls
-      .filter((call) => call.target.includes('/pulls/open-all'))
-      .map((call) => new URL(call.target, 'https://hub.example').searchParams.get('person'));
-
+describe('an address of the former page that names "No task"', () => {
   it.each([
-    ['?otask=none', '24h'],
-    ['?age=7d&otask=none', '7d'],
-  ])('%s#open: shows those of everyone, with the control and the age of the page', async (search, chosenAge) => {
+    ['?otask=none', 'all', '24h'],
+    ['?age=7d&otask=none', 'all', '7d'],
+    // a person it names wins over "No task"
+    ['?person=mine&otask=none', 'mine', '24h'],
+  ])('%s#open: leads to the list with that filter and both choices', async (search, chosen, chosenAge) => {
     const t = await taskWorld();
     serve(t);
     switches(t);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls${search}#open`);
-    await allRead(t);
-    expect([(person() as HTMLSelectElement).value, age()]).toEqual(['', chosenAge]);
-    expect(new Set(listed(t))).toEqual(new Set(['none']));
-    // the filter stands in the bar of the list as chosen
-    const chips = within(screen.getByTestId('pulls.every')).getAllByTestId('pulls.every.filter.chip');
-    expect(chips.map((chip) => chip.dataset.key)).toEqual(['otask']);
-    // every other read is everyone's, none of one person's in between
-    expect(reads(t).filter((query) => !['none', null].includes(query.get('person')))).toEqual([]);
-    expect(reads(t).every((query) => query.get('age') === chosenAge)).toBe(true);
-    expect([router.state.location.search, router.state.location.hash]).toEqual([search, '#open']);
-  });
-
-  it.each([
-    ['?person=mine&otask=none', 'mine'],
-    [`?person=${OTHER}&otask=none`, OTHER],
-    // only "No task" itself means everyone
-    ['?otask=other', 'mine'],
-  ])('%s: the person of the page stays', async (search, chosen) => {
-    const t = await taskWorld();
-    serve(t);
-    switches(t);
-    mount(t, ROUTES, `/o/${t.org}/pulls${search}#open`);
-    await allRead(t);
-    expect(person()).toHaveValue(chosen);
-    expect(new Set(listed(t))).toEqual(new Set([chosen === 'mine' ? t.me.id : chosen]));
+    expect(await screen.findByTestId('pulls.open.total')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      person: chosen,
+      age: chosenAge,
+      otask: 'none',
+    });
+    expect(asked(t, '/open-all').map((query) => [query.get('person'), query.get('age')])).toEqual([
+      [chosen === 'mine' ? t.me.id : 'none', chosenAge],
+    ]);
   });
 });
 
@@ -398,31 +385,13 @@ describe('the open pull requests of one repository with "Mine" in the address', 
 });
 
 describe('nothing matches the filters', () => {
-  it('takes the sentence away once the workgroup is locked', async () => {
-    const t = await taskWorld();
-    serve(t);
-    switches(t);
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
-    expect(await screen.findByTestId('pulls.one.nothing')).toBeInTheDocument();
-    // every answer stays in the store; only the key of the workgroup's epoch is gone
-    act(() => {
-      t.store.update('orgs', (orgs) => ({
-        ...orgs,
-        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
-      }));
-      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
-    });
-    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
-    expect(screen.queryByTestId('pulls.one.nothing')).toBeNull();
-  });
-
   it('says so once directly below the chart, and "Show all" names both filters in one entry of the history', async () => {
     const t = await taskWorld();
     serve(t);
     switches(t);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
     const nothing = await screen.findByTestId('pulls.one.nothing');
-    expect(nothing).toHaveTextContent('Nothing matches these filters.');
+    expect(nothing).toHaveTextContent('No open pull request matches these filters.');
     expect(within(nothing).getAllByRole('button')).toHaveLength(1);
     expect(screen.getByTestId('open-pulls.person').nextElementSibling).toBe(screen.getByTestId('open-pulls.history'));
     expect(screen.getByTestId('open-pulls.history').nextElementSibling).toBe(nothing);
@@ -430,7 +399,7 @@ describe('nothing matches the filters', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?person=all&age=all'));
     expect(screen.queryByTestId('pulls.one.nothing')).toBeNull();
     expect(document.activeElement).toBe(person());
-    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('3'));
+    await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveTextContent('3'));
     await act(() => router.navigate(-1));
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(person()).toHaveValue('mine');
@@ -443,18 +412,15 @@ describe('nothing matches the filters', () => {
     switches(t, false);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`, 'de');
     const nothing = await screen.findByTestId('pulls.one.nothing');
-    expect(nothing).toHaveTextContent('Nichts passt zu diesen Filtern.');
+    expect(nothing).toHaveTextContent('Kein offener Pull Request passt zu diesen Filtern.');
     fireEvent.click(within(nothing).getByRole('button', { name: 'Alle anzeigen' }));
     await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });
 
   it.each<[string, Partial<Hub>, string]>([
-    ['the repositories are read', { counts: 'wait' }, ''],
-    ['the read of the repositories failed', { counts: 'fail' }, ''],
-    ['the workgroup is read', { links: 'wait' }, ''],
-    ['the read of the workgroup failed', { links: 'fail' }, ''],
+    ['the figures are read', { counts: 'wait' }, ''],
+    ['the read of the figures failed', { counts: 'fail' }, ''],
     ['a repository has no current count', { uncounted: 1 }, ''],
-    ['a merged one matches', { owed: 'more' }, ''],
     ['something matches', { open: () => 1 }, ''],
     ['both filters are on "All" already', { open: () => 0 }, '?person=all&age=all'],
   ])('says nothing while %s', async (_name, values, search) => {
@@ -468,7 +434,7 @@ describe('nothing matches the filters', () => {
 });
 
 describe('the links of the page', () => {
-  it('name both choices to a repository and back, "All" as well', async () => {
+  it('name both choices to a list and back, "All" as well', async () => {
     const t = await taskWorld();
     serve(t);
     switches(t);
@@ -478,8 +444,8 @@ describe('the links of the page', () => {
       [`?person=${OTHER}`, { person: OTHER, age: '24h' }],
     ] as const) {
       mount(t, ROUTES, `/o/${t.org}/pulls${search}`);
-      const link = await screen.findByTestId('open-pulls.name');
-      expect(searchOf(link), search).toEqual({ ...named, orepo: 'example-org/app' });
+      const link = (await screen.findAllByTestId('pulls.count'))[0]!;
+      expect(searchOf(link), search).toEqual({ ...named, ostate: 'draft' });
       const href = link.getAttribute('href')!;
       cleanup();
       mount(t, ROUTES, href);
@@ -497,7 +463,7 @@ describe('the links of the page', () => {
     expect(t.client.calls.slice(from).every((call) => !/[?&](person|age)=/.test(call.target))).toBe(true);
   });
 
-  it('name both choices to another workgroup, and a person with the age that is shown', async () => {
+  it('name both choices to another workgroup', async () => {
     const t = await taskWorld();
     const one = await idOf('wg default filters');
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
@@ -510,13 +476,6 @@ describe('the links of the page', () => {
     const tabs = await screen.findAllByTestId('pulls.level');
     fireEvent.click(tabs[1]!);
     await waitFor(() => expect(router.state.location.search).toBe(`?person=mine&age=24h&wg=${one}`));
-    cleanup();
-    // everyone's numbers of the default age: a person's link keeps that age
-    const u = await taskWorld();
-    serve(u, { open: () => 2 });
-    switches(u);
-    mount(u, ROUTES, `/o/${u.org}/pulls?person=all`);
-    expect(searchOf(await screen.findByTestId('pulls.one.person'))).toEqual({ person: OTHER, age: '24h' });
   });
 
   it('name nothing where a former landing page leads, and keep the query of a list page', async () => {

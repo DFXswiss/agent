@@ -2,7 +2,7 @@
 // phones: a person pastes a pull-request address in the workgroup's "Pull requests" view and links it to a task (the
 // hub stores an opaque tag and a sealed body only). The state of a pull request comes from the hub alone (ADR-1137,
 // ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
-// organization, so the row names that the hub does not keep it (`not_kept`). The fix of a conflict, its instruction and
+// organization, so it cannot tie the link to a pull request: the link's state is unknown, and the row says why. The fix of a conflict, its instruction and
 // "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`. The history of the
 // open pull requests spans its card below 861 px and is drawn by uPlot above it (ADR-3670).
 import { expect, type Page } from '@playwright/test';
@@ -43,20 +43,22 @@ test('a linked pull request takes its state from the hub, which names a reposito
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working']);
   await expect.poll(async () => (await mainSession(task)).state, { timeout: 20_000 }).toBe('working');
-  // the entry "Pull Requests" opens the one complete page (ADR-1516 section 9; the suite's hub has every feature on),
-  // which shows the pull requests of the default workgroup itself
+  // the entry "Pull Requests" opens the overview (ADR-1516 section 15; the suite's hub has every feature on), with the
+  // figures of the default workgroup's linked pull requests and no pull request itself
   await openNav(page, 'pulls');
   await expect(page.getByTestId('open-pulls.title')).toBeVisible();
-  await expect(page.getByTestId('pulls.screen')).toBeVisible();
-  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
-  // the entry starts with the person's own pull requests older than 24 hours and says that nothing matches; a pull
-  // request linked now is younger, so the page shows all before it
+  const figure = (id: string) => page.getByTestId(`pulls.summary.link.${id}`);
+  await expect(figure('open')).toHaveAttribute('data-count', '0');
+  // it starts with the person's own pull requests older than 24 hours; a pull request linked now is younger, so the page
+  // shows all before it
   await expect(page.getByTestId('open-pulls.filter.select')).toHaveValue('mine');
   await expect(page.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '24h');
-  await page.getByTestId('pulls.one.nothing.all').click();
-  await expect(page).toHaveURL(/\?person=all&age=all$/);
-  await expect(page.getByTestId('pulls.one.nothing')).toHaveCount(0);
-  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
+  await navigateInApp(page, `/o/${user.org}/pulls?person=all&age=all`);
+  await expect(page.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '');
+  // the figure leads to its list, with the same filters
+  await figure('open').click();
+  await expect(page).toHaveURL(/\/pulls\/all\?person=all&age=all$/);
+  await expect(page.getByTestId('pulls.empty')).toBeVisible();
   // "Link a pull request" is one control that opens the form in a dialog (calm pages WP-6)
   await expect(page.getByTestId('pulls.link')).toHaveCount(0);
   await page.getByTestId('pulls.link.open').click();
@@ -71,7 +73,16 @@ test('a linked pull request takes its state from the hub, which names a reposito
   await expect(page.getByTestId('pulls.link.created')).toBeVisible();
   await page.getByTestId('pulls.link.close').click();
   await expect(page.getByTestId('pulls.link.sheet')).toHaveCount(0);
+  // the hub cannot tie the link to a pull request it reads, so it stands in no open list and no open figure but in the
+  // list of the unknown ones, once the hub's job stored its state (some seconds later): the page reads again when opened
+  await expect(page.getByTestId('pulls.empty')).toBeVisible();
   const row = page.getByTestId('pulls.item');
+  await expect(async () => {
+    await page.getByTestId('pulls.all.back').click();
+    await figure('unknown').click();
+    await expect(row).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(page).toHaveURL(/held=unknown/);
   await expect(row).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
   // the hub holds no repository or number in clear
   const api = await PageUser.open(page, user.recoveryCode);
@@ -79,8 +90,9 @@ test('a linked pull request takes its state from the hub, which names a reposito
   const listed = JSON.stringify(await api.request('GET', `/v1/workgroups/${wg}/pr-links`));
   expect(listed).not.toContain('example-repo');
   expect(listed).toContain(task);
-  // the state comes from the hub alone: no device is asked, and the hub keeps no core repository of this organization
-  await expect(row).toHaveAttribute('data-state', 'failed');
+  // the state comes from the hub alone, with its reason: no device is asked
+  await expect(row).toHaveAttribute('data-state', 'unknown');
+  await expect(row.getByTestId('pulls.unknown-reason')).toHaveAttribute('data-reason', 'not_tied');
   // the row names its task by the handle before the title (work management on in the suite's hub; 06-web.md section
   // 12.3a: the pull-request rows)
   await expect(row.getByTestId('pulls.task')).toHaveText('Task: #1 Write the release notes');
@@ -127,7 +139,7 @@ test('the view lists the readable workgroups, offers the form only where the use
   const watch = await api.createWorkgroup(user.org, 'Watch', 'read');
   const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
   const home = me.orgs.find((item) => item.org_id === user.org)!.default_wg;
-  // the one page with the default workgroup, where its former page `/o/:org/w/:wg/pulls` leads (ADR-1516 section 9)
+  // the overview with the default workgroup, where its former page `/o/:org/w/:wg/pulls` leads (ADR-1516 section 9)
   await visit(page, `/o/${user.org}/pulls?wg=${home}`);
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   const levels = page.getByTestId('pulls.level');
@@ -135,10 +147,13 @@ test('the view lists the readable workgroups, offers the form only where the use
   await expect(levels.first()).toHaveAttribute('aria-current', 'page');
   await page.locator(`[data-testid="pulls.level"][data-wg="${research}"]`).click();
   await expect(page.getByTestId('pulls.screen')).toHaveAttribute('data-wg', research);
+  // the list of its open linked pull requests offers "Link a pull request" to a writer
+  await page.getByTestId('pulls.summary.link.open').click();
+  await expect(page.getByTestId('pulls.empty')).toBeVisible();
   await expect(page.getByTestId('pulls.link.open')).toBeVisible();
   await page.locator(`[data-testid="pulls.level"][data-wg="${watch}"]`).click();
-  await expect(page.getByTestId('pulls.screen')).toHaveAttribute('data-wg', watch);
-  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/w/${watch}/pulls/all`));
+  await expect(page.getByTestId('pulls.empty')).toBeVisible();
   await expect(page.getByTestId('pulls.link.open')).toHaveCount(0);
   await expect(page.getByTestId('pulls.link.input')).toHaveCount(0);
   // in-app navigation: a page load would drop the coverage of the page before

@@ -678,15 +678,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
   },
-  'src/ui/screens/open-pulls/LinkedPulls.tsx': {
-    count: 1,
-    reason: 'the fixed orders of the linked pull requests as options of one select (LINK_SORTS)',
-  },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': {
-    count: 2,
-    reason:
-      'the four fixed orders of the list of every open pull request (SORTS) and the blockers of one row, at most the ' +
-      'twelve of the closed enum BLOCKERS (ADR-1516 section 10)',
+    count: 1,
+    reason: 'the blockers of one row, at most the twelve of the closed enum BLOCKERS (ADR-1516 section 10)',
   },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
@@ -839,8 +833,6 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
       'for the test rows and the two for the database change notice',
   },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
-  'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
-  'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
     count: 2,
     reason: 'the filters of the devices on the landing page, "all" included: the state (five) and the kind (three)',

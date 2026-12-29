@@ -175,9 +175,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
-  // ADR-1516 section 9 (the owner's order of 2026-12-21, the feature `pulls_one_page`): the one complete page "Pull
-  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages lead
-  // there then, and their sub-pages are the list pages of its previews (section 12)
+  // ADR-1516 sections 9 and 15 (the feature `pulls_one_page`): the overview "Pull Requests" at the address of the entry
+  // while the feature is on; the workgroup pages lead there then, and their sub-pages are lists its figures lead to
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   // ADR-1516 section 12: every open pull request, the list page of the one page
   EveryOpenScreen: 'src/ui/screens/open-pulls/routes.tsx',
@@ -404,13 +403,27 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // the course of the cost monitoring (ADR-1010) in its card, open on the overview and on a person's page
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent, on the workgroup's pull request page
-  // while the feature `pulls_one_page` is off, on the one page "Pull Requests" while it is on (ADR-1516 section 9),
-  // which the workgroup's page then leads to: one component, never on two pages at once
+  // while the feature `pulls_one_page` is off, on the list of the open release pull requests while it is on (ADR-1516
+  // section 15): one component, never on two pages at once
   ReleaseCard: {
-    modules: ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'src/ui/screens/pulls/PullsScreen.tsx'],
+    modules: ['src/ui/screens/open-pulls/EveryOpenScreen.tsx', 'src/ui/screens/pulls/PullsScreen.tsx'],
     reason:
-      'the entry of the one-step production release on the pull request page of a workgroup, which is the one page ' +
-      '"Pull Requests" while the hub has `pulls_one_page` on (the workgroup page leads there then)',
+      'the entry of the one-step production release: with the release pull requests it merges while the hub has ' +
+      '`pulls_one_page` on, else on the pull request page of a workgroup, which leads elsewhere while it is on',
+  },
+  // the control "Link a pull request" of a workgroup, on the list it adds a row to (ADR-1516 section 15)
+  LinkControl: {
+    modules: ['src/ui/screens/pulls/PullsHubLists.tsx', 'src/ui/screens/pulls/PullsScreen.tsx'],
+    reason:
+      'one control with its form: on the list of the linked pull requests while the hub has `pulls_one_page` on, else ' +
+      'on the pull request page of a workgroup, which leads elsewhere while it is on',
+  },
+  // the workgroup a chosen person's pull requests are counted in (ADR-1516 section 15)
+  PersonWorkgroup: {
+    modules: ['src/ui/screens/open-pulls/EveryOpenScreen.tsx', 'src/ui/screens/open-pulls/OpenPullsScreen.tsx'],
+    reason:
+      'the sentence and the tabs that say which workgroup the page counts: a control of each of the two lists, the ' +
+      'pull requests and the repositories, no view of its own',
   },
   CourseCard: {
     modules: ['src/ui/screens/costs/CostsScreen.tsx', 'src/ui/screens/costs/CostsPersonScreen.tsx'],

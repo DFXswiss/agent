@@ -67,15 +67,14 @@ export const CALM: Readonly<
 export type C2Acceptance = string | { readonly reason: string; readonly only: CalmSize };
 export const C2_ACCEPTED: Readonly<Record<string, C2Acceptance>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
-  // the hubs of the volume suite have `pulls_one_page` on: every view of the pull requests on one page, each of
-  // its lists with at most ten entries (C3 applies to it)
+  // the hubs of the volume suite have `pulls_one_page` on: the overview of figures (C3 applies to it)
   'route:/o/:org/pulls':
-    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones',
   // the two former addresses that lead to that page
   'route:/o/:org/open-pulls':
-    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones',
   'route:/o/:org/w/:wg/pulls':
-    'ADR-1516 section 12: the one page holds every view of the pull requests, each list with its first ten entries',
+    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones',
   // the start page of net free (`NetFreeScreen`, shown while `start_net_free` is on; `home.spec.ts` measures it under
   // this id; its other form, Home, below). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
   // 1 (its charts open) below the cards of Home. The sub-page of the situations
