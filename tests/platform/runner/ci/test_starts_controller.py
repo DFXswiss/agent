@@ -1170,6 +1170,44 @@ def test_a_start_after_the_head_or_definition_came_back_never_gets_the_old_failu
     assert len(set(_lint_keys(link))) == (2 if state == "failed" else 1)
 
 
+@pytest.mark.parametrize("away", [_pushed_away, _defined_away])
+def test_a_success_never_turns_back_into_the_earlier_failure_when_the_head_comes_back(
+    tmp_path: Path, away: Any
+) -> None:
+    """Failed, run again and passed, left, back: the check goes on under the key that passed."""
+    control, link, github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 3)
+    passed = _lint_keys(link)[-1]
+    link.finish(link.keys[passed], "passed")
+    _ticks(control, clock, 2)
+    away(control, github, clock)
+    _ticks(control, clock, 2)
+    link.hub.starts[FOURTH] = start(FOURTH, checks=("lint",))
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[FOURTH][0], _lint_keys(link)[-1], len(set(_lint_keys(link)))) == ("taken", passed, 2)
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
+@pytest.mark.parametrize("away", [_pushed_away, _defined_away])
+def test_a_failure_nobody_saw_before_the_head_was_left_is_not_shown_for_a_new_start(
+    tmp_path: Path, away: Any, restart: bool
+) -> None:
+    """The runner ended the check, and the controller - or the next one, from the ledger - leaves the head before it
+    read that end."""
+    control, link, github, clock = _running(tmp_path)
+    _end_lint(link, "failed")
+    if restart:
+        control, _link, _github, clock, _logs = _controller(tmp_path)
+        control.link, control.github = link, github
+    away(control, github, clock)
+    _ticks(control, clock, 2)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 5)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_lint_keys(link))) == 2
+
+
 def test_the_ledger_forgets_the_runs_of_a_left_head_and_drops_an_entry_that_does_not_fit(tmp_path: Path) -> None:
     control, _link, github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
     _pushed_away(control, github, clock)

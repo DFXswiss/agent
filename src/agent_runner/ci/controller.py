@@ -1606,8 +1606,9 @@ class Controller:
     the ledger (`ended`), taken up by `_new_run` (Review 1 round 3 of #1061)."""
     left_runs: dict[EndedKey, tuple[int, str, float]] = field(default_factory=dict)
     """The runs of a head or definition the controller left (`_leave_run`): the last attempt, its end state and when it
-    was left (wall clock). When the head or definition comes back, a new order starts under a key none of them used, so
-    it never joins an old end the runner keeps. Kept for `LEFT_KEEP_S`, also in the ledger (`left`)."""
+    was left (wall clock); a run still open then counts as `error`. When the head or definition comes back, a check goes
+    on under the key of its last run, and a new order of one that did not pass starts under a key none of them used, so
+    it never joins an older end the runner keeps. Kept for `LEFT_KEEP_S`, also in the ledger (`left`)."""
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: the retry decision of an `error` end then waits (`Run.awaiting`)."""
@@ -2192,9 +2193,11 @@ class Controller:
                 self.left_runs[(repo.lower(), number, sha, version, name)] = (attempt, state, float(at))
 
     def _leave_run(self, key: EndedKey, attempt: int, state: str) -> None:
-        """Remember a run of a head or definition the controller leaves (`left_runs`)."""
+        """Remember a run of a head or definition the controller leaves (`left_runs`); one still open counts as `error`,
+        since the runner may have ended it already."""
         known = self.left_runs.get(key)
-        self.left_runs[key] = (attempt if known is None else max(attempt, known[0]), state, self.wall())
+        if known is None or attempt >= known[0]:
+            self.left_runs[key] = (attempt, state if state in FINAL else "error", self.wall())
 
     def _next_attempt(self, head: Head, run: Run) -> int:
         """The attempt of the next run of the check: later than its last one, also of one from before the head or its
@@ -2347,9 +2350,9 @@ class Controller:
             # the ledger names no end of a light check that ended under its first key, but the runner may keep it: the
             # rerun takes the next key, so it never joins that end
             run.attempt = self._next_attempt(head, run)
-        elif ordered and left is not None:
-            status = STATUS_OF[left[1]]
-            if status == "error" or (status == "failure" and check.heavy):
+        elif left is not None:
+            run.attempt, status = left[0], STATUS_OF[left[1]]  # the last run's key: never the end of an earlier one
+            if ordered and (status == "error" or (status == "failure" and check.heavy)):
                 run.attempt = self._next_attempt(head, run)
                 self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
         return run
@@ -2487,8 +2490,12 @@ class Controller:
         `error` with `note` on the contexts of its open checks and the aggregate, as the repository's `statuses` names
         them - a heavy check's own context in every setting (`Orphan.own`) -, again on later ticks until GitHub takes
         it (`leftovers`). The ledger holds open checks only, so a check
-        that ended keeps its final status."""
-        for _name, check_id in orphan.checks:
+        that ended keeps its final status. The keys its checks used are remembered (`left_runs`)."""
+        attempts = dict(orphan.attempts)
+        for name, check_id in orphan.checks:
+            if check_id is not None or name in attempts or name in orphan.unsure:
+                left = (repository.key, orphan.number, orphan.sha, orphan.version, name)
+                self._leave_run(left, attempts.get(name, 0), "error")
             if check_id is not None:
                 await self._cancel(check_id, reason)
         if note is not None:
@@ -2979,11 +2986,9 @@ class Controller:
         case that the head or the definition comes back (`left_runs`)."""
         repository = head.repository
         for run in head.runs:
-            if run.state in FINAL or run.attempt:
-                # (an open one is cancelled below, and an earlier attempt ended before it)
-                state = run.state if run.state in FINAL else "error"
+            if run.state != "queued" or run.attempt or run.unsure:  # else the runner knows no key of the check
                 left = (repository.key, head.number, head.sha, head.version, run.check.name)
-                self._leave_run(left, run.attempt, state)
+                self._leave_run(left, run.attempt, run.state)
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
