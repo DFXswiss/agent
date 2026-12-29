@@ -2249,10 +2249,6 @@
             "compared": {
               "description": "version_conflict of a write or removal of a subscription: the ID of the other record it was compared with, which is no longer in the named state (contracts/changes/PR-3715.md)",
               "$ref": "#/$defs/uuid"
-            },
-            "head_sha": {
-              "description": "conflict with reason `not_the_head` of POST /v1/workgroups/{wg}/ci-starts: the head the hub keeps for the pull request (contracts/changes/CI-START.md, ADR-4405)",
-              "$ref": "#/$defs/git_sha"
             }
           },
           "additionalProperties": false

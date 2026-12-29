@@ -111,7 +111,8 @@ def test_the_device_reads_a_session_s_rerun_apart_from_a_member_s(ops: Ops, aski
 def test_a_refused_rerun_names_its_reason_and_stores_nothing(ops: Ops, asking: tuple[str, str]) -> None:
     task, session = asking
     assert _refused(ops, session, number=999) == {"error": "not_found"}
-    assert _refused(ops, session, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "not_the_head"}
+    # another head than the kept one is judged as every head: a session starts no check without an end there
+    assert _refused(ops, session, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "not_ended"}
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)
     body, answer = _rerun(ops, session)
     assert answer[ci_operations.ANSWER] == {"error": "params_invalid", "reason": "not_open"}
@@ -121,7 +122,7 @@ def test_a_refused_rerun_names_its_reason_and_stores_nothing(ops: Ops, asking: t
     assert ops.register(body).json()[ci_operations.ANSWER] == first
     assert ops.desk.rows(STARTS) == []
     refusals = [(row[3], row[4], row[5]) for row in ops.desk.rows(AUDITS, task)]
-    assert refusals == [("denied", "refused", "not_the_head"), ("denied", "refused", "not_open")]
+    assert refusals == [("denied", "refused", "not_ended"), ("denied", "refused", "not_open")]
 
 
 def test_an_open_rerun_of_a_named_check_makes_another_one_a_duplicate(ops: Ops, asking: tuple[str, str]) -> None:

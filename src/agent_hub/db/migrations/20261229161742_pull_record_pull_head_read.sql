@@ -1,11 +1,13 @@
 -- 20261229161742_pull_record_pull_head_read: a read of GitHub moves the kept head of a pull request outside the core repositories, so a review record of its true head is never refused as stale (ADR-4405)
 -- requires: 20261224121328_pull_record_pull_merge
 --
--- - `head_read_at`: the start of the newest read of GitHub that named the head the row keeps (the hub's own reader, or
---   for a repository the hub cannot read a session's `github.get_pull_request`); null until one did.
+-- - `head_read_at`: the start of the newest read of the hub's own reader that named the head the row keeps; null until
+--   one did.
 -- - `noted_at`: the time of the newest operation of the platform that registered the row (created, adopted, pushed,
 --   rebased). `head_at` alone cannot tell it any more, because a read that moves the head sets `head_at` as well; null
 --   on a row from before this column, for which `head_at` counts.
+-- - `noted_by`: that operation. Its row of `hub.pr_involvement` carries the opaque tag of the pull request, by which a
+--   session's read of the same pull request is known; null on a row from before this column.
 --
 -- Nullable columns without a default rewrite no row, and the previous hub code writes and reads as before. The rows are
 -- found by the existing indexes. The history trigger is made anew so a read that only confirms the head keeps no
@@ -13,7 +15,8 @@
 
 ALTER TABLE hub.pull_record_pull
   ADD COLUMN head_read_at timestamptz NULL,
-  ADD COLUMN noted_at timestamptz NULL;
+  ADD COLUMN noted_at timestamptz NULL,
+  ADD COLUMN noted_by uuid NULL;
 
 DROP TRIGGER pull_record_pull_history ON hub.pull_record_pull;
 CREATE TRIGGER pull_record_pull_history AFTER UPDATE OR DELETE ON hub.pull_record_pull

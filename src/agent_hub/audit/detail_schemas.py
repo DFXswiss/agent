@@ -2013,6 +2013,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "review_record_admin": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "review_record_moved": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "review_record_unseen": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
             "local_ci_record": [
                 {
                     "type": "string",
@@ -3329,6 +3331,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
             "passed_over": [{"type": "string", "enum": ["review1_missing"]}],
+            "by_admin": [{"type": "boolean", "enum": [True]}],
+            "awaits_head": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["event", "state", "reason", "checks"],
     },

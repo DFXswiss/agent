@@ -1923,6 +1923,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a listed and coordinated repository of the organization, or one it does not list whose pull request `pull_record_pull` keeps), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check),
     `rerun` boolean (default false; true runs the named checks, at least one, again whatever their end was and always has an `actor_id`, hub migration `20261228231658_ci_start_rerun`),
     `past_review` boolean (default false; true: the Review 1 of the head was missing and an admin passed over it, always with an `actor_id` and never with `rerun`, hub migration `20261229161843_ci_start_past_review`),
+    `awaits_head` boolean (default false; true: the hub kept another head than `head_sha` when the start was asked, always with an `actor_id`, the same migration),
     `actor_id` uuid NULL (the member who asked; null when the hub ordered the start itself, hub migration `20261227174500_ci_start_by_hub`),
     `state` (`open`, `taken`, `refused`, and since hub migration `20261228104500_ci_start_ended` `not_open`, `not_the_head`, `expired`), `reason` text NULL (`unknown_check`; exactly when `refused`), `created_at`,
     `ended_at` NULL (exactly when no longer `open`), `device_id` uuid NULL (exactly when `taken` or `refused`: the device whose CI controller ended it);
@@ -1931,7 +1932,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A member with write rights in the workgroup or an admin of the organization asks for it; the hub answers at once, and a CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` `unknown_check`.
     The hub orders one itself for a reviewed head whose light checks have not begun (job `cistart.owed`, [ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     Its `checks` are the names the hub knows the light checks by; the controller starts the light checks of the base's definition for it and never a heavy one, and only one from before the device's list `automatic` starts these names.
-    An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the job `cistart.ended` stores that state as its end, every minute for at most 100 starts.
+    An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over or, with `awaits_head`, once an observation the hub made after the start names another head (both from `core_pull` or `pull_record_pull`) and `expired` after one hour; the job `cistart.ended` stores that state as its end, every minute for at most 100 starts.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `workflow_run_request`
   - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated), `action` (`start`, `rerun`), `workflow` text (the file name below `.github/workflows/`), `branch` text, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text, `heavy` boolean,
@@ -2571,8 +2572,9 @@ The backup exports none of them: a restored hub projects its audit again.
     Partial index `pull_record_pull_merge_due` (`org_id`, `updated_at`, `id`) of the open rows the last read names no draft, green and mergeable, and `pull_record_pull_merge_ready` (`merge_built_at`, `id`) of the open rows with a build and no failure.
     The history trigger keeps no version for a change of the six columns alone, and `hub.merge_request.origin` also admits `records_outside`.
     Since migration `20261229161742_pull_record_pull_head_read` ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)):
-    `head_read_at` timestamptz NULL: the start of the newest read of GitHub that named the head the row keeps; the history trigger keeps no version for a change of it alone.
+    `head_read_at` timestamptz NULL: the start of the newest read of the hub's own that named the head the row keeps, never of a session's read; the history trigger keeps no version for a change of it alone.
     `noted_at` timestamptz NULL: the time of the newest operation of the platform that registered the row; null on an older row, for which `head_at` counts.
+    `noted_by` uuid NULL: that operation, whose row of `pr_involvement` carries the opaque tag of the pull request, so a session's read is proven to be one of the same pull request; null on an older row.
     A read moves `head_sha` and `head_at` to the head GitHub named only when it began after the newest read and at least five minutes after the newest registration.
   - Since migration `20261224133446_pull_record_pull_recheck`, behind the same switch: `pull_record_pull_due` is made anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour, until `read_due_at` is `infinity` after a week without a change.
     Partial indexes `pull_record_pull_ready_claimed` (`updated_at`, `id`) of the Readies `claimed` or `reverting` and `pull_record_pull_light_claimed` (`updated_at`, `id`) of the starts `claimed`, which the jobs settle after a stop of the hub.

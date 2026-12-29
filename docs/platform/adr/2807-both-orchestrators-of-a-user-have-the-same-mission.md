@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-26), on the owner's order of the same day.
 It replaces, for the hosted orchestrator, the limit of [ADR-320](320-hosted-orchestrator.md) section 3, [ADR-912](912-orchestrator-reads-code-and-web-pages.md) section 3 and [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 4, and completes [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md).
 Amended by [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md) (2026-12-26): the profile also has `pull.note` and `pull.note_list`, and a merge blocker is a note on the pull request instead of a comment.
+Amended by [ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md) (2026-12-29) for section 4: an orchestrator of an admin of the organization may start checks past a missing Review 1 on the user's order.
 
 - [KONZEPT](../KONZEPT.md): [E-91](../KONZEPT.md#e-91), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -83,7 +84,8 @@ With write rights such a text could do harm, so the bound does not rest on the m
   What limits it: the audit names author and version of each write (`mission history`), the hub keeps the former versions sealed, the session of a task is refused (`orchestrator_only`), and the user is notified of each write an agent makes, except of the state.
   The agent tool acts for the user as before: it can send a message to a member of the organization and ask for the start of a heavy check of a pull request (`pr ci-start`).
   While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
-  Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
+  Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs by an agent's own decision.
+  Only an admin's explicit order passes over it, for exactly the ordered checks and audited with the admin and the agent ([ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
   It can also have the hub start or re-run a GitHub workflow (`workflow-run start`, `workflow-run rerun`), only one of the hub's reviewed list, never one that deploys, releases or publishes, with the list's inputs and one heavy run at a time per branch.
   In a repository the hub does not coordinate it re-runs any run for an admin of the organization, and GitHub judges it ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)).
   On the branch of a pull request that needs the clean Review 1 of the head the hub knows; a push the hub does not know yet at its last check runs unreviewed ([ADR-1259](1259-sessions-start-allowed-workflows.md)).

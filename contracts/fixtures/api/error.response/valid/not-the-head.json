@@ -1,7 +1,0 @@
-{
-  "error": "conflict",
-  "detail": {
-    "reason": "not_the_head",
-    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  }
-}

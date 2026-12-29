@@ -197,6 +197,9 @@
           "id": {
             "$ref": "../common.json#/$defs/uuid"
           },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
           "repo": {
             "type": "string",
             "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
@@ -224,6 +227,7 @@
         },
         "required": [
           "id",
+          "wg_id",
           "repo",
           "number",
           "head_sha",
@@ -233,7 +237,7 @@
         "additionalProperties": false
       },
       "maxItems": 20,
-      "description": "the starts of an admin of the organization of a head whose Review 1 is missing (ADR-4405), in the form of starts and in no other list: the controller does not hold their checks for the Review 1; one from before this list does not read it and takes none"
+      "description": "the starts of an admin of the organization of a head whose Review 1 is missing (ADR-4405), in no other list: the controller starts exactly the checks each one orders without the Review 1, and only for the workgroup wg_id when that one bears the head's run; one from before this list does not read it and takes none"
     },
     "cut": {
       "type": "boolean"

@@ -46,7 +46,10 @@ the task's newest push or rebase of its branch before it (`head_of`); without a 
 without `pull`, or with `pull` and no head for a repository of the list. A push to a branch
 without a pull request waits as above and names none.
 
-A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
+A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
+them, a `github.get_pull_request` counts once per head it showed (`_shown`), so the hub can tell that the read a review
+record names was one of this pull request (ADR-4405). Its row stays as opaque as every read's: it names neither the
+repository nor the head. A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
@@ -167,7 +170,7 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
         return "params"
     if role == "read":
         async with env.sessions.transaction() as conn:
-            if await store.read_before(conn, touch, repo, number):
+            if await store.read_before(conn, touch, repo, number, head=_shown(core, touch, repo)):
                 return "read_before"
     return repo, number, role
 
@@ -325,6 +328,16 @@ def _core_repo(core: Core, touch: Touch, repo: str) -> bool:
     """Whether the row names a listed core repository: a repository of the list the installation only reaches
     (`reached`, ADR-1316 D-2) counts as outside the core repositories for `all_repositories` (module docstring)."""
     return _listed(core, touch, repo) and repo.lower() not in core[3]
+
+
+def _shown(core: Core, touch: Touch, repo: str) -> str | None:
+    """The head a `github.get_pull_request` outside the core repositories showed, while the hub keeps those
+    (`all_repositories`); None for every other read, which counts once per session and pull request."""
+    if touch.type != "github.get_pull_request" or not core[2] or _core_repo(core, touch, repo):
+        return None
+    head = touch.result.get("head")
+    found = _sha(head.get("sha")) if isinstance(head, Mapping) else None
+    return None if found is None else found.lower()
 
 
 def _sha(value: object) -> str | None:

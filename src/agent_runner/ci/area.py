@@ -726,8 +726,8 @@ class Area:
         """The open starts of checks, the members' and the hub's own, and as `automatic` the hub's own alone
         (`ci.starts.HubStarts.open`), None from a hub that does not list them apart, and as `reruns` the members'
         reruns of ended checks, as `session_reruns` the sessions' and as `past_review` the admins' starts past the
-        review rule, none from a hub that knows none; `unknown_op`
-        while the device is not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub
+        review rule, none from a hub that knows none; `unknown_op` while the device is not enrolled, `hub_unavailable`
+        when the hub did not answer. `action`: whether the hub
         offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
         (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
         if self.starts is None:

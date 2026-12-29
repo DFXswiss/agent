@@ -16,14 +16,18 @@ The starts of checks stand in [CI-START](CI-START.md).
   - Both stand only in the answer to a registration with `details`; a runner before this change gets the reason alone.
 - `audit/operation.accepted.json`, `audit/operation.rejected.json`: the detail `review_record` takes `other_task`.
   - Added: the optional `review_record_head`, `review_record_task` and `review_record_admin`: the kept head, the task of the pull request, and the admin whose task gave the record of another task's pull request.
+  - Added to an accepted one: the optional `review_record_moved` (the head the row left for the record's) and `review_record_unseen` (the head the hub still keeps while the record names another one).
 - `api/objects.json` (`pull_record_pull`), `api/pull-records.response.json`: the optional `wg_id`, the workgroup of the row.
 
 The result of `review.verdict` keeps its form `{refused, message}`; the message names the task or the head.
-A registration with another head than the kept one may be answered `503 unavailable` with `Retry-After` while the hub reads the pull request.
+A registration with another head than the kept one may be answered `503 unavailable` with `Retry-After` for at most three minutes, while the hub waits for an observation it makes anyway; the registration itself makes the hub read nothing at GitHub.
 A runner before this change sends it again as after every such answer.
+After the three minutes the record is accepted and stored at the head it names.
 
 ## Hub
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at` and `noted_at` to `hub.pull_record_pull`: when the newest read that named the head began, and when a registration last named it.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `noted_at` and `noted_by` to `hub.pull_record_pull`: when the hub's own newest read that named the head began, when a registration last named it, and that registration's operation.
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.
+- A session's read moves it with the trust of a registered push and no more, only when the verdict that names it is accepted, and never sets `head_read_at`.
+- The runner registers a read of a pull request outside the core repositories once per head it showed, so the hub can tell the pull request of the read a verdict names.
 - Every new statement reads or writes one row by key, and no request calls GitHub.

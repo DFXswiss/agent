@@ -5,13 +5,13 @@ A session reads the platform's CI checks of a task with `get_task` and names tho
 carries `ci_rerun` (`CiRerun`): the pull request, its head and the names. The hub decides when it accepts the
 registration, by the rules of a member's rerun (`store.create` with `rerun`): the task's owner, for whom the session
 works, needs write rights in the task's workgroup, as GitHub asks for write access; the pull request is open, linked to
-a task of the workgroup or a release of the repository's own branches; the head is its current one; no open rerun of the
-head names one of the checks; and, for a session alone, each of them ended on the head already. The start's ID is the
+a task of the workgroup or a release of the repository's own branches; no open rerun of the head names one of the
+checks; and, for a session alone, each of them ended on the head already. A head the hub does not keep yet waits as in
+every start (`agent_hub.cistart.store`). The start's ID is the
 operation's ID and its actor the owner; the audit row names the session as well.
 
 The answer (`ANSWER`) is the stored start, or the error of the work as in `agent_hub.records.operations`:
-`not_found`, `rights_denied`, or `params_invalid` with the reason `not_open`, `not_the_head`, `duplicate` or
-`not_ended`. A repeated
+`not_found`, `rights_denied`, or `params_invalid` with the reason `not_open`, `duplicate` or `not_ended`. A repeated
 registration answers the start as it stands now and writes nothing; when there is none, the first registration was
 refused: `params_invalid`, reason `first_refused`.
 
@@ -46,8 +46,8 @@ SHA_RE = r"^[0-9a-f]{40}([0-9a-f]{24})?$"
 CODES = {"not_found": "not_found", "forbidden": "rights_denied"}
 """The operation's error by the code of a refused start; `conflict` names its reason."""
 OF_OPERATION: LiteralString = (
-    f"SELECT {store.S_COLUMNS}, p.state, p.head_sha, s.rerun, s.past_review FROM hub.ci_start s{store.FACTS}"
-    " WHERE s.id = %s AND s.wg_id = %s AND s.rerun"
+    f"SELECT {store.S_COLUMNS}, p.state, p.head_sha, {store.WAITS}, s.rerun, s.past_review"
+    f" FROM hub.ci_start s{store.FACTS} WHERE s.id = %s AND s.wg_id = %s AND s.rerun"
 )
 """The rerun of an operation with its pull request's facts, both by key."""
 

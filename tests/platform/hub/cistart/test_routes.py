@@ -52,8 +52,8 @@ TAKEN = {"state": "taken", "automatic": False}
 """The answer to the end of a member's start."""
 
 
-def _refusal(reason: str, **named: str) -> tuple[int, dict[str, object]]:
-    return 409, {"error": "conflict", "detail": {"reason": reason, **named}}
+def _refusal(reason: str) -> tuple[int, dict[str, object]]:
+    return 409, {"error": "conflict", "detail": {"reason": reason}}
 
 
 def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Checkpoints) -> None:
@@ -77,8 +77,9 @@ def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Chec
 
 
 def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: Checkpoints) -> None:
-    """The comment command's codes: `not_open`, `not_the_head`, `review1_missing`, and `duplicate` for an open start of
-    the head; each one audited `denied`, no start stored. While `records_decide` is on (the test hub's state) a clean
+    """The comment command's codes: `not_open`, `review1_missing` - also of another head than the kept one, which has no
+    clean record (ADR-4405) -, and `duplicate` for an open start of the head; each one audited `denied`, no start
+    stored. While `records_decide` is on (the test hub's state) a clean
     Review 1 comment of the head counts for nothing: only its review record holds the column (`review_source.held`)."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     pull(checkpoints, 42)
@@ -91,7 +92,7 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     review_row(checkpoints, 42, record=False)  # the clean Review 1 comment of the head, parsed before the activation
     assert ask(checkpoints, writer, 42) == _refusal("review1_missing")
     review_row(checkpoints, 42)
-    assert ask(checkpoints, writer, 42, head_sha="e" * 40) == _refusal("not_the_head", head_sha=HEAD)
+    assert ask(checkpoints, writer, 42, head_sha="e" * 40) == _refusal("review1_missing")
     status, first = ask(checkpoints, writer, 42)
     assert status == 200, first
     assert ask(checkpoints, writer, 42) == _refusal("duplicate")
@@ -103,7 +104,7 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
         ("refused", "review1_missing"),
         ("refused", "review1_missing"),
         ("refused", "review1_missing"),
-        ("refused", "not_the_head"),
+        ("refused", "review1_missing"),
         ("requested", None),
         ("refused", "duplicate"),
         ("refused", "not_open"),
@@ -125,7 +126,7 @@ def test_the_head_of_a_release_starts_without_a_review_1(
     writer = checkpoints.scene.writer
     fork, branch = (False, None) if proof == "facts" else (None, HEAD)
     release(checkpoints, 70, head, base, fork=fork, branch=branch)
-    assert ask(checkpoints, writer, 70, head_sha="e" * 40) == _refusal("not_the_head", head_sha=HEAD)
+    assert ask(checkpoints, writer, 70, head_sha="e" * 40)[1]["awaits_head"] is True
     status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
     assert status == 200, body
     assert (body["head_sha"], body["checks"], body["state"]) == (HEAD, ["coverage", "test"], "open")
@@ -597,11 +598,11 @@ def test_a_writer_runs_ended_checks_again_without_a_review_1(checkpoints: Checkp
     writer = checkpoints.scene.writer
     pull(checkpoints, 61)
     assert ask(checkpoints, writer, 61, checks=["coverage"]) == _refusal("review1_missing")
-    pushed_over = ask(checkpoints, writer, 61, checks=["coverage"], rerun=True, head_sha="e" * 40)
-    assert pushed_over == _refusal("not_the_head", head_sha=HEAD)
+    status, unseen = ask(checkpoints, writer, 61, checks=["coverage"], rerun=True, head_sha="e" * 40)
+    assert (status, unseen["state"], unseen["awaits_head"]) == (200, "open", True)
     status, body = ask(checkpoints, writer, 61, checks=["flow", "coverage"], rerun=True)
     assert (status, body["checks"], body["rerun"], body["state"]) == (200, ["coverage", "flow"], True, "open")
-    assert [item["rerun"] for item in listed(checkpoints, writer, 61)[1]["starts"]] == [True]
+    assert [item["rerun"] for item in listed(checkpoints, writer, 61)[1]["starts"]] == [True, True]
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["automatic"], found["cut"]) == (200, [], [], False)
     (again,) = found["reruns"]

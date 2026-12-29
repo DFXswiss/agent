@@ -28,8 +28,10 @@ from agent_runner.ci.controller import (
     LEDGER,
     LEFT_KEEP_S,
     Controller,
+    Exemption,
     StartIntent,
     command_of,
+    exemption_of,
     start_intent_of,
 )
 from agent_runner.ci.github import Commands, Order, Pull
@@ -114,10 +116,9 @@ class StartsLink(FakeLink):
             if self.mixed is not None:
                 return {"starts": [{**item, "checks": list(self.mixed)} for item in listed], "automatic": None}
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
-            reruns = [item for item in listed if "wg_id" in item]
-            starts = [item for item in listed if "checks" in item and item not in reruns]
-            past = [item for item in starts if item["id"] in self.past]
-            starts = [item for item in starts if item not in past]
+            past = [item for item in listed if item["id"] in self.past]
+            reruns = [item for item in listed if "wg_id" in item and item not in past]
+            starts = [item for item in listed if "checks" in item and item not in [*reruns, *past]]
             by_session = [item for item in reruns if item["id"] in self.by_session]
             reruns = [item for item in reruns if item not in by_session]
             apart = {"session_reruns": by_session, "past_review": past}
@@ -1728,27 +1729,235 @@ def test_the_ledger_keeps_a_rerun_and_drops_one_that_does_not_fit() -> None:
         assert start_intent_of({**kept.entry(OTHER), **broken}) is None
 
 
+def past_start(ident: str = OTHER, *, checks: tuple[str, ...] = ("lint",), wg: str = WG) -> dict[str, Any]:
+    """An admin's start past the review rule, as the runner relays it (ADR-4405): with its workgroup."""
+    return {**start(ident, checks=checks), "wg_id": wg}
+
+
+def _unreviewed(
+    tmp_path: Path, definition: bytes = MIXED
+) -> tuple[Controller, StartsLink, Any, list[float], list[str]]:
+    """A controller whose head has no Review 1: every check of it waits."""
+    control, link, github, clock, logs = _setup(tmp_path, definition=definition)
+    link.first[SHA] = link.first[NEW] = False
+    _ticks(control, clock, 2)
+    assert _started(link) == []
+    return control, link, github, clock, logs
+
+
+def _pass_over(control: Controller, link: StartsLink, clock: list[float], given: dict[str, Any]) -> tuple[Any, ...]:
+    """The admin gives the start `given`; its end after three ticks."""
+    link.hub.starts[given["id"]] = given
+    link.past.add(given["id"])
+    _ticks(control, clock, 3)
+    return link.hub.ended[given["id"]][:2]
+
+
+KEY = (REPO.lower(), 7)
+
+
 def test_an_admins_start_past_the_review_rule_runs_the_checks_of_a_head_without_a_review_1(tmp_path: Path) -> None:
-    """ADR-4405: without the start the head is held for its Review 1; the hub's confirmed one lifts the hold of exactly
-    that head, a restart keeps it, and a newer head waits for its own Review 1 again.
+    """ADR-4405: without the start the head is held for its Review 1; the hub's confirmed one releases the checks it
+    orders - without names every heavy one, one after the other - of exactly that head, and a newer head waits for its
+    own Review 1 again.
 
     Red on the old state: the hold stood whoever ordered the start."""
-    control, link, github, clock, logs = _setup(tmp_path)
-    link.first[SHA] = link.first[NEW] = False
+    control, link, github, clock, logs = _unreviewed(tmp_path, HEAVY_DEFINITION)
     link.hub.starts[START] = start()
     _ticks(control, clock, 3)
     assert (link.hub.ended[START][0], _started(link)) == ("taken", [])  # an ordinary start waits for the review
-    link.hub.starts[OTHER], link.past = start(OTHER), {OTHER}
-    _ticks(control, clock, 3)
-    assert link.hub.ended[OTHER][0] == "taken"
+    assert _pass_over(control, link, clock, past_start(checks=())) == ("taken", None)
     assert _started(link) == [(7, SHA, "unit")]
-    assert any(line.startswith("ci.review_passed_over number=7") for line in logs)
-    key = control.config.repositories[0].key
-    assert (control.past_review, _ledger(tmp_path)["past_review"]) == ({(key, 7): SHA}, [[key, 7, SHA]])
-    again, _link, _github, ticker, _logs = _setup(tmp_path)
-    again.link = link  # the hub and the checks of before the restart
-    _ticks(again, ticker, 1)  # the ledger is loaded at the first poll
-    assert again.past_review == {(key, 7): SHA}
+    assert f"ci.review_passed_over number=7 sha={SHA[:12]} checks=heavy" in logs
+    assert "ci.start number=7 checks=heavy" in logs
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
     github.open = [replace(github.open[0], head_sha=NEW)]
     _ticks(control, clock, 3)
     assert [found for found in _started(link) if found[1] == NEW] == []
+    assert control.past_review == {}
+
+
+def test_an_admins_start_releases_only_the_checks_it_orders(tmp_path: Path) -> None:
+    """Red on `1472f7b7`: the one named check lifted the hold of every queued check of the head, for good. The other
+    check waits for the Review 1; a session's later rerun of the released check waits for it as well; a new start of the
+    admin releases it again, and the Review 1 that comes later releases the rest."""
+    control, link, _github, clock, logs = _unreviewed(tmp_path)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert f"ci.review_passed_over number=7 sha={SHA[:12]} checks=1" in logs
+    link.finish("ck-000000000001", "failed")
+    _ticks(control, clock, 2)
+    link.hub.starts[THIRD], link.by_session = rerun(THIRD), {THIRD}
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[THIRD][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+    assert _pass_over(control, link, clock, past_start(FOURTH)) == ("taken", None)
+    assert _started(link) == [(7, SHA, "lint")] * 2
+    link.first[SHA] = True
+    _ticks(control, clock, 2)
+    assert _started(link) == [*[(7, SHA, "lint")] * 2, (7, SHA, "unit")]
+
+
+@pytest.mark.parametrize("when", ["before the run", "while it runs"])
+def test_a_restart_keeps_the_exemption_with_its_checks_and_its_workgroup(tmp_path: Path, when: str) -> None:
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    if when == "before the run":
+        link.fits = dict(NO_ROOM)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    given, begun = (["lint"], []) if when == "before the run" else ([], ["lint"])
+    kept = {"repo": KEY[0], "number": 7, "sha": SHA, "wg": WG, "given": given, "begun": begun}
+    assert _ledger(tmp_path)["past_review"] == [kept]
+    again, _link, _github, clock, _logs = _setup(tmp_path)
+    again.link, again.github, link.fits = link, github, {}
+    _ticks(again, clock, 4)
+    assert again.past_review == {KEY: Exemption(SHA, WG, set(), {"lint"})}
+    assert {name for _number, _sha, name in _started(link)} == {"lint"}
+    assert len(set(_lint_keys(link))) == 1
+
+
+def test_an_admins_start_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path) -> None:
+    """Red on `1472f7b7`: a controller that serves several workgroups took the start of any of them."""
+    control, link, _github, clock, _logs = _unreviewed(tmp_path)
+    assert _pass_over(control, link, clock, past_start(wg=THIRD)) == ("refused", "unknown_check")
+    assert (_started(link), control.past_review) == ([], {})
+    # also one of the ledger: the head went to a task of another workgroup since
+    control.past_review[KEY] = Exemption(SHA, THIRD, {"lint", "unit"})
+    _ticks(control, clock, 2)
+    assert _started(link) == []
+    # the start of the workgroup that bears the run replaces it
+    assert _pass_over(control, link, clock, past_start(FOURTH)) == ("taken", None)
+    assert _started(link) == [(7, SHA, "lint")]
+
+
+def test_an_admins_start_waits_while_nobody_bears_the_run(tmp_path: Path) -> None:
+    """The refusal is final, so a head whose owner is not known yet refuses nothing."""
+    control, _link, _github, _clock, _logs = _unreviewed(tmp_path)
+    given = StartIntent(*KEY, SHA, ("lint",), member=True, wg=WG, past=True)
+    head = control.heads[KEY]
+    assert control._start_judged(given) == "taken"
+    head.attribution = None
+    assert control._start_judged(given) is None
+    control.past_review[KEY] = Exemption(SHA, WG, {"lint"})
+    assert control._exempt(head) is None
+
+
+def test_a_released_run_the_runner_refuses_stays_released_while_its_order_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No run began, so the admin's start that waits for the next poll still runs the check without the Review 1."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    github.open = [Pull(8, NEW, "develop"), Pull(7, SHA, "develop")]
+    link.fits = dict(NO_ROOM)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    link.hub.starts[THIRD] = past_start(THIRD)
+    link.past.add(THIRD)
+    link.fail["check"] = [LinkRefused("vm_failed")]
+    _tick_between(monkeypatch, control, link)
+    _ticks(control, clock, 5)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(_lint_keys(link)) == 2  # the refused one and the one that runs
+    assert control.past_review[KEY] == Exemption(SHA, WG, set(), {"lint"})
+
+
+def test_a_refused_run_without_a_waiting_order_ends_its_release_with_the_next_order(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _unreviewed(tmp_path)
+    link.fail["check"] = [LinkRefused("vm_failed")]
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    _ticks(control, clock, 2)
+    assert control.past_review[KEY] == Exemption(SHA, WG, set(), {"lint"})
+    before = len(_lint_keys(link))
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[THIRD][0], len(_lint_keys(link))) == ("taken", before)
+
+
+def test_a_check_that_ran_already_is_not_released_for_later_orders(tmp_path: Path) -> None:
+    """The start names a check that passed, so nothing runs again; the release does not wait for somebody else's
+    order."""
+    control, link, _github, clock, _logs = _unreviewed(tmp_path)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 2)
+    assert _pass_over(control, link, clock, past_start(THIRD)) == ("taken", None)
+    assert control.past_review[KEY] == Exemption(SHA, WG, set(), {"lint"})
+    link.hub.starts[FOURTH] = rerun(FOURTH)
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 1)
+
+
+@pytest.mark.parametrize("how", ["closed", "changed definition"])
+def test_a_head_that_ends_drops_what_no_waiting_order_needs(tmp_path: Path, how: str) -> None:
+    """A pull request that is closed and opened again at the same head, or whose base changed its checks, starts none
+    without the Review 1 on the old release."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    if how == "closed":
+        opened, github.open = github.open, []
+        _ticks(control, clock, 2)
+        github.open = opened
+    else:
+        github.files["develop"] = MIXED.replace(b'"unit"', b'"unit-new"')
+    _ticks(control, clock, 3)
+    assert (control.past_review, _started(link)) == ({}, [(7, SHA, "lint")])
+
+
+def test_a_head_that_ends_keeps_the_release_of_a_waiting_order(tmp_path: Path) -> None:
+    control, _link, _github, _clock, _logs = _unreviewed(tmp_path)
+    head = control.heads[KEY]
+    control.past_review[KEY] = Exemption(SHA, WG, {"lint", "unit"}, {"unit"})
+    control.pending[KEY] = (SHA, {"lint"})
+    control._keep_exempt(head)
+    assert control.past_review[KEY] == Exemption(SHA, WG, {"lint"})
+    control.pending[KEY] = (NEW, {"lint"})
+    control._keep_exempt(head)
+    assert control.past_review == {}
+    # the order of every heavy check of a head whose checks nobody knows yet waits as it is
+    head.checks = ()
+    control.past_review[KEY] = Exemption(SHA, WG, {ALL_HEAVY})
+    control._keep_exempt(head)
+    assert control.past_review[KEY] == Exemption(SHA, WG, {ALL_HEAVY})
+
+
+def test_two_starts_of_the_admin_add_up_and_the_oldest_release_is_dropped_past_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control, _link, _github, _clock, _logs = _unreviewed(tmp_path)
+    for names, served in ((("lint",), ()), (("lint", "unit"), ("lint",))):
+        given = StartIntent(*KEY, SHA, names, member=True, wg=WG, past=True, served=served)
+        control._pass_over(KEY, given, WG)
+    assert control.past_review == {KEY: Exemption(SHA, WG, {"lint", "unit"})}
+    monkeypatch.setattr(controller_module, "ORDERS_SEEN_MAX", 1)
+    control._pass_over((KEY[0], 8), StartIntent(KEY[0], 8, NEW, (), member=True, wg=WG, past=True), WG)
+    assert control.past_review == {(KEY[0], 8): Exemption(NEW, WG, {ALL_HEAVY})}
+
+
+def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None:
+    kept = Exemption(SHA, WG, {"lint", ALL_HEAVY}, {"unit"})
+    entry = kept.entry(KEY)
+    assert exemption_of(entry) == (KEY, kept)
+    for broken in (
+        *({name: None} for name in ("repo", "sha", "wg", "given", "begun")),
+        *({"wg": "x"}, {"given": ["!lint"]}, {"begun": ["-lint"]}, {"given": [ALL_LIGHT]}),
+    ):
+        assert exemption_of({**entry, **broken}) is None
+    assert exemption_of([KEY[0], 7, SHA]) is None  # the form of the ledger before the checks and the workgroup
+
+
+def test_the_ledger_keeps_an_admins_start_with_its_workgroup() -> None:
+    kept = StartIntent(*KEY, SHA, ("lint",), member=True, wg=WG, past=True)
+    assert start_intent_of(kept.entry(OTHER)) == (OTHER, kept)
+    for broken in ({"wg": None}, {"names": ["!lint"]}, {"past": False}):
+        assert start_intent_of({**kept.entry(OTHER), **broken}) is None
+
+
+def test_the_review_1_after_an_admins_start_still_starts_the_gate(tmp_path: Path) -> None:
+    """Where the comments decide, the GitHub gate starts the light checks once the Review 1 comment is there. Red on
+    `1472f7b7`: the admin's start counted as the head's review, so the comment was never looked for."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    assert (_started(link), github.gates) == ([(7, SHA, "lint")], [])
+    link.first[SHA] = True
+    _ticks(control, clock, 3)
+    assert github.gates == [(7, "develop")]

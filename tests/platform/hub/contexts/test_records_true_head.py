@@ -1,13 +1,17 @@
 """U-HUB-records (ADR-4405): a review record at the head GitHub names, and the record of another task's pull request,
 through the device API on a real PostgreSQL:
 
-- the row of a pull request outside the core repositories lags behind GitHub: the read of the session the registration
-  names moves it, and the record is stored; without one the verdict waits for the hub's own read (`503` with
-  `Retry-After`), which decides it - stored at the head it named, `stale_head` otherwise;
-- no read moves the row back to an older head, and a named operation that is no such read of the task moves nothing;
+- the row of a pull request outside the core repositories lags behind GitHub: a finished read of the session's task that
+  is registered for exactly this pull request moves it with the accepted verdict, by the hub's own time of the read and
+  with the trust of a registered push, which the hub's next read corrects;
+- a read of another pull request, an unfinished one, one of another task and a time the device names move nothing, and
+  neither does a refused or repeated verdict; every moved head is audited;
+- without such a read the verdict waits (`503` with `Retry-After`) for an observation the hub makes on its own schedule:
+  `stale_head` when that names another head, stored at its named head otherwise, at the latest after `WAIT`;
+- no verdict makes the hub read GitHub;
 - a pull request of another task takes the record of a task of an admin of the organization, audited with both, and
   answers every other task `other_task` with the task it belongs to;
-- a core pull request waits for the reader's queued read the same way.
+- a core pull request waits for the reader's next reconciliation the same way.
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
 `not_core`, whoever owned it."""
@@ -23,14 +27,15 @@ from uuid import uuid4
 import pytest
 
 from agent_hub import features
+from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import review_records
 from agent_hub.pulls import handoff
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.records import awaited, outside_read
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_involvement import done
+from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import ANSWER, Installation, Reader, by_admin, context
-from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REBASED, REPO, fresh_budget, noted, rows
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, fresh_budget, noted, rows
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import ACCEPTED, refused, seed, told, verdict
@@ -41,13 +46,13 @@ PULL: dict[str, Any] = {"repo": REPO, "number": 544, "findings": []}
 AT = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 GRACE_S = 301
 """A little more than `agent_hub.records.outside.GRACE`."""
+READ = "github.get_pull_request"
 
 
 @pytest.fixture(autouse=True)
 def fresh_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The verdicts and rows that wait live in the hub's memory: each test starts with none."""
+    """The verdicts that wait live in the hub's memory: each test starts with none."""
     monkeypatch.setattr(awaited, "FIRST", awaited.Times())
-    monkeypatch.setattr(awaited, "ROWS", awaited.Times())
 
 
 @pytest.fixture
@@ -63,12 +68,15 @@ def created(ops: Ops, *, read: bool = True) -> tuple[str, str]:
     return task, session
 
 
-def seen(ops: Ops, session: str, head: str, op_type: str = "github.get_pull_request") -> dict[str, str]:
-    """`read` of a registration: an operation of the session just now that showed `head`."""
-    return {"operation_id": done(ops, session, op_type), "head_sha": head}
+def seen(ops: Ops, session: str, head: str, *, tag: str = TAG) -> dict[str, str]:
+    """`read` of a registration: a read of the session just now, registered and finished through the device API with its
+    involvement in the pull request of `tag`, that showed `head` as the device says."""
+    operation = done(ops, session, READ)
+    assert involve(ops, session, operation, "read", tag=tag) == (200, {"replayed": False})
+    return {"operation_id": operation, "head_sha": head}
 
 
-def waits(ops: Ops, body: dict[str, Any], seconds: int) -> None:
+def waits(ops: Ops, body: dict[str, Any], seconds: int = review_records.AGAIN_S) -> None:
     """The hub answers that the runner sends the registration again, and stores nothing."""
     before = ops.desk.rows("SELECT count(*) FROM hub.operation")
     response = ops.register(body)
@@ -77,27 +85,45 @@ def waits(ops: Ops, body: dict[str, Any], seconds: int) -> None:
     assert ops.desk.rows("SELECT count(*) FROM hub.pull_record") == [(0,)]
 
 
-def reads(ops: Ops, head: str) -> int:
+def reads(ops: Ops, head: str, *, changed: int | None = None, state: str | None = None) -> int:
     """One pass of the hub's own read, which GitHub answers with the pull request at `head`; the rows read."""
     answer = deepcopy(ANSWER)
     pull = answer["repository"]["pullRequest"]
     pull["headRefOid"] = pull["commits"]["nodes"][0]["commit"]["oid"] = head
+    if changed is not None:
+        pull["changedFiles"] = changed
+    if state is not None:
+        pull["state"] = state
     scope = Installation(ops.desk.org)
     return asyncio.run(outside_read.read_due(context(ops, ON), Reader(answer), scope, outside_read.Budget()))
 
 
+def due(ops: Ops) -> None:
+    """The row's turn in the reader's schedule comes, as it does without any request."""
+    ops.hub.clock.advance(outside_read.QUIET_SECONDS + 1)
+
+
 def audited(ops: Ops) -> list[tuple[Any, ...]]:
     """The details of H3f of each decided verdict: the reason or `accepted`, the head, the task and the admin."""
+    return _details(ops, "review_record", "review_record_head", "review_record_task", "review_record_admin")
+
+
+def heads(ops: Ops) -> list[tuple[Any, ...]]:
+    """The head each decided verdict moved the row from, and the one the hub kept beside the record's."""
+    return _details(ops, "review_record_moved", "review_record_unseen")
+
+
+def _details(ops: Ops, *names: str) -> list[tuple[Any, ...]]:
     found: list[tuple[Any, ...]] = ops.desk.rows(
-        "SELECT detail->>'review_record', detail->>'review_record_head', detail->>'review_record_task',"
-        " detail->>'review_record_admin' FROM hub.audit WHERE target_kind = 'operation'"
-        " AND detail->>'type' = 'review.verdict' ORDER BY seq"
+        "SELECT detail FROM hub.audit WHERE target_kind = 'operation' AND detail->>'type' = 'review.verdict'"
+        " ORDER BY seq"
     )
-    return found
+    return [tuple(row[0].get(name) for name in names) for row in found]
 
 
 def test_the_read_of_the_session_moves_a_lagging_row_and_the_record_is_stored(ops: Ops) -> None:
-    """A push outside the platform moved the head: the session read it, so its verdict stands there."""
+    """A push outside the platform moved the head: the session read it, so its verdict stands there; the audit names
+    the head the row left."""
     task, session = created(ops)
     ops.hub.clock.advance(GRACE_S)
     read = seen(ops, session, NEWER)
@@ -105,59 +131,128 @@ def test_the_read_of_the_session_moves_a_lagging_row_and_the_record_is_stored(op
     assert told(ops.register(body).json()) == ACCEPTED
     assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
     assert ops.desk.rows("SELECT head_sha, run FROM hub.pull_record") == [(NEWER, 1)]
-    assert audited(ops) == [("accepted", None, None, None)]
-    # the head the row left is stale from now on, whoever names it: the newest read of the row is newer
+    assert (audited(ops), heads(ops)) == ([("accepted", None, None, None)], [(HEAD, None)])
+    # the read is no newer than itself: the same one never moves the row back
     old = verdict(ops, session, **PULL, head_sha=HEAD, read={**read, "head_sha": HEAD}, details=True)
-    assert ops.register(old).status_code == 503
+    assert told(ops.register(old).json()) == ACCEPTED  # at the head the hub's newest read named, which counts nothing
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    assert heads(ops)[-1] == (None, NEWER)
+
+
+def test_the_head_of_a_sessions_read_is_the_devices_word_until_the_hub_reads(ops: Ops) -> None:
+    """The hub cannot know what GitHub answered the session, so a misreported head has the trust of a registered push:
+    it never counts as the hub's own observation, and the hub's next read puts the row right."""
+    task, session = created(ops)
+    [(own,)] = ops.desk.rows("SELECT head_read_at FROM hub.pull_record_pull")
+    ops.hub.clock.advance(GRACE_S)
+    body = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert ops.desk.rows("SELECT head_read_at FROM hub.pull_record_pull") == [(own,)]
+    ops.hub.clock.advance(1)
+    due(ops)
+    assert reads(ops, HEAD) == 1
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+
+
+@pytest.mark.parametrize(
+    "wrong", ["another pull request", "unfinished", "no involvement", "another task", "another head"]
+)
+def test_only_a_finished_read_of_exactly_this_pull_request_by_the_task_moves_the_row(ops: Ops, wrong: str) -> None:
+    task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    if wrong == "another pull request":
+        read = seen(ops, session, NEWER, tag=OTHER)
+    elif wrong == "unfinished":
+        read = {"operation_id": ops.decide(session, READ)[0], "head_sha": NEWER}
+    elif wrong == "no involvement":
+        read = {"operation_id": done(ops, session, READ), "head_sha": NEWER}
+    elif wrong == "another task":
+        read = seen(ops, ops.session()[1], NEWER)
+    else:
+        read = seen(ops, session, "7" * 40)
+    waits(ops, verdict(ops, session, **PULL, head_sha=NEWER, read=read))
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+
+
+def test_the_time_of_a_read_is_the_hubs_and_not_the_devices(ops: Ops) -> None:
+    """A read within the grace after a push may have seen the old head. A device whose clock is 100 seconds ahead names
+    a time after the grace for it; the hub counts when it decided the read itself."""
+    task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
+    ops.hub.clock.advance(GRACE_S - 60)
+    ahead = format_time(ops.hub.clock() + timedelta(seconds=100))
+    operation, _answer = ops.decide(session, READ, requested_at=ahead)
+    ops.finish(operation)
+    assert involve(ops, session, operation, "read") == (200, {"replayed": False})
+    read = {"operation_id": operation, "head_sha": HEAD}
+    ops.register(verdict(ops, session, **PULL, head_sha=HEAD, read=read))
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
 
 
 def test_no_read_moves_the_row_back_to_an_older_head(ops: Ops) -> None:
-    """A read from before the push, and one within the grace after it, may both have seen the old head."""
-    task, session = created(ops)
+    """A read from before the push, and one within the grace after it, may both have seen the old head. The verdict of
+    the old head is stored there and counts nothing for the new one."""
+    task, session = created(ops, read=False)
     ops.hub.clock.advance(GRACE_S)
     before = seen(ops, session, HEAD)
     ops.hub.clock.advance(GRACE_S)
     assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
-    waits(ops, verdict(ops, session, **PULL, head_sha=HEAD, read=before), review_records.AGAIN_S)
     ops.hub.clock.advance(60)
     soon = seen(ops, session, HEAD)
-    waits(ops, verdict(ops, session, **PULL, head_sha=HEAD, read=soon), review_records.AGAIN_S)
+    findings = [{"class": "merge_blocker", "harm": "data"}]
+    for run, read in ((1, before), (2, soon)):
+        asked = {**PULL, "findings": findings, "run": run}
+        assert told(ops.register(verdict(ops, session, **asked, head_sha=HEAD, read=read)).json()) == ACCEPTED
     assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    assert heads(ops) == [(None, NEWER)] * 2
 
 
-def test_an_operation_that_is_no_read_of_the_task_moves_nothing(ops: Ops) -> None:
+def test_a_refused_or_repeated_verdict_moves_no_head(ops: Ops) -> None:
+    """The head moves in the transaction of an accepted verdict alone. A verdict refused for its own facts, one the
+    dedupe slot holds and the repetition of an accepted one leave the row where it is."""
     task, session = created(ops)
-    _other, stranger = ops.session()
+    first = verdict(ops, session, dedupe="one", **PULL)
+    assert told(ops.register(first).json()) == ACCEPTED
     ops.hub.clock.advance(GRACE_S)
-    wrong = (
-        seen(ops, session, NEWER, "github.list_reviews"),  # no read of the pull request
-        seen(ops, stranger, NEWER),  # of another task
-        seen(ops, session, REBASED),  # it showed another head
+    read = seen(ops, session, NEWER)
+    wrong = {**PULL, "findings": [{"class": "merge_blocker"}]}
+    assert told(ops.register(verdict(ops, session, **wrong, head_sha=NEWER, read=read)).json()) == refused(
+        "harm_missing"
     )
-    for read in wrong:
-        waits(ops, verdict(ops, session, **PULL, head_sha=NEWER, read=read), review_records.AGAIN_S)
+    twice = verdict(ops, session, dedupe="one", **PULL, head_sha=NEWER, read=read)
+    assert ops.register(twice).json()["state"] == "duplicate"
+    assert told(ops.register(first).json()) == (*ACCEPTED[:3], True)
     assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    assert [found for found in heads(ops) if found != (None, None)] == []
 
 
-def test_without_a_read_of_the_session_the_hub_reads_and_the_same_verdict_is_stored(ops: Ops) -> None:
+def test_a_verdict_makes_nobody_read_and_the_hubs_scheduled_read_decides_it(ops: Ops) -> None:
+    """KONZEPT E-93: the row is not read before its turn; the read of its turn names the head."""
     task, session = created(ops)
     ops.hub.clock.advance(GRACE_S)
+    due(ops)
     body = verdict(ops, session, **PULL, head_sha=NEWER, details=True)
-    waits(ops, body, review_records.AGAIN_S)
-    assert len(awaited.ROWS.waiting()) == 1
+    waits(ops, body)
     ops.hub.clock.advance(1)
-    assert reads(ops, NEWER) == 1  # asked for, so it does not wait for the row's turn
-    assert awaited.ROWS.waiting() == []
+    assert reads(ops, NEWER) == 1
     assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
-    ops.hub.clock.advance(1)
+    waited = ops.desk.rows("SELECT read_due_at FROM hub.pull_record_pull")
     assert told(ops.register(body).json()) == ACCEPTED
+    assert heads(ops) == [(None, None)]
+    other = verdict(ops, session, **{**PULL, "run": 2}, head_sha="7" * 40)
+    ops.hub.clock.advance(1)
+    waits_again = ops.register(other)
+    assert waits_again.status_code == 503
+    assert ops.desk.rows("SELECT read_due_at FROM hub.pull_record_pull") == waited
+    assert reads(ops, "7" * 40) == 0
 
 
-def test_a_head_the_hubs_read_does_not_name_is_stale_and_the_answer_names_the_kept_one(ops: Ops) -> None:
+def test_a_head_the_hubs_later_read_does_not_name_is_stale_and_the_answer_names_the_kept_one(ops: Ops) -> None:
     _task, session = created(ops)
-    ops.hub.clock.advance(GRACE_S)
+    due(ops)
     body = verdict(ops, session, **PULL, head_sha=NEWER, details=True)
-    waits(ops, body, review_records.AGAIN_S)
+    waits(ops, body)
     ops.hub.clock.advance(1)
     assert reads(ops, HEAD) == 1
     answer = ops.register(body).json()
@@ -168,19 +263,66 @@ def test_a_head_the_hubs_read_does_not_name_is_stale_and_the_answer_names_the_ke
 
 @pytest.mark.parametrize("why", ["waited", "out of scope", "never read"])
 def test_a_verdict_does_not_wait_for_a_read_that_does_not_come(ops: Ops, why: str) -> None:
-    """After `WAIT`, for a row the installation does not reach and for one the hub never read in its time the verdict
-    is refused, and an older runner, which does not name `details`, gets the reason alone."""
-    _task, session = created(ops, read=why == "waited")
+    """After `WAIT` (three minutes), and at once for a row the installation does not reach or the hub never read in its
+    time, the record is stored at the head it names; the audit names the head the hub keeps, whose counts stay."""
+    task, session = created(ops, read=why == "waited")
     if why == "out of scope":
         ops.desk.execute("UPDATE hub.pull_record_pull SET state = %s", outside_read.OUT_OF_SCOPE)
     elif why == "never read":
         ops.hub.clock.advance(outside_read.NEW_SECONDS + 1)
-    body = verdict(ops, session, **PULL, head_sha=NEWER)
+    findings = [{"class": "merge_blocker", "harm": "data"}]
+    body = verdict(ops, session, **{**PULL, "findings": findings}, head_sha=NEWER)
     ops.hub.clock.advance(1)  # the read of `created` began before the verdict first came
     if why == "waited":
-        waits(ops, body, review_records.AGAIN_S)
-        ops.hub.clock.advance(review_records.WAIT.total_seconds() + 1)
-    assert told(ops.register(body).json()) == refused("stale_head")
+        waits(ops, body)
+        ops.hub.clock.advance(review_records.WAIT.total_seconds())
+        waits(ops, body)
+        ops.hub.clock.advance(1)
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    assert ops.desk.rows("SELECT head_sha, blockers FROM hub.pull_record") == [(NEWER, 1)]
+    assert heads(ops) == [(None, HEAD)]
+
+
+def test_the_wait_is_three_minutes() -> None:
+    """The bound ADR-4405 states: the runner sends a registration again for ten minutes."""
+    assert (review_records.WAIT, review_records.AGAIN_S) == (timedelta(minutes=3), 15)
+
+
+def test_a_clean_record_the_hub_had_not_seen_starts_the_light_checks_once_it_keeps_the_head(ops: Ops) -> None:
+    """The record is stored before the hub knows its head; the scheduled read that names it moves the row, counts the
+    record and asks for the light checks, once."""
+    task, session = created(ops)
+    body = verdict(ops, session, **PULL, head_sha=NEWER)
+    ops.hub.clock.advance(GRACE_S)
+    waits(ops, body)
+    ops.hub.clock.advance(review_records.WAIT.total_seconds() + 1)
+    assert told(ops.register(body).json()) == ACCEPTED
+    marked = "SELECT head_sha, light_head FROM hub.pull_record_pull"
+    assert ops.desk.rows(marked) == [(HEAD, None)]
+    due(ops)
+    assert reads(ops, NEWER) == 1
+    assert ops.desk.rows(marked) == [(NEWER, NEWER)]
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    first = ops.desk.rows("SELECT light_at FROM hub.pull_record_pull")
+    due(ops)
+    assert reads(ops, NEWER) == 1
+    assert ops.desk.rows("SELECT light_at FROM hub.pull_record_pull") == first
+
+
+def test_a_head_without_a_change_is_refused_also_before_the_row_keeps_it(ops: Ops) -> None:
+    """The hub's newest read names the head a session pushed elsewhere, unchanged against its base, but lies within the
+    grace after a registered push and moves nothing: the session's own later read would move the row there."""
+    task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    assert noted(ops, session, "github.push", "pushed", head=HEAD) == (200, {"replayed": False})
+    ops.hub.clock.advance(61)
+    assert reads(ops, NEWER, changed=0) == 1
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    ops.hub.clock.advance(GRACE_S)
+    body = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
+    assert told(ops.register(body).json()) == refused("no_change_yet")
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
 
 
 def test_another_tasks_pull_request_names_its_task_to_a_member(ops: Ops) -> None:
@@ -225,44 +367,43 @@ def test_a_task_of_an_admin_waits_for_the_true_head_as_well(ops: Ops) -> None:
 
 
 def core(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str, DirtyQueue]:
-    """Core pull request #7 at `HEAD`, read a minute ago; its session and the reader's queue."""
+    """Core pull request #7 at `HEAD`, reconciled a minute ago; its session and the reader's queue."""
     task, session = ops.session()
     repo = seed(ops, task)
-    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s", ops.hub.clock() - timedelta(minutes=1))
+    ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", ops.hub.clock() - timedelta(minutes=1))
     queue = DirtyQueue()
     monkeypatch.setattr(handoff, "QUEUE", queue)
     return repo, session, queue
 
 
-def test_a_core_pull_request_waits_for_the_queued_read(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_core_pull_request_waits_for_the_next_reconciliation_and_queues_no_read(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo, session, queue = core(ops, monkeypatch)
     body = verdict(ops, session, head_sha=NEWER, findings=[])
-    waits(ops, body, review_records.CORE_AGAIN_S)
-    assert queue.stats()["waiting"] == 1
+    waits(ops, body)
+    assert queue.stats()["waiting"] == 0
     ops.hub.clock.advance(5)
-    ops.desk.execute(
-        "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s", NEWER, ops.hub.clock(), repo
-    )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEWER, repo)
     assert told(ops.register(body).json()) == ACCEPTED
+    assert heads(ops) == [(None, None)]
 
 
-@pytest.mark.parametrize("why", ["read", "waited", "not read"])
-def test_a_core_pull_request_the_read_leaves_at_its_head_is_stale(
+@pytest.mark.parametrize("why", ["reconciled", "waited"])
+def test_a_core_pull_request_is_stale_only_after_a_later_reconciliation(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
     _repo, session, _queue = core(ops, monkeypatch)
     body = verdict(ops, session, head_sha=NEWER, findings=[], details=True)
-    if why == "not read":
-        ops.desk.execute(
-            "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now()"
-        )
-    else:
-        waits(ops, body, review_records.CORE_AGAIN_S)
-        ops.hub.clock.advance(5 if why == "read" else review_records.CORE_WAIT.total_seconds() + 1)
-    if why == "read":
-        ops.desk.execute("UPDATE hub.core_pull SET read_at = %s", ops.hub.clock())
-    kept = {"refused": "stale_head", "head_sha": HEAD}
-    assert told(ops.register(body).json()) == ("rejected", "params_invalid", kept, False)
+    waits(ops, body)
+    ops.hub.clock.advance(5 if why == "reconciled" else review_records.WAIT.total_seconds() + 1)
+    if why == "reconciled":
+        ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", ops.hub.clock())
+        kept = {"refused": "stale_head", "head_sha": HEAD}
+        assert told(ops.register(body).json()) == ("rejected", "params_invalid", kept, False)
+        return
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert heads(ops) == [(None, HEAD)]
 
 
 def test_the_waiting_times_are_bounded() -> None:
@@ -270,10 +411,8 @@ def test_the_waiting_times_are_bounded() -> None:
     times, idents = awaited.Times(limit=2), [uuid4() for _ in range(3)]
     for index, ident in enumerate(idents):
         assert times.first(ident, AT + timedelta(seconds=index)) == AT + timedelta(seconds=index)
-    assert times.waiting() == idents[1:]
     assert times.first(idents[1], AT + timedelta(seconds=9)) == AT + timedelta(seconds=1)
-    assert times.first(idents[0], AT + awaited.KEPT_FOR + timedelta(minutes=1)) > AT
-    assert times.waiting() == [idents[0]]
-    times.drop(idents[0])
-    times.drop(idents[0])
-    assert times.waiting() == []
+    again = AT + timedelta(seconds=10)
+    assert times.first(idents[0], again) == again  # the oldest went for the third
+    late = AT + awaited.KEPT_FOR + timedelta(minutes=1)
+    assert times.first(idents[2], late) == late

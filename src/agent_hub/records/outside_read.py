@@ -51,11 +51,13 @@ that read, and the writer decides it from them, as `prflow.ready` does with the 
 
 **The head** (ADR-4405). The facts name GitHub's head, and `WRITE` takes it into the row by the rules of
 `agent_hub.records.outside.MOVED`: a push of another account, GitHub's own update of a branch or a merge published
-another way names no registration, and the row would keep the old head for good. A verdict that names another head than
-the row keeps asks for a read (`agent_hub.records.awaited.ROWS`); such a row comes first in the next pass (`ASKED`),
-within the same bounds.
+another way names no registration, and the row would keep the old head for good. No verdict, start or other request
+asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
+reads this schedule makes anyway (`agent_hub.operations.review_records`). A Review 1 record without a merge blocker that
+was stored at a head before the row kept it asks for the light checks of that head on the read that names it (`LIGHT`),
+as `outside_light.MARK` does for a record at the kept head.
 
-One statement per row besides `DUE` and `ASKED`: `WRITE` (the row by its primary key), each in a transaction of its own
+Two statements per row besides `DUE`: `WRITE` and `LIGHT` (the row by its primary key), in a transaction of their own
 after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its
 history trigger).
 """
@@ -79,7 +81,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import awaited, outside
+from agent_hub.records import outside
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -94,6 +96,9 @@ PENDING_SECONDS = 300.0
 within five minutes, not half an hour."""
 RECHECK_SECONDS = 7 * 86400.0
 """How long the hub reads a closed row or one `OUT_OF_SCOPE` again every `QUIET_SECONDS` after its last change."""
+LIGHT_SECONDS = 3600.0
+"""How long after its Review 1 record a head the hub had not kept still starts its light checks (`LIGHT`): twice the
+longest time between two reads of an open row."""
 NEW_SECONDS = 300.0
 """How long a new row may stay unread before it counts as one the hub does not read (`readable`)."""
 PER_PASS = 5
@@ -178,13 +183,15 @@ the time of the next read (module docstring, "The read budget", the old values o
 with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
 registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
 (`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts."""
-ASKED: LiteralString = (
-    "SELECT id, repo, number, ready_operation, ready_outcome FROM hub.pull_record_pull"
-    " WHERE id = ANY(%(rows)s::uuid[]) AND org_id = %(org)s AND (read_at IS NULL OR read_at < %(busy)s)"
-    " ORDER BY id LIMIT %(limit)s"
+LIGHT: LiteralString = (
+    "UPDATE hub.pull_record_pull p SET light_head = p.head_sha, light_at = %(now)s, light_outcome = NULL,"
+    " updated_at = %(now)s WHERE p.id = %(id)s AND p.head_sha = %(seen)s::text"
+    " AND p.light_head IS DISTINCT FROM p.head_sha AND EXISTS (SELECT 1 FROM hub.pull_record r WHERE r.pull_id = p.id"
+    " AND r.head_sha = p.head_sha AND r.kind = 'review' AND r.run = 1 AND r.blockers = 0 AND r.at > %(light)s)"
 )
-"""The rows a waiting verdict asks for (`awaited.ROWS`), by their primary keys and in the form of `DUE`: read first, but
-never sooner than `READ_SECONDS` after their last read."""
+"""The start of the light checks of the head the read confirmed, once per head (`outside_light.MARK`), for a clean
+Review 1 record younger than `LIGHT_SECONDS` that found another head kept: by the row's primary key and one probe of
+`pull_record_outside_review`."""
 
 
 class Budget:
@@ -380,15 +387,12 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
 
 
 def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
-    """The rows a waiting verdict asks for (`ASKED`), then those `DUE` names, each once and at most `limit`."""
+    """The rows `DUE` names, at most `limit`."""
     busy = now - timedelta(seconds=READ_SECONDS)
     params = {"org": UUID(str(scope.org_id)), "now": now, "busy": busy, "limit": limit}
-    waiting = awaited.ROWS.waiting()
     with transaction(context.pool) as connection:
-        asked = connection.execute(ASKED, {**params, "rows": waiting}).fetchall() if waiting else []
-        due = connection.execute(DUE, params).fetchall()
-    first = {row[0] for row in asked}
-    return [*asked, *(row for row in due if row[0] not in first)][:limit]
+        found: list[Any] = connection.execute(DUE, params).fetchall()
+    return found
 
 
 def readable(pull: outside.Held, now: datetime) -> bool:
@@ -396,9 +400,7 @@ def readable(pull: outside.Held, now: datetime) -> bool:
     had `NEW_SECONDS` for it (a hub without a client, or an organization the installation does not belong to)."""
     if pull.state in (OUT_OF_SCOPE, "merged"):
         return False
-    return pull.read_at is not None or (
-        pull.created_at is not None and pull.created_at > now - timedelta(seconds=NEW_SECONDS)
-    )
+    return pull.read_at is not None or pull.created_at > now - timedelta(seconds=NEW_SECONDS)
 
 
 def write_params(
@@ -418,6 +420,7 @@ def write_params(
         "pending": timedelta(seconds=PENDING_SECONDS),
         "slow": timedelta(seconds=QUIET_SECONDS),
         "settled": now - timedelta(seconds=RECHECK_SECONDS),
+        "light": now - timedelta(seconds=LIGHT_SECONDS),
         "asked": row[3] if row[4] == UNCONFIRMED else None,
     }
 
@@ -439,6 +442,7 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
         began = context.clock()
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
         with transaction(context.pool) as connection:
-            connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
-        awaited.ROWS.drop(row[0])
+            params = write_params(row, state, facts, context.clock(), began=began)
+            connection.execute(WRITE, params)
+            connection.execute(LIGHT, params)
     return len(rows)

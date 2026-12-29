@@ -139,8 +139,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    definition before (`_ever_ran`), as the controller knows from its runs and its ledger, never from a status of the
    head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check` (`_start_judged`).
    An **admin's start past the review rule** (ADR-4405, the runner's list `past_review`) takes the same way as a
-   member's start; once the hub confirmed it `taken`, its head is no longer held for its Review 1 (`past_review`,
-   kept in the ledger, for exactly that head).
+   member's start and, like a rerun, counts only from the workgroup that bears the head's run. Once the hub confirmed
+   it `taken`, exactly the checks it orders are no longer held for the head's Review 1 (`Exemption`, `past_review`,
+   kept in the ledger): their one run and the retries of the hub's schedule. Every other check of the head, and a later
+   order of the same check by anybody else, waits for the Review 1 as before.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -500,9 +502,6 @@ BY_RELEASE, BY_RECORD, BY_COMMENT = "release", "record", "comment"
 """What counts a head's Review 1 now (`Controller._review1`, `Head.reviewed_by`): its release rule, the hub's fresh
 clean Review 1 record while the review records decide (docs/platform/pull-request-records.md, switch `records_decide`),
 or a Review 1 comment - this device's record of it or GitHub's - while the comments decide."""
-BY_ADMIN = "admin"
-"""What lifts the hold of a head without a Review 1: an organization admin's start past the review rule
-(`Controller.past_review`, ADR-4405). It is no review and counts as none anywhere else."""
 BY_GITHUB = "github"
 """`Controller._review1` of a head the controller does not follow while the comments decide: the gate reads GitHub's
 Review 1 comment itself, as before the review records (`_gate_outcome`)."""
@@ -798,6 +797,9 @@ class Head:
     """The rank of the head's checks when room is short (`priority_of`)."""
     reviewed_at: float | None = None
     """When the controller found the head's Review 1 comment (its clock)."""
+    passed: frozenset[str] = frozenset()
+    """The checks whose hold an admin's start passed over (`Exemption`, ADR-4405), as of the last tick or order: they
+    start without the head's Review 1, which counts as missing everywhere else."""
     reviewed_by: str | None = None
     """What counted the head's Review 1 at the last answer of `Controller._review1` (`BY_RELEASE`, `BY_RECORD`,
     `BY_COMMENT`), None while it is held; `reviewed` says the same. Nothing that starts something relies on it: a
@@ -844,8 +846,9 @@ class Head:
 
     def held(self, run: Run) -> bool:
         """A queued check waits for the head's Review 1 comment (ADR-655, ADR-902: no CI before Review 1, light checks
-        included; a release rule's head counts as reviewed from its acceptance)."""
-        return run.state == "queued" and not self.reviewed
+        included; a release rule's head counts as reviewed from its acceptance), but one an admin's start ordered past
+        the review rule (`passed`)."""
+        return run.state == "queued" and not self.reviewed and run.check.name not in self.passed
 
     @property
     def held_text(self) -> str:
@@ -1220,9 +1223,10 @@ class StartIntent:
     start the hub ordered itself), and the end asked of the hub - `taken`, or `unknown_check` - once the head is
     followed under its definition (None until then). `member`: the hub listed the named start as a member's own; a
     ledger from before the list `automatic` does not say it. `wg`: the workgroup of a member's rerun, whose names all
-    begin with `AGAIN`; None for every other start. `served`: the checks it orders that began afresh since `taken` was
-    asked (`Controller._fulfilled`), so once the hub confirms the end it starts them no second time. `past`: an admin's
-    start that passes over the head's missing Review 1 (ADR-4405)."""
+    begin with `AGAIN`, or of an admin's start past the review rule; None for every other start. `served`: the checks it
+    orders that began afresh since `taken` was asked (`Controller._fulfilled`), so once the hub confirms the end it
+    starts them no second time. `past`: an admin's start that passes over the head's missing Review 1 for the checks it
+    orders (ADR-4405)."""
 
     repo: str
     number: int
@@ -1271,16 +1275,49 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     wg = value.get("wg")
     if wg is not None and (not isinstance(wg, str) or START_ID.fullmatch(wg) is None):
         return None
-    if any(name.startswith(AGAIN) for name in found[3]) != (wg is not None):
-        return None
+    again, past = any(name.startswith(AGAIN) for name in found[3]), value.get("past") is True
+    if (again and past) or (again or past) != (wg is not None):
+        return None  # a rerun and an admin's start past the review rule name their workgroup, no other start does
     began = value.get("served")
     names = began if isinstance(began, list) else []
     served = tuple(name for name in names if isinstance(name, str) and NAME.fullmatch(name))
-    member, past = value.get("member") is True, value.get("past") is True
+    member = value.get("member") is True
     intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, past=past)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
     return ident, intent
+
+
+@dataclass
+class Exemption:
+    """The checks of one head whose missing Review 1 an admin's starts passed over (`Controller.past_review`, ADR-4405):
+    of the head `sha`, for the workgroup `wg` the starts were given in. `given`: the ordered checks whose run has not
+    begun yet (`ALL_HEAVY` until the head's definition names them, `Controller._exempt`); `begun`: those whose run
+    began, so the retries of the hub's schedule belong to it. A later order of such a check by anybody else ends it
+    there (`Controller._order_again`)."""
+
+    sha: str
+    wg: str
+    given: set[str]
+    begun: set[str] = field(default_factory=set)
+
+    def entry(self, key: tuple[str, int]) -> dict[str, Any]:
+        """The ledger's entry (`past_review`)."""
+        named = {"given": sorted(self.given), "begun": sorted(self.begun)}
+        return {"repo": key[0], "number": key[1], "sha": self.sha, "wg": self.wg, **named}
+
+
+def exemption_of(value: object) -> tuple[tuple[str, int], Exemption] | None:
+    """An entry of the ledger's `past_review`, None when it does not fit."""
+    if not isinstance(value, dict):
+        return None
+    given, begun = (command_of({**value, "names": value.get(name)}) for name in ("given", "begun"))
+    wg = value.get("wg")
+    if given is None or begun is None or not isinstance(wg, str) or START_ID.fullmatch(wg) is None:
+        return None
+    if not all(NAME.fullmatch(name) for name in {*given[3], *begun[3]} - {ALL_HEAVY}):
+        return None
+    return given[:2], Exemption(given[2], wg, set(given[3]), set(begun[3]))
 
 
 def _direct_url() -> str | None:
@@ -1610,9 +1647,10 @@ class Controller:
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
     out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
-    past_review: dict[tuple[str, int], str] = field(default_factory=dict)
-    """`(repository key, number)` -> the one head whose missing Review 1 an admin's start passed over (`_start_end`,
-    ADR-4405, at most `ORDERS_SEEN_MAX`, oldest out first); kept in the ledger, dropped by a newer head (`_pull`)."""
+    past_review: dict[tuple[str, int], Exemption] = field(default_factory=dict)
+    """`(repository key, number)` -> the checks of its one head whose missing Review 1 an admin's start passed over
+    (`_pass_over`, ADR-4405, at most `ORDERS_SEEN_MAX`, oldest out first); kept in the ledger, dropped by a newer head
+    (`_pull`)."""
     orphans: list[Orphan] = field(default_factory=list)
     """Heads with open checks an earlier start followed (`LEDGER`) that this start has neither ended (`_settle`) nor
     handed to their head (`_adopt`) yet."""
@@ -1848,9 +1886,8 @@ class Controller:
             return
         self.gate_read_at[key] = now
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
-        if source in (None, BY_RECORD, BY_ADMIN):
-            return  # held (`_review1` named why), or the clean record starts the light checks (docstring above); an
-            # admin's start concerns the platform's own checks alone, never the gate's at GitHub
+        if source in (None, BY_RECORD):
+            return  # held (`_review1` named why), or the clean record starts the light checks (docstring above)
         outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
             return
@@ -1979,8 +2016,9 @@ class Controller:
             return
         self._load_commands(orders, pending)
         self.gated.update(dict.fromkeys(self._heads_of(data.get("gated", []))))
-        past = self._heads_of(data.get("past_review", []))
-        self.past_review.update({(repo, number): sha for repo, number, sha in past})
+        past = data.get("past_review", [])
+        found_past = [exemption_of(entry) for entry in (past if isinstance(past, list) else [])]
+        self.past_review.update(dict(item for item in found_past if item is not None))
         self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
         self._load_left(data.get("left", []))
@@ -2012,8 +2050,7 @@ class Controller:
 
     @staticmethod
     def _heads_of(entries: object) -> list[tuple[str, int, str]]:
-        """The heads of the ledger's `gated` (`_gate`, ADR-1145) or `past_review` (`_start_end`, ADR-4405); an entry
-        that does not fit is left out."""
+        """The heads of the ledger's `gated` (`_gate`, ADR-1145); an entry that does not fit is left out."""
         found: list[tuple[str, int, str]] = []
         for entry in entries if isinstance(entries, list) else []:
             if not isinstance(entry, list) or len(entry) != 3:
@@ -2445,7 +2482,7 @@ class Controller:
         if self.gated:  # ADR-1145 (`_gate`); absent while empty, as in a ledger of an older start
             data["gated"] = [[repo, number, sha] for repo, number, sha in self.gated]
         if self.past_review:  # ADR-4405; absent while empty, as in a ledger of an older start
-            data["past_review"] = [[repo, number, sha] for (repo, number), sha in self.past_review.items()]
+            data["past_review"] = [found.entry(key) for key, found in self.past_review.items()]
         if self.start_intents:  # step 2b (`_starts`); absent while empty, as in a ledger of an older start
             data["starts"] = [intent.entry(ident) for ident, intent in self.start_intents.items()]
         ended = self._ended_entries()
@@ -2904,17 +2941,17 @@ class Controller:
                 known.member = True
             return
         record = {"repo": start.get("repo"), "number": start.get("number"), "sha": start.get("head_sha")}
-        if start.get("rerun") is True:
-            checks = start.get("checks")
-            names = [f"{AGAIN}{name}" for name in checks] if isinstance(checks, list) else None
-            again = start_intent_of({**record, "id": ident, "names": names, "wg": start.get("wg_id"), "member": True})
+        past = start.get("past_review") is True
+        if past or start.get("rerun") is True:
+            checks, mark = start.get("checks"), "" if past else AGAIN
+            names = [f"{mark}{name}" for name in checks] if isinstance(checks, list) else None
+            scoped = {**record, "id": ident, "names": names, "wg": start.get("wg_id"), "member": True, "past": past}
+            again = start_intent_of(scoped)
             intent = None if again is None else again[1]
         else:
             found = command_of({**record, "names": [ALL_LIGHT] if automatic else start.get("checks")})
             fits = found is not None and ALL_HEAVY not in found[3] and (ALL_LIGHT in found[3]) is automatic
             intent = StartIntent(*found, member=bool(found[3]) and listed) if found is not None and fits else None
-            if intent is not None:
-                intent.past = start.get("past_review") is True
         if intent is None:
             return
         self.start_intents[ident] = intent
@@ -2923,15 +2960,19 @@ class Controller:
 
     def _start_judged(self, intent: StartIntent) -> str | None:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
-        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun
-        (`StartIntent.wg`) counts only from the workgroup that bears the head's run - of the repository for a release
-        rule's head, else of the task the head is attributed to: the hub cannot tell whose a release is while it knows
-        no task of it, and may learn the task later than this controller. It starts no heavy check for the first time
-        (`_ever_ran`): a session asks for it too, and a session never starts a heavy suite itself (ADR-889)."""
+        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun and
+        an admin's start past the review rule (`StartIntent.wg`) count only from the workgroup that bears the head's
+        run - of the repository for a release rule's head, else of the task the head is attributed to: the hub cannot
+        tell whose a release is while it knows no task of it, and may learn the task later than this controller. An
+        admin's start waits while nobody bears the run yet, since no check starts then either. A rerun starts no heavy
+        check for the first time (`_ever_ran`): a session asks for it too, and a session never starts a heavy suite
+        itself (ADR-889)."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
         bearer = head.attribution
+        if intent.past and bearer is None:
+            return None
         if intent.wg is not None and (bearer is None or bearer.owner.wg_id != intent.wg):
             return UNKNOWN_CHECK
         again = [check for check in head.checks if check.heavy and runs_again(check, frozenset(intent.names))]
@@ -3028,15 +3069,71 @@ class Controller:
             dropped = "not_open" if current is None else "not_the_head"
             self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
-        if intent.past:
-            self.past_review[(intent.repo, intent.number)] = intent.sha
-            while len(self.past_review) > ORDERS_SEEN_MAX:
-                del self.past_review[next(iter(self.past_review))]
-            self.log(f"ci.review_passed_over number={intent.number} sha={intent.sha[:12]}")
+        if intent.past and intent.wg is not None:
+            self._pass_over((intent.repo, intent.number), intent, intent.wg)
         self._add_pending((intent.repo, intent.number), intent.sha, intent.names, intent.served)
         named = "light" if ALL_LIGHT in intent.names else len(intent.names) or "heavy"
-        what = "start" if intent.wg is None else "rerun"
+        what = "start" if intent.wg is None or intent.past else "rerun"
         self.log(f"ci.{what} number={intent.number} checks={named}")
+
+    def _pass_over(self, key: tuple[str, int], intent: StartIntent, wg: str) -> None:
+        """An admin's start past the review rule the hub confirmed taken: the checks it orders join those released for
+        the same head and workgroup (`Exemption`); one of another head or workgroup is replaced. A check that began
+        since the end was asked (`StartIntent.served`) needs none any more."""
+        found = self.past_review.pop(key, None)
+        if found is None or (found.sha, found.wg) != (intent.sha, wg):
+            found = Exemption(intent.sha, wg, set())
+        found.given |= set(intent.names) - set(intent.served) if intent.names else {ALL_HEAVY}
+        self.past_review[key] = found
+        while len(self.past_review) > ORDERS_SEEN_MAX:
+            del self.past_review[next(iter(self.past_review))]
+        self.log(
+            f"ci.review_passed_over number={intent.number} sha={intent.sha[:12]} checks={len(intent.names) or 'heavy'}"
+        )
+
+    def _exempt(self, head: Head) -> Exemption | None:
+        """What an admin's starts released of exactly this head for the workgroup that bears its run now, None without;
+        a start without names released the heavy checks the head's definition names."""
+        found, bearer = self.past_review.get((head.repository.key, head.number)), head.attribution
+        if found is None or found.sha != head.sha or bearer is None or bearer.owner.wg_id != found.wg:
+            return None
+        if ALL_HEAVY in found.given and head.checks:
+            found.given = (found.given - {ALL_HEAVY}) | {check.name for check in head.checks if check.heavy}
+        return found
+
+    def _pass(self, head: Head) -> None:
+        """Name on the head the checks its hold does not hold (`Head.passed`, `_exempt`)."""
+        found = self._exempt(head)
+        head.passed = frozenset() if found is None else frozenset(found.given | found.begun)
+
+    def _began(self, head: Head, run: Run) -> None:
+        """The run an admin's start released begins (`_start`), or the start found one that had begun (`_handled`)."""
+        found, name = self._exempt(head), run.check.name
+        if found is not None and name in found.given:
+            found.given.discard(name)
+            found.begun.add(name)
+
+    def _not_begun(self, head: Head, run: Run) -> None:
+        """The runner refused the released run (`_start`): while its order still waits for one (`_unfulfilled`), the
+        next poll orders it again, and that run is released as well; else a later order is somebody else's."""
+        found, name = self._exempt(head), run.check.name
+        sha, orders = self.pending.get((head.repository.key, head.number), ("", set[str]()))
+        if found is not None and name in found.begun and sha == head.sha and orders_check(run.check, orders):
+            found.begun.discard(name)
+            found.given.add(name)
+
+    def _keep_exempt(self, head: Head) -> None:
+        """The head ends (`_end_head`): only the orders still pending for it, which start their checks when the head
+        comes back, keep what an admin's start released; a check that starts by itself then waits for the Review 1."""
+        key = (head.repository.key, head.number)
+        found = self._exempt(head)
+        if found is None or ALL_HEAVY in found.given:  # without a check known the order waits as it is
+            return
+        sha, orders = self.pending.get(key, (head.sha, set[str]()))
+        named = {check.name for check in head.checks if sha == head.sha and orders_check(check, orders)}
+        found.given, found.begun = found.given & named, set()
+        if not found.given:
+            del self.past_review[key]
 
     def _start_waits(self, key: tuple[str, int], sha: str) -> bool:
         """A hub's start of exactly this head waits for the head to be followed (`_start_end`): `_pull` follows it then
@@ -3055,8 +3152,13 @@ class Controller:
 
     def _handled(self, key: tuple[str, int], head: Head) -> None:
         """The pending command of the head is applied; what it asked of a check whose state the runner did not answer
-        (`Head.unanswered`) stays pending, so the next poll asks again and no start is lost."""
+        (`Head.unanswered`) stays pending, so the next poll asks again and no start is lost. A check an admin's start
+        ordered whose run had begun already, or ended without a reason to run again, is not released any further."""
         self.pending.pop(key, None)
+        found = self._exempt(head)
+        for run in head.runs if found is not None else ():
+            if run.state != "queued" and not orders_check(run.check, head.unanswered):
+                self._began(head, run)
         if head.unanswered:
             self._add_pending(key, head.sha, tuple(sorted(head.unanswered)))
             head.unanswered.clear()
@@ -3116,6 +3218,7 @@ class Controller:
         GitHub refuses here is posted again on later ticks (`_last_word`). The keys its runs used are remembered for the
         case that the head or the definition comes back (`left_runs`)."""
         repository = head.repository
+        self._keep_exempt(head)
         for run in head.runs:
             if run.state != "queued" or run.attempt or run.unsure:  # else the runner knows no key of the check
                 left = (repository.key, head.number, head.sha, head.version, run.check.name)
@@ -3173,7 +3276,7 @@ class Controller:
         if pending is not None and pending[0] != pull.head_sha:
             del self.pending[key]  # a command names exactly one head: a newer head drops it
             pending = None
-        if self.past_review.get(key, pull.head_sha) != pull.head_sha:
+        if key in self.past_review and self.past_review[key].sha != pull.head_sha:
             del self.past_review[key]  # an admin's start passed over the Review 1 of exactly one head
         if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
@@ -3559,7 +3662,12 @@ class Controller:
         check whatever its end was (`runs_again`): the ended run is
         replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status `pending` "queued" until
         it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
-        comment like every check; a person's command is what starts it, never the controller by itself."""
+        comment like every check, also when an admin's start had released the ended run (`Exemption.begun`), unless a
+        new one released this order; a person's command is what starts it, never the controller by itself."""
+        found = self._exempt(head)
+        if found is not None:
+            found.begun.discard(run.check.name)
+        self._pass(head)
         run.attempt = self._next_attempt(head, run)
         run.tries, run.not_before, run.not_before_wall, run.awaiting = 0, None, None, None
         run.again, run.final, run.restored = None, False, False
@@ -3664,6 +3772,7 @@ class Controller:
             review_wait: tuple[str, str] | None = None
             if any(run.state == "queued" for run in head.runs):  # nothing starts on a remembered Review 1
                 _source, review_wait = await self._review1(head.repository, head.number, head.sha, head=head)
+            self._pass(head)
             found = await self._advance_runs(head, fits, ahead, review_wait=review_wait)
             ahead = ahead or found
             await self._post(head)
@@ -3766,8 +3875,8 @@ class Controller:
         the runner's wait (`WAIT_RUNNER`) when its answer did not come.
 
         - A head of the release rule counts as before (ADR-957) and asks nothing.
-        - A head whose missing Review 1 an admin's start passed over (`past_review`, `BY_ADMIN`, ADR-4405) asks nothing
-          either: its checks start, and the review counts nowhere else, neither for Ready nor for the merge.
+        - An admin's start past the review rule (ADR-4405) is no review and changes nothing here: it releases the checks
+          it orders alone (`Head.passed`), so a Review 1 that comes later counts for the gate and every other check.
         - Every other head asks the runner's `review` first, every time; its answer alone names the rule
           (docs/platform/pull-request-records.md, switch `records_decide`), and no earlier answer or switch is reused.
         - `records` true: only the hub's clean Review 1 record counts - no record, a record that no longer counts or an
@@ -3781,8 +3890,6 @@ class Controller:
         `Head.reviewed` is only what the last answer said (`_judged`): nothing that starts something relies on it."""
         if head is not None and head.reviewed_by == BY_RELEASE:
             return BY_RELEASE, None
-        if self.past_review.get((repository.key, number)) == sha:
-            return self._judged(head, BY_ADMIN), None
         try:
             answer = await self._call("review", repo=repository.repo, sha=sha, number=number)
         except (LinkDown, LinkRefused) as error:
@@ -3913,6 +4020,7 @@ class Controller:
         check = run.check
         if not run.unsure:  # else this call may join a run that began before the order came
             self._fulfilled(head, run)
+        self._began(head, run)
         self._begin_left(head, run)
         run.unsure = False
         try:
@@ -3942,6 +4050,7 @@ class Controller:
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             self._unfulfilled(head, run)  # no run began: its orders still wait for one
+            self._not_begun(head, run)
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return None
         self._unwait(run)

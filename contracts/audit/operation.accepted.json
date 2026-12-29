@@ -83,6 +83,16 @@
       "$ref": "../common.json#/$defs/uuid",
       "description": "the organization admin who owns the session's task that gave the review record of another task's pull request (ADR-4405), only with review_record accepted and review_record_task; missing otherwise"
     },
+    "review_record_moved": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "the head the hub kept of a pull request outside the core repositories before the accepted verdict moved it to its own, on a finished read of the session's task as on a registered push (ADR-4405); only with a stored record, missing otherwise"
+    },
+    "review_record_unseen": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "the head the hub still kept when it accepted the review record of another one, because no observation of its own decided within the wait (ADR-4405); the record counts nothing until the hub keeps its head; missing otherwise"
+    },
     "local_ci_record": {
       "type": "string",
       "enum": [

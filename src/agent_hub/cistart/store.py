@@ -14,11 +14,11 @@ records show (ADR-1137, no GitHub read) and answers at once:
 - write rights, or an admin of the organization ("An admin" below; `403 forbidden` otherwise), never an agent acting
   as a session (`403 mode_needs_instruction`, as for the merge requests: a session starts heavy checks only on a
   person's explicit order, by the person's own action);
-- the pull request is open (`409 conflict` `not_open`), `head_sha` is its head (`not_the_head`, the code of the
-  comment command's `ci.order_dropped`), the head's Review 1 counts no defect (`review1_missing`, the code of the
-  review rule; while the switch `records_decide` is on only from its review record, while it is off only from its
-  comment, `review_source.held`; the head of a release gets no Review 1 and needs none, `RELEASE`), and no member's
-  start of the head is open (`duplicate`).
+- the pull request is open (`409 conflict` `not_open`), the head's Review 1 counts no defect (`review1_missing`, the
+  code of the review rule; while the switch `records_decide` is on only from its review record, while it is off only
+  from its comment, `review_source.held`; the head of a release gets no Review 1 and needs none, `RELEASE`), and no
+  member's start of the head is open (`duplicate`). Another `head_sha` than the kept one refuses nothing at once ("A
+  head the hub does not keep yet" below).
 
 Each of these refusals after the rights check is audited `pr.ci_start` with result `denied` and the reason
 (`Refused`, appended by the route in a transaction of its own, `audit_refusal`); a stored start is audited `requested`.
@@ -69,12 +69,24 @@ is judged by the row its task keeps (`hub.pull_record_pull`, `PULL_OUTSIDE`, `KE
 Review 1 record that decides for the head, and it belongs to the row's workgroup. Whether checks run there at all the
 CI controller decides, which serves the repositories of its own configuration; a start none takes expires.
 
-**An admin** of the organization starts checks in every workgroup of it (`_writable`), and with `past_review` also of a
-head without its Review 1, as an administrator starts a run on GitHub (KONZEPT E-102). It is asked for explicitly,
-never by a session, and it passes over that one rule only: the open pull request, its current head and the duplicate
-stay. The start keeps `past_review` only when the Review 1 was missing, and its audit row says so (`passed_over`). The
-device reads it in a list of its own (`past_review`), never in `starts`: a controller from before it would take the
-start and hold its checks for the Review 1. The review itself stays missing for Ready and for the merge.
+**A head the hub does not keep yet** (ADR-4405). The head the hub keeps may lag behind GitHub's, and no start makes
+anybody read GitHub (KONZEPT E-93). So a start of another head is stored `open` with `awaits_head`, judged by the
+Review 1 record of the head it names (`NAMED_REVIEW`; while the comments decide the hub knows none), and no device reads
+it (`CURRENT`) before the hub keeps that head. It reads `not_the_head` once an observation the hub made after the start
+names another one (`WAITS`): a completed reconciliation of the core repository (`hub.core_repo.reconciled_at`, every one
+or five minutes), or the hub's read or a newer registration of the row outside them (an open row is read at least every
+30 minutes). A pull request nothing observes leaves it `expired` after `OPEN_FOR_S`, as any start no controller takes.
+
+**An admin** of the organization starts checks in every workgroup of it that is not archived (`_writable`), and with
+`past_review` also of a head without its Review 1, as an administrator starts a run on GitHub (KONZEPT E-102). It is
+asked for explicitly, by the person or an agent that acts as the person (a local agent, the hosted orchestrator,
+ADR-1528), never by a session, and it passes over that one rule only: the open pull request, its current head and the
+duplicate stay.
+The start keeps `past_review` only when the Review 1 was missing, and its audit row says so (`passed_over`); a start
+given without write rights in the workgroup, by the role of the organization alone, says `by_admin`. The device reads a
+start past the review rule in a list of its own (`past_review`) with its workgroup, never in `starts`: a controller from
+before it would take the start and hold its checks for the Review 1. The controller starts exactly the checks the start
+orders, for the workgroup that bears the head's run. The review itself stays missing for Ready and for the merge.
 """
 
 from __future__ import annotations
@@ -115,10 +127,10 @@ one index and one more, whatever the pull request holds; that one more says "mor
 DEVICE_SHOWN = 20
 """The most entries the device's read answers in its five lists; `cut` says when more starts are open. It travels to
 the controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
-one start is at most about 1250 bytes as JSON (the ID 36, of a rerun the workgroup 36, the repository 140, the number
-10, the head 64, 20 names of at most 40 characters with their quotes and commas 860, the time 24, the keys and
-punctuation about 80), so 20 starts are at most about 25 KiB - well below the line with its envelope, while 100 would
-not fit (`agent_runner.ci.starts.STARTS_MAX` bounds the relay the same way)."""
+one start is at most about 1250 bytes as JSON (the ID 36, of a rerun or a start past the review rule the workgroup 36,
+the repository 140, the number 10, the head 64, 20 names of at most 40 characters with their quotes and commas 860, the
+time 24, the keys and punctuation about 80), so 20 starts are at most about 25 KiB - well below the line with its
+envelope, while 100 would not fit (`agent_runner.ci.starts.STARTS_MAX` bounds the relay the same way)."""
 DEVICE_READ = 100
 """The most open starts one read of the device looks at to fill its page (`open_starts`): the hub's own ones that wait
 beyond the page take turns in it."""
@@ -127,7 +139,7 @@ TURN_S = 300
 of the controller. So ten starts no controller takes hide an eleventh for one turn at most. It is no guarantee for every
 number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
 orders it again."""
-HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
+HUB_REASONS = ("not_open", "review1_missing", "duplicate")
 """The reasons the hub judges from its own records (`409 conflict`); a session's rerun has `not_ended` as well."""
 CONTROLLER_REASONS = ("unknown_check",)
 """The reason only the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
@@ -140,13 +152,15 @@ OUTSIDE_STATE = "CASE WHEN q.state IN ('closed', 'merged') THEN q.state ELSE 'op
 """The state of a pull request outside the core repositories (`hub.pull_record_pull`): open until a read of GitHub or an
 operation of the platform closed or merged it."""
 KEPT = (
-    "(SELECT c.state, c.head_sha FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = s.number"
+    "(SELECT c.state, c.head_sha, r.reconciled_at AS seen_at FROM hub.core_repo r JOIN hub.core_pull c"
+    " ON c.repo_id = r.id AND c.number = s.number"
     " WHERE r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL AND r.coordinated"
-    f" UNION ALL SELECT {OUTSIDE_STATE}, q.head_sha FROM hub.pull_record_pull q"
+    f" UNION ALL SELECT {OUTSIDE_STATE}, q.head_sha, GREATEST(q.head_at, q.head_read_at) FROM hub.pull_record_pull q"
     " WHERE q.org_id = s.org_id AND q.repo = s.repo AND q.number = s.number AND NOT EXISTS (SELECT 1"
     " FROM hub.core_repo r WHERE r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL))"
 )
-"""The state and head the hub keeps of the pull request of a start `s` (ADR-1137), by the unique indexes
+"""The state and head the hub keeps of the pull request of a start `s` (ADR-1137) and when its newest observation of
+that head began (`_JOINS`), by the unique indexes
 `core_repo_listed_name`, `core_pull (repo_id, number)` and `pull_record_pull_key`: the reader's row of a coordinated
 repository, else the row of a pull request in a repository the organization does not list at all (ADR-4405). None for
 one the hub reads only for the overview (`coordinated` false, ADR-1516 section 2), so such a start reads `not_open`."""
@@ -156,11 +170,16 @@ _JOINS = (
     " LEFT JOIN hub.pull_record_pull q ON r.id IS NULL AND q.org_id = s.org_id AND q.repo = s.repo"
     " AND q.number = s.number"
     f" JOIN LATERAL (SELECT CASE WHEN q.id IS NULL THEN c.state ELSE {OUTSIDE_STATE} END AS state,"
-    " coalesce(c.head_sha, q.head_sha) AS head_sha) p ON "
+    " coalesce(c.head_sha, q.head_sha) AS head_sha,"
+    " CASE WHEN q.id IS NULL THEN r.reconciled_at ELSE GREATEST(q.head_at, q.head_read_at) END AS seen_at) p ON "
 )
-"""`KEPT` beside many starts, as joins: the planner chooses for them all how it reads the tables."""
+"""`KEPT` beside many starts, as joins: the planner chooses for them all how it reads the tables. `seen_at` is when the
+newest observation of the kept head began: the reconciliation of a core repository, the hub's read or the registration
+of a row outside them."""
 FACTS = _JOINS + "true"
 """The facts beside a start of any state; both are null for a pull request the hub does not keep."""
+WAITS = "(s.awaits_head AND p.head_sha <> s.head_sha AND coalesce(p.seen_at <= s.created_at, true))"
+"""Whether a start waits for its head beside `FACTS` (module docstring, "A head the hub does not keep yet")."""
 CURRENT = _JOINS + "p.state = 'open' AND p.head_sha = s.head_sha"
 """Only a start whose head is the head of the open pull request (the device's read)."""
 RELEASE = (
@@ -202,6 +221,16 @@ PULL_OUTSIDE = {
 its key): state, head, whether it belongs to the workgroup and, while the switch `records_decide` is on, whether the
 Review 1 record that decides for its head counts no merge blocker. While the switch is off the comments decide, which
 the hub does not read there: the CI controller holds the head for its own Review 1 (`agent_runner.ci.controller`)."""
+NAMED_REVIEW = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.pull_record x ON x.repo_id = r.id"
+    " AND x.number = %(number)s AND x.head_sha = %(head)s AND x.kind = 'review' AND x.run = 1 AND x.blockers = 0"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated)"
+    " OR EXISTS (SELECT 1 FROM hub.pull_record_pull p JOIN hub.pull_record x ON x.pull_id = p.id"
+    " AND x.head_sha = %(head)s AND x.kind = 'review' AND x.run = 1 AND x.blockers = 0"
+    " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s)"
+)
+"""Whether a Review 1 record of a head the hub does not keep yet counts no merge blocker, by the unique indexes of the
+repository, the row and the records of a head."""
 OPEN_HEAD = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
     " AND created_at > %s AND actor_id IS NOT NULL AND NOT rerun AND (past_review OR NOT %s) LIMIT 1"
@@ -225,17 +254,17 @@ check run the hub keeps (`hub.core_check`, by its unique index). A heavy check h
 repository's `statuses`; a light one has none where they are `aggregate`."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
-    " rerun, past_review)"
-    f" VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s, %s) RETURNING {COLUMNS}"
+    " rerun, past_review, awaits_head)"
+    f" VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s, %s, %s) RETURNING {COLUMNS}"
 )
 ANCHOR = "SELECT created_at, id FROM hub.ci_start WHERE id = %s AND wg_id = %s AND repo = %s AND number = %s"
 """The place of the page's `before` start in the pull request's starts (the primary key)."""
 OF_PULL = (
-    f"SELECT {S_COLUMNS}, p.state, p.head_sha, s.rerun, s.past_review FROM hub.ci_start s{FACTS}"
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha, {WAITS}, s.rerun, s.past_review FROM hub.ci_start s{FACTS}"
     " WHERE s.wg_id = %s AND s.repo = %s AND s.number = %s ORDER BY s.created_at DESC, s.id DESC LIMIT %s"
 )
 OF_PULL_BEFORE = (
-    f"SELECT {S_COLUMNS}, p.state, p.head_sha, s.rerun, s.past_review FROM hub.ci_start s{FACTS}"
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha, {WAITS}, s.rerun, s.past_review FROM hub.ci_start s{FACTS}"
     " WHERE s.wg_id = %s AND s.repo = %s AND s.number = %s AND (s.created_at, s.id) < (%s, %s)"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT %s"
 )
@@ -264,17 +293,20 @@ END = (
 )
 """The one end of an open start of a current head in one of the device's workgroups (module docstring)."""
 ONE = (
-    f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha, {WAITS} FROM hub.ci_start s{FACTS}"
+    " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
 )
 OUTDATED = (
     "SELECT s.id FROM hub.ci_start s WHERE s.state = 'open' AND (s.created_at <= %s"
-    f" OR (SELECT p.state || ' ' || p.head_sha FROM {KEPT} p)"
-    " IS DISTINCT FROM 'open ' || s.head_sha) ORDER BY s.wg_id, s.created_at, s.id LIMIT %s"
+    f" OR (SELECT CASE WHEN {WAITS} THEN p.state || ' ' || s.head_sha ELSE p.state || ' ' || p.head_sha END"
+    f" FROM {KEPT} p) IS DISTINCT FROM 'open ' || s.head_sha) ORDER BY s.wg_id, s.created_at, s.id LIMIT %s"
 )
 """The open starts that read one of `DERIVED` (`state_of`). It walks the index of the open starts (`ci_start_open`) in
 its order and stops at the limit; the pull request is a scalar subquery, asked only for a start of the last
 `OPEN_FOR_S`, so the planner reads no table whole (ADR-1191)."""
-LOCKED = f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
+LOCKED = (
+    f"SELECT {S_COLUMNS}, p.state, p.head_sha, {WAITS} FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
+)
 END_OUTDATED = "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'"
 
 
@@ -308,10 +340,11 @@ class BySession:
 class Refused(HubError):
     """A refusal of a person's start after the rights check, with what its audit row names (`audit_refusal`)."""
 
-    def __init__(self, reason: str, *, org: UUID, wg: UUID, user: UUID, checks: int, head: str | None = None) -> None:
-        """`head`: the head the hub keeps, which a refusal `not_the_head` names beside the reason."""
-        super().__init__("conflict", detail={"reason": reason} | ({} if head is None else {"head_sha": head}))
+    def __init__(self, reason: str, *, org: UUID, wg: UUID, user: UUID, checks: int, by_admin: bool = False) -> None:
+        """`by_admin`: only the role of the organization let the user ask (`_writable`)."""
+        super().__init__("conflict", detail={"reason": reason})
         self.reason = reason
+        self.by_admin = by_admin
         self.org = org
         self.wg = wg
         self.user = user
@@ -337,13 +370,14 @@ def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int,
 def state_of(row: tuple[Any, ...], now: datetime) -> str:
     """The state of a start as the hub reads it (module docstring): a stored end as it is; an open start whose pull
     request (the two columns after `COLUMNS`, `FACTS`) is not open `not_open`, whose head is not the pull request's head
-    `not_the_head`, older than `OPEN_FOR_S` `expired`, else `open`."""
+    `not_the_head` unless it waits for that head (the column after them, `WAITS`), older than `OPEN_FOR_S` `expired`,
+    else `open`."""
     state, created, pull_state, pull_head = row[8], row[10], row[13], row[14]
     if state != "open":
         return str(state)
     if pull_state != "open":
         return "not_open"
-    if pull_head != row[5]:
+    if pull_head != row[5] and not row[15]:
         return "not_the_head"
     if created <= now - timedelta(seconds=OPEN_FOR_S):
         return "expired"
@@ -351,19 +385,22 @@ def state_of(row: tuple[Any, ...], now: datetime) -> str:
 
 
 def view(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    """The answer form of one start with its pull request's facts and, last, whether it is a rerun and whether an admin
-    passed over a missing Review 1 with it (`api/workgroup-ci-starts.response.json`, `state_of`)."""
+    """The answer form of one start with its pull request's facts, whether it waits for its head and, last, whether it
+    is a rerun and whether an admin passed over a missing Review 1 with it (`api/workgroup-ci-starts.response.json`,
+    `state_of`)."""
     ident, _org, _wg, repo, number, head, checks, actor, _state, reason, created, ended, device = row[:13]
+    state = state_of(row, now)
     return {
         "id": str(ident),
         "repo": repo,
         "number": number,
         "head_sha": head,
         "checks": list(checks),
-        "rerun": bool(row[15]),
-        "past_review": bool(row[16]),
+        "rerun": bool(row[16]),
+        "past_review": bool(row[17]),
+        "awaits_head": state == "open" and bool(row[15]),
         "actor_id": None if actor is None else str(actor),
-        "state": state_of(row, now),
+        "state": state,
         "reason": reason,
         "created_at": format_time(created),
         "ended_at": None if ended is None else format_time(ended),
@@ -386,9 +423,13 @@ def _row(
     result: str = "ok",
     by: BySession | None = None,
     passed_over: str | None = None,
+    by_admin: bool = False,
+    awaits_head: bool = False,
 ) -> AuditRow:
     """One `pr.ci_start` row. No repository or branch name (02-data-model.md section 2.9): the start names them.
-    `passed_over`: the rule an admin's start passed over (`review1_missing`), else the detail is absent."""
+    `passed_over`: the rule an admin's start passed over (`review1_missing`); `by_admin`: the person holds no write
+    rights in the workgroup and asked by the role of the organization alone (`_writable`); `awaits_head`: the hub kept
+    another head than the start names. Each detail is absent otherwise."""
     return AuditRow(
         at=now,
         actor_kind=kind,
@@ -403,7 +444,9 @@ def _row(
         target_kind="ci_start" if result == "ok" else "workgroup",
         target_id=target,
         detail={"event": event, "state": state, "reason": reason, "checks": checks}
-        | ({} if passed_over is None else {"passed_over": passed_over}),
+        | ({} if passed_over is None else {"passed_over": passed_over})
+        | ({"by_admin": True} if by_admin else {})
+        | ({"awaits_head": True} if awaits_head else {}),
     )
 
 
@@ -425,6 +468,7 @@ def audit_refusal(connection: Connection, refused: Refused, now: datetime, by: B
             checks=refused.checks,
             result="denied",
             by=by,
+            by_admin=refused.by_admin,
         ),
     )
 
@@ -439,19 +483,32 @@ def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
     )
 
 
-def _writable(connection: Connection, user: UUID, wg: UUID, *, admin: bool) -> UUID:
-    """The organization of the workgroup, in which `user` may start checks: a member with write rights there, or an
-    admin of the organization in every workgroup of it that is not archived (ADR-4405, as for the re-run of a workflow
-    run, `agent_hub.workflowruns.target`). `admin`: only an admin may (a start past the review rule). `403 forbidden`
-    otherwise, `404 not_found` for an unknown workgroup."""
+def _writable(connection: Connection, user: UUID, wg: UUID, *, admin: bool) -> tuple[UUID, bool]:
+    """The organization of the workgroup, in which `user` may start checks, and whether only the role of the
+    organization lets them: a member with write rights there, or an admin of the organization in every workgroup of it
+    that is not archived (ADR-4405, as for the re-run of a workflow run, `agent_hub.workflowruns.target`). `admin`:
+    only an admin may (a start past the review rule). `403 forbidden` otherwise, `404 not_found` for an unknown
+    workgroup."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
-    if not admin and rights.can(connection, user, rights.WG_WRITE, wg_id=wg):
-        return org
+    granted = rights.can(connection, user, rights.WG_WRITE, wg_id=wg)
+    if granted and not admin:
+        return org, False
     if rights.wg_archived(connection, wg) or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("forbidden")
-    return org
+    return org, not granted
+
+
+def _reviewed(connection: Connection, found: Pull, asked: Mapping[str, Any], *, records: bool) -> bool:
+    """Whether the head the start names has a Review 1 without a merge blocker, or needs none (`Pull.release`): for the
+    kept head by the facts of the pull request, for another one by its record alone (`NAMED_REVIEW`), which counts only
+    while the switch `records_decide` is on (`records`)."""
+    if found.release:
+        return True
+    if found.head_sha == asked["head"]:
+        return found.review1_held and found.review1_result == "no_defect" and found.review1_head_sha == asked["head"]
+    return records and bool(cast(tuple[bool], connection.execute(NAMED_REVIEW, asked).fetchone())[0])
 
 
 def create(
@@ -476,14 +533,14 @@ def create(
     docstring).
     `past_review`: an admin's start that a missing Review 1 does not hold (module docstring, "An admin").
     `by`: the operation of a session that orders the rerun for `user`; its ID is the start's."""
-    org = _writable(connection, user, wg, admin=past_review)
+    org, by_admin = _writable(connection, user, wg, admin=past_review)
     if session:
         raise HubError("mode_needs_instruction")
     name = repo.lower()  # its form the route's model has checked (`models.StartRequest`, `Repo`)
     names = sorted(set(checks))
 
-    def refuse(reason: str, head: str | None = None) -> Refused:
-        return Refused(reason, org=org, wg=wg, user=user, checks=len(names), head=head)
+    def refuse(reason: str) -> Refused:
+        return Refused(reason, org=org, wg=wg, user=user, checks=len(names), by_admin=by_admin)
 
     found = pull(connection, org=org, wg=wg, repo=name, number=number, records=records)
     # a release no task leads has no workgroup of its own: its rerun is taken, and the controller compares the workgroup
@@ -492,10 +549,8 @@ def create(
         raise HubError("not_found")
     if found.state != "open":
         raise refuse("not_open")
-    if found.head_sha != head_sha:
-        raise refuse("not_the_head", found.head_sha)
-    held = found.review1_held and found.review1_result == "no_defect" and found.review1_head_sha == head_sha
-    missing = not (held or found.release or rerun)
+    named = {"org": org, "repo": name, "number": number, "head": head_sha}
+    missing = not (rerun or _reviewed(connection, found, named, records=records))
     if missing and not past_review:
         raise refuse("review1_missing")
     _lock(connection, org, name, number)
@@ -513,7 +568,8 @@ def create(
         if contexts - {row[0] for row in connection.execute(ENDED, asked_of).fetchall()}:
             raise refuse("not_ended")
     ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation
-    values = (ident, org, wg, name, number, head_sha, names, user, now, rerun, missing)
+    awaits = found.head_sha != head_sha
+    values = (ident, org, wg, name, number, head_sha, names, user, now, rerun, missing, awaits)
     row = cast(tuple[Any, ...], connection.execute(INSERT, values).fetchone())
     append_audit(
         connection,
@@ -530,9 +586,11 @@ def create(
             checks=len(names),
             by=by,
             passed_over="review1_missing" if missing else None,
+            by_admin=by_admin,
+            awaits_head=awaits,
         ),
     )
-    return view((*row, found.state, found.head_sha, rerun, missing), now)
+    return view((*row, found.state, found.head_sha, awaits, rerun, missing), now)
 
 
 def insert_owed(owed: str) -> str:
@@ -602,8 +660,13 @@ def list_starts(
     the same on each, at most `STARTS_TOTAL_MAX` + 1, which says "more than `STARTS_TOTAL_MAX`" (`TOTAL`). A `before`
     that names no start of this pull request in the workgroup is `400 request_invalid` at `/before`."""
     if not rights.can(connection, user, rights.WG_READ, wg_id=wg):
-        org = rights.wg_org(connection, wg)  # an admin reads the starts of every workgroup they may start in
-        if org is None or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
+        # an admin reads the starts of every workgroup they may start in (`_writable`), so of no archived one
+        org = rights.wg_org(connection, wg)
+        if (
+            org is None
+            or rights.wg_archived(connection, wg)
+            or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org)
+        ):
             raise HubError("not_found")
     name = repo.lower()
     if before is None:
@@ -628,8 +691,8 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}], automatic: [{id, repo,
     number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], session_reruns,
     past_review, cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or, when a session
-    asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in `past_review` in
-    the form of `starts` and no other list, then the hub's own oldest ones in the places that are left
+    asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in `past_review` of
+    the same form and no other list, then the hub's own oldest ones in the places that are left
     (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so all five together hold
     at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from `automatic`
     alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`, and those on the
@@ -658,10 +721,11 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
             break
         start = {"id": str(row[0]), "repo": row[3], "number": row[4], "head_sha": row[5]}
         start["created_at"] = format_time(row[10])
-        if row[13]:
-            (by_session if row[14] else reruns).append({**start, "wg_id": str(row[2]), "checks": list(row[6])})
+        if row[13] or row[15]:
+            of_wg = {**start, "wg_id": str(row[2]), "checks": list(row[6])}
+            (past if row[15] else by_session if row[14] else reruns).append(of_wg)
             continue
-        (past if row[15] else starts).append({**start, "checks": list(row[6])})
+        starts.append({**start, "checks": list(row[6])})
         if own:
             automatic.append(start)
     cut = len(rows) > len(starts) + len(reruns) + len(by_session) + len(past)

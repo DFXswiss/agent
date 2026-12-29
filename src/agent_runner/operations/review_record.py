@@ -210,10 +210,9 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " the session rules say what follows."
     ),
     "stale_head": (
-        "The hub keeps {head} of this pull request, and the verdict names another one. Read it with"
-        " github.get_pull_request: if GitHub still names the verdict's head, give the verdict again, and the hub takes"
-        " that head over from a read of GitHub (at the earliest five minutes after a push through the platform);"
-        " otherwise review the head GitHub names."
+        "The hub keeps {head} of this pull request, read from GitHub after your verdict came, and the verdict names"
+        " another one. Read the pull request with github.get_pull_request: review the head it names; if that is the"
+        " verdict's, give the verdict again."
     ),
     "not_reviewer": (
         "This session's task has no link of this pull request, so it does not review it. Read it once with"

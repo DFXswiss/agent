@@ -3,5 +3,7 @@
   "state": "open",
   "reason": null,
   "checks": 0,
-  "passed_over": "review1_missing"
+  "passed_over": "review1_missing",
+  "by_admin": true,
+  "awaits_head": true
 }

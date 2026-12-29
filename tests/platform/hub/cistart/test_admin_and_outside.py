@@ -3,7 +3,10 @@ outside the core repositories, through the routes on a real PostgreSQL:
 
 - an admin starts the checks of a head without its Review 1 with `past_review`, stored and audited as passed over and
   read by the device in a list of its own; nobody else does, no session does, and the other conditions hold;
-- an admin starts and reads the starts of a workgroup of the organization they hold no grant in, unless it is archived;
+- an admin starts and reads the starts of a workgroup of the organization they hold no grant in, unless it is archived,
+  and the audit marks a start given that way;
+- a start of a head the hub does not keep yet is stored and waits for the hub's next observation, which starts it or
+  ends it `not_the_head`;
 - a pull request in a repository the organization does not list is judged by its row of `hub.pull_record_pull`.
 
 Red on the old state: `review1_missing` for everybody, `403` for an admin without a grant, and `404` for every pull
@@ -11,14 +14,24 @@ request outside the core repositories."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
-from agent_hub.cistart import store
-from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, reviewed
+from agent_hub.cistart import jobs, store
+from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, review_row, reviewed
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import HEAD, local_client, pull, session_client, set_pull
+from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
+from tests.platform.hub.merging.support import (
+    HEAD,
+    hosted_client,
+    local_client,
+    pull,
+    repo_id,
+    session_client,
+    set_pull,
+)
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -27,8 +40,8 @@ OUTSIDE = "example-org/outside"
 NEWER = "e" * 40
 
 
-def _refusal(reason: str, **named: str) -> tuple[int, dict[str, object]]:
-    return 409, {"error": "conflict", "detail": {"reason": reason, **named}}
+def _refusal(reason: str) -> tuple[int, dict[str, object]]:
+    return 409, {"error": "conflict", "detail": {"reason": reason}}
 
 
 def _audited(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -52,29 +65,34 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     # the device reads it apart, so a controller from before the list never takes it and holds its checks
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["reruns"], found["automatic"]) == (200, [], [], [])
-    assert [(item["id"], item["head_sha"], item["checks"]) for item in found["past_review"]] == [
-        (made["id"], HEAD, ["e2e"])
-    ]
+    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"]}
+    assert [{key: item[key] for key in named} for item in found["past_review"]] == [named]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_open(checkpoints)[1]["past_review"] == []
 
 
-def test_only_an_admin_passes_the_review_rule_and_never_a_session(checkpoints: Checkpoints) -> None:
-    """The person's own local agent carries the order; an agent acting as a session of the admin does not."""
+@pytest.mark.parametrize("client", [local_client, hosted_client], ids=["local agent", "hosted orchestrator"])
+def test_only_an_admin_passes_the_review_rule_and_never_a_session(checkpoints: Checkpoints, client: Any) -> None:
+    """The admin's own local agent and hosted orchestrator carry the order (ADR-1528), and the audit names the admin and
+    the agent; an agent acting as a session of the admin does not."""
     admin, writer = checkpoints.scene.admin, checkpoints.scene.writer
     pull(checkpoints, 43)
     assert ask(checkpoints, writer, 43, past_review=True) == (403, {"error": "forbidden"})
     as_session = session_client(checkpoints, admin.id)
     assert ask(checkpoints, as_session, 43, past_review=True) == (403, {"error": "mode_needs_instruction"})
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
-    status, made = ask(checkpoints, local_client(checkpoints, admin.id), 43, past_review=True)
+    status, made = ask(checkpoints, client(checkpoints, admin.id), 43, past_review=True)
     assert (status, made["past_review"]) == (200, True), made
+    [row] = checkpoints.outbox.desk.rows(
+        "SELECT actor_id::text, agent_id IS NOT NULL, detail->>'passed_over' FROM hub.audit WHERE action = %s",
+        store.AUDIT,
+    )
+    assert row == (admin.id, True, "review1_missing")
 
 
 def test_the_other_conditions_hold_an_admin_as_well(checkpoints: Checkpoints) -> None:
     admin = checkpoints.scene.admin
     pull(checkpoints, 44)
-    assert ask(checkpoints, admin, 44, past_review=True, head_sha=NEWER) == _refusal("not_the_head", head_sha=HEAD)
     set_pull(checkpoints, 44, state="closed")
     assert ask(checkpoints, admin, 44, past_review=True) == _refusal("not_open")
     assert ask(checkpoints, admin, 45, past_review=True) == (404, {"error": "not_found"})
@@ -130,13 +148,91 @@ def test_an_admin_reaches_every_workgroup_of_the_organization(checkpoints: Check
     assert (status, made["state"]) == (200, "open"), made
     status, page = error(admin.browser.get(path, params=query))
     assert (status, [item["id"] for item in page["starts"]]) == (200, [made["id"]])
+    assert audit_rows(desk, store.AUDIT)[-1][3]["by_admin"] is True
+    clock.advance(1)
+    assert error(admin.browser.post(path, json=body)) == _refusal("duplicate")
+    assert audit_rows(desk, store.AUDIT)[-1][3]["by_admin"] is True
     clock.advance(1)
     desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", wg)
     assert error(admin.browser.post(path, json=body)) == (403, {"error": "forbidden"})
+    assert error(admin.browser.get(path, params=query)) == (404, {"error": "not_found"})
     unknown = f"/v1/workgroups/{new_id()}/ci-starts"
     clock.advance(1)
     assert error(admin.browser.post(unknown, json=body)) == (404, {"error": "not_found"})
     assert error(admin.browser.get(unknown, params=query)) == (404, {"error": "not_found"})
+
+
+def test_a_reader_keeps_the_starts_of_their_own_archived_workgroup(checkpoints: Checkpoints) -> None:
+    """The archive closes the way of the admin role alone: a grant in the workgroup reads as before, and a start given
+    with write rights there is no admin's in the audit."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    reviewed(checkpoints, 49)
+    made = ask(checkpoints, scene.writer, 49)[1]
+    assert "by_admin" not in audit_rows(desk, store.AUDIT)[-1][3]
+    before = listed(checkpoints, scene.reader, 49)
+    assert (before[0], [item["id"] for item in before[1]["starts"]]) == (200, [made["id"]])
+    desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", str(scene.wg))
+    assert listed(checkpoints, scene.reader, 49) == before
+
+
+def _reconciled(checkpoints: Checkpoints) -> None:
+    """The reader completes a reconciliation of the repository now, on its own schedule."""
+    clock = checkpoints.outbox.hub.clock
+    query = "UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s"
+    checkpoints.outbox.desk.execute(query, clock(), repo_id(checkpoints))
+    clock.advance(1)
+
+
+@pytest.mark.parametrize("how", ["member", "past review", "rerun"])
+def test_a_start_of_a_head_the_hub_does_not_keep_yet_waits_for_it(checkpoints: Checkpoints, how: str) -> None:
+    """The kept head lags behind GitHub's: the start is stored and audited, no device reads it and nothing ends it,
+    until the reader's next pass names the head. Red on the old state: `409 not_the_head` at once."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    pull(checkpoints, 50)
+    _reconciled(checkpoints)
+    if how == "member":
+        assert ask(checkpoints, scene.writer, 50, head_sha=NEWER) == _refusal("review1_missing")
+        review_row(checkpoints, 50, head=NEWER)
+    asked: dict[str, Any] = {"past review": {"past_review": True}, "rerun": {"rerun": True}}.get(how, {})
+    actor = scene.admin if how == "past review" else scene.writer
+    status, made = ask(checkpoints, actor, 50, head_sha=NEWER, checks=["e2e"], **asked)
+    assert (status, made["state"], made["awaits_head"], made["head_sha"]) == (200, "open", True, NEWER), made
+    assert audit_rows(desk, store.AUDIT)[-1][3]["awaits_head"] is True
+    name = {"past review": "past_review", "rerun": "reruns"}.get(how, "starts")
+    assert device_open(checkpoints)[1][name] == []
+    assert jobs.end_outdated(context_of(checkpoints)) == 0
+    [shown] = listed(checkpoints, scene.writer, 50)[1]["starts"]
+    assert (shown["state"], shown["awaits_head"]) == ("open", True)
+    set_pull(checkpoints, 50, head_sha=NEWER)
+    _reconciled(checkpoints)
+    assert [item["id"] for item in device_open(checkpoints)[1][name]] == [made["id"]]
+    [shown] = listed(checkpoints, scene.writer, 50)[1]["starts"]
+    assert (shown["state"], shown["awaits_head"]) == ("open", False)
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
+
+
+@pytest.mark.parametrize("why", ["observed", "never observed"])
+def test_a_start_of_a_head_that_is_not_the_head_ends(checkpoints: Checkpoints, why: str) -> None:
+    """An observation after the start that still names the other head ends it `not_the_head`, an hour without any
+    `expired`."""
+    pull(checkpoints, 51)
+    _reconciled(checkpoints)
+    status, made = ask(checkpoints, checkpoints.scene.admin, 51, head_sha=NEWER, past_review=True)
+    assert (status, made["awaits_head"]) == (200, True)
+    if why == "observed":
+        _reconciled(checkpoints)
+        state = "not_the_head"
+    else:
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.ci_start SET created_at = created_at - %s", timedelta(seconds=store.OPEN_FOR_S + 1)
+        )
+        checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET reconciled_at = NULL")
+        state = "expired"
+    [shown] = listed(checkpoints, checkpoints.scene.admin, 51)[1]["starts"]
+    assert (shown["state"], shown["awaits_head"]) == (state, False)
+    assert jobs.end_outdated(context_of(checkpoints)) == 1
+    rows = checkpoints.outbox.desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"])
+    assert rows == [(state,)]
 
 
 def outside(checkpoints: Checkpoints, number: int, *, reviewed: bool = False, blockers: int = 0) -> str:
@@ -164,7 +260,7 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     row = outside(checkpoints, 544, reviewed=True)
     named = {"repo": OUTSIDE}
-    assert ask(checkpoints, writer, 544, **named, head_sha=NEWER) == _refusal("not_the_head", head_sha=HEAD)
+    assert ask(checkpoints, writer, 544, **named, head_sha=NEWER) == _refusal("review1_missing")
     status, made = ask(checkpoints, writer, 544, **named, checks=["ci"])
     assert (status, made["repo"], made["state"], made["past_review"]) == (200, OUTSIDE, "open", False), made
     assert ask(checkpoints, writer, 544, **named) == _refusal("duplicate")
@@ -179,6 +275,22 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     desk.execute("UPDATE hub.pull_record_pull SET state = 'closed' WHERE id = %s", row)
     assert ask(checkpoints, writer, 544, **named) == _refusal("not_open")
+
+
+def test_a_start_outside_waits_for_the_hubs_own_read_of_the_row(checkpoints: Checkpoints) -> None:
+    """The record of the head came before the hub kept it (`agent_hub.operations.review_records`): the start counts it
+    and waits, and the next read of the row lets the device take it or ends it."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    row = outside(checkpoints, 547, reviewed=True)
+    desk.execute("UPDATE hub.pull_record SET head_sha = %s WHERE pull_id = %s", NEWER, row)
+    status, made = ask(checkpoints, writer, 547, repo=OUTSIDE, head_sha=NEWER)
+    assert (status, made["awaits_head"]) == (200, True), made
+    assert device_open(checkpoints)[1]["starts"] == []
+    now = checkpoints.outbox.hub.clock()
+    desk.execute("UPDATE hub.pull_record_pull SET head_read_at = %s WHERE id = %s", now, row)
+    assert listed(checkpoints, writer, 547, repo=OUTSIDE)[1]["starts"][0]["state"] == "not_the_head"
+    desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", NEWER, row)
+    assert [item["id"] for item in device_open(checkpoints)[1]["starts"]] == [made["id"]]
 
 
 @pytest.mark.parametrize("recorded", [False, True], ids=["no-record", "merge-blocker"])

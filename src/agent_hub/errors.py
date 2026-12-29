@@ -149,7 +149,6 @@ DETAIL_KEYS = frozenset(
         "holder",
         "until",
         "compared",
-        "head_sha",
     }
 )
 INTERNAL_ERROR = "unavailable"

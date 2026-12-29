@@ -1111,10 +1111,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the command again. An admin of the organization starts the platform's checks without it with "
         "`agent-platform pr ci-start <pull> --head <sha> --past-review`; the audit names that."
     ),
+    ("hub_refused", "ci_start_session"): (
+        "An agent acting as a session of a task starts no checks here; nothing was started. It runs ended checks again "
+        "with its operation `ci.rerun`. A start is ordered by the user, their local agent or their hosted orchestrator "
+        "with this command, an admin's past the missing Review 1 with `--past-review` as well."
+    ),
     ("hub_refused", "not_the_head"): (
-        "The hub keeps another head of the pull request than the one you named; nothing was started. When `kept_head` "
-        "names the head GitHub shows, run the command again with it. When GitHub shows the one you named, the hub has "
-        "not read it yet: run the same command again in a few minutes."
+        "The head of the pull request moved, or the hub does not know its newest one yet; nothing was started. Run "
+        "the command again in a few minutes."
     ),
     ("hub_refused", "ci_start_no_task"): (
         "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "

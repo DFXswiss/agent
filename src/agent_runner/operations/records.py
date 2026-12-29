@@ -443,11 +443,15 @@ async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> d
 
 async def pull_read(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> tuple[str, str] | None:
     """The task's newest succeeded `github.get_pull_request` of the pull request **on this device** and the head it
-    showed (`REFERENCES`), one range of the index `operation_pull_state`; None without one."""
+    showed (`REFERENCES`), one range of the index `operation_pull_state`; None without one. A read the hub hears nothing
+    of (`contexts.involvement`, `skipped`: an earlier read of the session showed the same head) proves nothing there,
+    so the earlier one is named."""
     cur = await conn.execute(
-        "SELECT id::text, result->'head'->>'sha' FROM runner.operation WHERE type = 'github.get_pull_request'"
-        " AND state = 'succeeded' AND lower(params->>'repo') = lower(%s) AND (params->>'number') = %s"
-        " AND task_id = %s AND result->'head'->>'sha' IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+        "SELECT o.id::text, o.result->'head'->>'sha' FROM runner.operation o WHERE o.type = 'github.get_pull_request'"
+        " AND o.state = 'succeeded' AND lower(o.params->>'repo') = lower(%s) AND (o.params->>'number') = %s"
+        " AND o.task_id = %s AND o.result->'head'->>'sha' IS NOT NULL AND NOT EXISTS (SELECT 1"
+        " FROM runner.context_pr_involvement i WHERE i.operation_id = o.id AND i.state = 'skipped')"
+        " ORDER BY o.created_at DESC LIMIT 1",
         (repo, str(number), task_id),
     )
     row = await cur.fetchone()

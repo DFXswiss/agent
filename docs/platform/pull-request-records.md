@@ -159,9 +159,11 @@ A record has two halves.
   The right to give a record stays with the row's task and the tasks of the organization's admins.
   A verdict of a session of any other task is accepted without a record (`other_task`), names the row's task, and its review stays a comment.
   A record an admin's task gives past the row's task is stored and decides as one of the row's task, and its audit row names both ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
-  Another head than the kept one refuses nothing before a read of GitHub decided it, also in a core repository (ADR-4405).
-  The hub takes the head from the session's own `github.get_pull_request`, which the runner names with the record, or reads the pull request itself while the runner sends the registration again.
-  A verdict is refused `stale_head`, with the kept head, when a read after it came does not name its head, or when the hub cannot read the pull request in time.
+  Another head than the kept one refuses nothing by itself, also in a core repository, and no verdict makes anybody read GitHub (ADR-4405).
+  Outside the core repositories an accepted verdict takes the head from the session's own finished `github.get_pull_request` of the same pull request, which the runner names with the record.
+  Without one the runner sends the registration again until an observation the hub makes on its own schedule names a head.
+  When that is another one, the verdict is refused `stale_head`, with the kept head.
+  After 3 minutes without such an observation the record is stored at the head it names, and it counts for nothing until the hub keeps that head.
   The session then reads the pull request, and gives the verdict once more only when GitHub still names its head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two only while `records_decide` is on, which is turned on in the one activation, so a review is never counted from a record and from a comment.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
@@ -769,7 +771,7 @@ Clear columns only; every text is a sealed event.
 - `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
   From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), and the counts of open merge blockers and to-dos left.
-  It never takes them from a review, but the head from a read of GitHub that is newer than the row's own ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
+  It never takes them from a review, but the head from a read of GitHub, the hub's own or one of the session that gives an accepted verdict, that is newer than the row's own ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
@@ -915,8 +917,10 @@ Every switch stays off until the one activation turns them on together; no step 
   Within one run of the controller it starts a check that already has a run on the head only when that run ended `error` or `cancelled` or, as a heavy check, `failure`, unless the start is a member's rerun (`rerun`), which runs the checks it names again whatever their end was ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29).
   After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error` or `cancelled`.
   On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
-  Only an admin's explicit start (`past_review`) passes over that missing Review 1, for exactly that head and audited as such ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
-  The action serves a pull request outside the core repositories from its row as well, and an admin gives it in every workgroup of the organization.
+  Only an admin's explicit start (`past_review`) passes over that missing Review 1, for exactly the checks it orders of exactly that head and audited as such ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
+  An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
+  The action serves a pull request outside the core repositories from its row as well, and an admin gives it in every workgroup of the organization that is not archived.
+  A start of another head than the kept one waits until the hub keeps that head, and it ends as `not_the_head` once a later observation of the hub names another.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
   The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` starts its heavy checks by itself only while the pull request is no draft or carries the label `ci` ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
   On a draft without `ci` it starts none, and there the action still starts the checks it names.
@@ -931,7 +935,7 @@ Every switch stays off until the one activation turns them on together; no step 
 - All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates, pushes to or rebases through the platform, from the registrations of `github.create_pull_request`, `github.push` and `github.rebase`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), and the counts of open merge blockers and to-dos left.
-  It never takes them from a review, but the head from a read of GitHub that is newer than the row's own ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
+  It never takes them from a review, but the head from a read of GitHub, the hub's own or one of the session that gives an accepted verdict, that is newer than the row's own ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
   It records them like those of the core repositories.
   Their workflows run on their own triggers, and a person marks such a pull request ready and merges it (section "Light checks, Ready and the prompts outside the core repositories").
   The owner decided that this step goes on first without the hub's own access to those repositories; that access follows later behind a switch of its own.
@@ -946,7 +950,7 @@ Every switch stays off until the one activation turns them on together; no step 
   #2399 is merged, and the owner decided that the switch `pull_records_all_repositories` goes on without waiting for the hub's own access to those repositories.
   With the switch on a review of such a pull request is stored as a record.
   Without a row it is accepted without a record as `not_core`, and from a session of another task than the row's and of no admin as `other_task`; either way it stays a comment.
-  At a head a read of GitHub did not name it is refused as `stale_head`, at a head whose last read by the hub found no changed file as `no_change_yet`, and a second one of the same run as `review_recorded`.
+  At another head than a later read of the hub named it is refused as `stale_head`, at a head whose last read by the hub found no changed file as `no_change_yet`, and a second one of the same run as `review_recorded`.
   A `task_todo` finding of such a record opens a to-do of the row's task while `finding_classes` and `task_todos` are on (section "What a review does with the list").
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
   The first page of the records of the pull request names the row with its head and counts and the records of that head, wherever they lie in the history, and its findings and to-dos come through the same calls as those of a core repository.

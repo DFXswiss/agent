@@ -110,7 +110,7 @@ def test_a_bad_head_or_name_is_refused_before_anything_is_sent(
     assert not [r for r in hub.requests if r.path.endswith("/ci-starts")]
 
 
-@pytest.mark.parametrize("reason", ["not_open", "not_the_head", "review1_missing", "duplicate"])
+@pytest.mark.parametrize("reason", ["not_open", "review1_missing", "duplicate"])
 def test_the_hubs_refusal_comes_as_it_is(tool: Tool, hub: HubFake, wg: str, reason: str) -> None:
     serve(
         hub,
@@ -126,15 +126,27 @@ def test_the_hubs_refusal_comes_as_it_is(tool: Tool, hub: HubFake, wg: str, reas
     assert shown == ("hub_refused", "conflict", 409, reason)
 
 
-def test_not_the_head_names_the_head_the_hub_keeps(tool: Tool, hub: HubFake, wg: str) -> None:
-    """ADR-4405: `kept_head` tells a wrong SHA from a hub that lags; anything that is no SHA is left out."""
+def test_a_refused_session_is_told_who_may_start_checks(tool: Tool, hub: HubFake, wg: str) -> None:
+    """ADR-4405: the refusal of an agent acting as a session names the way the user's own agents have."""
+    serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", 403, {"error": "mode_needs_instruction"})
+    found = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--past-review", "--wg", wg)[1]
+    shown = (found["error"], found["hub_error"], found["status"], found["reason"])
+    assert shown == ("hub_refused", "mode_needs_instruction", 403, cistart.SESSION)
+    told = NEXT_FOR_REASON[("hub_refused", cistart.SESSION)]
+    assert found["next"] == told
+    assert all(word in told for word in ("local agent", "hosted orchestrator", "--past-review", "ci.rerun"))
+    serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", 403, {"error": "forbidden"})
+    assert "reason" not in tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]
+
+
+def test_a_start_that_waits_for_its_head_says_so(tool: Tool, hub: HubFake, wg: str) -> None:
     path = f"/v1/workgroups/{wg}/ci-starts"
-    for head, shown in (("b" * 40, "b" * 40), ("nope", None), (None, None)):
-        detail = {"reason": "not_the_head", **({} if head is None else {"head_sha": head})}
-        serve(hub, "POST", path, 409, {"error": "conflict", "detail": detail})
-        found = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]
-        assert (found["reason"], found.get("kept_head")) == ("not_the_head", shown)
-        assert found["next"] == NEXT_FOR_REASON[("hub_refused", "not_the_head")]
+    for awaits, words in ((True, "takes it once the hub keeps this head"), (False, "takes it on its next poll")):
+        serve(hub, "POST", path, 200, start(awaits_head=awaits))
+        assert words in tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]["lines"][1]
+        serve(hub, "GET", path, 200, {"starts": [start(awaits_head=awaits)], "cut": False})
+        [line] = tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]["lines"]
+        assert line.endswith(" awaits_head") is awaits
 
 
 def test_an_admins_start_past_the_review_rule(tool: Tool, hub: HubFake, wg: str) -> None:

@@ -711,7 +711,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   record starts it - and the head's page shows `held`; no VM is asked for.
   The label `ci` does not lift that hold, and a new head needs its own Review 1
   comment, or a Review 1 record of its own or carried over by the hub (`docs/a38.md`, section "Review records").
-  An admin of the organization passes over it for one head with `agent-platform pr ci-start <pull request> --head <sha> --past-review` ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)): the log says `ci.review_passed_over`, and the hub's audit `pr.ci_start` names `passed_over`.
+  An admin of the organization passes over it for the checks they order of one head with `agent-platform pr ci-start <pull request> --head <sha> --past-review` ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)): the log says `ci.review_passed_over`, and the hub's audit `pr.ci_start` names `passed_over`.
   Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
   The exception (2026-12-26): where the review records decide, a clean Review 1 record of the current head starts its light checks on the next poll, on a draft without the label as well, and nobody sets `ci` there.

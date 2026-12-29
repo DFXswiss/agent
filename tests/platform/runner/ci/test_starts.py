@@ -377,19 +377,23 @@ def test_the_reruns_are_relayed_apart_with_their_workgroup() -> None:
 
 
 def test_the_starts_past_the_review_rule_are_relayed_apart() -> None:
-    """ADR-4405: an admin's start stands in the form of a start in a list of its own, after the others and within the
-    same bound of `STARTS_MAX`; a hub from before the list sends none."""
+    """ADR-4405: an admin's start stands with its workgroup in a list of its own, also without names (every heavy
+    check), after the others and within the same bound of `STARTS_MAX`; one without a workgroup is dropped, and a hub
+    from before the list sends none."""
     hub, clock = FakeHub(), [0.0]
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
-    past = {**ITEM, "id": START[:-1] + "5"}
+    past = {**ITEM, "id": START[:-1] + "5", "wg_id": START[:-1] + "9", "checks": []}
+    broken = [{**past, "head_sha": "nope"}, {**past, "wg_id": "nope"}, ITEM, "nope"]
     hub.answers = [
-        {"starts": [ITEM], "automatic": [], "past_review": [past, {**past, "head_sha": "nope"}], "cut": False},
+        {"starts": [ITEM], "automatic": [], "past_review": [past, *broken], "cut": False},
         {"starts": [ITEM], "automatic": [], "past_review": [past] * 30, "cut": True},
         {"starts": [ITEM], "automatic": [], "cut": False},
     ]
     found = asyncio.run(area.handle("starts", {}))
     assert [start["id"] for start in found["starts"]] == [START]
-    assert [start["id"] for start in found["past_review"]] == [past["id"]]
+    assert [(start["id"], start["wg_id"], start["checks"]) for start in found["past_review"]] == [
+        (past["id"], past["wg_id"], [])
+    ]
     assert len(asyncio.run(area.handle("starts", {}))["past_review"]) == STARTS_MAX - 1
     assert asyncio.run(area.handle("starts", {}))["past_review"] == []

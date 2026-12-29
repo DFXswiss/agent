@@ -1,15 +1,15 @@
-"""The verdicts that wait for a read of GitHub (ADR-4405): a review record that names another head than the hub keeps.
+"""When each verdict that waits for an observation of the hub first came (ADR-4405): a review record that names another
+head than the hub keeps.
 
-The head the hub keeps may lag behind GitHub's, so another head alone never refuses a record. The registration asks the
-hub's reader for the pull request and is answered `503 unavailable` with `Retry-After` (`errors.busy`): nothing is
-stored, no request waits for GitHub (ADR-1191), and the runner sends the same registration again. A read that began
-after the verdict first came decides it: the head it names is the kept one then, and a verdict of another one is
-`stale_head`.
+The head the hub keeps may lag behind GitHub's, so another head alone never refuses a record. The registration is
+answered `503 unavailable` with `Retry-After` (`errors.busy`): nothing is stored, no request waits for GitHub
+(ADR-1191), nothing is read because of it (KONZEPT E-93), and the runner sends the same registration again. A read the
+hub's background synchronizer began on its own schedule after the verdict first came decides it, or the bounded wait
+ends (`agent_hub.operations.review_records`).
 
 `FIRST` keeps when each waiting verdict first came, by its operation and in the hub's own time, so no device's clock
-decides; `ROWS` the rows of `hub.pull_record_pull` the reader reads first in its next pass
-(`agent_hub.records.outside_read`). Both live in the memory of the one hub process: after a restart a verdict waits
-anew, and the runner's own deadline bounds that.
+decides. It lives in the memory of the one hub process: after a restart a verdict waits anew, and the runner's own
+deadline bounds that.
 """
 
 from __future__ import annotations
@@ -41,17 +41,6 @@ class Times:
                 del self._first[min(self._first, key=lambda key: self._first[key])]
             return self._first.setdefault(ident, now)
 
-    def waiting(self) -> list[UUID]:
-        """Every entry, the oldest first."""
-        with self._lock:
-            return sorted(self._first, key=lambda key: self._first[key])
-
-    def drop(self, ident: UUID) -> None:
-        with self._lock:
-            self._first.pop(ident, None)
-
 
 FIRST = Times()
 """When each waiting verdict first came, by its operation."""
-ROWS = Times()
-"""The rows of `hub.pull_record_pull` a waiting verdict asks the reader for."""

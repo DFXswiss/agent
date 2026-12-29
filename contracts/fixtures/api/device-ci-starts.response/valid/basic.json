@@ -62,6 +62,7 @@
   "past_review": [
     {
       "id": "0193002d-0000-7000-8000-00000000002e",
+      "wg_id": "0193002d-0000-7000-8000-000000000005",
       "repo": "dfxswiss/other",
       "number": 10,
       "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
