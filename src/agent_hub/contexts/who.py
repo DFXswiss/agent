@@ -37,9 +37,9 @@ first `took_part.MADE_MAX` candidates in the order the client weighs them - thos
 the links of persons, the oldest first. The links themselves stand on every page. With it `limit=0` asks for that alone,
 without a task of the page. `sort=oldest` asks for the page in the order the other way round.
 
-`POST /v1/me/pr-involvement` with a body `{at, before, limit, made, sort}` answers the same page for up to `PLACES_POSTED`
-tags: an address carries no more than the `PLACES_MAX` of the `GET`, and a pull request read in several requests has no
-order and no total. It writes nothing but its audit row.
+`POST /v1/me/pr-involvement` with a body `{at, before, limit, made, sort}` answers the same page for up to
+`PLACES_POSTED` tags: an address carries no more than the `PLACES_MAX` of the `GET`, and a pull request read in several
+requests has no order and no total. It writes nothing but its audit row.
 """
 
 from __future__ import annotations
