@@ -601,7 +601,7 @@ function Linked({
               label={t('pulls.one.linked.why')}
               items={reasons.map((reason) => ({
                 id: reason,
-                label: t(`pulls.unknown.${reason}`),
+                label: t(`pulls.unknown.reason.${reason}`),
                 to: open({ [HELD_KEY]: UNKNOWN, [REASON_KEY]: reason }),
                 count: counts?.unknownReasons?.[reason],
               }))}

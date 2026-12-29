@@ -13,9 +13,9 @@
 // The hub filters, orders and counts (`core/pulls/queries.ts`). The one number of a list is the total the hub stored for
 // exactly its filters, in the introduction; where it stores none the page shows no number, and it never counts its
 // rows. Further rows come while scrolling. Search text never leaves the browser (D-796-4), so the search takes the rows
-// that are read and reads on. These pages have no defaults: a filter the address does not name is "All", and every link names both
-// (`useNamedChoices`). With the feature off the pages stay as they were (`PullsAllScreen`, `PullsObligationsScreen`,
-// `PullsPeopleScreen`).
+// that are read and reads on. These pages have no defaults: a filter the address does not name is "All", and every link
+// names both (`useNamedChoices`). With the feature off the pages stay as they were (`PullsAllScreen`,
+// `PullsObligationsScreen`, `PullsPeopleScreen`).
 import { type ReactNode, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { addressWith, SORT_KEY, withAddress } from '../../../core/calm/query';
@@ -254,7 +254,7 @@ function HubUnknown({ scope }: { readonly scope: PullsScope }) {
       {
         key: REASON_KEY,
         label: t('pulls.unknown.filter'),
-        options: UNKNOWN_REASONS.map((value) => ({ value, label: t(`pulls.unknown.${value}`) })),
+        options: UNKNOWN_REASONS.map((value) => ({ value, label: t(`pulls.unknown.reason.${value}`) })),
       },
     ],
     [t],

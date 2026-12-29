@@ -1054,7 +1054,7 @@ describe('paste a pull-request address', () => {
 });
 
 describe('task tab', () => {
-  it('waits for the task row, then lists its links and links to the task', async () => {
+  it('waits for the task row, then lists its links without naming the task again', async () => {
     const t = await taskWorld();
     base(t, []);
     const link = await sealedRow(t, { task: TASK, ref: A });
@@ -1068,10 +1068,8 @@ describe('task tab', () => {
     act(() => putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]));
     const panel = await screen.findByTestId('task.pulls');
     await waitFor(() => expect(within(panel).getAllByTestId('pulls.item')).toHaveLength(2));
-    // the tab's rows are the prototype's pull request table: its column "Task" names the task itself, every action
-    // ("Fix conflicts" too) stands in the row's menu
-    for (const task of within(panel).getAllByTestId('pulls.task'))
-      expect(task).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    // the tab belongs to the task, so no row names it again; every action ("Fix conflicts" too) stands in the row's menu
+    expect(within(panel).queryByTestId('pulls.task')).toBeNull();
     expect(within(panel).queryByTestId('pulls.link.task')).toBeNull();
     expect(within(panel).queryByTestId('pulls.fix')).toBeNull();
     const fixable = within(panel)
@@ -2110,7 +2108,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const items = await twelve(t);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
     const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
-    expect(await screen.findByTestId('pulls.all.title')).toHaveTextContent('All pull requests of');
+    expect(await screen.findByTestId('pulls.all.title')).toHaveTextContent('Open pull requests linked to tasks of');
     await waitFor(() => expect(shown()).toHaveLength(12));
     // the default order is the landing page's: what needs a person first
     expect(shown().slice(0, 5)).toEqual(['o/r#2', 'o/r#4', 'o/r#5', 'o/r#3', 'o/r#1']);
