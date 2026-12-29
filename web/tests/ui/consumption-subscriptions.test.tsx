@@ -243,6 +243,22 @@ describe('the subscriptions of every session', () => {
     },
   );
 
+  it('says nothing of the subscriptions when the only one that served has no address, never that there was none', async () => {
+    await world(() =>
+      body(
+        {
+          access: 'subscription',
+          current: null,
+          served: [{ ...served(OTHER, STRANGER, 10, 1), address: null }],
+          unattributed_tokens: 5,
+        },
+        undefined,
+      ),
+    );
+    await screen.findAllByTestId('consumption.session.row');
+    expect(line(MAIN)).toHaveTextContent(/^5 tokens without a subscription$/);
+  });
+
   it('names an own record it cannot read by its record ID, and a session that never started', async () => {
     const t = await credWorld();
     setPhase(t.store, 'unlocked');
