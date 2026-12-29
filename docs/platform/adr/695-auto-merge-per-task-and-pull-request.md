@@ -394,9 +394,14 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The hub keeps the decision only when it handed an attempt to the executor and nothing is left for a device to carry out or say (no Ready, no start of the light checks, no notice); any other decision is rolled back and left to the next report.
    The Ready of a draft stays with the report until WP-29b ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), #1939) moves it to the hub.
    A report tries at most `store.HAND_OVERS_PER_REPORT` hand-overs; the hub's own pass has its own bound (`hubdecide.HAND_OVERS_PER_PASS`, with `SCAN_LIMIT` pull requests and links read, of each pull request its `ROWS_PER_PULL` newest task links, and `DECIDE_PER_PASS` decided per pass), and its audit rows name the actor `hub`.
+   The links of those pull requests are read by key, one probe per row in a fixed order: the task links of a pull request, their involvement, then the link and its state, so the read stays below 100 ms also on tables without statistics (#4109).
    Amended on 2026-12-28 by the owner's rule that the hub always merges at once: the hub decides a waiting link again as soon as its last condition turns true, without a device and without new facts.
    It takes the end of an attempt its executor carried out (`_ENDED_ATTEMPT`: a link `merging` whose request ended) and keeps that decision when it carries nothing else for a device than the notice of the outcome (`_outcome_only`).
+   It takes only the outcome of an attempt that the state locked for the decision shows as handed over before (`_handed_before`), so an `outdated` answer of the hub's queue to a first order is no outcome (Review 2 of #3843).
+   A decision whose order never reached the executor is rolled back, whatever else it took (`_unhanded_order`), so the pass never counts a refusal of its own queue, never stops a link for one, and counts only orders that reached the executor.
    The notice of such an outcome (`merged`, `refused`, `stopped`) is kept with the link's state (`untold`, migration `20261228174507_auto_merge_untold`), and the link stays assigned until the device's next report hands it to the session, exactly once.
+   A report with the reason `unopened` neither hands the kept notice over nor consumes it, because a device that cannot open the link hands no tell to the session (`Report.unopened`, Review 2 of #3843).
+   A report whose answer is lost after the hub committed it still consumes the notice, because this protocol has no receipt yet.
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
@@ -405,6 +410,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Such writes are the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    `TRIED_SECONDS` stays the safety net for what no write announces.
    Pull requests whose links the hub leaves alone on their build come after all others in the scan (`_TRIED_PULL`), so more than `SCAN_LIMIT` of them never hide a ready one.
+   Since Review 2 of #3843 a pull request comes last only once a pass examined it in full on that build (`TRIED_PULLS`): every link of it to decide was decided without an order, or it had none.
+   So one remembered link never puts back a ready link of the same pull request, and finished pull requests with only stopped, merging or ended links never fill the scan.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
