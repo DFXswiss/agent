@@ -12,10 +12,10 @@
 # that branch. GitHub does not evaluate the check run of a dispatched run for a required check, so a dispatched run
 # reports its result in its last step as the commit status `release source branch` on the commit it checked, which the
 # rulesets of staging and main evaluate (integration 15368, GitHub Actions, as for the status `release gate`); a
-# `pull_request` run reports through its check run alone, but for a replaced head (below). Marking the draft ready for review starts no run: the result
-# of its head stands already. A status belongs to the commit, like a check run, not to one pull request: another pull
-# request with exactly the release head carries the release's own commit, and its own `pull_request` run fails it where
-# GitHub starts one (a check run and a status of one name must both pass).
+# `pull_request` run reports through its check run alone, but for a replaced head (below). Marking the draft ready for
+# review starts no run: the result of its head stands already. A status belongs to the commit, like a check run, not to
+# one pull request: another pull request with exactly the release head carries the release's own commit, and its own
+# `pull_request` run fails it where GitHub starts one (a check run and a status of one name must both pass).
 #
 # The first step reads the facts of the pull request fresh from GitHub (`gh api`), not from the event: its state, base,
 # head repository, head branch, head commit and author. It fails unless the pull request is open, its head is develop
