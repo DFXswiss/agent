@@ -364,6 +364,7 @@ def _writer_tokens(lifetime: float, now: list[float], calls: list[str]) -> githu
 
     def github(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            assert found is not None
             granted = found.credentials.installation_id
             return httpx.Response(200, json={"id": granted, "permissions": dict(WRITE), "suspended_at": None})
         calls.append(request.url.path)

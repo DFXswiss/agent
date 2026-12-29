@@ -262,7 +262,8 @@ def test_a_token_minted_while_the_check_reads_the_withdrawal_is_dropped_when_the
         checked = pool.submit(made.verify_further)
         assert asking.wait(10)  # the check holds no lock while it asks GitHub
         minted = pool.submit(made.writer_token, "merge", GIFT, tenant=TENANT)
-        wait([minted, checked], timeout=20)
+        both: list[Future[Any]] = [minted, checked]
+        wait(both, timeout=20)
     minted.result()  # the mint itself succeeded: GitHub gave the token before the withdrawal
     assert isinstance(checked.result()[GIFTS.installation_id or 0], Further)
     assert GIFTS.installation_id not in _merge_keys(made)
