@@ -1501,6 +1501,10 @@ path is removed only after every running session moved over by itself.
    Since pull request #4309 the database holds the rule against the hub code of before as well: a confirmation names the generation it ends (`confirmed_generation`), and a trigger skips one that does not (hub migration `20261229090300_renewal_proof`).
    The code of before confirms by sender, record and version alone, so during a deployment or after a rollback it could have ended the renewal of the next login.
    A skipped confirmation costs a repeated one, a wrong one costs the login; for the same reason the migration opens again, once, the confirmed rows it cannot assign to one generation.
+   An executor that takes a row opened again never writes an older access token over a newer one: when the provider kept the refresh token and the record was renewed again since, the row ends as `superseded` (`renewal.outdated`).
+   The trigger also skips the confirmations of the hub code of pull request #4294, which chooses its rows by the generation but does not store the name.
+   So after a rollback to that code a hand-over with a generation stays listed although it ended; eight such rows fill an executor's page, and later hand-overs wait until the new hub is back.
+   No token is lost meanwhile: the runner device keeps its row until it is told `confirmed`, and the executor's confirmations count again once the new hub runs.
    The hub knows the kind of a renewal before it stores it: a generation that is the present record's has that record's kind, and where nobody can be listed the renewal the hub answers `handed: false`.
    **Not yet,
     and where:** the platform key's spend and the DFX key issuer stay on

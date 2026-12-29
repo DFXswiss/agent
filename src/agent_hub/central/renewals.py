@@ -48,7 +48,8 @@ holds a key; it checks the signature with the sender's public key.
   record's when the generation is that record's, and else the one an earlier copy of the generation was stored with.
   Without either it is the present record's as well, unless a removed record of the same ID was of another kind: then
   the renewal may be of that one and the kind is unknown (null). Such a copy goes only to an executor that takes every
-  kind. A copy stored without a kind gets it with the next hand-over that knows it.
+  kind. A copy stored without a kind gets it with the next hand-over that knows it; a copy that has one is not
+  locked, and those that change are locked in the order of `confirm` (`_LOCKED`).
 - **Confirm** (`confirm`, `POST /v1/device/renewal-handovers/confirm`, the executor that holds the copy - addressed to
   it and sealed to its valid certification, else `404 not_found`):
   `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists),
@@ -103,6 +104,12 @@ _OTHER_KIND = (
 )
 """Whether a record of an ID was removed that was of another kind: one probe of the partial index over the removed
 credential records (`records.removed`)."""
+_LOCKED = (
+    "WITH own AS (SELECT id FROM hub.renewal_handover"
+    " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND {rows} ORDER BY id FOR UPDATE) "
+)
+"""The copies of one hand-over a statement changes, locked by their ID: the one order of every statement that changes
+several of them, so a hand-over and a confirmation at the same time wait for each other and never deadlock."""
 
 
 def _kind(
@@ -168,7 +175,8 @@ def hand_over(
         return dict(NOT_CENTRAL)
     sender_key = records.device_key(connection, device)
     taken = added = 0
-    for item in items:
+    there: list[tuple[UUID, int]] = []  # the copies stored before, by executor and certification
+    for item in sorted(items, key=lambda item: str(item["device"])):  # one order for two requests at once
         recipient = UUID(item["device"])
         seq = certified_seq(connection, recipient, root_key) if recipient in recipients else None
         if seq is None or item["seq"] != seq:
@@ -189,12 +197,12 @@ def hand_over(
                 )
         except CryptoError as error:
             raise HubError(error.code) from None
-        written = connection.execute(
-            "INSERT INTO hub.renewal_handover AS h (id, device_id, executor_id, executor_seq, subscription_id,"
-            " owner_id, base_version, sealed, sig, created_at, kind, generation, generation_sig)"
+        inserted = connection.execute(
+            "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
+            " base_version, sealed, sig, created_at, kind, generation, generation_sig)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (device_id, subscription_id, base_version, generation, executor_id, executor_seq)"
-            " DO UPDATE SET kind = EXCLUDED.kind WHERE h.kind IS NULL AND EXCLUDED.kind IS NOT NULL RETURNING id",
+            " DO NOTHING RETURNING id",
             (
                 uuid7(),
                 device,
@@ -212,9 +220,29 @@ def hand_over(
             ),
         ).fetchone()
         taken += 1
-        added += written is not None
+        if inserted is None:
+            there.append((recipient, seq))
+        else:
+            added += 1
     if not taken:
         raise HubError("params_invalid")
+    if there and kind is not None:
+        added += connection.execute(
+            _LOCKED.format(
+                rows="generation IS NOT DISTINCT FROM %s AND kind IS NULL"
+                " AND (executor_id, executor_seq) IN (SELECT * FROM unnest(%s::uuid[], %s::bigint[]))"
+            )
+            + "UPDATE hub.renewal_handover h SET kind = %s FROM own WHERE h.id = own.id",
+            (
+                device,
+                subscription,
+                base_version,
+                generation,
+                [recipient for recipient, _seq in there],
+                [seq for _recipient, seq in there],
+                kind,
+            ),
+        ).rowcount
     if added:
         _audit(
             connection,
@@ -316,10 +344,10 @@ def confirm(
         ).rowcount
     else:
         changed = connection.execute(
-            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
-            " confirmed_generation = %s WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
-            " AND generation IS NOT DISTINCT FROM %s AND confirmed_at IS NULL",
-            (now, executor, outcome, generation, sender, subscription, base_version, generation),
+            _LOCKED.format(rows="generation IS NOT DISTINCT FROM %s AND confirmed_at IS NULL")
+            + "UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
+            " confirmed_generation = %s FROM own WHERE h.id = own.id",
+            (sender, subscription, base_version, generation, now, executor, outcome, generation),
         ).rowcount
     if changed:
         _audit(

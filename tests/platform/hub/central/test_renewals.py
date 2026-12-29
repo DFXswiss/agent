@@ -11,6 +11,7 @@ agent program, primary and further."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from agent_hub.usage import polling
 from tests.platform.hub.central.test_central import central_state, certificate, features, join, post, root_public
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
 
 Json = dict[str, Any]
@@ -1086,6 +1088,54 @@ def test_a_copy_stored_without_a_kind_gets_it_with_the_next_hand_over(
     assert len(desk.audit("renewal_handover.put")) == (2 if expected else 1)
     assert handed_and_listed(desk, runner, executor, present) is expected
     assert len(desk.audit("renewal_handover.put")) == (2 if expected else 1)  # the same again changes nothing
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("lower_first", [True, False], ids=["lower-id-first", "higher-id-first"])
+def test_a_hand_over_and_a_confirmation_lock_the_copies_in_one_order(
+    desk: Desk, pair: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch, kind: str, lower_first: bool
+) -> None:
+    """Two executors hold a copy without a kind, stored in either order of their IDs. While another transaction holds
+    the lower one, a hand-over that names their kind and a confirmation both wait for it without holding the higher
+    one, so neither can wait for the other in a circle."""
+    runner, executor = pair
+    pool = desk.hub.pool
+    record = further(desk, desk.scene.writer, kind)
+    second, _ = desk.fleet.platform_device()
+    join(desk, second)
+    for device in (executor, second):
+        name(desk, device)
+    lower, higher = sorted((uuid7(), uuid7()), key=str)
+    given = iter((lower, higher) if lower_first else (higher, lower))
+    items = [sealed(desk, runner, device, record) for device in (second, executor)]
+    with monkeypatch.context() as patch:
+        patch.setattr(renewals, "uuid7", lambda: next(given))
+        assert hand(desk, runner, record, items).json() == WAITING
+    desk.world.rows("UPDATE hub.renewal_handover SET kind = NULL RETURNING id")
+    of_executor = "SELECT id::text FROM hub.renewal_handover WHERE executor_id = %s"
+    [(mine,)] = desk.world.rows(of_executor, executor.id)
+    confirmation = {"handover_id": mine, "outcome": "written"}
+    works: list[Callable[[], Any]] = [
+        lambda: hand(desk, runner, record, items),
+        lambda: desk.client(executor).post(f"{HANDOVERS}/confirm", json=confirmation),
+    ]
+    with ThreadPoolExecutor(len(works)) as threads:
+        with pool.connection() as holder, holder.transaction():
+            holder.execute("SELECT 1 FROM hub.renewal_handover WHERE id = %s FOR UPDATE", (lower,))
+            running = []
+            for count, work in enumerate(works, 1):
+                running.append(threads.submit(work))
+                until_waiting(pool, count, what="the hand-over or the confirmation")
+                with pool.connection() as probe:
+                    free = "SELECT 1 FROM hub.renewal_handover WHERE id = %s FOR UPDATE SKIP LOCKED"
+                    assert probe.execute(free, (higher,)).fetchone() == (1,)
+        handed, confirmed = (found.result(timeout=30) for found in running)
+    assert (handed.status_code, handed.json()["handed"], confirmed.status_code) == (200, True, 200)
+    assert kinds_stored(desk) == [kind, kind]
+    assert [row[4] for row in stored(desk)] == ["written", "written"]
+    puts = desk.world.rows("SELECT detail ->> 'executors' FROM hub.audit WHERE action = 'renewal_handover.put'")
+    assert puts == [("2",), ("2",)]  # the copies stored, then the copies that got their kind
+    assert len(desk.audit("renewal_handover.confirm")) == 1
 
 
 @KIND_CHANGE
