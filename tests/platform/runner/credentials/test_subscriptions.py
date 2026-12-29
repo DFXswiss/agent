@@ -6,7 +6,6 @@ login of this device (keeping name, note and use) and re-sealed under the newest
 from __future__ import annotations
 
 import asyncio
-import functools
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -1136,15 +1135,27 @@ def test_a_record_the_owners_list_no_longer_names_is_gone_under_its_owner_too(
 
 
 @EVERY_KIND
-@EITHER_CACHE
+@pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
 @pytest.mark.parametrize("held", [False, True], ids=["new", "held"])
 @pytest.mark.parametrize("stored", [False, True], ids=["read-under-way", "being-stored"])
+@pytest.mark.parametrize("way", ["owner", "id", "kind-unknown"])
 def test_a_read_that_began_before_a_list_without_the_record_stores_nothing(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, stored: bool, held: bool
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, stored: bool, held: bool, way: str
 ) -> None:
     """The list comes while the answer is on its way, or right when the transaction that stores it ends, unseen by
     whoever looked for copies. Whether this device `held` the login before or not, nothing stays; the sessions that hold
-    it hear of it, by the listeners of a purge or, for a further record of the first program, by the pool."""
+    it hear of it, by the listeners of a purge or, for a copy by ID of the first program, by the pool."""
+    under = way == "owner" or (primary and kind != KIND)  # where the record is cached
+    if way == "owner" and not primary:
+        pytest.skip("the owner's read answers the primary record alone")
+
+    async def fetched(env: Env, record: str) -> None:
+        if way == "owner":
+            await cache.fetch(env.context, ALICE, kind)
+        elif way == "id":
+            await subscriptions.fetch(env.context, record, kind)
+        else:
+            await subscriptions.fetch_named(env.context, record)
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -1158,16 +1169,16 @@ def test_a_read_that_began_before_a_list_without_the_record_stores_nothing(
             purged.append((owner, of, gone))
 
         cache.subscribe(env.context, told)
-        read = functools.partial(_read, env, record, kind, primary=primary)
         if held:
-            assert await read() == 1
+            await fetched(env, record)
+            assert await _held(env, record, kind, primary=under) == 1
 
         async def late(*args: Any, **options: Any) -> Any:
             answer = await request(*args, **options)
             monkeypatch.setattr(client, "request", request)
             hub.served.clear()
             env.hub.records.pop((ALICE, kind), None)
-            if held and primary:  # the list waits for the read under way before it asks for the owner again
+            if held and under:  # the list waits for the read under way before it asks for the owner again
                 syncs.append(asyncio.create_task(subscriptions.sync_owner(env.context, ALICE, kind)))
                 while not cache._lists(env.context):
                     await asyncio.sleep(0)
@@ -1185,21 +1196,24 @@ def test_a_read_that_began_before_a_list_without_the_record_stores_nothing(
         else:
             monkeypatch.setattr(client, "request", late)
         with pytest.raises(RecordRefused, match="version_conflict"):
-            await (cache.fetch(env.context, ALICE, kind) if primary else subscriptions.fetch(env.context, record, kind))
+            await fetched(env, record)
         await asyncio.gather(*syncs)
         assert ALICE in cache.unread(env.context)
         for own in (True, False):
             assert await _held(env, record, kind, primary=own) is None
-        assert (record in [gone for *_, gone in purged]) is ((held or stored) and (primary or kind != KIND))
+        assert (record in [gone for *_, gone in purged]) is ((held or stored) and (under or kind != KIND))
 
     run(store_dsn, body)
 
 
 @EVERY_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("deleted", [False, True], ids=["not-read", "deleted"])
 def test_a_login_stored_while_the_owners_list_is_on_its_way_stays(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, deleted: bool
 ) -> None:
-    """The list was made before the login, so it does not name it, and the owner cannot be read right then."""
+    """The list was made before the login, so it does not name it. The record is read again at once: it stays when that
+    read fails and goes when it is `deleted`."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -1211,14 +1225,20 @@ def test_a_login_stored_while_the_owners_list_is_on_its_way_stays(
         async def late(*args: Any, **options: Any) -> Any:
             answer = await request(*args, **options)
             monkeypatch.setattr(client, "request", request)
-            await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, True))
-            env.hub.get_refusals.append((503, {"error": "unavailable"}))
+            await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, primary))
+            if deleted:
+                del hub.served[record]
+                env.hub.records.pop((ALICE, kind), None)
+            elif primary:
+                env.hub.get_refusals.append((503, {"error": "unavailable"}))
+            else:
+                hub.refusals[record] = (503, {"error": "unavailable"})
             return answer
 
         monkeypatch.setattr(client, "request", late)
         await subscriptions.sync_owner(env.context, ALICE, kind)
-        assert await _held(env, record, kind, primary=True) == 1
-        assert ALICE in cache.unread(env.context)
+        assert await _held(env, record, kind, primary=primary) == (None if deleted else 1)
+        assert (ALICE in cache.unread(env.context)) is not deleted
 
     run(store_dsn, body)
 

@@ -601,14 +601,23 @@ async def _still_entry(context: Any, pool: Pool, found: subscriptions.Subscripti
     return not _expired(pool, SHARED_PREFIX + record_id) if serves else None
 
 
-async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str, *, again: bool = False) -> bool:
-    """Read one listed shared subscription into the pool; True when it is an entry now. A token that expired is never
-    handed out again from the device's copy: the record is fetched from the hub first (a renewal on another device
+async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) -> bool:
+    """Read one listed shared subscription into the pool (`_entry`); True when it is an entry now. A record that changed
+    while its author was checked is out of the pool at once and is read a second and last time."""
+    stays = await _entry(context, pool, record_id, owner)
+    if stays is None:
+        pool.shared.pop(SHARED_PREFIX + record_id, None)
+        stays = await _entry(context, pool, record_id, owner)
+    return stays is True
+
+
+async def _entry(context: Any, pool: Pool, record_id: str, owner: str) -> bool | None:
+    """One read of `_shared_entry`; None when the record changed while its author was checked. A token that expired is
+    never handed out again from the device's copy: the record is fetched from the hub first (a renewal on another device
     whose hint this device missed, HOT-26); while the hub has nothing newer the entry stays out. Neither is one of a
-    login this device knows a newer one of an entry (`_present_login`). An entry whose login this
-    device knows to be no longer the present one leaves the pool before the record is read again. The entry of a login
-    the copy already replaced gives way once that copy is opened, or leaves when the opening fails or is cancelled.
-    `again`: the second and last read of a record that changed while its author was checked."""
+    login this device knows a newer one of an entry (`_present_login`). An entry whose login this device knows to be no
+    longer the present one leaves the pool before the record is read again. The entry of a login the copy already
+    replaced gives way once that copy is opened, or leaves when the opening fails or is cancelled."""
     name = SHARED_PREFIX + record_id
     found = await _present_login(context, pool, record_id)
     if found is None or found.owner != owner or found.primary:
@@ -616,11 +625,7 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str, *,
     known, (_version, sig) = pool.uses.get(name), found.state
     same = known is not None and known.version == found.version and pool.read.get(name, sig) == sig
     if same and name in pool.shared:
-        stays = await _still_entry(context, pool, found)
-        if stays is None:  # changed meanwhile: out at once, and the record is read once more
-            pool.shared.pop(name, None)
-            return not again and await _shared_entry(context, pool, record_id, owner, again=True)
-        return stays
+        return await _still_entry(context, pool, found)
     try:
         async with subscriptions.opened(context, found, serving=True) as body:
             token, use = parse_token(str(body.get("token", "")).encode()), _use(owner, found.version, body.get("use"))
