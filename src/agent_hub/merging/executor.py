@@ -384,10 +384,11 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
         if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
             return "opt_out"
         return _handoff_held(connection, row)
-    if not rights.can(connection, actor, rights.WG_WRITE, wg_id=wg):
-        return "rights_lost"
+    allowed = rights.can(connection, actor, rights.WG_WRITE, wg_id=wg)
     if grant is None:
-        return None if grants.admin_merges(connection, row[ORG], actor, str(row[BASE])) else "rights_lost"
+        allowed = allowed and grants.admin_merges(connection, row[ORG], actor, str(row[BASE]))
+    if grant is None or not allowed:
+        return None if allowed else "rights_lost"
     covered = grants.still_covers(connection, grant, wg=wg, person=actor, repo=row[REPO], base=row[BASE], now=now)
     return None if covered else "grant_revoked"
 

@@ -5,8 +5,8 @@ a base that is no release branch without a grant; the executor asks the same aga
 branch - `staging`, `main` or a name of the organization's own list - still needs a grant, a member still needs one
 everywhere, and so does the session of an admin.
 
-Red on the old state: of two admins only the one with a row of `hub.merge_manager` could set a grant (`not_merge_manager`
-for the other), and an admin without a grant was refused `no_grant`."""
+Red on the old state: of two admins only the one with a row of `hub.merge_manager` could set a grant
+(`not_merge_manager` for the other), and an admin without a grant was refused `no_grant`."""
 
 from __future__ import annotations
 

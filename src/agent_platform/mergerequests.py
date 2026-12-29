@@ -562,7 +562,8 @@ def _managers(org: str) -> str:
 
 def merge_managers(account: Account, org: str) -> dict[str, Any]:
     """The merge managers of an organization: the members who set grants and the freeze beside its admins (the
-    owner's decisions of 2026-12-18 and 2026-12-29), every live one and the newest ended ones, and `can_manage` of the caller."""
+    owner's decisions of 2026-12-18 and 2026-12-29), every live one and the newest ended ones, and `can_manage` of the
+    caller."""
     answer = call(account, "GET", _managers(org))
     found = {"org_id": org, "managers": _list_of(answer, "managers", manager_of), "cut": answer["cut"]}
     return {**found, **_can_manage(answer)}

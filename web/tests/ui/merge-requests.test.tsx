@@ -1145,7 +1145,7 @@ describe('merge grants', () => {
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     const failed = await screen.findByTestId('merge.freeze.failed');
     expect(failed).toHaveAttribute('data-code', 'forbidden');
-    expect(failed).toHaveTextContent('Only an admin or a merge manager of the organization sets merge grants and the freeze');
+    expect(failed).toHaveTextContent('Only an admin or a merge manager of the organization sets merge grants');
   });
 
   it('takes the right from the hub, never from a role it reads: without can_manage no control', async () => {
