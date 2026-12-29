@@ -94,10 +94,10 @@ A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, wi
 is the last one posted: the failed one may have reached GitHub. One sent without a usable answer (`unclear:<code>`) is
 kept as posted when it is the first of its head or links a run that did not end, so the entry GitHub may show is
 followed like any other; its check run is found by its name in the mirror (`checkrun.ORPHAN`). The first check run
-of a head is noted as such before it is sent (`SENDING`), so one a stopped hub had sent is found the same way. GitHub's rate limit holds
-the budget and ends the pass. It is no failure of the head, so it uses up no try
-and lengthens no wait. That head and every one the pass had no room for are only noted (`_noted`), so their entry still
-comes when the pull request ends before their turn (`_ENDED`).
+of a head is noted as such before it is sent (`SENDING`), so one a stopped hub had sent is found the same way. GitHub's
+rate limit holds the budget and ends the pass. It is no failure of the head, so it uses up no try and lengthens no wait.
+That head and every one the pass had no room for are only noted (`_noted`), so their entry still comes when the pull
+request ends before their turn (`_ENDED`).
 The writer is the coordination executor's (`checkrun.CheckWriter`: DFX Agent's App, role `coordinator`, operation
 `run.display`), only for a repository of its organization's scope; a development or staging hub has no provider
 and reads and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with a run is never taken

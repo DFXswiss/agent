@@ -1,10 +1,11 @@
 """The checks of a commit as a consumer on the hub reads them from the mirror (ADR-2032 S4, rules E-93 and E-94).
 
 `head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in seven
-statements, each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file
-of each run's check suite (`RUNS`) and, bounded apart, the displays of the hub's App (`DISPLAYS`), its statuses
-(`STATUSES`), whether a reason that holds names the commit (`UNHELD`), its workflow runs, each at its newest attempt
-(`WORKFLOW_RUNS`), and the rebuild state and the projector's position once more (`AGAIN`); each list newest first.
+statements, each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the
+workflow file of each run's check suite (`RUNS`) and, bounded apart, the displays of the hub's App (`DISPLAYS`), its
+statuses (`STATUSES`), whether a reason that holds names the commit (`UNHELD`), its workflow runs, each at its
+newest attempt (`WORKFLOW_RUNS`), and the rebuild state and the projector's position once more (`AGAIN`); each list
+newest first.
 
 Every read of the rows and reasons is the GitHub owner's `owner` (the binding of `agent_hub.ghmirror.store`, ADR-2032
 S3b): the rows of that owner, the workflow runs of that owner beside its check runs, and the reasons of that owner, so
