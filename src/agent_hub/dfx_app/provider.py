@@ -493,6 +493,10 @@ class DfxAppProvider:
         self._further_decided: dict[int, int] = {}
         """The number of the last check whose definite result was taken, or the next one's when the organization took
         the installation off its list: the result of an earlier check comes too late."""
+        self._further_withdrawn: dict[int, int] = {}
+        """The number of the newest check whose answer of GitHub went through `_withdraw_further`: a good result of an
+        older check never widens the installation after it (`_take_further`, Review 2 of #4390); it holds back no
+        refusal and no narrowing."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
@@ -1265,7 +1269,10 @@ class DfxAppProvider:
         - a definite result that a later check's contradicts, or asked for before the organization took the name off and
           back on, comes too late (`further_overtaken`), be it good or a refusal. What GitHub says now is not known, so
           the installation is open and asked again soon;
-        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends."""
+        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends;
+        - a good result of a check older than the newest one whose answer went through `_withdraw_further` is not taken
+          (Review 2 of #4390), so it never brings back what that newer answer withdrew, also when the newer check's
+          listing failed (`TRANSIENT`); a refusal is never held back by it."""
         if self._further_named.get(installation_id) != account_id:
             return "further_ended" if isinstance(result, Further) else result
         this, still = frozenset({installation_id}), self._further_open or frozenset()
@@ -1274,10 +1281,10 @@ class DfxAppProvider:
             self._further_open = still if verified else still | this
             return result
         if ask < self._further_decided.get(installation_id, 0):
-            if isinstance(result, Further) == verified:
-                return result
-            self._further_open = still | this
-            return "further_overtaken"
+            return self._not_taken(installation_id, result, agrees=isinstance(result, Further) == verified)
+        if isinstance(result, Further) and ask < self._further_withdrawn.get(installation_id, 0):
+            # never a widening after a newer answer's withdrawal: the kept, narrowed verification stays
+            return self._not_taken(installation_id, result, agrees=verified)
         self._further_decided[installation_id] = ask
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
@@ -1287,6 +1294,14 @@ class DfxAppProvider:
             self._end_further(installation_id)
             self._further_open = still - this if ask == self._further_asks[installation_id] else still | this
         return result
+
+    def _not_taken(self, installation_id: int, result: Further | str, *, agrees: bool) -> Further | str:
+        """Under the lock: the answer to a result `_take_further` does not take. One that `agrees` with what is kept is
+        answered as it is; any other leaves the installation open, to be asked again soon (`further_overtaken`)."""
+        if agrees:
+            return result
+        self._further_open = (self._further_open or frozenset()) | frozenset({installation_id})
+        return "further_overtaken"
 
     def verify_further(self) -> dict[int, Further | str]:
         """Verify the further installations the organization named (module docstring, "Further installations"), each on
@@ -1312,7 +1327,7 @@ class DfxAppProvider:
             try:
                 account, granted, asked = self._named("further", installation_id, account_id)
                 # a withdrawal GitHub just showed counts before the listing, which may fail after it (`TRANSIENT`)
-                self._withdraw_further(installation_id, account_id, granted)
+                self._withdraw_further(installation_id, account_id, ask, granted)
                 repos = self._installed(installation_id, account.login)
                 if repos is None:
                     raise DfxAppError("invalid_answer")
@@ -1324,14 +1339,21 @@ class DfxAppProvider:
                 outcome[installation_id] = self._take_further(installation_id, account_id, ask, result)
         return outcome
 
-    def _withdraw_further(self, installation_id: int, account_id: int, granted: Mapping[str, str]) -> None:
-        """Take a withdrawal that GitHub's answer for a verified further installation shows (`granted`), before its
-        repositories are listed (Review 2 of #4357, finding 4): its kept verification keeps each permission only at the
-        smaller of its level and the shown one, with its time, and every kept token of it beyond `granted` is dropped,
-        so a listing that fails after it (`TRANSIENT`, which keeps the last verification) never brings the larger grant
-        back. It only ever narrows: a wider grant counts only with a check that passed in full (`_take_further`), and an
-        installation of another account or none verified is left alone."""
+    def _withdraw_further(self, installation_id: int, account_id: int, ask: int, granted: Mapping[str, str]) -> None:
+        """Take a withdrawal that GitHub's answer to the check number `ask` of a verified further installation shows
+        (`granted`), before its repositories are listed (Review 2 of #4357, finding 4): its kept verification keeps each
+        permission only at the smaller of its level and the shown one, with its time, and every kept token of it beyond
+        `granted` is dropped, so a listing that fails after it (`TRANSIENT`, which keeps the last verification) never
+        brings the larger grant back. It only ever narrows: a wider grant counts only with a check that passed in full
+        (`_take_further`), and an installation of another account or none verified is left alone.
+
+        It fails closed (Review 2 of #4390, Review 1 of #4420): the number `ask` never holds a narrowing back, so an
+        older check's answer narrows also a newer grant a check confirmed in full, until the next check; that is the
+        safe direction. It only raises `_further_withdrawn` to `ask` when that is larger, so a good result of an older
+        check that ends later never brings back what this answer withdrew (`_take_further`); a refusal still counts as
+        it would without it."""
         with self._lock:
+            self._further_withdrawn[installation_id] = max(self._further_withdrawn.get(installation_id, 0), ask)
             kept = self._further.get(installation_id)
             if kept is None or kept.account.id != account_id:
                 return
