@@ -30,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.merging import executor, policy
 from agent_hub.merging.policy import Assessment, Pinned
-from tests.platform.hub.automerge.support import NUMBER
+from tests.platform.hub.automerge.support import NUMBER, creation
 from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_owners import (
@@ -345,6 +345,27 @@ def test_a_branch_of_many_bytes_is_kept_and_the_write_completes(checkpoints: Che
     operation = pushed(checkpoints, ops, session, "member", written=written)
     assert ops.state(operation) == "succeeded"
     assert head_rows(checkpoints, session) == [(name, "e" * 40)]
+
+
+@pytest.mark.parametrize(("repaired", "merged"), [(False, 0), (True, 1)])
+def test_a_members_fork_write_keeps_the_owners_pull_request(
+    checkpoints: Checkpoints, ops: Ops, *, repaired: bool, merged: int
+) -> None:
+    """Review 2 of #4403 at 4eea3ae2, finding 2, the hub's side: a member's task read the owner's pull request and
+    pushed a branch of the same name to the member's fork (`{}`: no listed core repository). The device registered the
+    push on the owner's pull request by the branch name alone, and the ownership check refused it despite its valid
+    proof; the repaired device registers it on the member's own pull request of the fork
+    (`test_involvement.test_a_fork_write_never_takes_the_pull_request_of_its_branch_name_upstream`), and the owner's
+    pull request merges at once."""
+    owners_pull(checkpoints)
+    repo, _number = pull_of(checkpoints)
+    _task, session = checkpoints.outbox.session()
+    pushed(checkpoints, ops, session, "member", written={})
+    member = str(checkpoints.outbox.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0])
+    creation(checkpoints, str(repo), member, role="read")
+    creation(checkpoints, str(repo), member, number=NUMBER + 1 if repaired else NUMBER, role="pushed")
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
 
 
 # ------------------------------------------------------------------ without a link (finding 2)

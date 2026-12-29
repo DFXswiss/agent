@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import re
 import stat
@@ -181,9 +182,11 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     assert records.references("dfx.debug", {"rows": [{"id": 1}]}) == {}
     branch = {"branch": "work", "sha": "b" * 40, "fork": "me/r"}
     assert records.references("github.create_branch", branch) == branch
-    # of a push only the commit SHA (`contexts.involvement.head_of`); the rest of its result stays sealed
+    # of a push only the commit SHA (`contexts.involvement.head_of`) and the fork it moved (`involvement.target`); the
+    # rest of its result stays sealed
     push = {"branch": "work", "sha": "c" * 40, "url": "https://github.com/o/r", "commits": [{"sha": "c" * 40}]}
     assert records.references("github.push", push) == {"sha": "c" * 40}
+    assert records.references("github.push", {**push, "fork": "me/r"}) == {"sha": "c" * 40, "fork": "me/r"}
 
 
 # `result->>'key'`, `result->'key'`, `result ? 'key'` (also with a table alias) in the runner's SQL
@@ -207,16 +210,18 @@ def test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext() -> None
 def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
     """`contexts.involvement` reads the plain `result` column of its operations (`contexts.store.involvement_work`):
     each key it reads is kept for its type, so an up-to-date `github.merge_base` stays no involvement (Review 2 of
-    16fe066e)."""
+    16fe066e). `involvement.written` reads the whole result of the `succeeded` transition instead, never the column."""
     read = {
         ("github.create_pull_request", "number"),
         ("github.create_pull_request", "existing"),
         ("github.rebase", "upstream"),
+        ("github.push", "fork"),  # `involvement.target`: the repository of the head (Review 2 of #4403)
         ("github.push", "sha"),  # `involvement.head_of`
         ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),
     }
-    source = Path(involvement.__file__).read_text(encoding="utf-8")
+    readers = (involvement.target, involvement.head_of, involvement.register)
+    source = "".join(inspect.getsource(reader) for reader in readers)
     assert set(re.findall(r'result\.get\("([a-z_]+)"\)', source)) == {key for _kind, key in read}
     assert sorted(pair for pair in read if pair[1] not in records.REFERENCES.get(pair[0], ())) == []
     assert records.references("github.merge_base", {"branch": "b", "up_to_date": True, "conflicts": []}) == {

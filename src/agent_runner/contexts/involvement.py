@@ -61,7 +61,9 @@ an operation of another task counts, the one nearest in time to the push (a bran
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
 resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
-rebase that found the branch up to date, a second read) is `skipped` at once.
+rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head lies in
+the repository the write moved counts (`store.pull_of_branch` with `head_repo`; the push's `fork`, the rebased fork):
+a branch of a fork never names the pull request of the same branch name in the repository the fork belongs to.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -143,7 +145,9 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
     elif touch.type in BRANCHED:
         repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
         branch, role = _text(params.get("branch")), BRANCHED[touch.type]
-        if repo is None or branch is None:
+        # the repository the write moved, as `written` names it: only a pull request of its head counts
+        moved = _text(params.get("repo")) if touch.type == "github.rebase" else _text(result.get("fork")) or repo
+        if repo is None or branch is None or moved is None:
             return "params"
         # the task's own pull request first; another task's only once the wait is over, the one nearest the push
         others = env.now() - touch.created_at > RESOLVE_WINDOW
@@ -151,11 +155,26 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
         async with env.sessions.transaction() as conn:
             # outside, a pull request closed before the push never takes its head (a branch name used again)
             number = await store.pull_of_branch(
-                conn, touch.task_id, repo, branch, at=touch.created_at, others=False, timed=timed, open_only=timed
+                conn,
+                touch.task_id,
+                repo,
+                branch,
+                at=touch.created_at,
+                others=False,
+                timed=timed,
+                open_only=timed,
+                head_repo=moved,
             )
             if number is None and others:
                 number = await store.pull_of_branch(
-                    conn, touch.task_id, repo, branch, at=touch.created_at, others=True, open_only=timed
+                    conn,
+                    touch.task_id,
+                    repo,
+                    branch,
+                    at=touch.created_at,
+                    others=True,
+                    open_only=timed,
+                    head_repo=moved,
                 )
         return repo, number, role
     else:
