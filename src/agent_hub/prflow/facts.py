@@ -96,19 +96,20 @@ _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}"
+    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}, r.full_name"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The statement while the switch `records_decide` is off: the one from before the switch."""
+"""The statement while the switch `records_decide` is off: the one from before the switch, with the repository's name
+last (`_REPO`)."""
 _FACTS_RECORDED = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
-    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}"
+    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}, r.full_name"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -121,6 +122,9 @@ _IN_SCOPE = 13 + review_columns.COUNT
 _UNCHANGED = 13
 """The column of `_FACTS` that says whether the head adds nothing to its base; in `_FACTS_RECORDED` the one after
 `_IN_SCOPE`."""
+_REPO = -1
+"""The column of both statements with the repository's name, which `hubfacts.fresh` needs to refuse kept facts without
+the evidence a repository owes (`hubfacts.evidenced`, ADR-3826 amendment of 2026-12-29)."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -387,7 +391,7 @@ class FactsAssessor:
         now = cast(datetime, row[11])
         # with the records, facts of a build without the switch that may carry what a comment decided wait
         recorded = records and row[_IN_SCOPE] is True
-        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != base:
+        if not hubfacts.fresh(row[:10], now, records=recorded, repo=str(row[_REPO])) or row[12] != base:
             return None
         kept = hubfacts.Kept(repo_id, number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())

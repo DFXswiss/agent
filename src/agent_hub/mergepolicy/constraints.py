@@ -436,14 +436,14 @@ State = tuple[str, bool | None]
 
 
 def fact_states(
-    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime
+    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime, *, repo: str | None = None
 ) -> tuple[State, ...]:
     """Each constraint on the checks and approvals of exactly the head `head_sha` by itself, on the hub's kept facts
-    (a row of `FACTS`; module docstring), in the order it is checked. A constraint the workgroup does not ask for
-    holds."""
+    (a row of `FACTS`; module docstring; `repo` the pull request's repository for `hubfacts.fresh`), in the order it is
+    checked. A constraint the workgroup does not ask for holds."""
     if not green and approvals <= 0:
         return ((UNREAD, True), (NOT_GREEN, True), (APPROVALS, True))
-    if row is None or row[0] != head_sha or not hubfacts.fresh(tuple(row[:10]), now):
+    if row is None or row[0] != head_sha or not hubfacts.fresh(tuple(row[:10]), now, repo=repo):
         return ((UNREAD, False), (NOT_GREEN, None if green else True), (APPROVALS, None if approvals > 0 else True))
     facts = row[2] if isinstance(row[2], dict) else {}
     read = not green or row[10] is True
@@ -463,7 +463,7 @@ def _facts_refusal(
     row: Sequence[Any] | None, request: Pinned, green: bool, approvals: int, now: datetime
 ) -> str | None:
     """The refusal of the checks and approvals of exactly the pinned head on the hub's kept facts (module docstring)."""
-    return refusal(fact_states(row, request.head_sha, green, approvals, now))
+    return refusal(fact_states(row, request.head_sha, green, approvals, now, repo=request.repo))
 
 
 def _hold(

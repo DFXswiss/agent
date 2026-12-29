@@ -235,7 +235,8 @@ def inputs_of(
     reads = (pull_head, built_head, facts, *row[7:14])
     # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
     # and so do facts whose merge state GitHub had not computed: they say neither that the head may be merged nor not
-    fresh = hubfacts.decidable(reads, now, records=records)
+    # and so do facts of a repository whose evidence the build judges without its current version (`hubfacts.evidenced`)
+    fresh = hubfacts.decidable(reads, now, records=records, repo=request.repo)
     conditions = Conditions(
         merge_order=origin == ORDER,
         self_merge=selfmerge.on(),
