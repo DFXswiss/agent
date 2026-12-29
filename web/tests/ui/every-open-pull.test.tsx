@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
+import { NEXT, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -47,7 +47,7 @@ function row(n: number, values: Record<string, unknown> = {}) {
     created_at: '2026-12-20T08:00:00.000Z',
     updated_at: '2026-12-22T09:00:00.000Z',
     changed_at: '2026-12-22T09:05:00.000Z',
-    state: 'review',
+    state: 'review_missing',
     blockers: ['review1_missing', 'review2_missing'],
     task: null,
     task_hidden: false,
@@ -286,12 +286,14 @@ describe('every open pull request on the one page', () => {
     );
   });
 
-  it('has a text for every step and actor in every language', async () => {
+  it('has a text for every state, step and actor in every language', async () => {
     const [en, de] = await Promise.all([
       import('../../src/core/i18n/lazy/pulls.en.json'),
       import('../../src/core/i18n/lazy/pulls.de.json'),
     ]);
     const keys = [
+      ...STATES.map((state) => `every.state.${state}`),
+      ...NEXT.map((next) => `every.next.${next}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
@@ -363,6 +365,29 @@ describe('every open pull request on the one page', () => {
     // every read asks for ten rows and none for a further page
     expect(served.targets.map((query) => query.get('limit'))).toEqual(served.targets.map(() => '10'));
     expect(served.targets.filter((query) => query.has('after'))).toEqual([]);
+  });
+
+  it('shows no number and still leads to the whole list where the hub keeps no figure for the filters', async () => {
+    const t = await taskWorld();
+    switches(t);
+    serve(t, () => ({
+      total: null,
+      uncounted: 0,
+      pulls: Array.from({ length: 10 }, (_, index) =>
+        row(index + 1, { state: 'review_defects', next: index === 0 ? 'session' : 'hub' }),
+      ),
+      more: true,
+      next: id(10),
+    }));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=review_defects&otask=none`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(10));
+    expect(within(feature).queryByTestId('pulls.every.feature.total')).toBeNull();
+    expect(within(feature).getByTestId('pulls.every.feature.overview.show-all')).not.toHaveTextContent(/\d/);
+    const [first, second] = within(feature).getAllByTestId('pulls.every.row') as [HTMLElement, HTMLElement];
+    expect(within(first).getByTestId('pulls.every.state')).toHaveTextContent('Review found defects');
+    expect(within(first).getByTestId('pulls.every.next')).toHaveTextContent('A session of its task');
+    expect(within(second).getByTestId('pulls.every.next')).toHaveTextContent('The hub');
   });
 
   it('says so when a list is empty', async () => {

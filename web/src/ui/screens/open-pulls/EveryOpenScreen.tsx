@@ -110,7 +110,7 @@ export function EveryOpenScreen() {
       intro={
         <>
           <AgeFilter />
-          {answer !== null && (
+          {answer !== null && answer.total !== null && (
             <p className="text-sm text-gray-700" data-testid="pulls.open.total" data-total={answer.total}>
               {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
                 count: formatNumber(answer.total, locale),

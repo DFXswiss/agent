@@ -40,6 +40,7 @@ from agent_hub.http import limits, timing
 from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measured import measured
 from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
@@ -290,11 +291,11 @@ def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[
     return took
 
 
-def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
+def by_age(asked: list[tuple[dict[str, str], list[float]]]) -> str:
     """The slowest request at the client per age of the page's age filter, alone and with a person (the figures of
     the hub call inventory)."""
     found: dict[str, list[float]] = {}
-    for query, times in measured:
+    for query, times in asked:
         if "age" in query:
             found.setdefault(query["age"] + (" with a person" if "person" in query else " alone"), []).extend(times)
     return "; ".join(f"age {label}: slowest {max(times):.1f} ms" for label, times in sorted(found.items()))
@@ -381,8 +382,8 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         assert len(rows) == found, query
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    measured = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
-    took = [ms for _query, times in measured for ms in times]
+    asked = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
+    took = [ms for _query, times in asked for ms in times]
     # an older answer of every row, as valid as the new one
     owner.execute(
         "UPDATE hub.core_pull_next SET work = work || jsonb_build_object('since', %s::text)",
@@ -397,7 +398,8 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     passed = [kept for kept in snapshot.statements if kept.owner == f"job {nextstore.JOB.name}"]
     hub = max(route.largest for route in snapshot.routes if f"{route.method} {route.route}" == ROUTE)
     slowest = max(passed, key=lambda kept: kept.largest)
-    figures_of(took, hub, statements, passed, lists_asked=len(queries), ages=by_age(measured))
+    figures_of(took, hub, statements, passed, lists_asked=len(queries), ages=by_age(asked))
+    measured("coordinator.next_steps", slowest.largest, "the slowest statement of a pass")
     assert slowest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {slowest}"
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"

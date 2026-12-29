@@ -3,7 +3,7 @@
 // blockers, task, person, who acts next, the total and the next page), every malformed answer refused, and the pages a
 // "Load more" or "Load all" asked for read one after the other.
 import { describe, expect, it } from 'vitest';
-import { loadOpenAll, openAllQuery, readOpenAll } from '../../../src/core/repos/openAll';
+import { loadOpenAll, NEXT, openAllQuery, readOpenAll, STATES } from '../../../src/core/repos/openAll';
 import { taskWorld } from '../tasks/world';
 
 const ROW = {
@@ -18,7 +18,7 @@ const ROW = {
   created_at: '2026-12-20T08:00:00.000Z',
   updated_at: '2026-12-22T09:00:00.000Z',
   changed_at: '2026-12-22T09:05:00.000Z',
-  state: 'review',
+  state: 'review_missing',
   blockers: ['checks_running', 'review2_missing'],
   task: { id: '01900000-0000-7000-8000-000000000020', number: 17 },
   task_hidden: false,
@@ -74,8 +74,8 @@ describe('the answer of the hub', () => {
         next: ROW.id,
       };
     });
-    const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review' }, null);
-    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review`]);
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review_missing' }, null);
+    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review_missing`]);
     expect(page.total).toBe(3);
     expect(page.uncounted).toBe(1);
     expect(page.next).toBe(ROW.id);
@@ -91,7 +91,7 @@ describe('the answer of the hub', () => {
       createdAt: ROW.created_at,
       updatedAt: ROW.updated_at,
       changedAt: ROW.changed_at,
-      state: 'review',
+      state: 'review_missing',
       blockers: ['checks_running', 'review2_missing'],
       task: { id: ROW.task.id, number: 17 },
       taskHidden: false,
@@ -107,6 +107,23 @@ describe('the answer of the hub', () => {
     // a preview asks for its rows only
     await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
     expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10`);
+  });
+
+  it('takes every state and actor of the hub, and no total where the hub keeps no figure', async () => {
+    const t = await taskWorld();
+    const rows = [...STATES.map((state) => ({ ...ROW, state })), ...NEXT.map((next) => ({ ...ROW, next }))];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: null,
+      uncounted: 0,
+      pulls: rows,
+      more: false,
+      next: null,
+      counted_at: '2026-12-22T09:05:00.000Z',
+    }));
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
+    expect(page.total).toBeNull();
+    expect(page.pulls.slice(0, STATES.length).map((pull) => pull.state)).toEqual([...STATES]);
+    expect(page.pulls.slice(STATES.length).map((pull) => pull.next)).toEqual([...NEXT]);
   });
 
   it('refuses every answer of another form', async () => {

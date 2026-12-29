@@ -2,9 +2,10 @@
 // order of 2026-12-22; contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all`, the full list of
 // the one page "Pull Requests" while the feature `pulls_one_page` is on.
 //
-// - `loadOpenAll`: one page of the feature or the release pull requests with the hub's filters and order; the hub
-//   counts the whole list (`total`) in the same statement as the page, and names the repositories it holds no current
-//   read of (`uncounted`). Each row carries the hub's state, blockers, responsible task and person and who acts next.
+// - `loadOpenAll`: one page of the feature or the release pull requests with the hub's filters and order; `total` is the
+//   hub's stored figure for exactly these filters, null for a set of filters it keeps none for (ADR-1516 section 13),
+//   and `uncounted` names the repositories it holds no current read of. Each row carries the hub's state, blockers,
+//   responsible task and person and who acts next.
 // - `readOpenAll`: the pages `pages` of one list, read one after the other from the first, each after the last row of
 //   the one before - the rows the end of the list asked for. With the answer of the pages before (`held`) only the ones
 //   that follow it are read; every other read of the page reads all of them anew. The total and the next page are those
@@ -18,8 +19,8 @@ import { OverviewError } from './overview';
 /** The kinds of list: the feature pull requests and the release pull requests (the stored fact `release`). */
 export const KINDS = ['feature', 'release'] as const;
 export type OpenKind = (typeof KINDS)[number];
-/** The states of a row in the order `sort=state` orders them (ADR-1516 section 10). */
-export const STATES = ['draft', 'conflict', 'red', 'review', 'waiting', 'ready'] as const;
+/** The states of a row in the order `sort=state` orders them (ADR-1516 sections 10 and 13). */
+export const STATES = ['draft', 'conflict', 'red', 'review_defects', 'review_missing', 'waiting', 'ready'] as const;
 export type OpenState = (typeof STATES)[number];
 /** What keeps a pull request from its merge, as the hub names it. */
 export const BLOCKERS = [
@@ -38,7 +39,7 @@ export const BLOCKERS = [
 ] as const;
 export type Blocker = (typeof BLOCKERS)[number];
 /** Who acts next. */
-export const NEXT = ['person', 'author', 'merge', 'ci', 'release'] as const;
+export const NEXT = ['session', 'person', 'author', 'merge', 'ci', 'hub', 'release'] as const;
 export type NextActor = (typeof NEXT)[number];
 /** Which state of its next step holds (ADR-3368): `idle` says that nothing works on the pull request, `hidden` that its
  *  task lies in a workgroup the reader does not read. */
@@ -164,10 +165,10 @@ export interface OpenAllQuery {
   readonly sort?: string;
 }
 
-/** The answer of one or more pages: every row read, the hub's total of the whole list, the repositories without a
- *  current read and the `after` of the next page (null on the last). */
+/** The answer of one or more pages: every row read, the hub's total of the whole list (null where it keeps none), the
+ *  repositories without a current read and the `after` of the next page (null on the last). */
 export interface OpenAll {
-  readonly total: number;
+  readonly total: number | null;
   readonly uncounted: number;
   readonly pulls: readonly OpenAllPull[];
   readonly next: string | null;
@@ -294,7 +295,7 @@ export async function loadOpenAll(
   const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
   if (
     !isRecord(body) ||
-    !isCount(body.total) ||
+    !(body.total === null || isCount(body.total)) ||
     !isCount(body.uncounted) ||
     !Array.isArray(body.pulls) ||
     typeof body.more !== 'boolean' ||

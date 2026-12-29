@@ -31,7 +31,7 @@ const row = (n: number) => ({
   created_at: '2026-12-20T08:00:00.000Z',
   updated_at: '2026-12-22T09:00:00.000Z',
   changed_at: '2026-12-22T09:05:00.000Z',
-  state: 'review',
+  state: 'review_missing',
   blockers: [],
   task: null,
   task_hidden: false,
@@ -143,6 +143,14 @@ describe('the list page', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Pull 2' } });
     expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1);
     expect(screen.getByTestId('pulls.open.count')).toHaveTextContent(/^1 of 2 entries$/);
+  });
+
+  it('shows its rows without a number where the hub keeps no figure for the filters', async () => {
+    const t = await taskWorld();
+    serve(t, () => ({ total: null, uncounted: 0, pulls: [row(1)], more: false, next: null }));
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?ostate=red&otask=none`);
+    expect(await screen.findByTestId('pulls.every.row')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.open.total')).toBeNull();
   });
 
   it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {

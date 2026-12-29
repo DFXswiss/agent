@@ -26,6 +26,7 @@ from agent_hub.http import limits, timing
 from agent_hub.pulls import history
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.routes.test_age_filter_timing import POINTS
 from tests.platform.hub.pulls.routes.test_pull_overview_timing import PULLS, REPOS, SEED, SETTING, counted
 from tests.platform.hub.pulls.timing_links import job_summary
@@ -94,6 +95,7 @@ def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, *, written: int) -> list[fl
     kept = [one for one in figures.snapshot().statements if one.owner == "job pulls.open_history"]
     for one in sorted(kept, key=lambda one: one.largest, reverse=True)[:5]:
         print(f"  {one.largest * 1000:5.1f} ms of {one.count}: {one.shape.text[:120]!r}")
+    measured("pulls.open_history", max(one.largest for one in kept), "the slowest statement of a pass")
     return [one.largest for one in kept]
 
 

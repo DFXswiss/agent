@@ -74,7 +74,8 @@ export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
   draft: 'neutral',
   conflict: 'bad',
   red: 'bad',
-  review: 'warn',
+  review_defects: 'bad',
+  review_missing: 'warn',
   waiting: 'busy',
   ready: 'good',
 };
@@ -278,7 +279,8 @@ function Preview({
             {title}
           </h3>
         </InfoRow>
-        {answer !== null && (
+        {/* the hub keeps no figure for some sets of filters: then no number, never one of the client */}
+        {answer !== null && answer.total !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.total`} data-total={answer.total}>
             {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
               count: formatNumber(answer.total, locale),
@@ -296,6 +298,7 @@ function Preview({
       ) : (
         <Overview
           total={answer.total}
+          more={answer.next !== null}
           allTo={everyOpenPath(org)}
           filters={{
             ...values,
