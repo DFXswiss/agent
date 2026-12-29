@@ -99,10 +99,11 @@ function scene(t: TaskWorld) {
     items: [],
     next_cursor: null,
     total: OPEN[age],
-    counts: { open: OPEN[age], conflict: 0, untold: 0, waiting: 0, stale: 1 },
-    stale_people: [{ person_id: t.me.id, count: 1 }],
-    open_people: [{ person_id: t.me.id, count: OPEN[age] }],
-    open_people_total: 1,
+    counts: { open: OPEN[age], conflict: 0, untold: 0, waiting: 0, stale: OPEN[age] === 0 ? 0 : 1 },
+    // the hub names nobody who has none
+    stale_people: OPEN[age] === 0 ? [] : [{ person_id: t.me.id, count: 1 }],
+    open_people: OPEN[age] === 0 ? [] : [{ person_id: t.me.id, count: OPEN[age] }],
+    open_people_total: OPEN[age] === 0 ? 0 : 1,
   }));
 }
 

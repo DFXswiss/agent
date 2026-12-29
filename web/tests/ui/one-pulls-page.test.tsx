@@ -1018,31 +1018,33 @@ describe('the list pages of a workgroup (switch on)', () => {
 
   it('shows the open and the old ones of every person, in the order of the hub or by name', async () => {
     const t = await taskWorld();
+    // `t.ada` is the signed-in user of this world, and the hub names each person once
+    const other = await idOf('colleague');
     await scene(t);
-    named(t, { [t.me.id]: 'Zora', [t.ada.id]: 'Anna' });
+    named(t, { [t.me.id]: 'Zora', [other]: 'Anna' });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
       ...NONE,
       counts: { open: 3, conflict: 0, untold: 0, waiting: 0, stale: 1 },
       stale_people: [{ person_id: t.me.id, count: 1 }],
       open_people: [
         { person_id: t.me.id, count: 2 },
-        { person_id: t.ada.id, count: 1 },
+        { person_id: other, count: 1 },
       ],
     }));
     switches(t, true);
     mount(t, ROUTES, page(t, 'people'));
     await waitFor(() => expect(screen.getAllByTestId('pulls.people.row')).toHaveLength(2));
     const persons = () => screen.getAllByTestId('pulls.people.row').map((item) => item.dataset.person);
-    expect(persons()).toEqual([t.me.id, t.ada.id]);
+    expect(persons()).toEqual([t.me.id, other]);
     // the hub names the older ones only of the persons that have any: no zero of the client for the others
     const some = screen.getByTestId('pulls.people.stale');
     expect(some).toHaveTextContent(/^older than 24 h 1 · should be 0$/);
     expect(some).toHaveClass('text-red-800');
     expect(some.closest('[data-testid="pulls.people.row"]')).toHaveAttribute('data-person', t.me.id);
     fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
-    await waitFor(() => expect(persons()).toEqual([t.ada.id, t.me.id]));
+    await waitFor(() => expect(persons()).toEqual([other, t.me.id]));
     fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'count' } });
-    await waitFor(() => expect(persons()).toEqual([t.me.id, t.ada.id]));
+    await waitFor(() => expect(persons()).toEqual([t.me.id, other]));
   });
 
   it('says that nobody has an open pull request, and never so where the hub answers no numbers per person', async () => {
@@ -1063,6 +1065,20 @@ describe('the list pages of a workgroup (switch on)', () => {
 });
 
 describe('the repositories of the setting (switch on)', () => {
+  it('reads nothing for "Mine" until the user is known', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    const me = t.store.getState().me.userId;
+    act(() => t.store.update('me', (state) => ({ ...state, userId: null })));
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos?person=mine`);
+    expect(await screen.findByTestId('open-pulls.all')).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(countReads(t)).toEqual([]);
+    act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
+    await waitFor(() => expect(countReads(t).map((query) => query.person)).toEqual([t.me.id]));
+  });
+
   it('counts a chosen person within the workgroup of the address, and keeps it on every way on', async () => {
     const t = await taskWorld();
     const one = await second(t);

@@ -412,7 +412,9 @@ describe('nothing matches the filters', () => {
     switches(t, false);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`, 'de');
     const nothing = await screen.findByTestId('pulls.one.nothing');
-    expect(nothing).toHaveTextContent('Kein offener Pull Request passt zu diesen Filtern.');
+    expect(nothing).toHaveTextContent(
+      'In den Repositories der Einstellung passt kein offener Pull Request zu diesen Filtern.',
+    );
     fireEvent.click(within(nothing).getByRole('button', { name: 'Alle anzeigen' }));
     await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });

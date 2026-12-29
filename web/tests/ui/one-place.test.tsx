@@ -411,20 +411,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the entry of the one-step production release: with the release pull requests it merges while the hub has ' +
       '`pulls_one_page` on, else on the pull request page of a workgroup, which leads elsewhere while it is on',
   },
-  // the control "Link a pull request" of a workgroup, on the list it adds a row to (ADR-1516 section 15)
-  LinkControl: {
-    modules: ['src/ui/screens/pulls/PullsHubLists.tsx', 'src/ui/screens/pulls/PullsScreen.tsx'],
-    reason:
-      'one control with its form: on the list of the linked pull requests while the hub has `pulls_one_page` on, else ' +
-      'on the pull request page of a workgroup, which leads elsewhere while it is on',
-  },
-  // the workgroup a chosen person's pull requests are counted in (ADR-1516 section 15)
-  PersonWorkgroup: {
-    modules: ['src/ui/screens/open-pulls/EveryOpenScreen.tsx', 'src/ui/screens/open-pulls/OpenPullsScreen.tsx'],
-    reason:
-      'the sentence and the tabs that say which workgroup the page counts: a control of each of the two lists, the ' +
-      'pull requests and the repositories, no view of its own',
-  },
   CourseCard: {
     modules: ['src/ui/screens/costs/CostsScreen.tsx', 'src/ui/screens/costs/CostsPersonScreen.tsx'],
     reason:

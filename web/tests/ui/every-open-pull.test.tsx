@@ -259,7 +259,7 @@ describe('the filters of the list', () => {
         person: 'none',
       }),
     );
-    const chosen = () => screen.getAllByTestId('pulls.open.filter.chip').map((chip) => chip.dataset.key);
+    const chosen = () => screen.getAllByTestId('calm.filter.chip').map((chip) => chip.dataset.key);
     expect(chosen()).toEqual(['ostate', 'onext', 'orepo', 'oage', 'otask']);
     // the order
     fireEvent.change(screen.getByTestId('pulls.open.sort'), { target: { value: 'state' } });
