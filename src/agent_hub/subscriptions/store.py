@@ -78,7 +78,7 @@ from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.reported import by_owner
-from agent_hub.subscriptions.shared import released_in, walk_kinds
+from agent_hub.subscriptions.shared import own_used, released_in, walk_kinds
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -561,6 +561,7 @@ def shared_for(
     *,
     kinds: Sequence[str] | None = None,
     jit_off: bool = False,
+    own: bool = False,
 ) -> list[dict[str, Any]]:
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
     organizations the device serves - the operator's pool only with `platform`, the verified platform state, which the
@@ -571,20 +572,30 @@ def shared_for(
     sealed `use` allows it as well. `kinds`: the programs whose releases the device reads (None:
     `shared.walk_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
     names its `kind`, so the runner opens it as a record of that program; an older runner takes every row for one
-    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`."""
+    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`.
+
+    `own`: the device takes the records persons use for their own sessions (`shared.takes_own`): each of a person whose
+    `CK` it holds is listed as well, with that person's own ID among `orgs` - the record serves the sessions of its
+    owner, whatever organization they are in (`shared.own_used`). A device without it gets the rows as before."""
     asked = walk_kinds() if kinds is None else tuple(kinds)
     releases = released_in(connection, orgs, platform, kinds=asked, jit_off=jit_off)
     named = asked != walk_kinds()
     owners = {release.owner for release in releases}
-    holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
+    users = eligible_users(connection, device) if owners or own else set()
+    holding = org_key_owners(connection, device, owners) | users if owners else users
+    serving = {release.id: release.orgs() for release in releases}
+    listed = {release.id: release for release in releases}
+    for release in own_used(connection, users, asked) if own else []:
+        serving[release.id] = sorted({*serving.get(release.id, []), str(release.owner)})
+        listed.setdefault(release.id, release)
     found = [
         {
             "subscription_id": str(release.id),
             "owner_id": str(release.owner),
-            "orgs": release.orgs(),
+            "orgs": serving[release.id],
             **({"kind": release.kind} if named else {}),
         }
-        for release in releases
+        for release in listed.values()
         if release.owner in holding
     ]
     return sorted(found, key=lambda row: row["subscription_id"])

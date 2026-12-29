@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.model import access, gateways, hosted, ordered, orders
+from agent_runner.model import access, gateways, hosted, operator, ordered, orders
 from agent_runner.orgs.book import ATTRIBUTE as BOOK
 from agent_runner.profiles import state as profiles
 
@@ -28,6 +28,8 @@ from .test_admin_private import LOGIN, RECORD, _org_records
 from .test_operator import token
 from .test_orders import case, give, secret
 
+OWN = operator.own(OWNER)
+"""The own sessions of the session's owner, which every session with an owner is served for (`hosted.served_for`)."""
 POOL_ORG = "01930001-0000-7000-8000-00000000f001"
 OTHER_ORG = "01930001-0000-7000-8000-00000000f000"
 ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
@@ -92,7 +94,7 @@ def test_the_hosted_orchestrator_is_served_on_the_ordered_subscription_of_its_ow
         env = found.kit.session_env
         await setup(found)
         # the organizations a subscription may serve it for: its own and those of its owner
-        assert await hosted.of_desired(env, desired()) == {ORG, POOL_ORG, OTHER_ORG}
+        assert await hosted.of_desired(env, desired()) == {OWN, ORG, POOL_ORG, OTHER_ORG}
         # the hub ordered a shared subscription that serves an organization of the owner, so the check lets it pass
         report = await found.start(1, **vars(ordered_seat(found)))
         assert report.started, found.log()
@@ -101,7 +103,7 @@ def test_the_hosted_orchestrator_is_served_on_the_ordered_subscription_of_its_ow
         assert found.pool.bindings == {sid: ENTRY_A}
         assert [secret(body) for _sid, body in found.credentials()] == [token(1)]
         stored = await found.stored(sid)
-        assert await hosted.of_session(found.context, stored) == {ORG, POOL_ORG, OTHER_ORG}
+        assert await hosted.of_session(found.context, stored) == {OWN, ORG, POOL_ORG, OTHER_ORG}
         # the renewal keeps it on its entry: it is judged for the owner's organizations, not as "not served"
         await gateways.refresh(env, stored)
         assert "shared_release_ended" not in found.log()
@@ -120,7 +122,7 @@ def test_any_other_session_is_refused_a_subscription_that_does_not_serve_its_org
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         await setup(found, profile=None)
-        assert await hosted.of_desired(env, desired()) == {ORG}
+        assert await hosted.of_desired(env, desired()) == {OWN, ORG}
         # the same order for a session that is no hosted orchestrator: it does not serve its organization
         report = await found.start(1, **vars(ordered_seat(found)))
         assert not report.started
@@ -204,7 +206,7 @@ def test_only_the_hosted_orchestrator_of_a_private_organization_is_served_for_it
             org_id=item.org_id,
             owner_id=None if change == "no_owner" else item.owner_id,
         )
-        assert served == {ORG}
+        assert served == ({ORG} if change == "no_owner" else {OWN, ORG})
 
     case(store_dsn, tmp_path, body)
 
@@ -236,7 +238,7 @@ def test_the_hub_names_the_hosted_orchestrator_by_its_profile_name_alone(
 
     async def body(found: FKit) -> None:
         await setup(found, {**ORCHESTRATOR, "operations": operations})
-        assert await hosted.of_desired(found.kit.session_env, desired()) == {ORG, POOL_ORG, OTHER_ORG}
+        assert await hosted.of_desired(found.kit.session_env, desired()) == {OWN, ORG, POOL_ORG, OTHER_ORG}
 
     case(store_dsn, tmp_path, body)
 
@@ -251,14 +253,14 @@ def test_the_owners_organizations_are_those_of_the_verified_logs_where_the_owner
         env = found.kit.session_env
         book = await setup(found)
         book.logs[POOL_ORG] = log_of(private=False, members={OWNER: "agent"})
-        assert await hosted.of_desired(env, desired()) == {ORG, OTHER_ORG}
+        assert await hosted.of_desired(env, desired()) == {OWN, ORG, OTHER_ORG}
         setattr(found.context, BOOK, None)
         monkeypatch.setattr(found.context, "identity", object(), raising=False)
         monkeypatch.setattr(hosted, "book_for", lambda _context: book)
-        assert await hosted.of_desired(env, desired()) == {ORG, OTHER_ORG}
+        assert await hosted.of_desired(env, desired()) == {OWN, ORG, OTHER_ORG}
         own = await hosted.served_for(
             None, session_id=session_id(1), parent_id=None, depth=0, org_id=ORG, owner_id=OWNER
         )
-        assert own == {ORG}
+        assert own == {OWN, ORG}
 
     case(store_dsn, tmp_path, body)
