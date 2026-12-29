@@ -58,6 +58,7 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from agent_guest import contract_version
 from agent_runner.errors import RunnerError
@@ -109,6 +110,12 @@ def attestation(runtime: Runtime, versions: Mapping[str, Any]) -> dict[str, str]
     ):
         return None
     return {"capability": f"{runtime.name}-{pinned}", "sha256": sha256}
+
+
+def program_versions(versions: Mapping[str, Any]) -> dict[str, str]:
+    """Agent program -> its pinned version, of every further program these pins attest (`attestation`): what the row of
+    the golden keeps (`runner.golden.program_versions`) and its sessions report (`sessions.records.program_version`)."""
+    return {item.name: str(versions[item.key]) for item in RUNTIMES if attestation(item, versions) is not None}
 
 
 ATK_GATE_FILE = "images/atk-gate.json"
@@ -699,13 +706,14 @@ class Builder:
             final_name = self.lima.name(f"golden-{version}")
             conn.execute(
                 "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, guest_changes,"
-                " image_digest, state) VALUES (%s, %s, %s, %s, %s, %s, 'building')",
+                " program_versions, image_digest, state) VALUES (%s, %s, %s, %s, %s, %s, %s, 'building')",
                 (
                     version,
                     build_name,
                     source.claude_version,
                     source.guest_version,
                     list(source.guest_changes),
+                    Jsonb(program_versions(source.versions)),
                     source.image_digest,
                 ),
             )
@@ -987,13 +995,14 @@ class Builder:
             conn.execute("UPDATE runner.golden SET state = 'retired' WHERE state = 'ready'")
             conn.execute(
                 "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, guest_changes,"
-                " image_digest, built_at, state) VALUES (%s, %s, %s, %s, %s, %s, %s, 'ready')",
+                " program_versions, image_digest, built_at, state) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'ready')",
                 (
                     version,
                     lima_name,
                     source.claude_version,
                     source.guest_version,
                     list(source.guest_changes),
+                    Jsonb(program_versions(source.versions)),
                     source.image_digest,
                     built_at,
                 ),

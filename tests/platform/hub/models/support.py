@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.models import jobs
+from agent_hub.models import jobs, limits
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.events.support import Json
@@ -29,6 +29,20 @@ class Keys:
 
     def __init__(self, bill: Bill) -> None:
         self.bill = bill
+
+    @property
+    def kind(self) -> str:
+        """The kind of the subscriptions a test makes and of the program of its sessions (`tests.platform.kind_cases`);
+        the registry's first one unless the test names another."""
+        return self.bill.meter.kind
+
+    @kind.setter
+    def kind(self, kind: str) -> None:
+        self.bill.meter.kind = kind
+
+    def own_key(self, owner: str) -> str:
+        """The key of the limits of `owner`'s own subscription of `kind`."""
+        return limits.own_key(owner, self.bill.meter.family)
 
     @property
     def device(self) -> Actor:

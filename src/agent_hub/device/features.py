@@ -272,7 +272,8 @@ such a device (`agent_hub.requests.purposes`) and stores a `program.login` only 
 PROGRAM_OPTIONS = "login.program_options"
 """The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`,
 `extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Every
-runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`. The hub offers the
+runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`: this one without
+that one means that the login program is missing there (`login_cli_missing` of the clients). The hub offers the
 purposes `program_parallel` and `program_screen` only to a device that announced both (`agent_hub.requests.purposes`):
 an older runner refuses such a body (`upstream_error`), so clients send it the plain login only."""
 SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"

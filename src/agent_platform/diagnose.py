@@ -6,7 +6,10 @@ always created and waits `scheduling` with a reason of `WAITING`) and its last t
 of `REASONS` with its fixed `next` step; nothing the hub sends is printed as text (unknown hub reasons become
 `task_waiting`).
 
-A missing, expired or unreadable own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
+A task without a named program runs on a subscription of any registered provider, so the check reads the own login of
+every one and has a finding only while none of them can be used: of each provider whose stored login does not work, and
+of every provider while the user stored none. A missing, expired or unreadable login (`LOGIN_REASONS`) is no finding
+while the user's setting
 `fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
 when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
 none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
@@ -46,7 +49,6 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform.account import Account
-from agent_platform.claude import KIND as CLAUDE_KIND
 from agent_platform.claude import LOGIN_TOKEN
 from agent_platform.credentials import read_record
 from agent_platform.errors import PlatformError
@@ -54,6 +56,7 @@ from agent_platform.hub import segment
 from agent_platform.modelaccess import FALLBACK_DEFAULTS, fallback_body
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.subscription_kinds import API_KEY_KINDS, SUBSCRIPTIONS, SubscriptionKind
 
 REASONS: dict[str, str] = {
     "no_org": "Create an organization or join one (`agent-platform org create` / `org join`).",
@@ -66,6 +69,15 @@ REASONS: dict[str, str] = {
         "Store the Claude login again (`agent-platform claude connect` or `agent-platform claude setup-token --email "
         "<address>`)."
     ),
+    "openai_missing": (
+        "Run `agent-platform program login`, or store the token of your ChatGPT login (`agent-platform credentials"
+        " set-subscription --family openai`)."
+    ),
+    "openai_expired": (
+        "Run `agent-platform program login` again, or store a new token of your ChatGPT login (`agent-platform"
+        " credentials set-subscription --family openai`)."
+    ),
+    "openai_unreadable": "Store the ChatGPT login again (`agent-platform program login`).",
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
 # Waiting reasons of a `scheduling` task (ADR-075 section 7, `contracts/enums/task-states.json`).
@@ -237,8 +249,14 @@ the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resumi
 session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
-CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadable"})
-"""The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
+MISSING, EXPIRED, UNREADABLE = "missing", "expired", "unreadable"
+LOGIN_REASONS = frozenset(
+    f"{entry.family}_{state}" for entry in SUBSCRIPTIONS for state in (MISSING, EXPIRED, UNREADABLE)
+)
+"""The findings of the own subscription logins, one of each state per registered provider, which `fallback.own_to_dfx`
+covers (ADR-081 section 1)."""
+RENEWED = "oauth_login"
+"""The kind of a login a device renews before its token expires."""
 
 
 def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
@@ -295,29 +313,45 @@ def finding(check: str, reason: str) -> dict[str, str]:
     return {"check": check, "reason": reason, "next": REASONS[reason]}
 
 
+def _expired(body: dict[str, Any]) -> bool:
+    """A login that must be made again: without a token, or with one that expired and that no device renews. A token
+    copied from a program's local login (`LOGIN_TOKEN`) always names its expiry."""
+    if body.get("token") is None:
+        return True
+    if body.get("kind") == RENEWED or ("expires_at" not in body and body.get("kind") != LOGIN_TOKEN):
+        return False
+    try:
+        return parse_time(body.get("expires_at")) <= datetime.now(UTC)
+    except CryptoError:
+        return True
+
+
+def _login(account: Account, entry: SubscriptionKind, kinds: set[str]) -> str | None:
+    """What is wrong with the own login of one provider (`MISSING`, `EXPIRED`, `UNREADABLE`), None when it works."""
+    if entry.kind not in kinds:
+        return MISSING
+    record, body = read_record(account, entry.kind, devices=True)
+    if body is None:
+        return MISSING if record is None else UNREADABLE
+    return EXPIRED if _expired(body) else None
+
+
+def _logins(account: Account, kinds: set[str]) -> list[dict[str, str]]:
+    """The findings of the own subscription logins (module docstring), none while one of them works."""
+    states = {entry.family: _login(account, entry, kinds) for entry in SUBSCRIPTIONS}
+    if None in states.values():
+        return []
+    stored = {family: state for family, state in states.items() if state != MISSING}
+    return [finding("credentials", f"{family}_{state}") for family, state in (stored or states).items()]
+
+
 def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, str]]:
-    found: list[dict[str, str]] = []
-    claude = None
-    if CLAUDE_KIND in kinds:
-        record, body = read_record(account, CLAUDE_KIND)
-        if body is None:
-            claude = "claude_unreadable" if record is not None else "claude_missing"
-        elif body.get("kind") == LOGIN_TOKEN:
-            try:
-                expired = parse_time(body.get("expires_at")) <= datetime.now(UTC)
-            except CryptoError:
-                expired = True
-            claude = "claude_expired" if expired else None
-    else:
-        claude = "claude_missing"
-    api_key = None if "anthropic_api_key" in kinds else "api_key_missing"
-    if access == "subscription" and claude is not None:
-        found.append(finding("credentials", claude))
-    elif access == "api_key" and api_key is not None:
-        found.append(finding("credentials", api_key))
-    elif access == "auto" and claude is not None and api_key is not None:
-        found.append(finding("credentials", claude))
-    return found
+    keyed = bool(API_KEY_KINDS & kinds)
+    if access == "api_key":
+        return [] if keyed else [finding("credentials", "api_key_missing")]
+    if access == "subscription" or (access == "auto" and not keyed):
+        return _logins(account, kinds)
+    return []
 
 
 def _devices(account: Account) -> list[dict[str, str]]:
@@ -477,7 +511,7 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     fallback = fallback_body(settings, None, None) or FALLBACK_DEFAULTS
     if access != "platform":
         found = _credentials(account, access, kinds)
-        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in CLAUDE_REASONS)]
+        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in LOGIN_REASONS)]
     findings += _devices(account)
     if task is not None:
         try:

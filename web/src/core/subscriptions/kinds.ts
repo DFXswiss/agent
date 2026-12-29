@@ -10,6 +10,7 @@ export const SUBSCRIPTIONS = [
     agent: 'claude',
     api_key_kind: 'anthropic_api_key',
     name: 'Claude',
+    company: 'Anthropic',
   },
   {
     kind: 'openai_subscription',
@@ -17,7 +18,8 @@ export const SUBSCRIPTIONS = [
     program: 'codex-app-server',
     agent: 'codex',
     api_key_kind: 'openai_api_key',
-    name: 'OpenAI',
+    name: 'ChatGPT',
+    company: 'OpenAI',
   },
 ] as const;
 

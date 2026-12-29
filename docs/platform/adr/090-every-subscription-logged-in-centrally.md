@@ -1,4 +1,4 @@
-# ADR-090: Every Claude subscription logged in centrally – several logins per owner, measured, used only where the owner switches it on
+# ADR-090: Every subscription logged in centrally – several logins per owner, measured, used only where the owner switches it on
 
 Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
 other users see a subscription their sessions may use
@@ -14,7 +14,7 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), which replaced the token files
+- Summary: Every subscription, Claude or ChatGPT, logged in centrally: several subscription records per user and provider (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), which replaced the token files
 
 ## Context
 - Rule [E-31](../KONZEPT.md#e-31): every Claude subscription of a user is logged in on the platform, nothing runs on a

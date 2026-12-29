@@ -72,7 +72,7 @@
   waits for a person.
 - `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
   "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it with the options (the purpose
-  `program_parallel`, as the web chooses it; without one `no_device`, with `device_outdated` when no device can): the
+  `program_parallel`, as the web chooses it; without one `no_device`, with the reasons of `claude login`): the
   device answers the address (opened in the user's browser) and, where the program shows one, the code to confirm there,
   and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. A device without the
   options would store the login without the record's mailbox. `--mode automatic` signs in with `--email` or the
@@ -131,6 +131,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
+from agent_platform.subscriptions import contract_body
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -141,6 +142,15 @@ GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
+
+
+def subscription_summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """What `credentials list` and `status` show of a subscription of any registered kind, as the web does: the address
+    its login names (`subaddresses.body_address`), the kind of that login and the expiry of its token, null for what the
+    record does not hold. A token that does not say where it comes from is a pasted one."""
+    pasted = "pasted_token" if "token" in body and "relogin" not in body else None
+    email = subaddresses.body_address(kind, body)
+    return {"email": email, "origin": body.get("kind", pasted), "expires_at": body.get("expires_at")}
 
 
 def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
@@ -157,11 +167,7 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
     if kind in BY_KIND:
-        # the login of either provider alike, as the web shows it: a record that does not say where its login comes from
-        # holds a pasted token, or none any more
-        origin = body.get("kind", None if "relogin" in body else "pasted_token")
-        email = subaddresses.body_address(kind, body)
-        return {"email": email, "origin": origin, "expires_at": body.get("expires_at")}
+        return subscription_summary(kind, body)
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
@@ -206,7 +212,8 @@ def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
 
 def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """`(version, header, body)` of a record of the user, written by the user, the actor or an entitled device
-    (`_author_key`); `Unverifiable` with the code when it does not open."""
+    (`_author_key`); `Unverifiable` with the code when it does not open. A login with its refresh token and scopes
+    (`subscriptions.contract_body`) is one of the user as well as a pasted token."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         raise Unverifiable("header_invalid")
@@ -219,7 +226,7 @@ def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not valid_body(kind, body):
+    if not isinstance(body, dict) or not (valid_body(kind, body) or (kind in BY_KIND and contract_body(body))):
         raise Unverifiable("params_invalid")
     return int(str(checked["version"])), header, body
 
@@ -1105,7 +1112,7 @@ def _register_program(tree: Tree) -> None:
         " multi_agent)",
         writes=True,
         example="agent-platform program login",
-        words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"
+        words="codex chatgpt plan openai einloggen anmelden gerät abo device subscription sign in"
         " organisation firma organization company",
         then="agent-platform program login --request <request_id> --wait 120",
     )

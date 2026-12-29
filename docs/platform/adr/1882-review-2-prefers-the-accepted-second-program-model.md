@@ -86,7 +86,7 @@ What stood in the way:
    Where no such rule applies the answer carries no `review2_model` and Review 2, Review 1 and every other review run exactly as before; the refusal `review_rule=review2_model` names the model as well.
 6. **Truthful records.**
    A record names the model its review session ran with ([KONZEPT E-80](../KONZEPT.md#e-80)); `a38_models` checks every pass lane against the models the hub recorded for the task's subagent sessions, unchanged.
-   It now knows the provider `OpenAI` for a model number starting with `gpt-` and the label `GPT-6.3 Astra` of `gpt-6.3-astra` (`PROGRAM_LABELS`, kept a subset of the hub's family table by a test).
+   It now knows the provider `OpenAI` for a model number starting with `gpt-` and the label `GPT-6.3 Astra` of `gpt-6.3-astra` (the label of the model catalog, which names every model of the hub's family table; a test checks it).
 7. **The family's list.**
    `gpt-6.3-astra` joins the family `openai` with its provider's documented context window of 1,050,000 tokens; the family's default stays `gpt-5.2-codex`, and listing grants no access.
 8. **When the decision flips.**

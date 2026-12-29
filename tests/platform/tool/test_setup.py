@@ -29,9 +29,12 @@ from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.state import ORG, WG
 from agent_runner.crypto.log.wraps import WrapSlot
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
+from tests.platform.kind_cases import ROOT, body_of, each_kind
 
 from .conftest import Tool, browser_confirms, make_tool, pair_user, post_form, start_pair
 from .hubfake import HubFake, User
+from .seeding import assign_device
 
 
 def private_org(hub: HubFake, user: User) -> str:
@@ -738,10 +741,14 @@ def test_device_assign_without_credential_key(tool: Tool, hub: HubFake, capsys: 
 # --- diagnose ---
 
 
+MISSING = [f"{entry.family}_missing" for entry in SUBSCRIPTIONS]
+"""The findings of a user without any own subscription login: one per provider."""
+
+
 def test_diagnose(tool: Tool, hub: HubFake, account: User) -> None:
     findings = tool.run("diagnose")[1]
     assert findings["healthy"] is False
-    assert {item["reason"] for item in findings["findings"]} == {"claude_missing", "no_device"}
+    assert {item["reason"] for item in findings["findings"]} == {*MISSING, "no_device"}
     hub.devices[account.id] = [{"device_id": "d", "online": False}]
     tool.run("settings", "set", "--model-access", "api_key")
     reasons = {item["reason"] for item in tool.run("diagnose")[1]["findings"]}
@@ -778,7 +785,8 @@ def test_diagnose_subscription(
         finally:
             opened.close()
     found = [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
-    assert found == ([] if reason is None else [reason])
+    expected = MISSING if body is None else [reason]
+    assert found == ([] if reason is None else expected)
 
 
 def test_diagnose_unreadable_and_auto(tool: Tool, hub: HubFake, account: User) -> None:
@@ -847,7 +855,7 @@ def test_diagnose_credentials_with_the_dfx_fallback(
     reason: str | None,
     fallback: str | None,
 ) -> None:
-    """ADR-081 section 1: with `fallback.own_to_dfx` on, a task falls back to DFX access when the own Claude login
+    """ADR-081 section 1: with `fallback.own_to_dfx` on, a task falls back to DFX access when the own login
     cannot be used, so a missing, expired or unreadable login is no blocker; off (or a hub that sends no fallback
     settings, the default off) it still is."""
     hub.devices[account.id] = [{"device_id": "d", "online": True}]
@@ -866,7 +874,8 @@ def test_diagnose_credentials_with_the_dfx_fallback(
         finally:
             opened.close()
     document = tool.run("diagnose")[1]
-    expected = [] if reason is None or fallback == "on" else [reason]
+    named = MISSING if credential is None else [reason]
+    expected = [] if reason is None or fallback == "on" else named
     assert [item["reason"] for item in document["findings"]] == expected
     assert document["healthy"] is (expected == [])
 
@@ -1292,3 +1301,99 @@ def test_pair_reports_no_display_name_when_me_fails_later(tool: Tool, hub: HubFa
     assert post_form(int(link["c"]), browser_confirms(hub, user, link))[0] == 303
     result = run.join()
     assert (result["ok"], result["display_name"]) == (True, None)
+
+
+def _stored(
+    hub: HubFake, account: User, kind: str, body: dict[str, Any], author: tuple[str, Any] | None = None
+) -> None:
+    """The user's own readable record of `kind`, written by `author` (its ID and signing key), else by the user."""
+    writer, key = author or (account.id, account.identity.sig)
+    header = new_header(
+        id=uuid7(),
+        owner=account.id,
+        kind=kind,
+        version=1,
+        epoch=1,
+        author=writer,
+        ts="2026-01-01T00:00:00.000Z",
+    )
+    record = seal_credential(account.cred_keys[1], header, body_json(body), key)
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+
+
+@each_kind()
+def test_status_shows_the_same_fields_of_every_subscription(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    body = body_of(subscription_kind)
+    _stored(hub, account, subscription_kind, body)
+    [row] = tool.run("status")[1]["credentials"]
+    assert {name: row[name] for name in ("kind", "token_kind", "expires_at", "email")} == {
+        "kind": subscription_kind,
+        "token_kind": "oauth_login",
+        "expires_at": body["expires_at"],
+        "email": body.get("email"),
+    }
+    assert body["token"] not in json.dumps(row)
+    [listed] = tool.run("credentials", "list")[1]["credentials"]
+    assert {listed["origin"], listed["expires_at"]} == {row["token_kind"], row["expires_at"]}
+    assert listed["email"] == row["email"]
+
+
+@each_kind()
+def test_diagnose_judges_the_login_of_every_provider(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """The login of one provider is enough, whichever it is; one that does not work is named by its provider, and no
+    other provider's then."""
+    family = BY_KIND[subscription_kind].family
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+
+    def reasons() -> list[str]:
+        return [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+
+    assert reasons() == MISSING
+    _stored(hub, account, subscription_kind, body_of(subscription_kind))
+    assert reasons() == []
+    # a token no device renews, after its expiry
+    fixtures = ROOT / "contracts/fixtures/credentials" / subscription_kind / "valid"
+    name = "login-token" if (fixtures / "login-token.json").is_file() else "with-expiry"
+    pasted = {**body_of(subscription_kind, name), "expires_at": "2000-01-01T00:00:00.000Z"}
+    _stored(hub, account, subscription_kind, pasted)
+    assert reasons() == [f"{family}_expired"]
+    hub.credentials[(account.id, subscription_kind)] = UNREADABLE
+    assert reasons() == [f"{family}_unreadable"]
+
+
+@each_kind()
+def test_a_login_a_device_stored_is_read_by_status_and_diagnose(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """A login on a platform device is stored by that device: an entitled one is an author of the record, as for
+    `credentials list` (ADR-082 section 9.5); a device nobody entitled is none."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    hub.devices[account.id] = [{"device_id": device, "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    body, stranger = body_of(subscription_kind), hub.certify_device()[0]
+
+    def shown(author: str) -> tuple[Any, Any, list[str]]:
+        _stored(hub, account, subscription_kind, body, author=(author, hub.platform_devices[author].sig))
+        [row] = tool.run("status")[1]["credentials"]
+        reasons = [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+        return row["token_kind"], row["expires_at"], reasons
+
+    assert shown(device) == ("oauth_login", body["expires_at"], [])
+    assert shown(stranger) == (None, None, [f"{BY_KIND[subscription_kind].family}_unreadable"])
+
+
+@each_kind()
+@pytest.mark.parametrize("access", ["api_key", "auto"])
+def test_diagnose_takes_the_api_key_of_every_provider(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, access: str
+) -> None:
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", access)
+    assert tool.run("diagnose")[1]["healthy"] is False
+    hub.credentials[(account.id, BY_KIND[subscription_kind].api_key_kind)] = UNREADABLE
+    assert tool.run("diagnose")[1]["healthy"] is True

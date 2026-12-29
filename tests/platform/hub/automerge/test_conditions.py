@@ -108,6 +108,7 @@ def test_a_finished_draft_is_wanted_ready() -> None:
         {"wording": False},
         {"summary_both": False},
         {"rows_open": True},
+        {"no_change_yet": True},
         {"merge_methods": ["rebase"]},
     ):
         held = replace(draft, **changes)
@@ -160,6 +161,10 @@ CASES = [
     ("waits_for", {"waits_for": True}),
     ("waits_for", {"waits_for": True, "earlier_open": True, "draft": True}),
     ("earlier_open", {"earlier_open": True, "draft": True}),
+    # ADR-695, addendum of 2026-12-29: a head without a change, whatever its reviews and checks say
+    ("no_change_yet", {"no_change_yet": True}),
+    ("no_change_yet", {"no_change_yet": True, "draft": True}),
+    ("no_change_yet", {"no_change_yet": True, "from_admin": False, "from_owner": True}),
     # decision D3: never a pull request from a fork
     ("fork", {"fork": True}),
     # ADR-695 section 2: never into a release branch, whatever `auto_merge.bases` says
@@ -222,6 +227,14 @@ def test_each_condition_holds_the_merge(reason: str, changes: dict[str, Any]) ->
     assert missing(broken(**changes)) == reason
 
 
+def test_no_order_and_no_setting_merges_a_head_without_a_change() -> None:
+    """Red before: a pull request of 0 changed files was merged on the clean Review 1 of its empty commit."""
+    empty = broken(no_change_yet=True)
+    for given in (Conditions(merge_order=True), Conditions(self_merge=True, review2_after=True)):
+        assert missing(empty, given) == "no_change_yet"
+        assert missing(PASSING, given) is None
+
+
 def test_the_extra_conditions_of_the_link() -> None:
     """Decision D1: approvals, named checks and a quiet time, each only when the link sets it."""
     assert missing(broken(approvals=0), Conditions(github_approvals=1)) == "approvals"
@@ -249,6 +262,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
         ("closed", {"open": False}),
         ("waits_for", {"waits_for": True}),
         ("earlier_open", {"earlier_open": True}),
+        ("no_change_yet", {"no_change_yet": True}),
         ("draft", {"draft": True}),
         ("fork", {"fork": True}),
         ("release_base", {"base_release": True}),

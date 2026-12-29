@@ -7,6 +7,7 @@ on the real PostgreSQL of the test; only the owner of the record reads them."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -21,6 +22,7 @@ from agent_hub.errors import HubError
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Observed, Refused
+from agent_hub.scheduler import settings
 from agent_hub.subscriptions import refusals
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -28,8 +30,17 @@ from tests.platform.hub.models.test_access import _current, _further, _session
 from tests.platform.hub.models.test_limits import _now, _placed, _wait
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.walking import refused, walk
+from tests.platform.kind_cases import each_kind
 
 NOON = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The configuration the decisions read, bound: a session of a further program needs its switch."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
 
 
 def _id() -> UUID:
@@ -190,11 +201,13 @@ def _every_kind(keys: Keys) -> Made:
     )
 
 
-def test_every_kind_with_its_status_newest_first(keys: Keys) -> None:
+@each_kind()
+def test_every_kind_with_its_status_newest_first(keys: Keys, subscription_kind: str) -> None:
     """Every kind of limit of a further record with the status that made it, newest first; a reading ended the streak
     mark, everything else holds. A refusal of the runner's own check has no status. The session's workgroup,
     organization and device are named while the owner reads that workgroup; a session the hub does not know has no
     task and is not readable."""
+    keys.kind = subscription_kind
     made = _every_kind(keys)
     record, blocking, stranger = made.record, made.blocking, made.stranger
     refused_at, deferred_at, streak_at, read_at = made.refused_at, made.deferred_at, made.streak_at, made.read_at
@@ -243,9 +256,11 @@ def test_every_kind_with_its_status_newest_first(keys: Keys) -> None:
     assert (blocked["until"], blocked["model"], blocked["identity"], blocked["reason"]) == (None, None, "1", None)
 
 
-def test_what_ended_each_limit(keys: Keys) -> None:
+@each_kind()
+def test_what_ended_each_limit(keys: Keys, subscription_kind: str) -> None:
     """Every end: its time passed, a reading, a new version with its time while the record's version is the next one,
     without a time after a further version."""
+    keys.kind = subscription_kind
     made = _every_kind(keys)
     record, refused_at, deferred_at, streak_at = made.record, made.refused_at, made.deferred_at, made.streak_at
     read_at, model_at, wait_at = made.read_at, made.model_at, made.wait_at
@@ -281,15 +296,17 @@ def test_what_ended_each_limit(keys: Keys) -> None:
     assert wait_at + limits.DEFER < third
 
 
-def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> None:
+@each_kind()
+def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys, subscription_kind: str) -> None:
     """The limits of the primary record are kept under its owner's key (`limits.own_key`) and name no record version;
     the block ends when the owner stores the record again (`limits.renewed`)."""
+    keys.kind = subscription_kind
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
     [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
     session = _session(keys)
     _wait(keys, 120)
-    assert _observe(keys, session, limits.own_key(writer.id), "401") == ["blocked"]
+    assert _observe(keys, session, keys.own_key(writer.id), "401") == ["blocked"]
     blocked_at = _now(keys)
     answer = _history(keys, primary)
     assert answer["primary"] is True
@@ -310,16 +327,16 @@ def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> 
         session,
         keys.org,
         keys.device.id,
-        limits.own_key(writer.id),
+        keys.own_key(writer.id),
         blocked_at,
         blocked_at + timedelta(seconds=5),
     )
     assert _history(keys, primary)["limits"][0]["status"] == "401"
     renewed = _wait(keys, 30)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert limits.renewed(connection, writer.id, renewed) == [UUID(session)]
+        assert limits.renewed(connection, writer.id, renewed, meter.family) == [UUID(session)]
     # `limits.renewed` keeps no cause: the stored column is NULL and the hub derives `version`
-    assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", limits.own_key(writer.id)) == [
+    assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", keys.own_key(writer.id)) == [
         (None,)
     ]
     assert _history(keys, primary)["limits"][0]["end"] == {"cause": "version", "at": format_time(renewed)}
@@ -355,10 +372,12 @@ def _seen(keys: Keys, session: str, key: str, status: str, *, effect: str, at: d
     )
 
 
-def test_a_success_of_the_same_push_is_no_status(keys: Keys) -> None:
+@each_kind()
+def test_a_success_of_the_same_push_is_no_status(keys: Keys, subscription_kind: str) -> None:
     """One push has one hub time: an answered request (`limits.success`) and a refusal of the runner's own check
     (`limits.refuse`) of the same session in one push keep a `success` row and a `runner_refused` limit with the same
     times. The limit has no status, and a `success` row is never the status of a limit."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     placed, order = _placed(keys)
@@ -387,10 +406,12 @@ def test_a_success_of_the_same_push_is_no_status(keys: Keys) -> None:
     assert sorted(statuses) == [("deferred", "429"), ("exhausted", "429")]
 
 
-def test_the_status_is_the_refusal_that_made_the_limit(keys: Keys) -> None:
+@each_kind()
+def test_the_status_is_the_refusal_that_made_the_limit(keys: Keys, subscription_kind: str) -> None:
     """Of the observations of the limit's session and time, the one of the limit's access whose effect is the limit's
     kind is the status: another observation of the same times without that effect, and one of another access, come
     first by their IDs and are not taken."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record, other = _further(keys, writer, 20, fetched=_now(keys)), _further(keys, writer, 25, fetched=_now(keys))
     session = _session(keys)
@@ -409,12 +430,14 @@ def _holds(keys: Keys, record: str) -> list[str]:
         return [limit.kind for limit in limits.active(connection, [record], _now(keys)).get(record, [])]
 
 
-def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None:
+@each_kind()
+def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys, subscription_kind: str) -> None:
     """A `model_not_in_plan` makes its limit before any version check and stamps the version the observation names
     (`limits._LIMITED`), which may be newer or older than the record's. A limit made for a version the record has not
     reached does not hold - `other_version`, no time - until the record reaches that version; one made for an older
     version when the record's current version was written before the limit was made never held, whatever the gap; an
     identity that is no version number does not hold and does not break the answer."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     session = _session(keys)
@@ -451,9 +474,11 @@ def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None
         assert _holds(keys, record) == []
 
 
-def test_a_limit_made_two_versions_ahead_holds_only_at_its_version(keys: Keys) -> None:
+@each_kind()
+def test_a_limit_made_two_versions_ahead_holds_only_at_its_version(keys: Keys, subscription_kind: str) -> None:
     """A limit made for version 3 while the record holds version 1: the record's next version 2, written after the
     limit, is still not the limit's version - `other_version`, it does not hold; version 3 makes it hold."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     session = _session(keys)
@@ -469,11 +494,13 @@ def test_a_limit_made_two_versions_ahead_holds_only_at_its_version(keys: Keys) -
     assert _holds(keys, record) == ["refused_model"]
 
 
-def test_a_new_version_ends_a_limit_at_its_write(keys: Keys) -> None:
+@each_kind()
+def test_a_new_version_ends_a_limit_at_its_write(keys: Keys, subscription_kind: str) -> None:
     """A limit of version 1 ends at the write of version 2, never before the limit. A current version written at the
     very time the limit was made counts as written after it (the hub keeps no order within one instant): the next
     version ends the limit at that time, a later one ends it without a time - never `other_version`. Written a moment
     before the limit, the limit never held."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     session = _session(keys)
@@ -495,10 +522,12 @@ def _stored(keys: Keys, record: str) -> list[str | None]:
     return [row[0] for row in rows]
 
 
-def test_the_cause_of_an_end_is_read_from_its_column(keys: Keys) -> None:
+@each_kind()
+def test_the_cause_of_an_end_is_read_from_its_column(keys: Keys, subscription_kind: str) -> None:
     """The writers of `limits` name the cause of an end in `hub.access_limit.ended_by`: a block of a record ended by
     an answered request of a session on it shows `success` - without the column the hub would derive `reading` for
     it - and a block ended by a readable reading shows `reading`."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     answered_record = _further(keys, writer, 20, fetched=_now(keys))
     session, order = _placed(keys)
@@ -551,24 +580,30 @@ def _deferrals(keys: Keys, count: int) -> tuple[str, datetime]:
     return record, at
 
 
-def test_exactly_fifty_limits_are_one_page(keys: Keys) -> None:
+@each_kind()
+def test_exactly_fifty_limits_are_one_page(keys: Keys, subscription_kind: str) -> None:
     """Exactly 50 limits fill one page and there is no further one: no cursor."""
+    keys.kind = subscription_kind
     record, _at = _deferrals(keys, refusals.PAGE)
     answer = _history(keys, record)
     assert (len(answer["limits"]), answer["next_cursor"]) == (refusals.PAGE, None)
 
 
-def test_a_limit_ends_at_the_moment_its_time_is_reached(keys: Keys) -> None:
+@each_kind()
+def test_a_limit_ends_at_the_moment_its_time_is_reached(keys: Keys, subscription_kind: str) -> None:
     """A limit whose `until` is the hub's now does not hold any more (`limits.active`: `until > now`)."""
+    keys.kind = subscription_kind
     record, at = _deferrals(keys, 1)
     keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", at, record)
     assert _history(keys, record)["limits"][0]["end"] == {"cause": "until", "at": format_time(at)}
     assert _holds(keys, record) == []
 
 
-def test_pages_of_fifty_newest_first(keys: Keys) -> None:
+@each_kind()
+def test_pages_of_fifty_newest_first(keys: Keys, subscription_kind: str) -> None:
     """At most 50 limits a page; `next_cursor` asks for the older ones, also among limits of the same time, until the
     last page, whose cursor is null. A cursor the hub did not make is refused."""
+    keys.kind = subscription_kind
     record, at = _deferrals(keys, refusals.PAGE + 5)
     first = _history(keys, record)
     assert len(first["limits"]) == refusals.PAGE
@@ -590,9 +625,11 @@ def test_pages_of_fifty_newest_first(keys: Keys) -> None:
         assert response.json()["detail"]["pointers"] == ["/cursor"], response.text
 
 
-def test_only_the_owner_reads_the_history(keys: Keys) -> None:
+@each_kind()
+def test_only_the_owner_reads_the_history(keys: Keys, subscription_kind: str) -> None:
     """Another user - also a member of the organization the record is released to - and an unknown or malformed ID
     get `404 not_found`, as for `GET /v1/subscriptions/{id}`."""
+    keys.kind = subscription_kind
     scene = keys.bill.scene
     record = _further(keys, scene.writer.id, 20, fetched=_now(keys))
     session = _session(keys)
@@ -715,10 +752,12 @@ def test_a_cursor_longer_than_the_contract_or_nested_too_deep_is_refused(monkeyp
         refusals.checked(deep)
 
 
+@each_kind()
 def test_a_page_of_the_size_asked_for_names_the_number_of_the_limits(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, subscription_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`limit` sets the size of the page and adds `total`; without it the answer stays as before."""
+    keys.kind = subscription_kind
     record, _at = _deferrals(keys, 5)
     whole = _history(keys, record)
     assert "total" not in whole

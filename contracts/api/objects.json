@@ -778,6 +778,17 @@
             }
           ],
           "description": "the model the session was started on; null: the family's default model"
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         }
       },
       "description": "ADR-791 as amended by ADR-1027: the provider family and model a session is bound to for its whole lifetime, as a session row names them; `openrouter` for a session bound to DFX access, else the family of the session's own combination, else of its task's. The device state keeps the two families of common.json#/$defs/model_family"
@@ -1616,6 +1627,17 @@
               "type": "null"
             }
           ]
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         },
         "agent_kind": {
           "type": "string",
@@ -6926,6 +6948,17 @@
             }
           ]
         },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
+        },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
         }
@@ -8426,6 +8459,7 @@
         "closed",
         "waits_for",
         "earlier_open",
+        "no_change_yet",
         "draft",
         "fork",
         "release_base",
@@ -14591,6 +14625,130 @@
       ],
       "additionalProperties": false,
       "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at the end of that time)"
+    },
+    "own_quota": {
+      "type": "object",
+      "description": "the quotas of the caller's own subscription of one provider, the same fields for every one (agent_hub.models.own_quotas): its windows, since when the provider refuses the reading and the limit that holds now; no window and two nulls without a subscription or before its first reading",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fetched_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "device_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity",
+              "fetched_at",
+              "device_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "unreadable": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "since"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limited": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the latest observed limit (ADR-081 section 6)",
+              "properties": {
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "until": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "readable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "until",
+                "readable"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "windows",
+        "unreadable",
+        "limited"
+      ],
+      "additionalProperties": false
     },
     "person_act_asked": {
       "type": "object",

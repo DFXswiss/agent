@@ -582,10 +582,14 @@ def closed_code(account: Account, kind: str, record: Mapping[str, Any], body: ob
     return "record_unreadable" if author in (account.user_id, account.actor) else "author_not_writer"
 
 
-def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def read_record(
+    account: Account, kind: str, *, devices: bool = False
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """`(stored record, its body)`: the body only when the user, this agent (the actor) or another active agent of the
     user authored it - for `telegram_bot` also a device entitled to the user's `CK`, the device that linked a Telegram
-    account (`_reader_key`, ADR-706 section 3) - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
+    account (`_reader_key`, ADR-706 section 3), and with `devices` for every kind (`author_key`, the rule of
+    `credentials list`), for a caller that only shows or judges the record: a login of a subscription is stored by the
+    device that ran it - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
     agent wrote is
     opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before.
     The signed header must name the user and `kind`: several kinds have the same body, so a hub could else answer with
@@ -602,7 +606,7 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
     try:
-        author = _reader_key(account, writer, kind)
+        author = author_key(account, writer) if devices else _reader_key(account, writer, kind)
         if author is None:
             return record, None
         header = verify_credential(record, author)

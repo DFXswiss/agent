@@ -14,7 +14,8 @@ The mapping:
   request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
   "The record decides"); the rest of the facts stays as built.
 - `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
-  (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
+  (`coordinator.store.UNCHANGED`, the condition the coordinator waits by) or from the build of the facts
+  (`conditions.Facts.no_change_yet`).
 - `heavy_rows_open`: the check of the rows of the heavy runs is red, or a run has no row yet (`checks.ROWS`,
   `checks.OPEN`, ADR-3478). It is no light check, so `light` is judged without it. The same holds for a row the pull
   request may not ignore (`agent_hub.automerge.ignores`, ADR-3374), whose reasons are `ignores_refused`: `light` is
@@ -41,10 +42,11 @@ The mapping:
   person's. None as well while the hub's own records of the pull request (`hub.core_pull_change`) hold a draft or ready
   change newer than the Ready the timeline names last (`_outdated`): the timeline then misses events, and the newest
   one may be a person's Ready. Ready and the merge read the hold as before.
-- `waits`: the wait for a person (`agent_hub.personwaits`) or an earlier pull request of the line `Merge order` that is
-  still open (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and
-  the merge from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of
-  the hub that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
+- `waits`: the wait for a person (`agent_hub.personwaits`), an earlier pull request of the line `Merge order` that is
+  still open or a head without a change (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they
+  are now; it keeps Ready and the merge from being allowed and never sends a pull request back to draft either. One
+  exception for all: a Ready of the hub that raced with a new head is taken back while the new head may not be ready
+  (`prflow.ready._reviewed`).
 - `summary_both`: every summary block the repository requires is in the text (`hubfacts.SUMMARY_BOTH`); it keeps Ready
   from being allowed, never the merge.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
@@ -334,6 +336,7 @@ def assessment_of(
         holds=held,
         send_back=send_back(facts, kept or {}),
         waits=conditions.waits(facts),
+        unchanged=facts.no_change_yet is not False,
         summary_both=facts.summary_both,
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
@@ -400,7 +403,7 @@ class FactsAssessor:
             return None
         kept = usable.kept
         found = assessment_of(usable.facts, usable.now, kept, review2_after=usable.after)
-        found = replace(found, unchanged=usable.unchanged)
+        found = replace(found, unchanged=usable.unchanged or found.unchanged)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))

@@ -408,7 +408,10 @@ PROGRAM_LOGIN = "login.program"
 """Announced while this device runs the second agent program's subscription login (`program.login`, the owner decision
 of 2026-12-14; `program_login_ready`, only where the first program's login is offered too): the hub offers the purpose
 `program_login` only to such a device and stores a `program.login` only for it
-(`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
+(`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included. Every runner that knows the login announces
+`login.program_options` (`FEATURES`), so a device that announces that one without `login.program` says that a login
+program is missing there, as `LOGIN_CLI_MISSING` says it of the first: the clients name the same cause
+(`login_cli_missing`). A feature of its own would make one more device differ from another (KONZEPT E-78)."""
 PROGRAM_LOGIN_KIND = "program.login"
 
 

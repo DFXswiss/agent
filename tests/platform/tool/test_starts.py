@@ -11,6 +11,8 @@ from typing import Any
 
 from agent_platform import starts as tool_starts
 from agent_runner.crypto.ids import uuid7
+from agent_runner.subscription_kinds import BY_KIND
+from tests.platform.kind_cases import each_kind
 
 from .conftest import Tool
 from .fakes.session_starts import SESSION_FIELDS, starts
@@ -18,6 +20,8 @@ from .hubfake import HubFake, User
 from .test_attention import World
 
 FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-5"
+LABELS = {FABLE: "Claude Fable 5.2", OPUS: "Claude Opus 5.5"}
+"""The names the hub's catalog has for them (`model_label`)."""
 
 
 def _session(task: str, sid: str, second: int, parent: str | None = None, model: str | None = OPUS) -> dict[str, Any]:
@@ -28,6 +32,7 @@ def _session(task: str, sid: str, second: int, parent: str | None = None, model:
         "depth": 0 if parent is None else 1,
         "state": "working",
         "model_id": model,
+        "model_label": LABELS.get(str(model)),
         "created_at": f"2026-12-07T12:00:{second:02d}.000Z",
     }
     return {"session": row, "usage": None, "transitions": []}
@@ -81,7 +86,7 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
         "session_id": main,
         "short_id": "-".join(main.split("-")[:2]),
         "model_id": FABLE,
-        "model": "Fable 5.2",
+        "model": "Claude Fable 5.2",
         "started_at": "2026-12-07T12:00:01.000Z",
         "started": 2,
         "task_id": first,
@@ -98,9 +103,9 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
     assert "task_id" not in nodes[great]
     assert shown["sessions"] == 5
     assert shown["models"] == [
-        {"model_id": OPUS, "model": "Opus 5.5", "sessions": 3},
+        {"model_id": OPUS, "model": "Claude Opus 5.5", "sessions": 3},
         {"model_id": None, "model": None, "sessions": 1},  # equal counts by ID, no model first (as the web client)
-        {"model_id": FABLE, "model": "Fable 5.2", "sessions": 1},
+        {"model_id": FABLE, "model": "Claude Fable 5.2", "sessions": 1},
     ]
     assert (shown["more"], shown["sessions_cut"], shown["unverified"]) == (0, False, 0)
     assert isinstance(shown["generated_at"], str)
@@ -488,6 +493,37 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
         code, refused = tool.run("session", "starts", "--org", world.org)
         assert code != 0, refused
         assert refused["reason"] == "response_invalid", refused
+
+
+@each_kind()
+def test_a_model_has_the_name_the_hub_sends_for_every_kind(
+    subscription_kind: str, tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A session and the list of the models name a model as the hub's catalog does (`model_label`), whichever kind
+    serves it; without a name, or with one that is no text (an older hub, a model the catalog does not name), as
+    before."""
+    models = {"claude": (OPUS, LABELS[OPUS], "Opus 5.5"), "openai": ("gpt-6.3-astra", "GPT-6.3 Astra", "gpt-6.3-astra")}
+    model, label, former = models[BY_KIND[subscription_kind].family]
+    world = World(tool, hub, account)
+    task = world.task("Name the model")
+    entry = _session(task, uuid7(), 1, model=model)
+    hub.tasks[task]["sessions"] = [entry]
+
+    def named() -> tuple[Any, Any]:
+        code, shown = tool.run("session", "starts", "--org", world.org)
+        assert code == 0, shown
+        (row,) = (node for node in shown["nodes"] if node["kind"] == "session")
+        assert row["model_id"] == model
+        assert [(item["model_id"], item["sessions"]) for item in shown["models"]] == [(model, 1)]
+        return row["model"], shown["models"][0]["model"]
+
+    entry["session"]["model_label"] = label
+    assert named() == (label, label)
+    for missing in (None, "", 7):
+        entry["session"]["model_label"] = missing
+        assert named() == (former, former), missing
+    del entry["session"]["model_label"]
+    assert named() == (former, former)
 
 
 def test_model_names_and_short_ids() -> None:

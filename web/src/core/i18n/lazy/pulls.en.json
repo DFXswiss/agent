@@ -243,6 +243,7 @@
   "auto-merge.reason.closed": "the pull request is closed",
   "auto-merge.reason.waits_for": "waiting for a person, until a person sets auto-merge to on or to the setting of the task",
   "auto-merge.reason.earlier_open": "waiting for an earlier pull request named in the line Merge order that is still open",
+  "auto-merge.reason.no_change_yet": "waiting for a first change: the head changes no file against its base",
   "auto-merge.reason.draft": "the pull request is a draft",
   "auto-merge.reason.fork": "pull request from a fork, a person merges it",
   "auto-merge.reason.release_base": "release branch, the hub does not merge it by itself – or the hub could not load its approval rules",

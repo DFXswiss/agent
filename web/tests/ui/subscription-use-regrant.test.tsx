@@ -747,6 +747,65 @@ describe('the form of a subscription without a chosen use while another form sav
   });
 });
 
+// a list that stays old beside the ones read again still says "own sessions" once another device has chosen the use; no
+// doubt tells the two saves apart, as neither of them names a choice
+describe('two saves of a chosen use without a toggled choice', () => {
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => (open = resolve));
+    return { hold, open: () => open() };
+  };
+
+  it.each(FURTHER.flatMap((one) => (['is stored', 'ends unsent'] as const).map((end) => ({ ...one, end }))))(
+    'are two: the form of the old list says "own sessions" only once both ended unsent ($provider, the second $end)',
+    async ({ end, ...one }) => {
+      const { w, A, hub, formOf, held } = await scene(one as One, () => null, 3);
+      const [first, second, old] = [formOf(0), formOf(1), formOf(2)];
+      const said = () => old.card.queryByTestId('subuse.own') !== null;
+      old.open();
+      const chosen: Use = { pool: false, orgs: [A, B].sort() };
+      await store(w, one as One, chosen);
+      // a save that ends unsent changes nothing: the lists are read again after it, the last one fails
+      hub.stale = 2;
+      hub.next = 'never sent';
+      first.open();
+      fireEvent.click(first.card.getByTestId('subuse.measure'));
+      first.send();
+      await first.card.findByTestId('subuse.failed');
+      await settle();
+      first.close();
+      const kinds = [first, second, old].map(({ card }) => card.getByTestId('subcard.use-kind').dataset.use);
+      expect(kinds).toEqual([kinds[0], kinds[0], 'own']);
+      expect(kinds[0]).not.toBe('own');
+      expect(said()).toBe(true);
+      const [earlier, later] = [gate(), gate()];
+      hub.list = 'fails';
+      hub.next = 'never sent';
+      hub.hold = earlier.hold;
+      first.open();
+      first.send();
+      await waitFor(() => expect(hub.next).toBeNull());
+      hub.next = end === 'ends unsent' ? 'never sent' : null;
+      hub.hold = later.hold;
+      second.open();
+      second.send();
+      expect(said()).toBe(false);
+      earlier.open();
+      await first.card.findByTestId('subuse.failed');
+      await settle();
+      // the second one still runs
+      expect(second.card.getByTestId('subuse.save')).toBeDisabled();
+      expect(said()).toBe(false);
+      later.open();
+      await second.card.findByTestId(end === 'is stored' ? 'subuse.saved' : 'subuse.failed');
+      await settle();
+      expect(said()).toBe(end === 'ends unsent');
+      // saved as it was
+      if (end === 'is stored') expect(await held()).toEqual(chosen);
+    },
+  );
+});
+
 // the only page whose rows go and come back while its list is shown
 describe('a form of the full list opened after a search had taken its row away', () => {
   it.each(CHOICES.flatMap((row) => (['fails', 'arrives'] as const).map((list) => ({ ...row, list }))))(
