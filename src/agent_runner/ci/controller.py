@@ -1497,7 +1497,8 @@ class Controller:
     ends or goes there, nobody posts an older `success` once more (`_taken`, `_ask_again`)."""
     fallen: dict[tuple[str, str, str], int] = field(default_factory=dict)
     """By place as in `settled`: the order (`_order`) of the newest `failure` or `error` a check reported there, also
-    when GitHub refused it and it gave way. No older `success` waits as the newest result (`_yields`, `_overtake`)."""
+    when GitHub refused it and it gave way. No older `success` is posted as a last word (`_yields`, `_overtake`,
+    `_outlived`), until a `failure` that stayed there goes (`_gone`)."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
@@ -3105,9 +3106,11 @@ class Controller:
         request (`_ask_again`), else the last words held meanwhile, else an `error`, since the last status GitHub took
         may be the `pending` of `number` - no `error` when it goes `bare`: GitHub refused the `failure` for good, or the
         list is full and the `error` would cost another last word its place. While another `failure` GitHub took is the
-        newest status there (`settled`), only a held `success` newer than that is owed."""
+        newest status there (`settled`), only a held `success` newer than that is owed. The `failure` counts no longer,
+        so no held `success` is measured by it (`fallen`): any other result GitHub refused is held or reported there."""
         if self._held(item):
             return
+        self.fallen.pop(item.place, None)
         held = [other for other in self.leftovers if other.beside(item)]
         self.leftovers = [other for other in self.leftovers if not other.beside(item)]
         if self._ask_again(item, number):
@@ -4073,13 +4076,14 @@ class Controller:
         return asked
 
     def _outlived(self, item: Leftover) -> Leftover | None:
-        """`item`, a last word about to be posted (`_flush`) - but a `success` older than a `failure` GitHub took there
-        (`settled`) never follows it: None while that is the newest status, else an `error`, so the check does not stay
-        `pending`."""
+        """`item`, a last word about to be posted (`_flush`) - but no `success` older than a `failure` or an `error` of
+        the check there, whether GitHub took it (`settled`) or not (`fallen`): None while a `failure` GitHub took is the
+        newest status, else an `error`, so the check does not stay `pending`."""
         failed = self.settled.get(item.place)
-        if failed is None or item.state != "success" or item.order > failed[0]:
+        newest = max(failed[0] if failed is not None else 0, self.fallen.get(item.place, 0))
+        if item.state != "success" or item.order >= newest:
             return item
-        return None if failed[1] else self._as_error(item)
+        return None if failed is not None and failed[1] else self._as_error(item)
 
     @staticmethod
     def _as_error(item: Leftover) -> Leftover:
