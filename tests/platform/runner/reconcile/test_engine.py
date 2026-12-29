@@ -367,6 +367,34 @@ def test_the_reconcile_hint_also_wakes_the_inbox(rig: Rig) -> None:
     asyncio.run(body())
 
 
+def test_every_device_state_says_anew_whether_the_hub_takes_null_in_a_transition(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`transition_resets`: only `true` counts, and a hub rolled back to one that does not send it ends it at once."""
+
+    async def body() -> None:
+        async with rig.env(World()) as env:
+            engine = use_engine(env)
+            assert env.sync.transition_resets is False
+            request = env.sync.client.request
+            said: dict[str, Any] = {}
+
+            async def answered(method: str, target: str, *args: Any, **options: Any) -> Any:
+                answer = await request(method, target, *args, **options)
+                return {**answer, **said} if target == "/v1/device/state" else answer
+
+            monkeypatch.setattr(env.sync.client, "request", answered)
+            seen = []
+            for value in ({"transition_resets": True}, {}, {"transition_resets": True}, {"transition_resets": 1}):
+                said.clear()
+                said.update(value)
+                await engine.run_once()
+                seen.append(env.sync.transition_resets)
+            assert seen == [True, False, True, False]
+
+    asyncio.run(body())
+
+
 def test_the_hub_position_is_adopted_from_the_state(rig: Rig) -> None:
     async def body() -> None:
         async with rig.env(World()) as env:

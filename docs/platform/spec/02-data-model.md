@@ -444,6 +444,12 @@ Size limits from `04-crypto.md` E8.
     A task with more than 25 of them or more than 100 sessions is read in parts of 25 of them, of 100 sessions (their IDs too) and of 300 folded totals, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
+- Table: `model_name` (KONZEPT E-101, #4241, hub migration `20261229060700_model_name`)
+  - Columns: `model_id` text PK, `label` text: the name the hub's model catalog gives the model, of every provider alike, withheld and retired models included.
+  - The job `models.names` (`agent_hub.models.names`) writes it from the catalog of the configuration before the hub serves and every hour; it writes only what changed.
+    A model that left the catalog keeps its row, so a session that ran on it keeps its name.
+  - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restored hub fills it at its start.
+  - Notes: every answer with `model_label` reads the name in the statement that reads the model.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
   - The number of open sessions is this total plus the rows of `session_open_delta` of the same workgroup and VM.
@@ -3016,8 +3022,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the plaintext mirror of the workgroup sealed in a user's `personal_rules` record of one workgroup (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3), sent by the owner's client; it keeps one record per user and workgroup and decides which record a device is answered for a workgroup (`GET /v1/device/personal-rules/{owner}`), the runner acts on the sealed `wg`;
     the general record (primary) has no row
 - Table: `subscription_quota`
-  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
-  - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary Claude record keeps `quota_snapshot`)
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`, `unreadable_since` timestamptz NULL
+  - Notes: the newest reading of each subscription record whose reading is kept with the record: every record of a further program, the primary one included, and every further record of the first program (KOR-69, hub migration 0033, ADR-090 §4; the primary record of the first program keeps `quota_snapshot`)
+  - Notes: `unreadable_since` (hub migration `20261229030002_subscription_quota_unreadable_since`) is the first refused reading in a row; a further refusal keeps it and a reading that worked clears it.
+    A record that moves between its owner and an organization keeps it in both directions (`quota_unreadable.since` while its owner keeps the reading).
+    A refused row from before the column has null there, and its `fetched_at` counts as the start.
+    The hub before the column does not write it: when that hub, after a rollback, stores a good reading and then a refusal, the older start stays and the refusal counts from it until the next good reading.
   - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
@@ -3582,6 +3592,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (V54): `audit_count_open`, `audit_count_closed` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
+  - Tables (KONZEPT E-101): `model_name` (written by the job `models.names` from the model catalog of the configuration)
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)

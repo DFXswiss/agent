@@ -102,6 +102,8 @@ export interface Total extends Ai, Measured, Priced {
 export interface ModelRow extends Ai {
   /** Null: what no model was reported for. */
   readonly modelId: string | null;
+  /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
+  readonly modelLabel?: unknown;
   readonly valueMicroUsd: number;
 }
 
@@ -153,6 +155,8 @@ export interface SessionRow extends Ai, Measured, Priced {
   readonly depth: number;
   readonly state: string;
   readonly modelId: string | null;
+  /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
+  readonly modelLabel?: unknown;
   readonly runtimeMs: number;
   readonly valueMicroUsd: number;
   readonly costBasis: string | null;
@@ -463,7 +467,7 @@ function model(row: Record<string, unknown>): ModelRow | null {
   const value = count(row.value_micro_usd);
   return tokens === null || id === undefined || value === null
     ? null
-    : { ...tokens, modelId: id, valueMicroUsd: value };
+    : { ...tokens, modelId: id, modelLabel: row.model_label, valueMicroUsd: value };
 }
 
 function session(row: Record<string, unknown>): SessionRow | null {
@@ -489,6 +493,7 @@ function session(row: Record<string, unknown>): SessionRow | null {
     depth: depth!,
     state: row.state,
     modelId,
+    modelLabel: row.model_label,
     runtimeMs: runtimeMs!,
     valueMicroUsd: valueMicroUsd!,
     costBasis,

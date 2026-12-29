@@ -83,6 +83,7 @@ Decision for [E-65](../KONZEPT.md#e-65).
    *Amended 2026-12-23 ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5, amendment of that
    day): such a subagent keeps the model the hub decided for its request (`child_model`), which may stand in place of
    its own `model_id` (the base's model of Review 2, ADR-1882); its own counts only when the hub names none.*
+   *Amended 2026-12-29 ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5, amendment of that day): a `child_model` that names no model (`model_id` null) starts the subagent on its program's default; its own model counts only when the answer has no `child_model` (an older hub).*
    (Amended by
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
    the access by these rules and names it in the access order of the session's entry; a child gets its order with

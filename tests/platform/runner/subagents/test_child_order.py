@@ -10,6 +10,7 @@ import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.model import orders
+from agent_runner.subagents import instructions
 from agent_runner.subagents.controller import child_desired, listed_model
 
 from ..reconcile.rig import Rig
@@ -82,13 +83,19 @@ def test_a_child_listed_before_its_start_runs_the_model_of_its_entry(rig: Rig) -
         assert (await found.subagent(parent, child=child, decision=decision)).state == "succeeded"
         stored = await found.stored(child)
         assert (stored.model_access, stored.model_id) == ("platform", PRO)
-        # a model the request asked for stays the child's: the entry names the task's, never the child's own
-        asked = uuid7()
-        found.service.env.desired = {**DECIDES, "sessions": [entry_of(row, asked)]}
-        decision = {"state": "accepted", "child_session_id": asked, "child_access": PLATFORM}
-        op = await found.subagent(parent, child=asked, prompt="again", decision=decision, model_id=FLASH)
-        assert op.state == "succeeded"
-        assert (await found.stored(asked)).model_id == FLASH
+        # also when the request named another one: a listed child runs the model of its entry (rule E-76, ADR-1027
+        # amendment of 2026-12-29); only towards an older hub, which decides no model, the request's own counts (its
+        # answer names no access order either, so that child gets no access)
+        older = {"subscriptions": {"api": 5, "shared": [], "duplicates": []}}
+        for hub, prompt, model in ((DECIDES, "again", PRO), (older, "once more", FLASH)):
+            asked = uuid7()
+            found.service.env.desired = {**hub, "sessions": [entry_of(row, asked)]}
+            decision = {"state": "accepted", "child_session_id": asked, "child_access": PLATFORM}
+            op = await found.subagent(parent, child=asked, prompt=prompt, decision=decision, model_id=FLASH)
+            assert op.state == "succeeded"
+            async with env.pool.connection() as conn:
+                assert await instructions.requested_model(conn, asked) == model
+            assert (await found.stored(asked)).model_id == (model if hub is DECIDES else None)
 
     run(rig, body)
 

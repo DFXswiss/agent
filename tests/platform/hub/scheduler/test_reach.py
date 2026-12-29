@@ -20,7 +20,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations
+from agent_hub.agents import combinations, programs, retirement
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import eligibility
 from agent_hub.credentials.eligibility import owners_by_device
@@ -1000,6 +1000,32 @@ def test_a_required_model_is_asked_of_the_catalog_of_the_first_program_alone(bou
     assert judged() == [False, True]
     bound.execute(chosen, model, False, task)
     assert judged() == ([True, True] if walk.program is None else [False, True])
+
+
+@WALKS
+def test_a_required_model_its_provider_retired_bars_no_subscription(
+    bound: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two devices, and the runner of one refused the owner's subscription: from the end day of the model a person
+    chose, the session runs another one on the same subscription, so the device that opens it is still preferred."""
+    writer, catalog = bound.scene.writer.id, bound.hub.config.model_catalog
+    if walk.program is None:
+        days = {name: catalog.models()[name].get("retires") for name in catalog.allowed["subscription"]}
+    else:
+        days = {item.model_id: item.retires for item in programs.FAMILY_MODELS[walk.program.family]}
+    model, day = next((name, day) for name, day in days.items() if day is not None)
+    by_default(bound, walk)
+    own_record(bound, writer, walk.own_kind)
+    task, _session = bound.started()
+    refused, opening_it = bound.scene.device.id, bound.scene.other_device.id
+    refuse(bound, own_key(walk, writer), refused)
+    bound.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", model, task)
+    monkeypatch.setattr(retirement, "today", lambda: day)
+    with bound.hub.pool.connection() as connection:
+        decision = load.choose_reaching(connection, both_devices(bound), bound.wg, writer, task=task, now=NOW)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == opening_it
+    assert f"{refused}:{NO_SUBSCRIPTION}" in decision.detail
 
 
 def test_an_own_api_key_bars_whatever_model_it_serves(two: Desk) -> None:

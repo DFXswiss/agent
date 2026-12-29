@@ -23,16 +23,19 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.inbox.pull import inbox_for
-from agent_runner.model import orders, retry
+from agent_runner.model import access, orders, retry
+from agent_runner.operations import records as operation_records
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.prompts.resume import child_model, desired_of
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.desired import FIRST_PROGRAM, Desired, Program
 from agent_runner.subagents import consumers, instructions, remote, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
+from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync import outbox
 from agent_runner.sync.outbox import event_draft
+from tests.platform.kind_cases import each_kind
 
 from ..operations.kit import pull
 from ..reconcile.rig import Rig
@@ -1491,7 +1494,13 @@ def test_a_child_placed_here_takes_its_requested_model_and_starts_once_at_a_time
         event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
         prompts = [remote.ChildPrompt(request, event, None)]
         item = main_desired(
-            1, session_id=child, parent_session_id=ELSEWHERE_PARENT, depth=1, model_access_pref="platform"
+            1,
+            session_id=child,
+            parent_session_id=ELSEWHERE_PARENT,
+            depth=1,
+            model_access_pref="platform",
+            model_id_pref=model,
+            model_required=True,
         )
         found.controller.remote.place(item, prompts, known=False)
         first = found.controller.remote.placing[child]
@@ -1514,19 +1523,19 @@ PRO = "deepseek/deepseek-v4-pro"
     [
         (None, False, PRO),  # neither a requested nor a task model: the parent's model the hub lists
         (None, True, PRO),  # the task's model the hub lists, required, over the parent's
-        (FLASH, False, FLASH),  # a requested model wins over a listed model that is no decision of the hub
-        # a requested model with a required listed one: the hub's decision for the request (`requested_model`, the
-        # request's or the model it put in its place, ADR-1882 amendment of 2026-12-23) wins
+        # a requested model: the listed one is the hub's decision for the request (`remote.decided_model`) - not
+        # required for the replacement of a model its provider retired, else required (the request's own, or the one
+        # the hub put in its place, ADR-1882 amendment of 2026-12-23)
+        (FLASH, False, PRO),
         (FLASH, True, PRO),
     ],
 )
-def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
+def test_a_child_placed_here_runs_on_the_model_the_hub_lists(
     rig: Rig, requested: str | None, required: bool, expected: str
 ) -> None:
-    """ADR-631 section 7 item 2, as a local child (`controller.child_desired`): the hub lists a child placed here with
-    the task's model (required) or else its parent's (`agent_hub.sessions.device_state`); a `model_id` of its
-    request wins and is required - unless the hub that decides the model access lists a required model, its decision
-    for that request (`remote.decided_model`; a hub of `subscriptions.api` 6 lists `session.requested_model` first)."""
+    """ADR-631 section 7 item 2: the hub lists a child placed here with the model it decided for its request, the
+    task's model (required) or else its parent's (`agent_hub.sessions.device_state`), and the child runs that one,
+    whatever its request named (rule E-76)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1657,17 +1666,91 @@ def test_a_child_placed_here_runs_the_model_the_hub_put_in_place_of_the_requeste
 
 
 def test_the_model_of_a_child_placed_here_whose_request_named_one() -> None:
-    """`remote.decided_model`: the hub's listed required model towards a hub that decides the model access, else the
-    request's own; None for a request that named none."""
-    listed_required = main_desired(1, depth=1, model_id_pref=PRO, model_required=True)
+    """`remote.decided_model`: what the hub that decides the model access lists - required, not required or none -,
+    else the request's own as a required model; the entry as it is for a request that named none."""
+    binding = {"bound_family": "openrouter", "bound_model_id": PRO}
+    listed_required = main_desired(1, depth=1, model_id_pref=PRO, model_required=True, **binding)
     listed_free = main_desired(1, depth=1, model_id_pref=PRO, model_required=False)
-    assert remote.decided_model(DECIDES, listed_required, FLASH) == PRO
-    assert remote.decided_model(DECIDES, listed_free, FLASH) == FLASH  # no decision of the hub for the request
+    listed_none = main_desired(1, depth=1, model_id_pref=None, model_required=False)
     older = {"subscriptions": {"api": 5, "shared": [], "duplicates": []}}
-    assert remote.decided_model(older, listed_required, FLASH) == FLASH  # an older hub lists the task's model
-    assert remote.decided_model(None, listed_required, FLASH) == FLASH
-    for unnamed in (None, "", 7):
-        assert remote.decided_model(DECIDES, listed_required, unnamed) is None
+
+    def model(found: Desired) -> tuple[str | None, bool, str | None]:
+        return found.model_id_pref, found.model_required, found.bound_family
+
+    assert model(remote.decided_model(DECIDES, listed_required, FLASH)) == (PRO, True, None)
+    for entry in (listed_free, listed_none):
+        assert remote.decided_model(DECIDES, entry, FLASH) == entry
+    for entry in (listed_required, listed_free, listed_none):
+        assert model(remote.decided_model(older, entry, FLASH)) == (FLASH, True, None)
+        assert model(remote.decided_model(None, entry, FLASH)) == (FLASH, True, None)
+        for unnamed in (None, "", 7):
+            assert remote.decided_model(DECIDES, entry, unnamed) == entry
+
+
+RETIRED = "a-model-its-provider-retired"
+
+
+@each_kind()
+@pytest.mark.parametrize("replaced", [True, False], ids=["another model", "the default"])
+@pytest.mark.parametrize("beside", [False, True], ids=["parent elsewhere", "beside its parent"])
+def test_a_child_placed_after_its_models_end_day_starts_on_what_the_hub_lists(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, *, replaced: bool, beside: bool
+) -> None:
+    """A child that waited for a device while its provider retired the model its request named (rule E-76): the hub
+    lists another model for it, not required, or none - the program's default -, and the child starts on that and never
+    on the retired one, whichever subscription it runs on; also a later start of it that no device state lists."""
+    program = BY_KIND[subscription_kind].program
+    further = program != FIRST_PROGRAM
+    other = "gpt-5.2-codex" if further else PRO
+    model = other if replaced else None
+
+    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+        return access.Opened("test-own-key-not-real", 1)
+
+    monkeypatch.setattr(access, "owner_opened", opened)
+    fields: dict[str, Any] = {"model_access_pref": "platform" if replaced and not further else "api_key"}
+    if further:
+        fields |= {"agent_program": program, "program": Program(model, ((other, 400_000),), (), ())}
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        params = {"purpose": PURPOSE, "prompt": PROMPT, "model_id": RETIRED}
+        parent = ELSEWHERE_PARENT
+        state(found)
+        if beside:
+            parent = await found.parent()
+            async with env.pool.connection() as conn:
+                await operation_records.insert(
+                    conn,
+                    operation_id=request,
+                    session_id=parent,
+                    task_id=TASK,
+                    wg_id=WG,
+                    org_id=ORG,
+                    vm_id=str((await found.stored(parent)).vm_id),
+                    pending_id=uuid7(),
+                    op_type="subagent.request",
+                    params=params,
+                    requested_at=TS,
+                    idempotency_key=None,
+                    local_error=None,
+                    actor_id=None,
+                )
+            event = uuid7()
+        else:
+            event = await Events(found).params(request, "subagent.request", params, parent=parent)
+        item = main_desired(1, session_id=child, parent_session_id=parent, depth=1, model_id_pref=model, **fields)
+        found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        await found.service.idle()
+        (created,) = [value for name, value in found.guest.calls if name == "create_session"]
+        assert (created["model"]["model_id"], created.get("agent_program")) == (model, program if further else None)
+        assert (await found.stored(child)).model_id == model
+        senv = found.ops.kit.session_env
+        assert (await child_model(senv, item)).model_id_pref == model
+
+    run(rig, body)
 
 
 def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None:
@@ -1692,7 +1775,8 @@ def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None
                 parent_session_id=ELSEWHERE_PARENT,
                 depth=1,
                 model_access_pref="platform",
-                model_id_pref=PRO,
+                model_id_pref=params.get("model_id", PRO),
+                model_required="model_id" in params,
             )
             found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
             await asyncio.wait([found.controller.remote.placing[child]])
