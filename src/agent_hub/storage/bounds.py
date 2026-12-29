@@ -478,6 +478,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per workgroup, person with a link, age bound and figure (20261229143000_pr_link_state)",
         ),
+        "pr_link_task_total": (
+            "latest",
+            "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"

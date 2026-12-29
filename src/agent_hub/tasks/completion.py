@@ -142,6 +142,7 @@ from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
+from agent_hub.contexts import linkstates
 from agent_hub.contexts.store import mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
@@ -892,6 +893,7 @@ def _report(
     # the obligations, steps and facts of every item in one statement each, and a fix pull request that merged closes
     # what it fixed; its reads go out before the audit rows are appended, whose read of the chain's head waits anyway
     settling = obligations.settle_page_sent(connection, kept, tasks, now)
+    linkstates.store_ends(connection, _ends(changed, ordered))
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     held = settling()
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
@@ -911,6 +913,23 @@ def _report(
         if index in fell_back:
             answers[index]["review2_fallback"] = fell_back[index]
     return {"items": answers, **({"core_repos": core} if core else {})}
+
+
+def _ends(
+    changed: Sequence[AuditRow], ordered: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]
+) -> dict[UUID, dict[tuple[int, str], str]]:
+    """The links whose outcome this report changed to an end, by workgroup, for the states the lists read
+    (`linkstates.store_ends`); a pull request reported as opened again takes its state in the next pass."""
+    written = {(row.wg_id, row.detail["epoch"], row.target_id) for row in changed}
+    found: dict[UUID, dict[tuple[int, str], str]] = {}
+    for item, (_org, wg_id, _task) in ordered:
+        if (wg_id, item.epoch, item.tag) not in written:
+            continue
+        if item.outcome in FINAL_OUTCOMES:
+            found.setdefault(wg_id, {})[(item.epoch, item.tag)] = item.outcome
+        else:  # the last item of a link decides, as in `_record`
+            found.get(wg_id, {}).pop((item.epoch, item.tag), None)
+    return found
 
 
 def _fallbacks(

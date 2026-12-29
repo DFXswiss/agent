@@ -5592,6 +5592,10 @@
               "$ref": "../common.json#/$defs/time",
               "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
             },
+            "opened_known": {
+              "type": "boolean",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: true while opened_at is the time GitHub opened the pull request, false while it is the time a link of it was made; absent from an older hub"
+            },
             "age": {
               "$ref": "#/$defs/pr_link_age"
             },
@@ -5693,6 +5697,10 @@
               "$ref": "../common.json#/$defs/time",
               "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
             },
+            "opened_known": {
+              "type": "boolean",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: true while opened_at is the time GitHub opened the pull request, false while it is the time a link of it was made; absent from an older hub"
+            },
             "age": {
               "$ref": "#/$defs/pr_link_age"
             },
@@ -5786,6 +5794,10 @@
             "opened_at": {
               "$ref": "../common.json#/$defs/time",
               "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "opened_known": {
+              "type": "boolean",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: true while opened_at is the time GitHub opened the pull request, false while it is the time a link of it was made; absent from an older hub"
             },
             "age": {
               "$ref": "#/$defs/pr_link_age"

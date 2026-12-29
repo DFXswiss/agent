@@ -831,8 +831,10 @@ class Seeder:
         self.live = [
             (tasks[2 + index], self.session(org, tasks[2 + index])) for index in range(counts["live_sessions"])
         ]
-        others = (counts["pr_links_unknown"], counts["pr_links_ended"])
-        self.pr_links(founder, org, tasks[:2], counts["pr_links"], members, others)
+        self.pr_links(
+            founder, org, tasks[:2], counts["pr_links"],
+            members=members, others=(counts["pr_links_unknown"], counts["pr_links_ended"]),
+        )  # fmt: skip
         lap("pr links")
         self.links_and_changes(founder, org, tasks, counts)
         lap("task links and changes")
@@ -1799,6 +1801,7 @@ class Seeder:
         org: Org,
         tasks: Sequence[str],
         count: int,
+        *,
         members: Sequence[Actor] = (),
         others: tuple[int, int] = (0, 0),
     ) -> None:

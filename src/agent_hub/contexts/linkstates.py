@@ -1,10 +1,11 @@
 """The stored state of each linked pull request and the figures of a workgroup's links (contracts/changes/
 PULLS-LINK-STATES.md, KONZEPT E-101; migration `20261229143000_pr_link_state`).
 
-The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state` and
-`hub.pr_link_figure`; the lists of `agent_hub.contexts.store` select and sort these rows and work nothing out. A row
-also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge and the obligation), read in the
-same snapshot as the values it is filtered and counted by, so a row never contradicts the figure it is counted in.
+The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state`,
+`hub.pr_link_figure` and `hub.pr_link_task_total`; the lists of `agent_hub.contexts.store` select and sort these rows
+and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge and
+the obligation), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts the
+figure it is counted in.
 
 **The state** (`_state_of`), of all links of one pull request together (`agent_hub.contexts.same`, one root), the first
 that applies:
@@ -33,7 +34,8 @@ that has, a watched one before another, then the newest. It alone is in a list a
 (ADR-1153) belongs to its own link and is counted there.
 
 **The age** counts from GitHub's opening (`hub.core_pull.created_at`), else from the oldest link that has not ended. The
-class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is open for longer than.
+class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is open for longer than. `opened_known` says
+which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
 **A pass** works out, workgroup by workgroup, every link that has not ended or owes an obligation, every link stored as
 closed whose pull request the hub holds as open again (`_REOPENED`), and `WALK` links of a walk over all others, which
@@ -43,8 +45,20 @@ failure of one workgroup is logged and leaves the others.
 
 **A list and its figures agree** in every snapshot: whoever changes a counted row writes the workgroup's figures in the
 same transaction, under one lock per workgroup (`hold`). The job does it for `CHUNK` links at a time, so its
-transactions are short; the removal of a link (`store.unlink`) does it for its own. A new link is counted by nothing
-until a pass worked it out, and a changed person, state or age moves row and figures together in a pass.
+transactions are short. A link a device made is counted by nothing until a pass worked it out, and an input that
+changes without a member's request moves row and figures together in a pass.
+
+**A member's change** (`renew`: a link made or removed, its assigned person, links marked same, a named pull request, an
+auto-merge setting) works out the pull requests it touches and stores their rows and the figures in its own transaction,
+so the read after it is right without a pass. Its share is one batch (`BATCH` links, or one pull request with more): a
+request that names more leaves the rest to the pass it wakes. The end a device reports is stored the same way in one
+statement a workgroup (`store_ends`). A pass that read its facts before such a change was committed never writes the old
+values back: it keeps the version of each row it read (`Fact.version`) and leaves a pull request with a row written
+since to the next pass (`_keep`); `renew` writes its rows also where no value changed, so their version always moves.
+
+**The total of a task's list** (`_TOTALS`) is counted for the tasks of the rows a transaction changed: the links of the
+task and the links of closed tasks it is the watching task of (`watcher_id`). A link a device made since counts after
+the next pass, which its registration wakes.
 
 **The first fill** (`fill`): a link without a row (one of before the migration) or with a row nobody worked out
 (`person_id` null) is unfilled; the rows are the lasting mark. Before the hub serves its first request, the job
@@ -64,7 +78,7 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -145,6 +159,11 @@ class Fact:
     obligated: bool
     repo_id: UUID | None
     number: int | None
+    task_id: UUID | None = None
+    watcher_id: UUID | None = None
+    """The open task the link of a closed task is watched for (`watch.watching_sql`)."""
+    version: str | None = None
+    """The version of the link's stored row in the snapshot of the facts; None without a row."""
 
     @property
     def key(self) -> Key:
@@ -200,6 +219,13 @@ class Row:
     repo_id: UUID | None = None
     number: int | None = None
     shown: str | None = None
+    opened_known: bool = False
+    task_id: UUID | None = None
+    watcher_id: UUID | None = None
+
+    @property
+    def key(self) -> Key:
+        return self.epoch, self.tag
 
 
 COLUMNS = {
@@ -220,8 +246,13 @@ COLUMNS = {
     "repo_id": "uuid",
     "number": "int",
     "shown": "jsonb",
+    "opened_known": "boolean",
+    "task_id": "uuid",
+    "watcher_id": "uuid",
 }
 _VALUES = tuple(name for name in COLUMNS if name not in ("epoch", "tag"))
+Group = list[tuple[Row, str | None]]
+"""The rows worked out for all links of one pull request, each with the version of the stored row it replaces."""
 
 
 @functools.cache
@@ -237,7 +268,9 @@ def _facts_sql() -> str:
         " c.state, greatest(c.read_at, r.reconciled_at), c.created_at, p.state, p.read_at, p.read_error,"
         " nr.repo_id IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated IS TRUE AND c.id IS NOT NULL,"
         " EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = l.wg_id AND o.epoch = l.epoch"
-        " AND o.tag = l.tag), r.id, coalesce(x.number, p.number)"
+        " AND o.tag = l.tag), r.id, coalesce(x.number, p.number), l.task_id,"
+        f" {watch.watching_sql('l')}, (SELECT v.xmin::text FROM hub.pr_link_state v WHERE v.wg_id = l.wg_id"
+        " AND v.epoch = l.epoch AND v.tag = l.tag)"
         f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
@@ -313,10 +346,11 @@ def _counted(links: Sequence[Fact]) -> Fact:
     )
 
 
-def _opened(links: Sequence[Fact]) -> datetime:
+def _opened(links: Sequence[Fact]) -> tuple[datetime, bool]:
+    """The start of the age, and whether it is GitHub's opening (module docstring)."""
     known = [link.opened_at for link in links if link.opened_at is not None]
     going = [link.created_at for link in links if link.reported is None]
-    return min(known or going or [link.created_at for link in links])
+    return min(known or going or [link.created_at for link in links]), bool(known)
 
 
 def age_class(opened: datetime, now: datetime) -> int:
@@ -348,7 +382,8 @@ def _auto(link: Fact, view: Mapping[str, Any] | None) -> str | None:
 def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: datetime) -> list[Row]:
     """The rows of all links of one pull request; `shown`: what the list shows of each (`shown_of`)."""
     state, reason = _state_of(links)
-    counted, opened = _counted(links), _opened(links)
+    counted = _counted(links)
+    opened, known = _opened(links)
     found = []
     hours = age_class(opened, now)
     for link in links:
@@ -367,6 +402,9 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
             repo_id=link.repo_id,
             number=link.number,
             shown=json.dumps(seen),
+            opened_known=known,
+            task_id=link.task_id,
+            watcher_id=link.watcher_id,
         )
         if state == OPEN and row.counted:
             kept = (seen.get("watch") or {}).get("state")
@@ -447,9 +485,23 @@ _KEEP = (
     f"UPDATE hub.pr_link_state s SET {', '.join(f'{name} = n.{name}' for name in _VALUES)}"
     f" FROM unnest({', '.join(f'%({name})s::{kind}[]' for name, kind in COLUMNS.items())}) AS n({', '.join(COLUMNS)})"
     f" WHERE s.wg_id = {_WG} AND s.epoch = n.epoch AND s.tag = n.tag"
-    f" AND ({', '.join(f's.{name}' for name in _VALUES)})"
-    f" IS DISTINCT FROM ({', '.join(f'n.{name}' for name in _VALUES)})"
+    f" AND (%(whole)s OR ({', '.join(f's.{name}' for name in _VALUES)})"
+    f" IS DISTINCT FROM ({', '.join(f'n.{name}' for name in _VALUES)})) RETURNING s.epoch, s.tag"
 )
+"""Write the rows that changed, with `whole` every one of them; the links written."""
+_KEPT = (
+    "SELECT s.epoch, s.tag, s.xmin::text, s.task_id, s.watcher_id FROM unnest(%(epochs)s::int[], %(tags)s::text[])"
+    f" g(epoch, tag) JOIN hub.pr_link_state s ON s.epoch = g.epoch AND s.tag = g.tag WHERE s.wg_id = {_WG}"
+)
+"""The stored rows of the keys: their versions and the tasks whose totals count them."""
+_TOTALS = (
+    "INSERT INTO hub.pr_link_task_total AS f (task_id, links) SELECT t.id,"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id)"
+    " + (SELECT count(*) FROM hub.pr_link_state s WHERE s.watcher_id = t.id)"
+    " FROM unnest(%s::uuid[]) k(id) JOIN hub.task t ON t.id = k.id"
+    " ON CONFLICT (task_id) DO UPDATE SET links = EXCLUDED.links WHERE f.links <> EXCLUDED.links"
+)
+"""The number of links the list of each given task holds (`store._linked`): its own and those it is watching."""
 _FIGURES = (
     "WITH live AS MATERIALIZED (SELECT * FROM hub.pr_link_state WHERE wg_id = %(wg)s"
     " AND (state <> 'ended' OR obligated)),"
@@ -464,10 +516,11 @@ _FIGURES = (
     " a(age_hours) ON t.age_hours >= a.age_hours),"
     f" sums AS (SELECT coalesce(person_id, '{NOBODY}') AS person_id, age_hours, figure, count(*)::int AS links"
     " FROM bounded GROUP BY GROUPING SETS ((person_id, age_hours, figure), (age_hours, figure))"
+    " HAVING grouping(person_id) = 1 OR person_id IS NOT NULL"
     f" UNION ALL SELECT '{NOBODY}', age_hours, '{PEOPLE}', count(DISTINCT person_id)::int FROM bounded"
     " WHERE figure = 'open' GROUP BY age_hours"
     f" UNION ALL SELECT person_id, age_hours, '{PEOPLE}', 1 FROM bounded WHERE figure = 'open'"
-    " GROUP BY person_id, age_hours),"
+    " AND person_id IS NOT NULL GROUP BY person_id, age_hours),"
     " gone AS (UPDATE hub.pr_link_figure f SET links = 0 WHERE f.wg_id = %(wg)s AND f.links > 0 AND NOT EXISTS"
     " (SELECT 1 FROM sums n WHERE (n.person_id, n.age_hours, n.figure) = (f.person_id, f.age_hours, f.figure)))"
     " INSERT INTO hub.pr_link_figure AS f (wg_id, person_id, age_hours, figure, links)"
@@ -476,7 +529,8 @@ _FIGURES = (
     " WHERE f.links <> EXCLUDED.links"
 )
 """The figures of a workgroup from its stored rows, written where they changed; a figure without links falls to 0. The
-figure `people` is the number of persons with an open pull request, of one person 1."""
+figure `people` is the number of persons with an open pull request, of one person 1. A row nobody worked out yet
+(`person_id` null) can owe an obligation already: it counts for everybody, and for no person."""
 
 
 def hold(connection: Connection, wg: UUID) -> None:
@@ -486,9 +540,13 @@ def hold(connection: Connection, wg: UUID) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"pr_link_state:{wg}",))
 
 
-def figures(connection: Connection, wg: UUID) -> None:
-    """Store the figures of the workgroup by its rows as they stand in the caller's transaction, which has `hold`."""
+def figures(connection: Connection, wg: UUID, tasks: Iterable[UUID | None] = ()) -> None:
+    """Store the figures of the workgroup by its rows as they stand in the caller's transaction, which has `hold`, and
+    the totals of the lists of `tasks`."""
     connection.execute(_FIGURES, {"wg": wg}, prepare=False)
+    counted = sorted({task for task in tasks if task is not None})
+    if counted:
+        connection.execute(_TOTALS, (counted,), prepare=False)
 
 
 @functools.cache
@@ -567,14 +625,14 @@ def shown_of(
 
 def _work_out(
     connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
-) -> tuple[list[Row], dict[Key, str]]:
+) -> tuple[list[Group], dict[Key, str]]:
     """The rows of a batch of whole pull requests, and the links whose end only the hub's own rows say."""
     shown = shown_of(connection, wg, keys, now, online)
-    rows: list[Row] = []
+    groups: list[Group] = []
     ends: dict[Key, str] = {}
     for links in _facts(connection, wg, keys):
         mine = rows_of(links, shown, now)
-        rows += mine
+        groups.append([(row, link.version) for link, row in zip(links, mine, strict=True)])
         ends.update(
             {
                 link.key: row.reason
@@ -582,20 +640,115 @@ def _work_out(
                 if row.state == ENDED and row.reason is not None and link.reported is None
             }
         )
-    return rows, ends
+    return groups, ends
 
 
-def _write(connection: Connection, wg: UUID, rows: Sequence[Row]) -> int:
-    """Write the rows that changed and, when some did, the workgroup's figures, in one transaction; their number. A row
-    whose link was removed meanwhile is gone and stays so."""
-    values = {name: [getattr(row, name) for row in rows] for name in COLUMNS}
+def _keep(
+    connection: Connection, wg: UUID, groups: Sequence[Group], *, whole: bool, tasks: Iterable[UUID | None] = ()
+) -> int:
+    """Write the rows of `groups` that changed and, when some did, the workgroup's figures and the totals of the tasks
+    whose links they are or were, all under the caller's `hold`; the number of rows written. A pull request with a row
+    another transaction wrote, or removed, since the facts were read is left out as a whole: what that one stored is
+    newer. With `whole` (`renew`, whose facts are read under the lock) every row is written, and the figures and the
+    totals of `tasks` always."""
+    keys = [row.key for group in groups for row, _version in group]
+    found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
+    versions = {(row[0], row[1]): row[2] for row in found}
+    before = {(row[0], row[1]): (row[3], row[4]) for row in found}
+    current = [group for group in groups if all(versions.get(row.key) == version for row, version in group)]
+    rows = {row.key: row for group in current for row, _version in group}
+    written: list[Key] = []
+    if rows:
+        values = {name: [getattr(row, name) for row in rows.values()] for name in COLUMNS}
+        params = {"wg": wg, "whole": whole, **values}
+        written = [(row[0], row[1]) for row in connection.execute(_KEEP, params, prepare=False).fetchall()]
+    if written or whole:
+        counted = {task for key in written for task in (*before[key], rows[key].task_id, rows[key].watcher_id)}
+        figures(connection, wg, counted.union(tasks))
+    return len(written)
+
+
+def _write(connection: Connection, wg: UUID, groups: Sequence[Group]) -> int:
+    """`_keep` in a transaction of its own, for the job."""
     with connection.transaction():
         connection.execute(store.NO_JIT)
         hold(connection, wg)
-        changed = connection.execute(_KEEP, {"wg": wg, **values}, prepare=False).rowcount
-        if changed:
-            figures(connection, wg)
-    return changed
+        return _keep(connection, wg, groups, whole=False)
+
+
+def renew(
+    connection: Connection,
+    wg: UUID,
+    keys: Sequence[Key],
+    *,
+    now: datetime,
+    online: int,
+    tasks: Iterable[UUID | None] = (),
+) -> None:
+    """Work out the links `keys` with every link of their pull requests as the caller's transaction sees them, and store
+    their rows, the workgroup's figures and the totals of `tasks` besides those of the rows (module docstring, "A
+    member's change"). The caller has `hold`, taken before the audit lock."""
+    connection.execute(store.NO_JIT)
+    batch = next(_batches(connection, wg, keys[:BATCH]), [])
+    groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
+    _keep(connection, wg, groups, whole=True, tasks=tasks)
+
+
+@functools.cache
+def _ended_sql() -> str:
+    """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge ends each of
+    its links, a close only where no link of it goes on. A row nobody worked out yet takes the link's person with it,
+    for the figures per person. What else the rows show follows in the next pass."""
+    return (
+        "WITH told AS MATERIALIZED (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[], %(outcomes)s::text[])"
+        " k(epoch, tag, outcome)),"
+        " members AS MATERIALIZED (SELECT DISTINCT ON (m.epoch, m.tag) m.epoch, m.tag, k.outcome, m.reported,"
+        f" m.person_id FROM told k JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
+        " CROSS JOIN LATERAL (SELECT m.epoch, m.tag, bool_and(m.outcome IS NOT NULL OR EXISTS (SELECT 1"
+        " FROM hub.pr_link_watch w WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag"
+        f" AND w.state IN ('merged', 'closed'))) OVER () AS reported, {store.responsible_sql('m')} AS person_id"
+        " FROM hub.pr_link m WHERE "
+        + same.members("m", "s")
+        + " OFFSET 0) m ORDER BY m.epoch, m.tag, k.outcome DESC)"  # `merged` first
+        " UPDATE hub.pr_link_state r SET state = 'ended', reason = m.outcome, kept = NULL, untold = false,"
+        " auto = NULL, rank = 5, stale = false, person_id = coalesce(r.person_id, m.person_id),"
+        " obligated = EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = r.wg_id"
+        " AND o.epoch = r.epoch AND o.tag = r.tag)"
+        f" FROM members m WHERE r.wg_id = {_WG} AND r.epoch = m.epoch AND r.tag = m.tag AND ((m.outcome = 'merged'"
+        " AND r.reason IS DISTINCT FROM 'merged') OR (m.outcome = 'closed' AND m.reported AND r.state <> 'ended'))"
+    )
+
+
+_REPORTED = (
+    f"(SELECT l.outcome FROM hub.pr_link l WHERE l.wg_id = {_WG} AND l.epoch = k.epoch AND l.tag = k.tag) IS NOT NULL"
+)
+_LEFT = (
+    "WITH gone AS MATERIALIZED (SELECT s.watcher_id"
+    " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
+    f" JOIN hub.pr_link_state s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
+    f" WHERE num_nonnulls(s.watcher_id) = 1 AND {_REPORTED}),"
+    " cleared AS (UPDATE hub.pr_link_state s SET watcher_id = NULL"
+    " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
+    f" WHERE s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
+    f" AND num_nonnulls(s.watcher_id) = 1 AND {_REPORTED})"
+    " UPDATE hub.pr_link_task_total f SET links = f.links - h.links"
+    " FROM (SELECT watcher_id, count(*)::int AS links FROM gone GROUP BY watcher_id) h WHERE f.task_id = h.watcher_id"
+)
+"""A link of a closed task with a reported outcome is watched for no other task any more (`watch.watched_for`): it
+leaves the list and the total of the task that was watching it. `num_nonnulls` keeps the planner from the partial index
+of all watched links: the asked links are looked up by their keys."""
+
+
+def store_ends(connection: Connection, ends: Mapping[UUID, Mapping[Key, str]]) -> None:
+    """Store the ends `merged` and `closed` a device reported (`agent_hub.tasks.completion`) by workgroup, with the
+    figures and the totals of the tasks that watched such a link, in the caller's transaction, after its writes of the
+    links and before the audit lock. No answer is read, so a pipeline does not wait here."""
+    for wg in sorted(ends):
+        hold(connection, wg)
+        params = {**_params(wg, list(ends[wg])), "outcomes": list(ends[wg].values())}
+        connection.execute(_ended_sql(), params, prepare=False)
+        connection.execute(_LEFT, params, prepare=False)
+        figures(connection, wg)
 
 
 def refresh(
@@ -604,7 +757,7 @@ def refresh(
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
     workgroup's figures, `CHUNK` links at a time: the number of changed rows, and the links to settle. The caller has no
     transaction open."""
-    rows: list[Row] = []
+    groups: list[Group] = []
     ends: dict[Key, str] = {}
     changed = 0
     with connection.transaction():
@@ -616,13 +769,13 @@ def refresh(
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             connection.execute(store.NO_JIT)
             some, ended = _work_out(connection, wg, batch, now, online)
-        rows += some
+        groups += some
         ends.update(ended)
-        if len(rows) >= CHUNK:
-            changed += _write(connection, wg, rows)
-            rows = []
-    if rows:
-        changed += _write(connection, wg, rows)
+        if sum(len(group) for group in groups) >= CHUNK:
+            changed += _write(connection, wg, groups)
+            groups = []
+    if groups:
+        changed += _write(connection, wg, groups)
     if not changed:
         with connection.transaction():
             connection.execute(store.NO_JIT)
@@ -761,7 +914,7 @@ def _wait_for_lock(connection: Connection) -> None:
     while True:
         locked = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
         connection.commit()
-        if locked[0]:
+        if locked is not None and locked[0]:
             return
         if time.monotonic() >= ends:
             raise RuntimeError(f"{FILL_JOB}: another process held the lock for {LOCK_WAIT:.0f} s")

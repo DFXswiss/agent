@@ -1000,12 +1000,20 @@ def test_the_job_reads_a_workgroup_newer_than_the_statistics_by_the_keys_of_its_
     keys = [(1, f"{number:042d}A") for number in range(1, linkstates.BATCH + 1)]
     params = {**linkstates._params(UUID(new), keys), "now": now, "states": ["closed"] * len(keys)}
     with ops.hub.pool.connection() as connection:
-        rows, _ends = linkstates._work_out(connection, UUID(new), keys, now, 90)
-        assert {(row.epoch, row.tag) for row in rows} == set(keys)
-        values = {"wg": new, **{name: [getattr(row, name) for row in rows] for name in linkstates.COLUMNS}}
+        groups, _ends = linkstates._work_out(connection, UUID(new), keys, now, 90)
+        rows = [row for group in groups for row, _version in group]
+        assert {row.key for row in rows} == set(keys)
+        values = {
+            "wg": new,
+            "whole": True,
+            **{name: [getattr(row, name) for row in rows] for name in linkstates.COLUMNS},
+        }
         for name, sql, given in (
             ("facts", linkstates._facts_sql(), params),
             ("groups", linkstates._GROUPS, params),
+            ("kept", linkstates._KEPT, params),
+            ("ended", linkstates._ended_sql(), {**params, "outcomes": ["merged"] * len(keys)}),
+            ("left", linkstates._LEFT, params),
             ("make", linkstates._MAKE, params),
             ("lock", linkstates._LOCK.format(table="pr_link"), params),
             ("keep", linkstates._KEEP, values),

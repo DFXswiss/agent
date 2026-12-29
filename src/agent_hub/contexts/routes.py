@@ -471,6 +471,8 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
         ),
     )
     effects.flush()
+    if not replayed:
+        linkstates.wake()  # the new link's state and the total of its task's list
     return {"replayed": replayed}
 
 
@@ -859,6 +861,7 @@ def _link(context: HubContext, user: UUID, wg: UUID, body: LinkRequest, now: dat
             now=now,
             effects=effects,
             by_person=_by_person(context),
+            online_seconds=context.config.device_online_seconds,
         )
     effects.flush()
     linkstates.wake()
@@ -880,7 +883,8 @@ def _same(context: HubContext, user: UUID, wg: UUID, places: list[tuple[int, str
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         actor = same.Actor("user", user, store.org_of(connection, wg))
-        changed = same.mark(connection, wg, actor, places, now=now)
+        online = context.config.device_online_seconds
+        changed = same.mark(connection, wg, actor, places, now=now, online_seconds=online)
         if not changed:
             unchanged()
         return changed
@@ -905,7 +909,8 @@ def _unlink(context: HubContext, user: UUID, link: tuple[UUID, int, str], now: d
     effects = Effects()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects)
+        online = context.config.device_online_seconds
+        store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects, online_seconds=online)
     effects.flush()
 
 
@@ -927,7 +932,15 @@ def _assign(
         # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
         rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
         return store.set_assignee(
-            connection, user, wg, epoch=epoch, tag=tag, assignee=assignee, now=now, by_person=_by_person(context)
+            connection,
+            user,
+            wg,
+            epoch=epoch,
+            tag=tag,
+            assignee=assignee,
+            now=now,
+            by_person=_by_person(context),
+            online_seconds=context.config.device_online_seconds,
         )
 
 
@@ -1003,6 +1016,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
+    if not replayed:
+        linkstates.wake()  # the row may have made a link or named its pull request
     return {"replayed": replayed}
 
 

@@ -522,9 +522,9 @@ def _pages(
     (`state=open`, PR-LIST-OPEN; of a workgroup the counted link of each pull request, PR-LINK-SAME), or every link
     from a hub before it; `UNKNOWN`: only those whose state the hub does not know (PULLS-LINK-STATES), none from a hub
     before it, whose open list holds them (`titles` gets the mark `NO_STATES`); `OBLIGATION`: only the links whose merge
-    obligation is open (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every page (the newest
-    stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has none (a hub before
-    it)."""
+    obligation is open (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every
+    page (the newest stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has
+    none (a hub before it)."""
     cursor: str | None = None
     state = {} if listed is None else {"state": listed}
     while True:

@@ -257,7 +257,7 @@ def test_the_wrong_stored_links_of_before_are_repaired_by_the_first_pass(checkpo
     """The four cases of 2026-12-29: a link whose hub row says merged, one whose hub row says closed with the kept
     `conflict` of its watch, one nobody tied and one of a repository the hub does not read. None is in an open list or
     figure; the ended ones take their end on the watch row, so nothing keeps the conflict, and the others are listed as
-    unknown with their reason. The rows are those the migration gives: no job has looked at them."""
+    unknown with their reason. The rows are those the trigger gives a new link: no job has looked at them."""
     task, _session = checkpoints.outbox.session()
     merged, closed, untied, unread, opened = (linked(checkpoints, task, number) for number in range(1, 6))
     now = checkpoints.outbox.hub.clock()
@@ -392,9 +392,9 @@ def agreed(checkpoints: Checkpoints) -> list[str]:
 
 
 def test_the_list_and_its_figures_agree_after_every_change_before_the_next_pass(checkpoints: Checkpoints) -> None:
-    """A request right after a removed link answers no row and the figure 0: the removal stores the figures in its own
-    transaction. A new link, a changed person and a changed state move the rows and the figures together with the pass,
-    and until then neither."""
+    """A request right after a removed link answers no row and the figure 0, and one right after a changed person the
+    row, the filter and the figures of the new one: the change stores them in its own transaction. A link nobody worked
+    out and a changed state move the rows and the figures together with the pass, and until then neither."""
     task, _session = checkpoints.outbox.session()
     first, desk = linked(checkpoints, task, 1), checkpoints.outbox.desk
     stored_states(checkpoints)
@@ -412,10 +412,12 @@ def test_the_list_and_its_figures_agree_after_every_change_before_the_next_pass(
     before = page(checkpoints, state="open")["items"][0]["person_id"]
     other = next(who.id for who in (checkpoints.scene.reader, checkpoints.scene.writer) if who.id != before)
     assert put_person(checkpoints, second, other)[0] == 200
-    assert agreed(checkpoints) == [second, third]
-    link_pass(checkpoints)
-    assert agreed(checkpoints) == [second, third]
-    assert tags(page(checkpoints, state="open", person=other)) == [second]
+    for _look in range(2):  # at once, and the same after a pass
+        assert agreed(checkpoints) == [second, third]
+        found = page(checkpoints, state="open", person=other, total="true")
+        assert (tags(found), found["total"], found["counts"]["open"]) == ([second], 1, 1)
+        assert tags(page(checkpoints, state="open", person=before)) == [third]
+        link_pass(checkpoints)
     desk.execute("UPDATE hub.pr_link_pull SET state = 'closed' WHERE tag = %s", second)
     assert agreed(checkpoints) == [second, third]
     link_pass(checkpoints)
@@ -494,8 +496,7 @@ def test_a_request_answers_the_stored_rows_and_figures_as_they_stand(checkpoints
                 "count": of("open", hours, person),
                 "stale": of("open", max(hours, 24), person),
             }
-            stale = {row["person_id"]: row["count"] for row in short["stale_people"]}
-            assert stale[person] == of("open", max(hours, 24), person)
+            assert {"person_id": person, "count": of("open", max(hours, 24), person)} in short["stale_people"]
             assert short["open_people_total"] == of("people")
             assert short["stale_people_total"] == of("people", max(hours, 24))
     # the state itself and what a row shows besides, in the list and in the read of the one link

@@ -52,7 +52,8 @@ OPEN = {"outcome": None, "outcome_at": None}
 
 def unread(at: str) -> dict[str, Any]:
     """The state of a link made at `at` before the job looked at it (contracts/changes/PULLS-LINK-STATES.md)."""
-    return {"state": "unknown", "state_reason": "not_tied", "opened_at": at, "age": None, "stale": False}
+    state = {"state": "unknown", "state_reason": "not_tied", "age": None, "stale": False}
+    return {**state, "opened_at": at, "opened_known": False}
 
 
 def post(checkpoints: Checkpoints, session: str, device: Actor | None = None, **changes: Any) -> tuple[int, Any]:
@@ -181,9 +182,9 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         200,
         {**single, "obligation": None, **unread(at)},
     )
-    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the hub's responsible person
-    # (PR-STALE-BY-PERSON: the task's owner here); the single read does not
-    listed = {**row, **unread(at), "assignee_id": None, "person_id": owner(checkpoints, task)}
+    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE), and the hub's responsible person
+    # (PR-STALE-BY-PERSON) once the job looked at the link; the single read does not
+    listed = {**row, **unread(at), "assignee_id": None}
     for client in (scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
         assert error(client.get(links(checkpoints))) == (
@@ -579,8 +580,9 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
         }
         for item in expected
     ]
-    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the stored state, here of links nobody
-    # read; the shared fixture keeps the form without them, which the clients read as an older hub's
+    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the stored state, here of links the job
+    # has not looked at yet, so without `person_id`; the shared fixture keeps the form without them, which the clients
+    # read as an older hub's
     shown_now(checkpoints)
     listed = [
         {
@@ -588,7 +590,6 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
             "obligation": None,  # the list adds `obligation` (ADR-1153)
             "assignee_id": None,
             **unread(item["created_at"]),
-            "person_id": owner(checkpoints, task),
         }
         for item in watched
     ]
@@ -863,11 +864,11 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     assert {name: figures[name] for name in read} == read
     # and each row stores exactly what these reads give, so it never contradicts the figure it is counted in
     stored_rows = store.states(owner, wg, every)
-    for key in every:
-        assert {name: stored_rows[key][name] for name in ("watch", "untold", "auto_merge")} == {
-            "watch": kept.get(key),
-            "untold": untold.get(key),
-            "auto_merge": merges[key],
+    for place in every:
+        assert {name: stored_rows[place][name] for name in ("watch", "untold", "auto_merge")} == {
+            "watch": kept.get(place),
+            "untold": untold.get(place),
+            "auto_merge": merges[place],
         }
 
 

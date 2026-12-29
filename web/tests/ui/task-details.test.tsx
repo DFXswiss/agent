@@ -162,18 +162,35 @@ describe('the sub-line of the head', () => {
     expect(within(line).queryByTestId('task.subline.more')).toBeNull();
   });
 
-  it('counts the rest by the total of the hub, which has no bound', async () => {
+  /** The sub-line of a task whose list answers four links, `total` and `cursor`, as the hub sends them. */
+  async function listed(total: number | null, cursor: string | null) {
     const t = await taskWorld();
     const row = taskRow(t, { number: 42 }) as TaskRow;
     const items = await Promise.all(
       [1, 2, 3, 4].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number }, linkedBy: t.me.id })),
     );
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: 'c', total: 10_001 }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: cursor, total }));
     await loadQuery(t.context, t.org, t.wg, taskPreview(row.task_id));
     mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
-    const more = screen.getByTestId('task.subline.more');
+    return screen.getByTestId('task.subline.more');
+  }
+
+  it('counts the rest by the total of the hub, which has no bound', async () => {
+    const more = await listed(10_001, 'c');
     expect(more).toHaveTextContent('+9998');
     expect(more).toHaveAccessibleName('9998 more pull requests');
+  });
+
+  // no stored total, and one of before the newest links: the loaded rows are never shown as all of them
+  it.each([null, 3])('says that there are more, without a number, while the hub counts %s', async (total) => {
+    const more = await listed(total, 'c');
+    expect(more).toHaveTextContent('…');
+    expect(more.textContent).not.toMatch(/[0-9]/);
+    expect(more).toHaveAccessibleName('more pull requests');
+  });
+
+  it('counts the loaded links where the page is the whole list', async () => {
+    expect(await listed(null, null)).toHaveTextContent('+1');
   });
 
   it('says "no pull request" when the glance has none', async () => {

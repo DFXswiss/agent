@@ -1223,6 +1223,10 @@ EXCLUDED: Mapping[str, str] = {
         "the figures of a workgroup's links (migration 20261229143000_pr_link_state), derived from hub.pr_link_state:"
         " the job contexts.link_states_fill counts them with the rows"
     ),
+    "pr_link_task_total": (
+        "the number of links in the list of each task (migration 20261229143000_pr_link_state), derived from the links"
+        " and hub.pr_link_state: the job contexts.link_states_fill counts them with the rows"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"

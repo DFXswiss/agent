@@ -62,6 +62,7 @@ def _put(context: HubContext, user: UUID, wg: UUID, body: ReleaseRequest) -> dic
         now = context.clock()
         answer = store.set_release(connection, user, wg, enabled=body.enabled, identity_id=identity, now=now)
     hubdecide.again(wg=wg)  # after the commit: a link the switch held is decided again at once
+    linkstates.wake()  # and every link of the workgroup shows another auto-merge
     return answer
 
 
@@ -110,6 +111,7 @@ def _set_link(
             conditions=conditions,
             now=context.clock(),
             session=session,
+            online_seconds=context.config.device_online_seconds,
         )
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let
     # the links be decided again at once - of every workgroup, since an `off` and a person's wait hold the pull request

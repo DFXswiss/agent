@@ -15,6 +15,7 @@
       "state": "merged",
       "state_reason": "merged",
       "opened_at": "2026-11-24T12:00:00.000Z",
+      "opened_known": true,
       "age": null
     }
   ],

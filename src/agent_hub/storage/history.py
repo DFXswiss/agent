@@ -1309,6 +1309,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the numbers of links per workgroup, person, age bound and figure, counted from pr_link_state by the job"
             " contexts.link_states (20261229143000_pr_link_state)",
         ),
+        "pr_link_task_total": (
+            "3c",
+            "the number of links in the list of each task, counted from pr_link and pr_link_state by the job"
+            " contexts.link_states and by a member's change of a link (20261229143000_pr_link_state)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"

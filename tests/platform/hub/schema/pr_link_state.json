@@ -17,17 +17,27 @@
     ["stale", "boolean"],
     ["repo_id", "uuid"],
     ["number", "integer"],
-    ["shown", "jsonb"]
+    ["shown", "jsonb"],
+    ["opened_known", "boolean"],
+    ["task_id", "uuid"],
+    ["watcher_id", "uuid"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, state, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (counted AND (state <> 'ended'::text))",
     "(wg_id) WHERE ((state <> 'ended'::text) OR obligated)",
     "(wg_id, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE obligated",
-    "(wg_id, epoch, tag) WHERE ((state = 'ended'::text) AND (reason = 'closed'::text))"
+    "(wg_id, epoch, tag) WHERE ((state = 'ended'::text) AND (reason = 'closed'::text))",
+    "(watcher_id) WHERE (watcher_id IS NOT NULL)"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
+    "plaintext_allowed": [
+      "the core repository of the link's pull request, a row ID of `core_repo`, as `pr_link_watch` keeps it"
+    ],
     "columns": [
       "one row per link with what the lists filter, order and count by (migration 20261229143000_pr_link_state)"
     ],
@@ -35,7 +45,8 @@
       "the open and the unknown list of a workgroup",
       "the links the job contexts.link_states looks at in every pass",
       "the list of the open obligations",
-      "the closed links the job looks for one opened again in"
+      "the closed links the job looks for one opened again in",
+      "the links of closed tasks a task is the watching task of, for the total of its list"
     ]
   }
 }

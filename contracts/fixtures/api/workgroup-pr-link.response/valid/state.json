@@ -10,5 +10,6 @@
   "state": "ended",
   "state_reason": "closed",
   "opened_at": "2026-11-23T08:00:00.000Z",
+  "opened_known": true,
   "age": "7d"
 }

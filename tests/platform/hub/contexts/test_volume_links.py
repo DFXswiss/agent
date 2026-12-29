@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.contexts.store import NOBODY
 from tests.platform.hub.contexts.support import WK, Checkpoints, error, link_pass
 from tests.platform.hub.contexts.test_pr_stale_people import path
 from tests.platform.hub.test_volume_cache import Director, script
@@ -25,7 +26,7 @@ def test_the_volume_links_are_open_unknown_and_ended_as_seeded(
     monkeypatch.setattr(volume, "now", hub.clock)  # the seed writes at the hub's clock
     org = SimpleNamespace(id=scene.org, wg=scene.wg, keys={("wg", scene.wg, 1): WK})
     seeder = volume.Seeder(Director(hub.pool))
-    seeder.pr_links(scene.writer, org, tasks, 16, [scene.reader], (8, 4))
+    seeder.pr_links(scene.writer, org, tasks, 16, members=[scene.reader], others=(8, 4))
     link_pass(checkpoints)
     reader = scene.reader.browser
 
@@ -49,4 +50,6 @@ def test_the_volume_links_are_open_unknown_and_ended_as_seeded(
     assert link_pass(checkpoints) == 0
     hub.clock.advance(timedelta(hours=12).total_seconds())
     link_pass(checkpoints)
-    assert read(state="open")["counts"]["stale"] == 8
+    # as stored: the reader's sign-in is over after that time
+    stale = "SELECT links FROM hub.pr_link_figure WHERE person_id = %s AND age_hours = 24 AND figure = 'open'"
+    assert checkpoints.outbox.desk.rows(stale, NOBODY) == [(8,)]

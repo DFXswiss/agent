@@ -46,13 +46,17 @@ Each field is present in every row of the route and in the read of one link (`GE
   - `not_read_yet`: the hub reads the repository, and holds no row of the pull request yet;
   - `read_failed`: the hub tried to read the pull request and could not.
 - `opened_at`: time, the start of the age.
+- `opened_known`: boolean, true while `opened_at` is the time GitHub opened the pull request, false while it is the time a link of it was made.
+  So a client says "opened" only where that is true, and "linked" else.
 - `age`: `24h`, `3d`, `7d` or null, the age class.
 - `stale` stays: true exactly while `state` is `open` and `age` is not null; it is stored as well.
 - `watch.state` stays the kept state of the conflict watch, also `conflict` for a link that ended; a client shows it for an open link only.
 - `watch`, `untold`, `auto_merge` and `obligation` keep their form and are stored too, read in the same moment as the state and the figures: a row never shows another conflict, `untold` or auto-merge than the one its filter and figure count.
   Only the exceptions of `waiting` (**Figures** below) show `waiting` and are not counted.
 
-A link made within the last seconds has no stored state yet: it is answered as `unknown` with `not_tied`, its `watch`, `untold` and `obligation` are null and `auto_merge` is absent, as the contract of the row allows.
+`person_id` (PR-STALE-BY-PERSON.md) is the stored responsible person in every list, the one the filter `person` and the figures per person use.
+
+A link a device made within the last seconds has no stored state yet: it is answered as `unknown` with `not_tied`, its `watch`, `untold` and `obligation` are null and `auto_merge` and `person_id` are absent, as the contract of the row allows.
 No list of a workgroup with `state` and no figure holds it; a task's list with `state=unknown` does, since it holds each link of the task and not the counted ones alone.
 
 ## Figures
@@ -84,7 +88,12 @@ A figure is stored for the workgroup and for each responsible person, each with 
 - `state=unknown`, alone or with one `reason`;
 - `state=obligation`.
 
-Every other list answers null: `kept` together with `auto`, a task's list and the list of every link.
+The list of a task without `state` has a stored total of its own: the task's links and the links of closed tasks it is the watching task of.
+A link a device made counts in it after the next pass, some seconds later, so until then a page may hold a link more than the total; a client never shows fewer than it loaded.
+It is null for a task no pass has counted yet, as for one that never had a link.
+
+Every other list answers null: `kept` together with `auto`, a task's list with `state` and the list of every link.
+A client shows that there is more, never the number of the rows it loaded as the number of all.
 A page without a total goes on by `next_cursor`.
 The bound of 10,001 is gone for the stored figures: they are exact.
 
@@ -97,13 +106,18 @@ Hub and web ship in one hub image and one release.
 
 - The states, the figures and the job are those of `agent_hub.contexts.linkstates`; the job works out every link that has not ended and writes only what changed.
 - A changed input of a link that has not ended shows after the next pass of the job, some seconds later, and so does a closed pull request that was opened again.
-  What else changes of an ended link (its assigned person, its kept watch state, its auto-merge setting) follows within the job's walk over the ended links, 1,000 of them in a pass.
-- The rows and the figures of one answer agree: a pass writes both in one transaction, and the removal of a link stores the figures of its workgroup anew in its own transaction, so the next request holds neither the row nor its count.
+  What else changes of an ended link without a member's request (its kept watch state, the person of its task) follows within the job's walk over the ended links, 1,000 of them in a pass.
+- The rows and the figures of one answer agree: whoever writes the one writes the other in the same transaction.
+- A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total in their own transaction.
+  When a removed link stood for its pull request, one of the links left does from then on.
+  One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
+- The end a device reports ends the pull request in the lists and figures in the report's own transaction; the rest of the row follows in the next pass, and so does a pull request reported as opened again.
+- The person of a task and the auto-merge switch of a workgroup touch every link of it, so their change shows after the next pass.
 - Before the hub serves its first request after the deployment, a job works out every link of before; when it cannot, the hub does not start.
 
 ## Clients
 
-- The web client of this change reads a null `total`, shows a `total` as the exact number it is (its bound of 10,000 is gone) and shows no new field; the page is rebuilt on them by a pull request of its own.
+- The web client of this change reads a null `total`, shows a `total` as the exact number it is (its bound of 10,000 is gone), says "more" without a number in the head of a task whose total is null, and shows no new field; the page is rebuilt on them by a pull request of its own.
 - `agent-platform pr list` prints the stored state and its reason; `pr list --unknown` against an older hub lists nothing and says why in its field `unknown`.
 
 ## Fixtures

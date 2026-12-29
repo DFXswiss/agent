@@ -103,8 +103,13 @@ export function TaskSubLine({
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
   // three fixed places, the rest counted (module comment)
   const [first, second, third] = pulls;
-  const total = glance === null ? (list.total ?? pulls.length) : pulls.length;
-  const rest = Math.max(0, total - SHOWN_PULLS);
+  // the number of all only where the hub stored one that covers the page: ten loaded rows are not all of them
+  const paged = glance === null && list.nextCursor !== null;
+  const stored = glance === null ? (list.total ?? null) : null;
+  const total = stored !== null && (!paged || stored > pulls.length) ? stored : null;
+  const uncounted = paged && total === null;
+  const rest = uncounted ? 0 : Math.max(0, (total ?? pulls.length) - SHOWN_PULLS);
+  const more = uncounted || rest > 0;
   return (
     <p
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600 [overflow-wrap:anywhere]"
@@ -114,17 +119,17 @@ export function TaskSubLine({
       {row.number !== undefined && <span aria-hidden="true">·</span>}
       <span data-testid="task.subline.workgroup">{workgroup}</span>
       {(pulls.length > 0 || none) && <span aria-hidden="true">·</span>}
-      {first !== undefined && <PullLink pull={first} to={tab} last={second === undefined && rest === 0} />}
-      {second !== undefined && <PullLink pull={second} to={tab} last={third === undefined && rest === 0} />}
-      {third !== undefined && <PullLink pull={third} to={tab} last={rest === 0} />}
-      {rest > 0 && (
+      {first !== undefined && <PullLink pull={first} to={tab} last={second === undefined && !more} />}
+      {second !== undefined && <PullLink pull={second} to={tab} last={third === undefined && !more} />}
+      {third !== undefined && <PullLink pull={third} to={tab} last={!more} />}
+      {more && (
         <Link
           className={LINK}
           to={tab}
-          aria-label={t('task.head.pulls.more', { count: rest })}
+          aria-label={uncounted ? t('task.head.pulls.uncounted') : t('task.head.pulls.more', { count: rest })}
           data-testid="task.subline.more"
         >
-          <span className="font-mono text-xs">{`+${rest}`}</span>
+          <span className="font-mono text-xs">{uncounted ? '…' : `+${rest}`}</span>
         </Link>
       )}
       {none && <span data-testid="task.subline.none">{t('task.head.pulls.none')}</span>}

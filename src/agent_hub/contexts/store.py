@@ -980,7 +980,7 @@ _OF_LINK = "s.wg_id = {link}.wg_id AND s.epoch = {link}.epoch AND s.tag = {link}
 
 def _listed(connection: Connection, wg_id: UUID, choice: Choice, place: Place | None, limit: int) -> list[Any]:
     """The first `limit` stored rows of a workgroup's list after `place`, each with its link: `_LINK_COLUMNS` with the
-    opening of the pull request as its time, the assignee, the person, and the rank."""
+    opening of the pull request as its time, the assignee and the rank."""
     where, params = f"s.wg_id = %s AND {_LISTED_WHERE[cast(str, choice.state)]}", [cast(object, wg_id)]
     if choice.kept == "untold":
         where += " AND s.untold"
@@ -1004,7 +1004,7 @@ def _listed(connection: Connection, wg_id: UUID, choice: Choice, place: Place | 
     order = _STATE_ORDER[choice.sort]
     return connection.execute(
         "SELECT l.epoch, l.tag, l.sealed, l.task_id, l.session_id, l.linked_by, s.opened_at, l.outcome, l.outcome_at,"
-        f" l.assignee_id, s.person_id, s.rank FROM (SELECT * FROM hub.pr_link_state s WHERE {where}{order} LIMIT %s) s"
+        f" l.assignee_id, s.rank FROM (SELECT * FROM hub.pr_link_state s WHERE {where}{order} LIMIT %s) s"
         f" JOIN hub.pr_link l ON {_OF_LINK.format(link='l')}{order}",
         (*params, limit),
     ).fetchall()
@@ -1032,34 +1032,38 @@ def _linked(
     if place is not None:
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, *place[:3]]
     return connection.execute(
-        f"SELECT {_LINK_COLUMNS}, assignee_id, {responsible_sql()}, 0 FROM hub.pr_link WHERE {where}{_LINK_ORDER}"
-        " LIMIT %s",
+        f"SELECT {_LINK_COLUMNS}, assignee_id, 0 FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
         (*params, limit),
     ).fetchall()
 
 
 _AGE_NAMES = {hours: name for name, hours in age.AGES.items()}
 _STATES = (
-    "SELECT s.epoch, s.tag, s.state, s.reason, s.opened_at, s.age_hours, s.stale, s.shown FROM hub.pr_link_state s"
-    " WHERE s.wg_id = %s AND (s.epoch, s.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
+    "SELECT s.epoch, s.tag, s.state, s.reason, s.opened_at, s.opened_known, s.age_hours, s.stale, s.shown, s.person_id"
+    " FROM hub.pr_link_state s WHERE s.wg_id = %s AND (s.epoch, s.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
 )
 _NOT_SHOWN = {"watch": None, "untold": None, "obligation": None}
 
 
-def states(connection: Connection, wg_id: UUID, keys: list[tuple[int, str]]) -> dict[tuple[int, str], dict[str, Any]]:
+def states(
+    connection: Connection, wg_id: UUID, keys: list[tuple[int, str]], *, by_person: bool = False
+) -> dict[tuple[int, str], dict[str, Any]]:
     """What the job `contexts.link_states` stored of each link `(epoch, tag)` of the workgroup, as a row shows it
-    (contracts/changes/PULLS-LINK-STATES.md): `state`, `state_reason`, `opened_at`, `age`, `stale`, `watch`, `untold`,
-    `auto_merge` and `obligation`. Nothing is worked out or compared with a clock. A link the job has not looked at yet
-    has no `auto_merge`, and the other three are null."""
+    (contracts/changes/PULLS-LINK-STATES.md): `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`,
+    `watch`, `untold`, `auto_merge` and `obligation`, with `by_person` also `person_id`. Nothing is worked out or
+    compared with a clock. A link the job has not looked at yet has no `auto_merge` and no `person_id`, and `watch`,
+    `untold` and `obligation` are null."""
     found = connection.execute(_STATES, (wg_id, [key[0] for key in keys], [key[1] for key in keys])).fetchall()
     return {
         (row[0], row[1]): {
             "state": row[2],
             "state_reason": row[3],
             "opened_at": format_time(row[4]),
-            "age": _AGE_NAMES.get(row[5]),
-            "stale": row[6],
-            **(row[7] or _NOT_SHOWN),
+            "opened_known": row[5],
+            "age": _AGE_NAMES.get(row[6]),
+            "stale": row[7],
+            **(row[8] or _NOT_SHOWN),
+            **({"person_id": str(row[9])} if by_person and row[9] is not None else {}),
         }
         for row in found
     }
@@ -1071,14 +1075,13 @@ def _items(
     """The `pr_link_row` of each row of a page with what the job stored of it (`states`), read for the page's keys
     only."""
     keys = [(row[0], row[1]) for row in rows]
-    stored = states(connection, wg_id, keys)
+    stored = states(connection, wg_id, keys, by_person=by_person)
     return [
         {
             **_link_row(row),
             **stored[key],
             "assignee_id": None if row[9] is None else str(row[9]),
             **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
-            **({"person_id": str(row[10])} if by_person else {}),
         }
         for key, row in zip(keys, rows, strict=True)
     ]
@@ -1173,9 +1176,9 @@ def list_links(
     the task that opened it.
 
     The first page of a workgroup's open list also carries `counts` and, with `by_person` (the feature
-    `pulls_stale_by_person`, which adds `person_id` to every row), `stale_people` and with `open_people_too` (the
-    feature `pulls_one_page`) `open_people`, at most `first_people` persons each. With `total` the first page of any
-    list says how many links it holds, null where no figure with exactly its filters is stored (`Choice.figure`). The
+    `pulls_stale_by_person`, which adds the stored `person_id` to every row), `stale_people` and with `open_people_too`
+    (the feature `pulls_one_page`) `open_people`, at most `first_people` persons each. With `total` the first page of
+    any list says how many links it holds, null where no figure with exactly its filters is stored (`_total`). The
     caller reads from one snapshot, so the rows and the figures agree."""
     place = None if cursor is None else _place(cursor, choice.sort)
     of_workgroup = task_id is None and choice.state is not None
@@ -1188,7 +1191,7 @@ def list_links(
     last = page[-1] if len(rows) > limit else None
     answer: dict[str, Any] = {
         "items": _items(connection, wg_id, page, task_id=task_id, by_person=by_person),
-        "next_cursor": None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[11]),
+        "next_cursor": None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[10]),
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in page))),
     }
     if cursor is not None:
@@ -1198,10 +1201,21 @@ def list_links(
         if by_person:
             answer.update(people(connection, wg_id, choice, limit=first_people, open_too=open_people_too))
     if total:
-        figure = choice.figure if of_workgroup else None
-        found = {} if figure is None else _figures(connection, wg_id, *choice.scope)
-        answer["total"] = None if figure is None else found.get(figure, 0)
+        answer["total"] = _total(connection, wg_id, choice, task_id)
     return answer
+
+
+def _total(connection: Connection, wg_id: UUID, choice: Choice, task_id: UUID | None) -> int | None:
+    """The stored number of links of a list: the figure with exactly its filters (`Choice.figure`), for the list of a
+    task without a `state` its stored total; None for every other list and for a task without a stored total."""
+    if task_id is not None:
+        if choice.state is not None:
+            return None
+        found = connection.execute("SELECT links FROM hub.pr_link_task_total WHERE task_id = %s", (task_id,)).fetchone()
+        return None if found is None else cast(int, found[0])
+    if choice.state is None or choice.figure is None:
+        return None
+    return _figures(connection, wg_id, *choice.scope).get(choice.figure, 0)
 
 
 _TITLES = (
@@ -1270,12 +1284,24 @@ def link_by_user(
     now: datetime,
     effects: Effects | None = None,
     by_person: bool = False,
+    online_seconds: int = 0,
 ) -> tuple[bool, dict[str, Any]]:
     """A person links a pull request to a task (module docstring): `(created, pr_link_row)`; with `by_person` (the
     feature `pulls_stale_by_person`) the row also carries the link's responsible person (`person_id`), as a row of the
-    list does, so a client shows the new link with the hub's person at once."""
+    list does, so a client shows the new link with the hub's person at once. The new link's state, the figures and the
+    total of its task's list are stored in this transaction (`linkstates.renew`, `online_seconds` its device presence),
+    so the next read holds it."""
     created, row = _link(
-        connection, user, wg_id, epoch=epoch, tag=tag, sealed=sealed, task_id=task_id, now=now, effects=effects
+        connection,
+        user,
+        wg_id,
+        epoch=epoch,
+        tag=tag,
+        sealed=sealed,
+        task_id=task_id,
+        now=now,
+        effects=effects,
+        online_seconds=online_seconds,
     )
     if by_person:
         row["person_id"] = _person_of(connection, wg_id, epoch, tag)
@@ -1302,8 +1328,11 @@ def _link(
     task_id: str,
     now: datetime,
     effects: Effects | None,
+    online_seconds: int,
 ) -> tuple[bool, dict[str, Any]]:
     """`link_by_user` without the person."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
+
     task = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if task is None or task[0] != wg_id:
         raise _invalid("/task_id")
@@ -1323,6 +1352,8 @@ def _link(
     if stored is None:
         recorder.unchanged()
         return False, _link_row(cast(tuple[Any, ...], _find(connection, wg_id, epoch, tag)))
+    linkstates.hold(connection, wg_id)
+    linkstates.renew(connection, wg_id, [(epoch, tag)], now=now, online=online_seconds)
     _user_audit(
         connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=LINKED, row=stored, replaced=False
     )
@@ -1339,9 +1370,12 @@ def unlink(
     tag: str,
     now: datetime,
     effects: Effects | None = None,
+    online_seconds: int = 0,
 ) -> None:
-    """Remove a person's link (module docstring). Its stored state goes with it, so the workgroup's figures are stored
-    anew in this transaction: no request sees a figure that still counts the link."""
+    """Remove a person's link (module docstring). Its stored state goes with it, so the states of the other links of its
+    pull request - one of them is the counted link now -, the workgroup's figures and the total of the task's list are
+    stored anew in this transaction (`linkstates.renew`): no request sees a figure that still counts the link, and none
+    misses a pull request that has a link left."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
 
     # the link and the links marked with it are locked in one statement, in the key order of `same.record`, before the
@@ -1355,8 +1389,17 @@ def unlink(
     # the links marked with this one take the oldest of them as their counted link
     moved = same.detach(connection, wg_id, marked)
     linkstates.hold(connection, wg_id)
+    stood = connection.execute(
+        "SELECT s.watcher_id, l.same_epoch, l.same_tag FROM hub.pr_link l LEFT JOIN hub.pr_link_state s"
+        " ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
+        " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s",
+        (wg_id, epoch, tag),
+    ).fetchone()
+    watcher, *root = cast(tuple[Any, Any, Any], stood)  # there: `_find` found the link
     connection.execute("DELETE FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag))
-    linkstates.figures(connection, wg_id)
+    # one link that is left names its whole pull request: one marked with this link, or the one this link is marked with
+    rest = [(int(other[0]), str(other[1])) for other in (*marked, root) if other[1] is not None]
+    linkstates.renew(connection, wg_id, rest, now=now, online=online_seconds, tasks=[cast(UUID, row[3]), watcher])
     org = _org_of(connection, wg_id)
     _user_audit(connection, user, (org, wg_id), now=now, action=UNLINKED, row=row)
     same.audit(connection, wg_id, same.Actor("user", user, org), moved, now=now)
@@ -1373,11 +1416,14 @@ def set_assignee(
     assignee: UUID | None,
     now: datetime,
     by_person: bool = False,
+    online_seconds: int = 0,
 ) -> dict[str, Any]:
     """Set the responsible person of a link by hand, or return it to its task's with None (module docstring):
     `{assignee_id}` as stored now, with `by_person` (the feature `pulls_stale_by_person`) also the link's responsible
     person now (`person_id`, `responsible_sql`). `task:write` in the workgroup is checked by the route; the person is
-    checked as a task's (`check_assignee`, an active user member of the organization)."""
+    checked as a task's (`check_assignee`, an active user member of the organization). The stored person of the link and
+    the figures per person change in this transaction (`linkstates.renew`)."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
     from agent_hub.tasks.fields import check_assignee  # noqa: PLC0415 - the task fields import this area's readers
 
     row = _find(connection, wg_id, epoch, tag, lock=True)
@@ -1398,6 +1444,8 @@ def set_assignee(
             "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (assignee, wg_id, epoch, tag),
         )
+        linkstates.hold(connection, wg_id)
+        linkstates.renew(connection, wg_id, [(epoch, tag)], now=now, online=online_seconds)
         _user_audit(
             connection,
             user,

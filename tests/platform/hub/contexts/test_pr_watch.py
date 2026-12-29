@@ -105,7 +105,7 @@ def failed(checkpoints: Checkpoints, session: str, reason: str) -> None:
 def links(checkpoints: Checkpoints) -> list[dict[str, Any]]:
     """The workgroup's links as the list shows them once what a row shows is stored anew (`shown_now`)."""
     shown_now(checkpoints)
-    path =f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
+    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
     status, body = error(checkpoints.scene.reader.browser.get(path))
     assert status == 200, body
     return list(body["items"])

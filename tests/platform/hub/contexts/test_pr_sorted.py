@@ -193,12 +193,15 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
 
 def test_the_total_of_every_list(checkpoints: Checkpoints) -> None:
     """`total` is the stored figure of a workgroup's list by state, on the first page alone, also when the page holds
-    every row; the list of every link and a task's lists have no stored figure, so theirs is null."""
+    every row, and the stored total of a task's list; the list of every link and a task's lists by state have no stored
+    number, so theirs is null."""
     plain = scene_of_links(checkpoints)[0]
     whole, rows = every_page(checkpoints, 200, total="true", state="open")
     first, paged = every_page(checkpoints, 2, total="true", state="open")
     assert whole["total"] == first["total"] == len(rows) == len(paged) > 3
-    for query in ({}, {"task": plain}, {"task": plain, "state": "open"}, {"task": plain, "state": "unknown"}):
+    of_task = read(checkpoints, total="true", task=plain, limit="200")[1]
+    assert of_task["total"] == len(of_task["items"]) > 0
+    for query in ({}, {"task": plain, "state": "open"}, {"task": plain, "state": "unknown"}):
         assert read(checkpoints, total="true", **query)[1]["total"] is None, query
     for query in ({}, {"state": "open"}, {"task": plain}):
         assert "total" not in read(checkpoints, **query)[1]

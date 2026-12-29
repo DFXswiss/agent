@@ -2329,6 +2329,7 @@ def set_link(
     conditions: Conditions | None,
     now: datetime,
     session: bool = False,
+    online_seconds: int = 0,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
     previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
@@ -2344,7 +2345,10 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
-    the setting stays as it is."""
+    the setting stays as it is. What the lists show of the changed links and the figures change in this transaction
+    (`agent_hub.contexts.linkstates.renew`), whose lock is taken before the audit lock."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -2353,6 +2357,7 @@ def set_link(
         raise HubError("not_found")
     if session and (setting != OFF or conditions is not None):
         raise HubError("mode_needs_instruction")
+    linkstates.hold(connection, wg)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the report's order (module)
     key: Key = (str(wg), epoch, tag)
     stored = connection.execute(
@@ -2396,6 +2401,8 @@ def set_link(
     if not changed and not restart and not taken_back and not woken:
         unchanged()
         return view(link)
+    touched = [(epoch, tag), *((int(other[0]), str(other[1])) for other in taken_back)]
+    linkstates.renew(connection, wg, touched, now=now, online=online_seconds)
     for other_epoch, other_tag, other_task, other_conditions in taken_back:
         # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
         found = conditions_of(other_conditions)

@@ -351,17 +351,17 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - "With a conflict", "not told or not read" and "auto-merge waiting" count open links alone, and the last one only those the hub can act on ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-29 on the figure).
 - A merge is final: it ends the pull request whatever a newer or better row still says, so no row that says open hides it.
 - The job `contexts.link_states` works out the state, the age class, the responsible person, what a row shows (watch, `untold`, auto-merge, obligation) and every figure in the background and stores them; a request selects and sorts stored rows ([KONZEPT E-101](../KONZEPT.md#e-101)).
-- Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, the removal of a link for its own.
+- Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, a member's change of a link and a device's report of an end for their own.
   So a list and its figures agree in every snapshot, and no transaction is long.
 - The links of before are worked out by the job `contexts.link_states_fill` and not by the migration, which would hold every writer of a link back for the time of its batches.
   The job runs before the hub serves its first request, waits for another process instead of skipping, and stops the start when a link stays without a state.
-- A total exists only where a figure with exactly the list's filters is stored; every other list answers null.
+- A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; every other list answers null.
 - The lists by state have the order of the organization's list, newest first by GitHub's opening.
 - There is no new feature switch.
 
 Rejected: marks set by triggers on every input table, as `hub.core_pull.responsible_task` has them.
 The state of a link follows from more than ten tables, among them the watch and the auto-merge state that devices write all the time; a pass over the links that go on reads less and cannot miss an input.
-Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it only gives each link its row and the first pass fills it.
+Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it writes no link's row, and the job `contexts.link_states_fill` makes and fills them.
 
 ## Rejected alternatives
 

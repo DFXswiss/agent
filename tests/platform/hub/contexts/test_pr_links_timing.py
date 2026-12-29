@@ -38,7 +38,7 @@ BUDGET_MS = 100.0
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 SEEDED = (
     *("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state"),
-    *("hub.pr_link_pull", "hub.pr_link_state", "hub.pr_link_figure"),
+    *("hub.pr_link_pull", "hub.pr_link_state", "hub.pr_link_figure", "hub.pr_link_task_total"),
 )
 """The tables `seed` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 

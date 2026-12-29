@@ -413,7 +413,8 @@ def test_the_renames_of_one_request_read_their_watch_rows_once(
 
     monkeypatch.setattr(watch, "watches", counted)
     renamed = request(1)
-    assert [sorted(keys) for keys in read] == [sorted([(1, TAG), (1, OTHER)])]
+    # one read for the frames, and one for the rows the lists show (`linkstates.renew`): never one a link
+    assert [sorted(keys) for keys in read] == [sorted([(1, TAG), (1, OTHER)])] * 2
     sent = {frame[2]["tag"]: frame[2] for frame in renamed.frames}
     assert (len(renamed.frames), set(sent)) == (2, {TAG, OTHER})
     assert sent[TAG]["watch"] is None
@@ -651,13 +652,14 @@ def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) 
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged', merged_at = read_at WHERE repo_id = %s", repo_id)
     github = GitHub()
     github.answers = {544: ("OPEN", at(ops)), 614: ("CLOSED", at(ops))}
-    # the reader's read failed: its `merged` is no end, the hub reads both itself; 614 ended, 544 is open
+    # the reader's read failed: its `merged` settles nothing, the hub reads both itself and settles 614 alone; the lists
+    # show 544 as ended already, for a merge the hub once held is final (`linkstates._state_of`)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
     assert github.asked == [(NAME, [544, 614])]
-    assert going(ops)[0] == [544]
-    # the reader is current again: its `merged` settles 544, which is not read again
+    assert going(ops)[0] == []
+    # the reader is current again: 544 is not read again, and the pass of the lists settled it already
     ops.desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
-    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert len(github.asked) == 1
     assert going(ops)[0] == []
 

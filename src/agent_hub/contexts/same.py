@@ -431,8 +431,23 @@ def audit(connection: Connection, wg_id: UUID, actor: Actor, changes: Sequence[C
     )
 
 
-def mark(connection: Connection, wg_id: UUID, actor: Actor, places: Sequence[tuple[int, str]], *, now: datetime) -> int:
-    """`record` and `audit` in one: the number of links changed."""
+def mark(
+    connection: Connection,
+    wg_id: UUID,
+    actor: Actor,
+    places: Sequence[tuple[int, str]],
+    *,
+    now: datetime,
+    online_seconds: int = 0,
+) -> int:
+    """`record` and `audit` in one: the number of links changed. The links marked are one pull request in the lists and
+    figures from now on, so their stored states and the figures change in this transaction
+    (`agent_hub.contexts.linkstates.renew`), between the locks of the links and the audit lock."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     changes = record(connection, wg_id, places)
+    if changes:
+        linkstates.hold(connection, wg_id)
+        linkstates.renew(connection, wg_id, [(changes[0].epoch, changes[0].tag)], now=now, online=online_seconds)
     audit(connection, wg_id, actor, changes, now=now)
     return len(changes)
