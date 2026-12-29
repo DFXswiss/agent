@@ -189,8 +189,8 @@ _STRAY = (
 their commit says how it ended: the check run of a creation without an answer whose delivery came only after another one
 had been made. They are looked for among the next `SCAN` check runs of the App that have not ended, after a position
 (`gh_check_run_app_open`): the `queued` entries of heads pushed over stay until GitHub ends them after 14 days, so tens
-of thousands can stand at once and one statement never reads them all (ADR-1191). Every row begins with the last position of the page and the number of its
-check runs; a page without a stray is one row with no more than that."""
+of thousands can stand at once and one statement never reads them all (ADR-1191). Every row begins with the last
+position of the page and the number of its check runs; a page without a stray is one row with no more than that."""
 STATEMENTS = (_PAGE, _NEW, _OPEN, _KEEP, _STRAY, checkrun.ORPHAN)
 """`tests/platform/hub/prflow/test_runchecks_timing.py` times each; `cistatus` times that of the titles."""
 

@@ -401,8 +401,9 @@ CANCELLED_JOB = "cancelled"
 """The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
 before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
 more to post its `cancel` step, so the head would keep the result of an earlier run. This job needs the aggregator and
-the first jobs, which say whether the branch was refused, and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
-next to a passed suite. Its one step (kind `not_run`) is the `cancel` step with another condition: the aggregator
+the first jobs, which say whether the branch was refused, and runs in every dispatched run (`always()`), also a
+cancelled one, so it never stands skipped next to a passed suite.
+Its one step (kind `not_run`) is the `cancel` step with another condition: the branch was not refused and the aggregator
 ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHub queued it (its one condition is
 `!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
 same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
