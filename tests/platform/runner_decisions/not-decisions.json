@@ -254,6 +254,8 @@
       "LOCK_POLL_S": "transport"
     },
     "agent_runner.github.person_act": {
+      "AGAIN_S": "transport",
+      "READ_WAIT_S": "transport",
       "WRITE_S": "transport"
     },
     "agent_runner.github.quota": {

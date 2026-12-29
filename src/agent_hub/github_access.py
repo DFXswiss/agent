@@ -926,7 +926,9 @@ class InstallationTokens(_AppHttp):
     `scope_refused` and keeps nothing; no answer is `unreachable`. GitHub's `422` to the exchange alone (the
     installation does not grant a permission asked for, as `dfx_app.provider` reads it) is `not_granted`, the one
     lasting refusal the writer acts on (`github_writer.WORKFLOWS_TOKEN_REFUSALS`); a `5xx`, a rate limit or a malformed
-    answer stays `scope_refused` and is asked again. Used in the executor's job only, never in a request."""
+    answer stays `scope_refused` and is asked again. A token of `workflows: write` is never kept: it is exchanged for
+    each write that asks for it, as the shared provider does (`dfx_app.provider.UNKEPT`). Used in the executor's job
+    only, never in a request."""
 
     def __init__(
         self,
@@ -976,6 +978,8 @@ class InstallationTokens(_AppHttp):
         if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
         token, until = minted
+        if permissions.get("workflows") == "write":
+            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 sec. 3)
         with self._lock:
             # kept at most `TOKEN_RENEW_SECONDS` and exchanged again once less than `TOKEN_EXPIRY_MARGIN` remain
             self._tokens[key] = (token, min(now + TOKEN_RENEW_SECONDS, until - TOKEN_EXPIRY_MARGIN))

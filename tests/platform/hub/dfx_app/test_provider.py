@@ -6,7 +6,8 @@ the scope (role, tenant, the installation's account, the repositories the organi
 same code for two organizations with different decisions and every cross-organization refusal, the exact
 least-privilege mint and its check, the isolation of tokens per key, the refusal of a personal token or a widened
 answer, the protected merge with its authorization, approval forgery, the GraphQL rules, the one shared quota, a 401,
-and that no key or token appears in any repr, error or log line. The parity test runs every operation on every
+the token of `workflows: write` minted for each use and never kept, and that no key or token appears in any repr, error
+or log line. The parity test runs every operation on every
 repository of the double's selection.
 """
 
@@ -30,6 +31,7 @@ from agent_hub.dfx_app.provider import (
     DRAFT,
     ENQUEUE,
     READY,
+    UNKEPT,
     VERIFY_SECONDS,
     Authorization,
     DfxAppError,
@@ -484,6 +486,88 @@ def test_a_401_drops_the_token_of_its_key_only(made: DfxAppProvider, github: Git
     assert {key.repo for key in made.kept_keys()} == {"dfxswiss/app"}
     other.request("GET", "/repos/DFXswiss/app")
     assert len(github.mints()) == 2
+
+
+# --- the token of `workflows: write` is never kept (ADR-1759 section 3, Review 2 of #4187 at 1b96196d) ----------------
+
+
+def _wider(made: DfxAppProvider) -> list[object]:
+    return [key for key in made.kept_keys() if UNKEPT in key.permissions]
+
+
+def test_a_token_of_workflows_write_is_minted_for_each_use_and_never_kept(made: DfxAppProvider, github: GitHub) -> None:
+    """The merge writer's token of `merge.workflows` is minted at each ask, for exactly the repository and the
+    permissions of that write, and never kept; a client made before mints at each request and not when it is made. The
+    token of `merge` stays kept as before: one exchange for two asks."""
+    first, _key = made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    second, _key = made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    assert first != second
+    assert [mint.body for mint in github.mints()] == [
+        {"repositories": ["agent"], "permissions": dict(identity_file.load().operations["merge.workflows"].permissions)}
+    ] * 2
+    assert not _wider(made)
+    client = made.role("writer").client("merge.workflows", "DFXswiss/agent", tenant=TENANT, authorization=_merge())
+    assert len(github.mints()) == 2  # made, nothing minted
+    for _ in range(2):
+        client.request("GET", "/repos/DFXswiss/agent/pulls/7")
+    assert len(github.mints()) == 4
+    assert len({call.authorization for call in github.requests()}) == 2
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    assert len(github.mints()) == 5
+    assert not _wider(made)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [("revoke", "not_granted"), ("suspend", "forbidden")],
+)
+def test_after_github_takes_workflows_back_no_write_carries_the_larger_token(
+    made: DfxAppProvider, github: GitHub, change: str, code: str
+) -> None:
+    """Findings 2 and 3 of Review 2 of #4187 at 1b96196d, by their cause: GitHub takes `workflows: write` back or
+    suspends the installation, and no verification of the provider has seen it yet. The next write's token is minted
+    at that moment, so GitHub refuses it (`422` `not_granted`, `403` `forbidden`), for the merge writer and for a client
+    made before alike; nothing of the larger scope is kept. Red at 1b96196d: the kept token went on being handed out."""
+    made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    client = made.role("writer").client("merge.workflows", "DFXswiss/agent", tenant=TENANT, authorization=_merge())
+    client.request("GET", "/repos/DFXswiss/agent/pulls/7")
+    if change == "revoke":
+        github.installation["permissions"]["workflows"] = "read"
+    else:
+        github.installation["suspended_at"] = "2027-01-01T00:00:00Z"
+    sent = len(github.requests())
+    with pytest.raises(DfxAppError) as raised:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    assert raised.value.code == code
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", "/repos/DFXswiss/agent/pulls/7")
+    assert (raised.value.code, raised.value.unsent) == (code, True)
+    assert len(github.requests()) == sent
+    assert not _wider(made)
+
+
+@pytest.mark.parametrize("answered", [{**FULL}, {"workflows": "write", "metadata": "read"}])
+def test_the_mint_of_workflows_write_names_no_more_and_no_less_than_asked(
+    made: DfxAppProvider, github: GitHub, answered: dict[str, str]
+) -> None:
+    """GitHub's answer to the exchange must name exactly the asked permissions, also for the token that is never kept:
+    one that names more or less is refused (`scope_mismatch`) and not used."""
+
+    def mint(body: dict[str, object], token: str) -> tuple[int, dict[str, object]]:
+        return 201, {
+            "token": token,
+            "expires_at": "2027-01-15T09:00:00Z",
+            "permissions": answered,
+            "repository_selection": "selected",
+            "repositories": [{"full_name": "DFXswiss/agent"}],
+        }
+
+    github.mint = mint
+    with pytest.raises(DfxAppError) as raised:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    assert raised.value.code == "scope_mismatch"
+    assert not made.kept_keys()
 
 
 # --- the requests -------------------------------------------------------------------------------------------------

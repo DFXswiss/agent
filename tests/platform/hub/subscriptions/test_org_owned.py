@@ -1191,13 +1191,31 @@ def test_a_committed_rotation_or_record_write_announces_its_moved_candidate_list
     assert moved == after_write
 
 
+def _hidden(studio: Studio) -> None:
+    """Two records no list shows, beside the ones stored so far: one whose login never completed and one without an
+    outcome of its first measurement; the ones from before get an outcome (`seen`)."""
+    broken, now = _created(studio), studio.hub.clock()
+    seen(studio.hub)
+    studio.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, record_version, since, fetched_at,"
+        " device_id) VALUES (%s, %s, 'login_incomplete', 1, %s, %s, %s)",
+        broken,
+        studio.org,
+        now,
+        now,
+        studio.scene.device.id,
+    )
+    _created(studio)
+
+
 def test_the_subscriptions_of_an_organization_are_read_by_pages(desk: Any) -> None:
+    """No page holds or counts a record no list shows (`_hidden`)."""
     studio = _studio(desk)
     reader, path = studio.scene.admin.browser, f"/v1/orgs/{studio.org}/subscriptions"
     _first_key(studio)
     for _ in range(3):
         _created(studio)
-    seen(studio.hub)
+    _hidden(studio)
     whole = reader.get(path).json()
     listed = whole["subscriptions"]
     assert (len(listed), "subscriptions_total" in whole) == (3, False)
@@ -1214,14 +1232,15 @@ def test_the_subscriptions_of_an_organization_are_read_by_pages(desk: Any) -> No
 
 def test_the_subscriptions_of_an_organization_are_chosen_and_ordered(desk: Any) -> None:
     """`need`, `state` and `sort` choose and order the rows, the requests beside them stay whole; a page with
-    `records=sealed` holds the records and the addresses of its rows alone."""
+    `records=sealed` holds the records and the addresses of its rows alone, and no page a record no list shows
+    (`_hidden`)."""
     studio = _studio(desk)
     admin, path = studio.scene.admin, f"/v1/orgs/{studio.org}/subscriptions"
     reader = admin.browser
     _first_key(studio)
     for _ in range(4):
         _created(studio)
-    seen(studio.hub)
+    _hidden(studio)
     made = [str(row["id"]) for row in reader.get(path).json()["subscriptions"]]  # newest change first
     newest, late, idle, early = made
     now = studio.hub.clock()

@@ -162,6 +162,7 @@ def quota_used_up(
 
     if _limited(held, model):
         return True
+    reading: dict[str, Any] | None
     if family is None:
         reading = reading_of(connection, owner, owner, primary=True)  # kept with its owner, not with the record
     else:

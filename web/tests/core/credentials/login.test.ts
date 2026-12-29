@@ -10,10 +10,13 @@ import {
   loginProgress,
   sendCode,
   startCheck,
-  startLogin,
   startProgramLogin,
 } from '../../../src/core/credentials/login';
-import { startPrimaryProgramLogin, startSubscriptionLogin } from '../../../src/core/credentials/subscriptions';
+import {
+  startLogin,
+  startPrimaryProgramLogin,
+  startSubscriptionLogin,
+} from '../../../src/core/credentials/subscriptions';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { orgWorld } from './org-hub';
 import { credWorld, type CredWorld } from './world';

@@ -135,7 +135,9 @@ describe('audit view', () => {
     // in a narrow cell the kind gives way, and the ID's copy control is a 24 px target inside its row from md
     expect(first.getByTestId('audit.row.target').firstElementChild).toHaveClass('min-w-0', 'truncate');
     expect(first.getByTestId('audit.row.id')).toHaveClass('md:my-0', 'md:min-h-6');
-    expect(first.getByTestId('audit.row.task')).toHaveClass('inline-block', 'py-0.5');
+    // the link to the task is a touch target of 44 px below md (its line of 20 px and 12 px above and below it), also
+    // with a short title
+    expect(first.getByTestId('audit.row.task')).toHaveClass('inline-block', 'py-3', 'max-md:!min-w-11', 'md:py-0.5');
     expect(first.getByTestId('audit.row.wg')).toHaveTextContent(/^Default$/);
     expect(first.getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
     // the details and the referenced event in the row's dialog (the design: no column of code)

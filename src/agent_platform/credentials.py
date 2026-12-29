@@ -20,14 +20,15 @@ written over: the write is refused (`author_not_writer`) - the rotation re-signs
 A subscription (`subaddresses.KINDS`) is written only with the address of its account, sealed for the user and for the
 organizations the user is a member of (`subaddresses.address_fields`, ADR-1892 section 6e); a body that names none is
 refused before anything is sent (`email_required`). A new login keeps the name, the note, the use and the mailbox of
-the record it replaces (`KEPT`), and is signed no earlier than that one (`sublist.signed_at`).
+the record it replaces (`KEPT`), names its owner when it has a name or a note and serves them (`said_use`), and
+is signed no earlier than that one (`sublist.signed_at`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -654,6 +655,115 @@ def _replaced(account: Account, kind: str, record: dict[str, Any], current: dict
     return _opened(account, kind, record, lambda _writer: author) or {}
 
 
+def serves_own(kind: str, owner: str, body: Mapping[str, Any]) -> bool:
+    """Whether the opened subscription `body` of `kind` serves the own sessions of its `owner`, by the rule of every
+    runner (`agent_runner.model.operator.serves_owner`)."""
+    from agent_runner.model.provision import unchosen  # noqa: PLC0415 - only a subscription asks for it
+
+    if "use" not in body:
+        return not unchosen(kind, body)
+    return valid_use(body["use"]) and owner in body["use"]["orgs"]
+
+
+def said_use(kind: str, owner: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    """`body` as a login stored by hand seals it (ADR-1882, "Built: a token entered by hand seals whom it serves"). One
+    with a name or a note and no use that serves its owner says so with the owner's use, because only there a missing
+    use means something else for each provider (`serves_own`). One that serves nobody without a use stays without: a
+    sealed nobody is a choice of its owner, which a move to an organization keeps, where one without a use serves that
+    organization. One without a name, a note and a use serves its owner for every provider and stays without: a runner
+    from before `own_words` takes a record with a use for a further one, and the own sessions would lose the login
+    there."""
+    if "use" in body or not {"name", "note"} & set(body) or not serves_own(kind, owner, body):
+        return dict(body)
+    return {**body, "use": {"pool": False, "orgs": [owner]}}
+
+
+OWN_SESSIONS = "own_sessions"
+"""The use an answer names for a record that serves the own sessions (`subscriptions.OWN_SESSIONS`)."""
+CHOOSE_USE = (
+    "the login is stored, but this subscription is not released for your user's own sessions, so they do not run on "
+    'it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
+)
+"""What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
+OWN_LOGIN = (
+    "this subscription is not released for your user's own sessions, so they do not run on it: a login of their own "
+    "serves them, with `agent-platform claude login --email <address>` or `agent-platform program login`, whichever is "
+    "of its provider; this command releases the subscription to an organization: "
+)
+"""What `own_sessions: false` of a further record asks for, before the command of its use: no page and no command gives
+the own sessions a further record whose use leaves them out."""
+FULL_LOGIN = "oauth_login"
+"""The kind of a login that renews itself, while it holds its refresh token."""
+
+
+def whom(record_id: str, use: object) -> dict[str, Any]:
+    """What an answer says of the record that holds a login: its ID, whom it serves and the command that changes
+    that. A use as `subscriptions.shown_use` shows it that leaves the own sessions out is followed by that fact, and
+    its next step names what gives them a login first (`OWN_LOGIN`)."""
+    step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
+    if isinstance(use, dict) and use.get("own") is not True:
+        return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": OWN_LOGIN + step}
+    return {"subscription_id": record_id, "use": use, "next": step}
+
+
+def lost_renewal(replaced: Mapping[str, Any]) -> dict[str, str]:
+    """What an answer adds when the token it stored replaced `replaced`: the kind of a login that renewed itself, which
+    this record does not do any more (no token this tool stores does); nothing for any other one, also one that had lost
+    its refresh token before."""
+    renewed = replaced.get("kind") == FULL_LOGIN and replaced.get("refresh_token")
+    return {"replaced": FULL_LOGIN} if renewed else {}
+
+
+@dataclass
+class Told:
+    """What the answer to a login of the user's primary subscription says of the record that holds it, for every
+    provider alike. `put_record` fills it from the bodies it has in hand, so nothing is read again after the write: the
+    one an attempt read, then the one it sealed once the hub stored that, with what it replaced (`lost_renewal`); a
+    later attempt replaces both. It keeps no body."""
+
+    id: str = ""
+    email: str | None = None
+    own: bool = True
+    lost: dict[str, str] = field(default_factory=dict)
+
+    def hold(
+        self,
+        account: Account,
+        kind: str,
+        record_id: str,
+        body: Mapping[str, Any],
+        replaced: Mapping[str, Any] | None = None,
+    ) -> None:
+        """`replaced`: the body a stored write replaced; None while nothing is written, or without one."""
+        self.id, self.email = record_id, subaddresses.body_address(kind, dict(body))
+        self.own, self.lost = serves_own(kind, account.user_id, body), lost_renewal(replaced or {})
+
+    def answer(self) -> dict[str, Any]:
+        """The record, its address, that it held a login that renewed itself, and whom it serves; when its use, or a
+        name without one, leaves the own sessions out, that and what the user does then."""
+        named = {"subscription_id": self.id, "email": self.email, **self.lost}
+        if self.own:
+            return {**named, **whom(self.id, OWN_SESSIONS)}
+        return {**named, "own_sessions": False, "next": CHOOSE_USE}
+
+    def add_incomplete(self, error: PlatformError) -> None:
+        """The same in the `addresses_incomplete` of a login that is stored; its `next` stays the command that stores
+        the addresses still due."""
+        subaddresses.add_stored(error, **{name: value for name, value in self.answer().items() if name != "next"})
+
+
+def _hold_stored(
+    told: Told, account: Account, kind: str, record: dict[str, Any], current: dict[str, Any] | None
+) -> None:
+    """The stored record in `told`, for an attempt that writes nothing; one that does not open here counts as one
+    without a use, because the answer is about the login whatever this says."""
+    try:
+        body = _replaced(account, kind, record, current)
+    except PlatformError:
+        body = {}
+    told.hold(account, kind, str(record["header"]["id"]), body)
+
+
 def _replaced_ts(account: Account, kind: str, record: dict[str, Any] | None) -> object:
     """The `ts` the stored subscription a new login replaces was signed with (`sublist.signed_at`), also of one that
     does not open here; None without one, for another kind and when its signature does not verify: the hub alone could
@@ -716,6 +826,7 @@ def _put(
     *,
     new_id: str | None,
     first: ReadFirst | None,
+    told: Told | None,
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
     if record is not None and not _names_kind(record, kind):
@@ -729,10 +840,14 @@ def _put(
         first.pin(record)  # before the guard, which may end this attempt for the caller's next one
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
+        if told is not None and record is not None:
+            _hold_stored(told, account, kind, record, current)
         return skipped  # nothing is written, so it is no conflict whichever record is there
     replaced = _replaced(account, kind, record, current) if record is not None and kind in subaddresses.KINDS else None
     if first is not None:
         first.hold(record, None if record is None or replaced is None else _read_state(kind, record, replaced))
+    if told is not None and record is not None and replaced is not None:
+        told.hold(account, kind, str(record["header"]["id"]), replaced)  # `plain` may end the write
     extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
@@ -758,6 +873,7 @@ def _put(
             body = {**{name: replaced[name] for name in KEPT if name in replaced}, **body}
             if isinstance(record.get("sig"), str):
                 extra["expected_sig"] = record["sig"]  # only over the record the kept fields come from
+        body = said_use(kind, account.user_id, body)
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
     put = {"record": sealed, "expected_version": version, **extra}
     try:
@@ -765,6 +881,9 @@ def _put(
     except PlatformError as error:
         subaddresses.explain_required(error)
         raise
+    if told is not None:
+        # before the addresses still due, whose failure is no other login
+        told.hold(account, kind, record_id, body, replaced)
     result, opened = {"stored": True, "version": answer.get("version")}, (version + 1, str(sealed["sig"]))
     # a subscription's: the organizations this write did not name
     return subaddresses.store_beyond(account, record_id, opened, email, orgs=further, named=extra, result=result)
@@ -787,6 +906,7 @@ def put_record(
     new_id: str | None = None,
     judges_record: bool = False,
     first: ReadFirst | None = None,
+    told: Told | None = None,
 ) -> dict[str, Any]:
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
     only when it is written; `new_id` the ID of the record when none is stored); one retry on a `409
@@ -795,12 +915,13 @@ def put_record(
     attempts share it): another one that took its place, also one the hub names (`_another_record`), refuses the write.
     Except with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds
     `body` from that record's content (`agent_platform.mission`). A stored subscription whose address did not reach
-    every organization is `addresses_incomplete` with the fields of the result (`subaddresses.store_beyond`)."""
+    every organization is `addresses_incomplete` with the fields of the result (`subaddresses.store_beyond`). `told`
+    gets what the caller's answer says of the subscription, from the body this write sealed (`Told`)."""
     held = None if judges_record else first or ReadFirst()
     try:
-        return _put(account, kind, body, guard, plain, new_id=new_id, first=held)
+        return _put(account, kind, body, guard, plain, new_id=new_id, first=held, told=told)
     except PlatformError as error:
         conflict = error.fields.get("hub_error") == "version_conflict"
         if not conflict and not (judges_record and _another_record(error)):
             raise
-    return _put(account, kind, body, guard, plain, new_id=new_id, first=held)
+    return _put(account, kind, body, guard, plain, new_id=new_id, first=held, told=told)

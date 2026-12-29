@@ -3957,7 +3957,7 @@ The access key is the record's ID, for the primary record `own:<owner>`; the his
 `status` is the status of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first (`401`, `403`, `429`, `402`, `model_not_in_plan`; a `success` row of the same push is never taken), null for a refusal of the runner's own check; the provider's error text is stored nowhere and not part of the answer.
 `identity` is the record version the limit was made for (null for the primary record's).
 `end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
-A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, or an upload naming the account the current version's upload named): its `end` is `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
+A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, an upload naming the account the current version's upload named, or a write whose client says that the login stayed, `same_login`): its `end` is `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
 The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
 That holds for an end the hub infers from a new version; an `exhausted` mark a new version ended keeps the time of that write, or the mark's own `at` when that is later, in `hub.access_limit.ended_at`, and `at` names it also after later versions.
 A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or an older one when the record's current version was written before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, a greater one until the record reaches that version.
@@ -5398,11 +5398,14 @@ judges only the newest of each device, the one with the highest `seq`.
     A renewal of an `openai_subscription` record is handed over the same way (ADR-1882 amendment of 2026-12-29), but only to a central executor that announced `central.program_renewal`: while none of the owner's did, `handed` is `false`, and an executor without it is listed no such row.
     Otherwise every item for a central executor of the owner whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, record, replaced version, executor and the executor's valid certification `seq` (`hub.renewal_handover.executor_seq`;
     The body may name the `generation` of the renewal, the digest of the signature of the record it replaces (64 hexadecimal digits), and then every item carries `generation_sig`, the sender's signature over it (04-crypto.md §4.15c); one without the other is `400 params_invalid`.
+    That refusal has the pointer `/generation` and is given also when no executor would get the renewal, and an explicit null of either is `400 request_invalid`.
     The generation is part of that identity: a login deleted and stored again under the same ID that reaches the same version is another hand-over, and it is never answered with the end of the former one.
     A request without a generation comes from an older runner and is kept apart from every generation (`generation` NULL).
     It is told how it ended only while no record of this ID was ever deleted; after a deletion the hub cannot tell which login it means, so it answers `confirmed: false` for good, the device keeps its row, and its updated runner names the generation.
     The row stores the subscription kind of the record at that moment, which decides later to whom it is listed.
-    It stores none when a deleted record of the same ID was of the other kind, because the renewal may be of that one.
+    A generation that is the one of the present record has that record's kind.
+    For any other renewal the row stores no kind when a deleted record of the same ID was of the other kind, because the renewal may be of that one, unless an earlier copy of the same generation names it.
+    The kind is known before anything is stored: a renewal of unknown kind goes only to an executor that announced `central.program_renewal`, and while none of the owner's did, `handed` is `false`, so `handed: true` always names a renewal an executor can be listed.
     The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
     `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
@@ -5411,6 +5414,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
+    The confirmation names that generation in the store, which skips one that does not (02-data-model.md §2.7): a hub release from before the generations answers `{}` and ends nothing then, the row stays listed, and the executor confirms it again.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**
   - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
@@ -7117,6 +7121,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub's head key is its own (the repository, the number and the head SHA hashed) and its facts key the hash of the facts it decided on; orders, notices and tells carry `head_sha`, the head in the clear, beside the head key.
     For a found item the hub decides in the same transaction (`agent_hub.automerge.store.decide`, after the merge state was kept; the report takes the audit lock before any row of such an item) and answers `auto_merge` `{state, reason, attempt}`:
     first the outcome of the open attempt (another attempt's outcome changes nothing) - `merged` ends auto-merge of the link (`merged`), `refused` counts against the head (after three refusals of one head `stopped`, else `waiting`/`refused`, and only new facts are ordered again), `outdated` drops the attempt and the same report's facts are decided again;
+    a refusal of the hub's executor for the missing permission `workflows` counts nothing against the head (ADR-1759 §3);
     after a person's setting restarted the link while the attempt was open (`restarted`, §4.6), a `refused` or `outdated` of that attempt does not count against the head: it is audited and the link starts afresh as the setting asks (`waiting`, refusals 0, no stored facts), and the same report's facts are decided with a new attempt ID;
     then, for a candidate without an open attempt, no fresh facts `waiting` with the reason `agent_hub.automerge.reads` names (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`, with `detail`;
     while the hub merges by itself the condition its own row of the pull request shows as missing instead of `not_read_yet`, without `detail`, ADR-2939),
@@ -7467,7 +7472,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     One that names the current version blocks nothing while the record was written within 180 s before the refusal or after it, and later blocks that version, which the record's next version ends.
     A `401`/`403` without a version, of a subscription record written within 60 s before the refusal or after it, blocks nothing (the request may still have carried the token its renewal revoked).
     A `429` of an owner's own subscription names no version: while the owner's record was written within 60 s before it or after it it counts for nothing, so a late `429` of a former login never marks a new one (ADR-818 §6 amendment 2026-12-17).
-    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal or an upload naming the account the current version was named with (ADR-818 §6 amendment 2026-12-17).
+    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal, an upload naming the account the current version was named with, or a write whose client says that the login stayed (`same_login`; ADR-818 §6 amendment 2026-12-17).
     Only the stored naming of the current version's upload makes the next upload of that account the same login: a measurement of that account leaves it, a measurement of another account replaces it, and an upload replaces a stored naming also when its time is ahead of the hub's (ADR-081 §8 amendment 2026-12-18).
     The 60 s of grace after the order do not hold for a `401`/`403` of a session whose earlier orders named no other access and were all carried out, a first placement above all (`limits.Observed.before`, ADR-818 §6 amendment 2026-12-17).
     A success is taken from the `usage` item of a session (output tokens).
@@ -7497,7 +7502,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     Nor does any about a record whose ID was removed before and stored again, or about one the hub holds a reading of that worked, whichever of the two is newer.
     A reading that worked ends a kept `login_incomplete` whatever the time of either, for both programs, and the record is listed again.
     The removal needs a report more than 120 s later than the last write, so the device repeats it every 900 s.
-  - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
+  - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` < its own; at the same time a reading that worked counts; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
     A reading, an `unavailable` report or a failure about the record before the stored one changes nothing (ADR-1892 §6d).
     Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
     Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.
@@ -7607,6 +7612,7 @@ before ADR-818 sends it, above; it goes with a primary record that becomes a fur
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values
 `subscription`, `operator`, `api_key`, `platform`); the hub then notifies the task's owner with the notification kind
 `model.switched` (`ref` = `<from>:<to>:<until or empty>`, the same access values).
+The wait of a pause reported again is stored only while the hub's own did not change after the item's `at` (`session.wait_at`), as with `session_wait`.
 HOT-26 adds the cause `renewed`
 (a refused access continued on its renewal; `until` null; sent only to a hub with `model_fallback.api >= 2`), for
 which the hub creates no notification, and the cause `model_unavailable` (a session waits because no subscription
@@ -7672,6 +7678,8 @@ A `session_transition` the session state
 machine refuses also names the hub's state of the session (`state`, HOT-44); the runner logs both states and then
 reports the session's full current state, a `session_transition` with `resync:true`, which the hub takes from every
 state that has not begun to end (not `stopping`, `stopped`, `failed`).
+A `session_transition` the hub cannot read, for example one with a null for a hub without `transition_resets`, is `rejected` with `request_invalid` and names no `state`; a resent item is answered `replayed` also when it was rejected.
+After either answer to a transition with a null the runner reports the state once more without the null (`05-runner.md` §2.3).
 Hub and runner allow the same transitions,
 the table of `contracts/enums/session-states.json`.
 The runner never sends an event it

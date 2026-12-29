@@ -541,13 +541,16 @@ def _refused_start(value: object) -> Json | None:
 async def starts_view(context: Any, wg_id: str, view: str, *, query: Mapping[str, str | None], limit: int) -> Json:
     """The `list_workgroup_operations` result with `view`: the starts that got no VM, or the devices of the test VMs.
     A hub from before the views reads past the parameter and answers operations: that is `NO_ROUTE`, never an empty
-    list."""
+    list. Neither is an answer without a list, and a page that does not say whether another one follows is not the
+    last one: both are `HUB_INVALID`."""
     answer = await _fetch(context, wg_id, "operations", {**query, "view": view, "limit": str(limit)})
     if answer is not None and view not in answer:
         raise NO_ROUTE.at(wg_id)
-    if answer is not None and answer.get("workgroup_id") != wg_id:
+    if answer is not None and (answer.get("workgroup_id") != wg_id or not isinstance(answer[view], list)):
         raise HUB_INVALID.at(wg_id)
     if view == REFUSED_STARTS:
+        if answer is not None and not _or_null(pattern(BEFORE_RE))(answer.get("next_before", False)):
+            raise HUB_INVALID.at(wg_id)
         return _page(answer or {}, REFUSED_STARTS, _refused_start, limit, wg_id)
     if answer is None or not _flag(answer.get("own_device_only")):
         raise HUB_INVALID.at(wg_id)  # which devices take a test VM is never guessed

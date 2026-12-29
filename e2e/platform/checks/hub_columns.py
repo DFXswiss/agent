@@ -213,7 +213,7 @@ release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids w
   state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
-  confirmed_by:uuid outcome:code kind:code generation:code generation_sig:bytes
+  confirmed_by:uuid outcome:code kind:code generation:code generation_sig:bytes confirmed_generation:code
 minted_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number owner_id:uuid ref:code
   sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid outcome:code
 central_route: operations | id:number operation_id:uuid session_id:uuid device_id:uuid type:code executor_id:uuid
@@ -406,7 +406,7 @@ mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
   blocked:number state_at:time device_id:uuid claimed:flag removed_at:time
-quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
+quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid refused_at:time
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time
 subscription_sample: metrics | credential_id:uuid owner_id:uuid bucket:time at:time reading:json state:json

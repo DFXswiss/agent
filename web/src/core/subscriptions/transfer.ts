@@ -12,7 +12,8 @@
 //   new owner (`servedBy`), and on the way back the item says whether it holds words of its owner (`OWN_FIELDS`).
 // - The same write stores the account's address for the new owner and for the members of the organizations that may see
 //   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
-//   not move: `address_required`, before any job is started.
+//   not move: `address_required`, before any job is started. Nor does one that holds more than this client writes, such
+//   as an own mailbox with further settings (`wholeRefusal`).
 // - A login that holds a refresh token and whose access token is renewed within the next minutes does not move
 //   (`renewal_due`), of either provider: the provider rotates the refresh token with every renewal, and one written to
 //   the former owner after the move would leave the moved record with a dead one. A newer version stored before
@@ -34,7 +35,7 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
-import { currentKey, fetchRecord, ownKeys } from '../credentials/records';
+import { currentKey, fetchRecord, ownKeys, wholeRefusal } from '../credentials/records';
 import {
   emailOf,
   fetchSubscription,
@@ -107,6 +108,9 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
   const keys = toOrg ? await ownKeys(context, move.userId, move.identity) : await orgKeys(context, move.org);
   const found = await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
   if (found.provider !== move.provider) throw new RequestError('header_invalid');
+  // the move writes the body again, and only one of the contract is written
+  const refusal = wholeRefusal(kindOfProvider(found.provider), found.body);
+  if (refusal !== null) throw new RequestError(refusal);
   const version = found.header.version as number;
   const present = toOrg ? { owner: move.userId } : { owner: move.org, org: move.org };
   const email =

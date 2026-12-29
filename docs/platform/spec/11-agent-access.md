@@ -690,11 +690,18 @@ commands and options as `agent-platform <group> --help` lists them):
     The record carries the address of its account (`email`): the one the provider's profile endpoint names for the token, else that of the local login (`oauthAccount.emailAddress` of `.claude.json`) when the endpoint refused the token or names the same account; the result names it (`email`).
     When neither names one, nothing is stored (`invalid_argument` `login_unnamed`; ADR-1892 §6e).
     The result names the record that holds the login (`subscription_id`), whom it serves (`use`) and as `next` the command that changes that: `agent-platform subscriptions use --id <id> --org <org_id>`; so do `claude sync` and `claude setup-token`.
+    When the stored login replaced one that renewed itself, the result says so with `replaced` `oauth_login`, from the body that write replaced; the record does not renew itself any more (ADR-1882).
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
-    A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync` and `setup-token` then write into the own record of the same token, else of the same address, by its ID.
-    Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` replaces the login of the record it finds without `--replace`.
+    A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync`, `setup-token` and `credentials set-subscription` of either program then write into the own record of the same token, else of the same address and account ID, else of the same address alone, by its ID.
+    The address alone counts only while every record it finds names the same account ID, or none, and has the same use; where exactly one side names an account ID, only for a record that serves neither the pool nor an organization.
+    While the account of an own record is not known (it does not open, or nothing names its address), the address alone never decides for a record that serves the pool or an organization.
+    Else no further record is written, so the login reaches nobody whose record did not hold it: `connect`, `setup-token` and `credentials set-subscription` store it as the primary one, `sync` stores nothing.
+    `sync` keeps the `login_token` up to date: of several records of the address with different uses it still writes into the one that holds a `login_token` when that is the only one, or when all that hold one have the same use, under the rules above.
+    Without such a record `sync` answers `own_ambiguous`.
+    Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
+    When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
     A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
     Before the login is stored no address the hub keeps is written over: only the missing ones are added with the kept address (`PUT /v1/subscriptions/{id}/addresses`, at most 50 in one request), and a refusal there leaves the record as it was.
     Another address than the kept one goes with the write of the login itself, so a refused login changes no stored address.
@@ -706,7 +713,7 @@ commands and options as `agent-platform <group> --help` lists them):
     The organizations are read before the write, and whatever fails after it - a log, a key, a refused request - ends in this comparison, never as an ordinary failure; when the hub does not say what is due, every one left out counts as due.
     What is still due is `hub_refused` with `addresses_incomplete`; a record that is gone, or whose later write stored them, is complete.
     The list `addresses_incomplete` has one entry per subscription and cause, with its `id`, its `orgs` and the `cause`: `no_key` for a missing member key, else the code of the log, of the address or of the refused request.
-    The change is stored all the same, and the refusal names the fields of its result: a `logout` its `status` and `revoke_at`, `claude connect`, `sync` and `setup-token` `stored`, `subscription_id`, `version`, `email` and `use`.
+    The change is stored all the same, and the refusal names the fields of its result: a `logout` its `status` and `revoke_at`, `claude connect`, `sync`, `setup-token` and `credentials set-subscription` `stored`, `subscription_id`, `version`, `email`, `use` or `own_sessions`, and `replaced`.
     A move back moves the other subscriptions first; its refusal names in `addresses_incomplete` those concerned, in `moved` the ones that moved and in `failed` the items that ended failed with their reason.
     When the user left an organization or its epoch was raised just before a record is replaced, organizations and keys are read again and the addresses sent once more.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
@@ -717,13 +724,13 @@ commands and options as `agent-platform <group> --help` lists them):
     A new version of a subscription is signed at the own time, but never before the `ts` of the version it replaces, by every command that seals one: a login, a change, a move, the rotation of a credential key and the re-seal after it.
     A device refuses what was signed before the login that was stored again, so after a version of a clock that ran ahead a withdrawn release would else never reach it; a new record has the own time, as every record of another kind.
     A first login, over no stored record, names no signature and is stored there as before.
-    A record that names no address is known by the one the hub keeps beside it, as long as its signature is the same before and after that one is read; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
+    A record that names no address is known by the one the hub keeps beside it, as long as its signature is the same before and after that one is read; of several that may take the login the one of the same kind of login is written, a full login only without another one, and among equal ones the one that serves nobody else.
     The own records are those the hub lists and those only `own_addresses` names (a record before its first measurement, or one whose account nobody names).
     Only the same token settles that nothing is stored before the provider is asked for the account; an address is compared after it, because the local login's may be the one of another account.
     When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
-    It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`)
+    It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`) or because its address leaves open which own record holds it (`own_ambiguous`)
     A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
   - Effect: run `claude setup-token` locally (browser approval only), store as `setup_token`
@@ -752,6 +759,7 @@ commands and options as `agent-platform <group> --help` lists them):
     A required organization whose current member key the caller does not hold is `hub_refused` `address_key_missing` with its `org_id`, and the hub's refusal of a write without an address is `hub_refused` `address_required`; each has its own next step.
     `claude login` in the mode `manual` and `credentials set-subscription` with a token that names no address need `--email` the same way.
     `credentials set-subscription --family claude --email <address>` stores a long-lived token of `claude setup-token` from stdin as `claude setup-token` itself does; such a token names no address, so `--email` is always required, and no expiry, so `--expires-at` is refused (`invalid_argument` `token_expiry`).
+    `credentials set-subscription` of either program answers like `claude connect`: it names the record, whom it serves, `next`, and with `replaced` that the token took the place of a login that renewed itself.
     KOR-73 (ADR-100), only with a device that announced `subscriptions.parallel`: a subscription with its own mailbox or a registration, and every entry of `add-many`, is logged in with the plaintext `slot` = its ID, so several logins run side by side; a failure of the login's send after which it may exist all the same (its answer lost or not verified, or a repeat refused for the rate;
     `hub.may_have_taken_effect`) names the login's `request_id` and `resume` `subscriptions check --request` (`not_found` when it was not sent);
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;

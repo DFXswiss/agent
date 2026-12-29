@@ -1408,6 +1408,9 @@ When your user orders "merge every pull request that is ready", run `pr merge --
 The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
 `pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
 A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, given for this pull request or as a standing order, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+Green light checks alone are not enough: a red `heavy test rows` on the head holds the merge as well, and so does one without a result while the change owes a heavy run (ADR-3478); it is no light check, so a list of the light checks does not show it.
+Carry a standing order out through the hub only, never with `gh pr merge` or another call to GitHub: GitHub requires none of these checks on `develop`, so such a merge passes over a red one without a word.
+When the hub refuses, the pull request waits; past that refusal it is merged only when your user asks for this one pull request (`--own-account` below).
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
 
 **The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
@@ -1932,8 +1935,20 @@ printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family claude --email me@example.com  # the long-lived token of `claude setup-token`; it names no address, so --email is required
-                                             # `own_sessions` false in the answer of either: the use kept in it leaves your
-                                             # user's own sessions out; `next` says what your user does
+                                             # the answer of either names the login (`subscription_id`, `email`) and `use`:
+                                             # `own_sessions` with the command that changes it in `next`; or `own_sessions`
+                                             # false: it is not released for your user's own sessions; `next` says what
+                                             # your user does. Without a login for the own sessions the token goes into
+                                             # your user's own subscription of the same account, if there is one: the
+                                             # answer names that one, and its `use` stays as it is; when that leaves
+                                             # the own sessions out, `next` names the login that serves them first.
+                                             # When only the address matches and it is not clear whose login it is
+                                             # (several with different uses, a released one of an unknown account, or
+                                             # a released one while another subscription of your user does not open),
+                                             # none of them is changed: the token becomes the login of the own sessions.
+                                             # `replaced` `oauth_login`: the token took the place of a login that
+                                             # renewed itself, which this subscription does not do any more: tell your
+                                             # user; a new login on a device renews itself again
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
