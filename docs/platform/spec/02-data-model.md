@@ -440,7 +440,7 @@ Size limits from `04-crypto.md` E8.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
   - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
     A statement takes at most 25 tasks with together at most 100 sessions, counted at the start of the pass, and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
-    A task with more than 25 of them or more than 100 sessions is read in parts of 25 of them, of 100 sessions and of 300 folded totals, all in one snapshot, and written afterwards.
+    A task with more than 25 of them or more than 100 sessions is read in parts of 25 of them, of 100 sessions (their IDs too) and of 300 folded totals, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)

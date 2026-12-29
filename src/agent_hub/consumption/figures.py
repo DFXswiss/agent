@@ -140,9 +140,11 @@ _PART = (
 )
 """The live sums of some entities of one task. Every rollup belongs to one entity and the egress is rounded per entity,
 so the sums of the parts add up to those of the task, and its memory peak is the largest of theirs."""
-_SESSION_IDS = "SELECT s.id FROM hub.session s WHERE s.task_id = %s ORDER BY s.created_at, s.id"
+_SESSION_IDS = "DECLARE sessions NO SCROLL CURSOR FOR SELECT s.id FROM hub.session s WHERE s.task_id = %s"
+_NEXT_SESSIONS = f"FETCH {SESSIONS} FROM sessions"
+"""The session IDs of one task, `SESSIONS` of them per statement; the cursor ends with its transaction."""
 _STORED = (
-    f"SELECT su.*, sr.amount FROM ({_USED} s.id = ANY(%(sessions)s)) su"
+    f"SELECT su.tokens, su.value, su.runtime, sr.amount FROM ({_USED} s.id = ANY(%(sessions)s)) su"
     f" CROSS JOIN ({_RESERVED} {_PRICED} WHERE r.session_id = ANY(%(sessions)s)) sr"
 )
 """The sums of the stored rows of some sessions: tokens, value, runtime and reservations."""
@@ -230,8 +232,8 @@ def _named(entities: Sequence[tuple[str, str, UUID]]) -> dict[str, list[Any]]:
 
 def _refresh_large(connection: Connection, task: UUID, entities: Sequence[tuple[str, str, UUID]], now: datetime) -> int:
     """Compute and keep the figures of one task with more than `ENTITIES` live entities or `SESSIONS` sessions; the
-    number of changed rows. Its live sums are read in parts of `ENTITIES`, its usage and reservations in parts of
-    `SESSIONS` and its folded totals in parts of `TOTALS`, so no statement adds up the whole task.
+    number of changed rows. Its live sums are read in parts of `ENTITIES`, its session IDs, usage and reservations in
+    parts of `SESSIONS` and its folded totals in parts of `TOTALS`, so no statement adds up the whole task.
     All reads see one snapshot: a fold that commits meanwhile is wholly in the stored rows or wholly in the live ones.
     The write follows in a transaction of its own, because a row changed since the snapshot would refuse it there."""
 
@@ -244,13 +246,12 @@ def _refresh_large(connection: Connection, task: UUID, entities: Sequence[tuple[
         live = [
             read(_PART, _named(entities[start : start + ENTITIES]))[0] for start in range(0, len(entities), ENTITIES)
         ]
-        sessions = [row[0] for row in read(_SESSION_IDS, (task,))]
-        stored = [
-            read(_STORED, {"sessions": sessions[start : start + SESSIONS], "now": now})[0]
-            for start in range(0, len(sessions), SESSIONS)
-        ]
-        connection.execute(_TOTALS_OF, (task,), prepare=False)
+        stored: list[tuple[Any, ...]] = []
+        connection.execute(_SESSION_IDS, (task,), prepare=False)
+        while some := read(_NEXT_SESSIONS, None):
+            stored += read(_STORED, {"sessions": [row[0] for row in some], "now": now})
         folded: list[tuple[Any, ...]] = []
+        connection.execute(_TOTALS_OF, (task,), prepare=False)
         while some := read(_NEXT_TOTALS, None):
             folded += some
     # a figure that was measured in no part stays null, never 0

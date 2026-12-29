@@ -1019,17 +1019,21 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
 
 
 def test_every_read_of_a_large_task_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No statement reads more than `ENTITIES` live entities, `SESSIONS` sessions or the portion of the folded totals,
-    and together they read each once."""
+    """No statement over the parts of the task reads more than `ENTITIES` live entities, `SESSIONS` session IDs or
+    sessions, or `TOTALS` folded totals, and together they read each once."""
     scene = _large(watch)
     with watch.hub.pool.connection() as connection, connection.transaction():
         fold(connection, scene.start + timedelta(seconds=300))  # some entities have both, totals and live rollups
     expected = _kept(watch, scene.task)
     _execute(watch.hub, "UPDATE hub.task_figure SET core_ms = 0, tokens = 0")
+    assert f"FETCH {figures.SESSIONS} FROM sessions" == figures._NEXT_SESSIONS
+    assert f"FETCH {figures.TOTALS} FROM totals" == figures._NEXT_TOTALS
     monkeypatch.setattr(figures, "ENTITIES", 2)
     monkeypatch.setattr(figures, "SESSIONS", 2)
+    monkeypatch.setattr(figures, "_NEXT_SESSIONS", "FETCH 2 FROM sessions")
     monkeypatch.setattr(figures, "_NEXT_TOTALS", "FETCH 3 FROM totals")
     entities: list[str] = []
+    ids: list[int] = []
     sessions: list[UUID] = []
     totals: list[int] = []
 
@@ -1048,6 +1052,8 @@ def test_every_read_of_a_large_task_is_bounded(watch: Watch, monkeypatch: pytest
             elif statement == figures._STORED:
                 assert len(values["sessions"]) <= 2
                 sessions.extend(values["sessions"])
+            elif statement == figures._NEXT_SESSIONS:
+                ids.append(answer.rowcount)
             elif statement == figures._NEXT_TOTALS:
                 totals.append(answer.rowcount)
             return answer
@@ -1058,6 +1064,7 @@ def test_every_read_of_a_large_task_is_bounded(watch: Watch, monkeypatch: pytest
     assert sorted(entities) == sorted(entity for _kind, entity in live)
     stored = _rows(watch.hub, "SELECT id FROM hub.session WHERE task_id = %s", scene.task)
     assert sorted(sessions) == sorted(row[0] for row in stored)
+    assert (sum(ids), max(ids)) == (len(stored), 2)
     [(folded,)] = _rows(watch.hub, "SELECT count(*) FROM hub.metric_total WHERE task_id = %s", scene.task)
     assert (sum(totals), max(totals)) == (folded, 3)
     kept = _rows(watch.hub, f"SELECT {figures.picked()} FROM hub.task_figure f WHERE f.task_id = %s", scene.task)
