@@ -113,7 +113,8 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, and point 7 is 
 3. **Kept facts carry the version of the judged evidence (new, point 7).**
    Facts that a hub before the current judgement kept as green may say green where the current build holds the head.
    Every build that judges the aggregate or the notice keeps the version of that judgement (`hubfacts.EVIDENCE_CHECK`, `EVIDENCE_VERSION`), following the precedent of the state of the rows of the heavy runs ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
-   No decision takes facts of another version, nor facts without one of a repository whose light checks the platform runs (`hubfacts.fresh`, `decidable`, `evidenced`): the deciding readers name the pull request's repository (`kept_many`, the merge executor and its assessment, the constraints, the hub's own path for pull requests without a link, the coordinator, and the assessor of Ready and the pull request flow, `agent_hub.prflow.facts`).
+   No decision takes facts of another version, nor facts without one of a repository whose light checks the platform runs (`hubfacts.fresh`, `decidable`, `evidenced`).
+   Every deciding reader therefore names the pull request's repository: `kept_many`, the merge executor and its assessment, the constraints, the hub's own path for pull requests without a link, the coordinator, and the assessor of Ready and the pull request flow (`agent_hub.prflow.facts`).
    `due` builds such facts at once, ranked like aged ones (`hubfacts._UNNAMED`), so after a deployment that changes the version the facts of the hub before it are rebuilt in the first passes instead of standing until they age.
    The version is no part of the facts key, so no attempt is ordered again for it alone.
    A change of what the judgement accepts takes a new version.
