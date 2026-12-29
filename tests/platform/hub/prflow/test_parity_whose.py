@@ -244,7 +244,8 @@ def _since(states: Iterable[After], pulls: Sequence[Pull], since: float, at: flo
     """What the `states` became from the row before to the one `at`. The task was linked to one more: that is its newest
     one, or the row before is no word on it. One was reopened: a close told before that is over once a pass saw it open
     (`store._closed`), and a pass surely began while it was open only where it stayed so for longer than one. The row
-    before can have told of a close after the reopening (rule 7) only where it did not."""
+    before can have told of a close after the reopening (rule 7) only where it did not. `pulls` are those of the states
+    (`_known`)."""
     fresh = any(since < pull.linked <= at for pull in pulls)
     found = {state._replace(beyond=False) if fresh else state for state in states}
     for pull in pulls:
@@ -385,7 +386,7 @@ def _compare(pull: Pull, pulls: tuple[Pull, ...]) -> tuple[int, dict[tuple[bool 
     for node in todo:
         for time in range(node.time, min(node.time + 2, len(times))):
             at, before = times[time], times[node.time]
-            states = _since(node.states, pulls, before, at)
+            states = _since(node.states, known, before, at)
             for row in rows:
                 count += 1
                 found = told(states, row, known, at, pull)
@@ -440,7 +441,7 @@ def test_longer_rows_are_told_as_every_state_says() -> None:
             wanted: dict[float, bool | None] = {}
             for at, row in rows:
                 if any(one.there(at) is not False for one in pulls):
-                    found = told(_since(states, pulls, before, at), row, known, at, pull)
+                    found = told(_since(states, known, before, at), row, known, at, pull)
                     states, before = frozenset(state for _, state in found), at
                     wanted[at] = proven(found, row, pull)
             kept = [row.at(at) for at, row in rows]
