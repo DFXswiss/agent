@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from threading import local as thread_state
 from typing import Any
 
 import httpx
@@ -224,7 +225,7 @@ def work_starts_judged_in_their_request() -> Iterator[None]:
     placement lock (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test
     hub that holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use
     `work_start_tries`, those of the hub's own answers and of their time `work_starts_left`."""
-    asked = threading.local()
+    asked = thread_state()
 
     def waits(db: Any) -> bool:
         if not WORK_START_TRY(db):
