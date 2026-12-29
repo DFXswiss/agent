@@ -160,8 +160,11 @@ class OwnLogins:
 
     async def login_refused(self, item: subscriptions.Subscription, now: float) -> None:
         """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
-        the next one waits for its time (`RETRY_S`) instead of starting with every refusal."""
-        if self.relogged.pop(item.id, None) is None:
+        the next one waits for its time (`RETRY_S`) instead of starting with every refusal. An own login is stored as
+        the version after the one it started for (`unattended._store`), so a later one is another login, whose refusal
+        is no failure of the own one, also when it was stored before the outcome of that one was taken (`ended`)."""
+        started = self.relogged.pop(item.id, None)
+        if started is None or item.version > started + 1:
             return
         blocker, retry_at = unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED]
         self.failed[item.id] = (item.version, blocker, retry_at)

@@ -916,6 +916,46 @@ def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(sto
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
+@pytest.mark.parametrize(("version", "own"), [(2, True), (3, False)], ids=["the_own_login", "a_later_login"])
+def test_only_the_login_the_platform_stored_fails_with_a_refusal(
+    store_dsn: str, version: int, own: bool, primary: bool
+) -> None:
+    """An own login is stored as the next version of its record. One stored after it, here before the outcome of the own
+    one is taken, is another login: its refusal starts the platform's next login at once."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        kind, logins = "claude_subscription", Logins(unattended.RENEWED, unattended.RENEWED)
+        ended, fresh = (login_token(NOW + left, mailbox=MAILBOX) for left in (-60, 7 * 86_400))
+        polls: SubscriptionPoller | FurtherPoller
+        if primary:
+            polls = await own_primary(env, double, logins, ended)
+            record = env.hub.records[(ALICE, kind)]["header"]["id"]
+        else:
+            polls, record = poller(env, double, logins), hub.add(ended, owner=ALICE)
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(TAKES, NOW)
+        await settled(polls)
+        assert logins.asked == [record]
+        if isinstance(polls, SubscriptionPoller):
+            stored = make_record(fresh, kind=kind, version=version, owner=ALICE, record_id=record)
+            env.hub.records[(ALICE, kind)] = stored
+            await cache.fetch(env.context, ALICE, kind)
+        else:
+            hub.add(fresh, owner=ALICE, version=version, record_id=record)
+            polls.listed.clear()
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(TAKES, NOW + 30)
+        failed = {record: (version, unattended.LOGIN_FAILED, NOW + 30 + RETRY_S[unattended.LOGIN_FAILED])}
+        assert (polls.failed, polls.relogged) == (failed if own else {}, {})
+        assert (f"own_login_refused id={record}" in env.log()) is own
+        await polls.tick(TAKES, NOW + 60)
+        await settled(polls)
+        assert logins.asked == ([record] if own else [record, record])
+
+    run(store_dsn, body)
+
+
 ADDRESSES = {**DESIRED, "subscriptions": {"api": need.API, "addresses": True}}
 UNKNOWN = {"cause": "address_unknown", "blocker": "manual"}
 INCOMPLETE = {"cause": "login_incomplete", "blocker": "manual", "version": 1}
