@@ -6580,7 +6580,11 @@
    "/properties/pulls/maxItems": "page"
   },
   "contracts/api/pulls-open-history.response.json": {
-   "/properties/points/maxItems": "page"
+   "/properties/absent/maximum": "page",
+   "/properties/complete/maximum": "page",
+   "/properties/gaps/maximum": "page",
+   "/properties/points/maxItems": "page",
+   "/properties/slots/maximum": "page"
   },
   "contracts/audit/org.pull_overview.json": {
    "/properties/before_count/maximum": "setting",

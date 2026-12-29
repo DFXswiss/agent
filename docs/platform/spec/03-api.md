@@ -5869,7 +5869,9 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
 The state the hub keeps of the pull requests of the core repositories of `docs/a38.md`, in the clear (ADR-1137 sections 4 and 8; `agent_hub.pulls`).
 No feature switch.
 Each route is one statement over the columns written at write time, for a member of the organization; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has rows, every other one answers empty.
-The one exception is the filter `person` of `open-counts` and `open-list` (ADR-1516 section 6): it first reads the workgroups of the organization the caller reads by its own access (one statement, whatever their number; a support release widens nothing), then the person's tasks in them, and then the route's one statement.
+The exception is the four reads of the page "Pull Requests", `open-counts`, `open-list`, `open-all` and `open-history` (ADR-1516 section 13): each reads stored rows and figures in one snapshot of the database and works out nothing.
+They share the query `wg`, a workgroup the caller reads by its own access (a support release widens nothing), any other `404 not_found`; it keeps the pull requests whose responsible task lies in it.
+`person` always means that person in one workgroup: `wg`, or without it the organization's default workgroup, `404 not_found` for a caller who does not read that one.
 Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `open_list`, `overview`, `open_history`) of the hub's textfile.
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
@@ -5969,46 +5971,56 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
 - Method and path: `GET /v1/orgs/{org}/pulls/open-counts` **(ADR-1516)**
   - Auth, right: browser, `org:member`
-  - Answer: `{repos:[{repo, open}], total, uncounted}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
+  - Answer: `{repos:[{repo, open}], total, uncounted, figures, counted_at}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds.
   - So the first read, also after a read error before any reconciliation of it completed, counts only once every open pull request is written.
   - `total` is the sum of the counts that are not null, null while no repository has one; `uncounted` is the number of repositories whose count is null (the page's summary, owner decision of 2026-12-18, contract change `OPEN-PULLS-CALM`).
-  - Query `person` (optional, a user ID; ADR-1516 section 6): every count, `total` and `uncounted` hold only the open pull requests whose responsible task lies in a workgroup the caller reads and whose responsible person is that person; a malformed ID is `400 request_invalid` at `/person`.
+  - `figures` (null exactly while `total` is) is `{all, feature, release}`, each `{open, states, next, no_task}`: the counts per state and per next actor of `open-all`, and those without a responsible task.
+    Each is the `total` of `open-all` with the same scope, age and kind and that one filter.
+  - `counted_at` is when the hub last checked the figures against its rows, null before the first complete check; every value of the answer is stored by the job `coordinator.next_steps` (`hub.core_pull_counted`, `hub.core_pull_figure`).
+  - Query `wg` and `person` (optional, IDs): every count and figure holds only the open pull requests whose responsible task lies in that workgroup, and with `person` whose responsible person is that person; a malformed ID is `400 request_invalid` at its name.
   - Query `limit` (optional, 1 to 50; contracts/changes/LISTS-OPEN-PULLS.md): `repos` holds only the first repositories of the setting, and the answer adds `repos_total`, the number of repositories of the setting; `total` and `uncounted` stay those of the whole setting.
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
   - Auth, right: browser, `org:member`
-  - Query: `repo` (`owner/name` of an entry of the organization's overview setting, any case; required), `after` (the number of the last pull request of the page before), `person` (optional, the filter of `open-counts`)
-  - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next}` (read resource `org.pull_open_list`; histogram label `open_list`)
+  - Query: `repo` (`owner/name` of an entry of the organization's overview setting, any case; required), `after` (the number of the last pull request of the page before), `wg` and `person` (optional, the filters of `open-counts`)
+  - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next, counted_at}` (read resource `org.pull_open_list`; histogram label `open_list`)
   - `pulls` is one page of at most 50 of exactly the pull requests `open-counts` counts for that entry, newest number first; `next` is the `after` of the next page while `more`.
   - `open` is that count, null while no current read holds it (as for `open-counts`, also before the repository's first completed reconciliation), and then `pulls` is empty.
   - A repository the setting does not name is `404 not_found`; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
   - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-all` **(ADR-1516 section 10, feature `pulls_one_page`)**
   - Auth, right: browser, `org:member`; a route only while the feature `pulls_one_page` is on (contracts/changes/PULLS-EVERY-OPEN.md), off it does not exist.
-  - Query, every one optional: `kind` `feature` (default) or `release`; `repo` an entry of the setting (`owner/name`, any case); `state` one of `draft`, `conflict`, `red`, `review`, `waiting`, `ready`; `person` a user ID or `none`; `age` `day`, `week` or `month`; `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
+  - Query, every one optional: `kind` `feature` (default), `release` or `all`; `repo` an entry of the setting (`owner/name`, any case); `state` and `next` one of the words below; `wg` a workgroup; `person` a user ID or `none`, the latter not with `wg` (`400 request_invalid` at `/person`); `age` `day`, `week` or `month`; `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
-  - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, task, task_hidden, person_id, next, work}], more, next}` (read resource `org.pull_open_all`; histogram label `open_all`).
+  - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
   - `work` (`{kind, step, unknown, by, since, until, overdue}`, ADR-3368, contracts/changes/PULLS-NEXT-STEP.md) says what happens next on the pull request, who has the step, since when and until when.
     - `kind` is `running`, `ordered`, `waiting`, `owner` (only the owner's merge is missing), `idle` (none of these: nothing works on it) or `hidden` (its task lies in a workgroup the caller does not read).
     - The job `coordinator.next_steps` works it out every five seconds and stores it (`hub.core_pull_next`); the request reads the stored answer, and `work` is null until the first one is stored.
     - `since` and `until` are null where the hub does not know them; a step the contract does not list is `unknown`, with the hub's word in `unknown`.
   - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
     A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
-  - `total` counts every pull request of the list with the same filters, from the same statement as the page; `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
-  - `state` is the first that holds of `draft`, `conflict`, `red`, `ready`, `review`, `waiting` (`agent_hub.pulls.every`); `sort=state` orders by `draft`, `conflict`, `red`, `review`, `waiting`, `ready`, then newest first.
+  - `total` is the stored figure with exactly the filters of the request, from the same snapshot as the page.
+    It is null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, and while no repository of the setting has a current count.
+  - `age` is the largest bound of `24h`, `3d` and `7d` the pull request is open for longer than, null within its first 24 hours.
+  - `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
+  - `state` is the first that holds of `draft`, `conflict`, `red`, `ready`, `review_defects`, `review_missing`, `waiting` (`agent_hub.pulls.shown`).
+    `sort=state` orders by `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready`, then newest first.
   - `waiting` needs Review 1 and Review 2 on the head without defects, for every author, as every merge does (ADR-1153).
   - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`.
-  - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup; `next` is `person`, `author`, `ci`, `merge` or `release`.
-  - `next` is `ci` only for a `waiting` pull request whose checks still run, or whose checks passed while GitHub computes its merge state; a `waiting` one without any check names `person` or `author`.
-  - `person` keeps the pull requests of that responsible person (the filter of `open-counts`), `none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
+  - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup.
+  - `next` says who acts next, the same for every reader, derived with `work` by one function (`agent_hub.coordinator.nextstep.actor`):
+    `session` (the responsible task has the work), `person` (only a person can go on), `author` (no task is responsible), `merge`, `ci` (checks run, or GitHub computes the merge state), `hub` (the hub has the step itself) or `release`.
+  - `wg` and `person` keep the pull requests of that scope (the filters of `open-counts`), `person=none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
   - While the feature `pulls_age_filter` is on, `age` takes `24h`, `3d` or `7d` instead (the age filter of the one page below, ADR-1516 section 11).
   - A repository the setting does not name is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
-- Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` **(ADR-1516 section 8)**
+- Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&wg=&person=` **(ADR-1516 sections 8 and 13)**
   - Auth, right: browser, `org:member`
   - Query: `days` 1, 7 or 30 (default 30), else `400 request_invalid` at `/days`; `person` a person's ID or `mine` for the caller (the answer then names the caller's ID), absent for everyone, else `400 request_invalid` at `/person`.
-  - Answer: `{slot_seconds, days, person, first_at, latest_at, points}` (read resource `org.pull_open_history`; histogram label `open_history`); `points` holds one `{at, open, state}` per slot of 1800 seconds from the later of the window's start and `first_at` up to the newest slot, at most 1,440.
-  - `state` is `complete` with the count, `partial` (a count of the setting was missing) or `missing` (no snapshot), both with `open` null; the count is the snapshot's total, or with `person` the sum of that person's rows in the workgroups the caller reads (0 on a complete slot without one).
+  - Answer: `{slot_seconds, days, person, counts, first_at, latest_at, slots, complete, gaps, absent, stale, points}` (read resource `org.pull_open_history`; histogram label `open_history`).
+    `points` holds one `{at, open, state}` per slot of 1800 seconds from the later of the window's start and `first_at` up to the newest settled slot, at most 1,440.
+  - `counts` (`{wg, person, age}`) names what the points count; `slots`, `complete`, `gaps` (the slots without a count) and `absent` (those of the gaps older than the figures by age) count the points; `stale` is true while the newest snapshot is older than two slots.
+  - `state` is `complete` with the count, `partial` (a count of the setting was missing) or `missing` (no snapshot), both with `open` null; the count is the stored point of the setting, the workgroup or the person in it (0 on a complete slot without one).
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
   - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot.
   - With `age` the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.

@@ -12,6 +12,7 @@ While the switch is off the route does not exist and the web client shows its pa
   - Added: `GET /v1/orgs/{org}/pulls/open-all` (read resource `org.pull_open_all`): `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, task, task_hidden, person_id, next}], more, next}`.
   - One page of at most 50 of the open pull requests `open-counts` counts, the feature or the release ones (`kind`), with the hub's filters `repo`, `state`, `person` (a user ID or `none`) and `age`, the order `sort` and keyset paging by `after` (03-api.md section 4.20).
   - `total` counts the whole list with the same filters in the same statement as the page.
+    Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) it is a stored figure or null, and state, blockers and next actor are stored.
   - While the feature `pulls_age_filter` is on, `age` takes the page's values `24h`, `3d` and `7d` instead of `day`, `week` and `month` (contracts/changes/PULLS-AGE-FILTER.md, ADR-1516 section 11).
 - Contract: `api/INDEX.json`
   - Added: the endpoint above, owner `ADR-1516`.

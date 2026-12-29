@@ -45,10 +45,10 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
   - It is the same for every reader and names no session, task or person.
 - `pulls[].age` (new): `24h`, `3d`, `7d` or null, the age class.
 - `total`: integer or null.
-  It is the stored figure with exactly the filters of the request, and null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, and before the hub counted the organization for the first time.
+  It is the stored figure with exactly the filters of the request, and null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, and while no repository of the setting has a current count, as before the first pass ended.
   A page without a total goes on by `more` and `next`.
-- `uncounted`: integer, stored.
-- `counted_at` (new): time or null, when the hub last checked the figures against its rows.
+- `uncounted`: integer, stored; before the first pass ended, the number of repositories of the setting.
+- `counted_at` (new): time or null, when the hub last checked the figures against its rows; null until a pass worked out every pull request.
 
 A total is stored for each scope, each age (none, `24h`, `3d`, `7d`; `day` and `week` read those of `24h` and `7d`) and each kind, alone or with one of `state`, `next`, `repo` and `person=none`.
 
@@ -78,9 +78,11 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 - `absent` (new): integer, those of the gaps that are older than the figures by age; 0 without an age.
 - `stale` (new): boolean, the newest snapshot is older than two slots.
 - `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap.
+- For up to about a minute after the deploy the job has settled no window yet: `points` is empty and `first_at` null, as without a snapshot.
 - `person`, `age`, `age_since`, `first_at`, `latest_at` stay.
 
 ## Clients
 
-- The web client of this change reads the new states and actors and a null `total`; it shows no new figure.
-- The page itself is rebuilt on these fields by a pull request of its own.
+- The web client of this change reads the new states and actors and a null `total`; it shows no new figure and sends no `wg` yet, so a chosen person is counted in the default workgroup.
+- The page itself is rebuilt on these fields, with `wg`, by pull requests of its own.
+- A page open during the deploy may show a read error in its list until it is loaded again, because the words of `state` and `next` changed; the hub refuses the former state `review` of a kept address, and the list then shows a failed read until the filter is reset.

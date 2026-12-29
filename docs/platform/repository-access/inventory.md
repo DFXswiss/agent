@@ -806,6 +806,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`: the next step of a pull request, computed by the hub; its column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
+  Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
 - `hub.moved_target_event`: a report of one session about its own task, with the IDs of pull requests.
 - `hub.person_act`, `hub.github_right`: per organization and repository, not per workgroup; items 18 and 26 say what changes.
 - `hub.github_account`: per person, without a repository (item 25).

@@ -63,6 +63,21 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 
 There is no feature switch.
 
+### Amendment 2026-12-29: the next actor follows from the step, and a wait for a person needs a finished head
+
+The list showed a pull request with defects of Review 1 as one that waits for a person, while its row named the author's side as next.
+
+- Cause: where the machine does not lead a pull request, the module answered `person_wait` for each one with a kept wait for a person (`hub.pull_person_wait`), also for an unfinished head.
+  Under [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md) that wait holds only Ready and the merge, so the stored step itself was wrong and not only its display.
+- Repair: without a leading machine the step is `person_wait` only for a finished head: no conflict, green checks, and both reviews without a defect at it.
+  Any other head shows that nothing works on it.
+- `next` came from a derivation of its own in the request.
+  Now `nextstep.actor` derives it from the same answer `work` holds, and the job stores both in one transaction ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 13), so the two cannot contradict each other.
+- `next` has two more words: `session`, when the responsible task has the work, and `hub`, when the hub itself has the step.
+- Missing reviews and reviews with defects are two states, `review_missing` and `review_defects`.
+- Not changed here: the hub orders no session for a pull request it does not lead while a wait for a person is open ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), rule 1 of its guard).
+  The list now shows such a pull request as one nothing works on.
+
 ## Consequences
 
 - The list tells the pull requests at rest from those in work, for every member of the organization.

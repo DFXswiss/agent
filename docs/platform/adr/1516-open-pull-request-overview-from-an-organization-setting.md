@@ -12,6 +12,7 @@ Amended 2026-12-26 (section 9): the chart stands directly below the filter, and 
 Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's own pull requests older than 24 hours, "All" has a value of its own in the address, and one sentence offers "Show all" when nothing matches.
 Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
+Amended 2026-12-29 by the owner's order of a correct overview (section 13): every state, blocker, next actor, age class, count, total and chart figure is stored before a page asks; it replaces what sections 3, 6, 8, 10 and 11 say about counting in the request.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
@@ -318,6 +319,63 @@ What it means for `/o/:org/pulls`, as the pull request of that area brings it; u
 No feature switch belongs to the rule.
 The web client is brought to it area by area, and the guard's list of open places only shrinks.
 
+### 13. Every fact and figure is stored before the page asks
+
+Amendment of 2026-12-29, on the owner's order that the page is a correct overview: every figure leads to a list of exactly the rows it counts, and state, blockers and next actor never contradict each other.
+It carries out [KONZEPT E-101](../KONZEPT.md#e-101) for the four reads `open-counts`, `open-all`, `open-list` and `open-history` (contracts/changes/PULLS-OVERVIEW-FIGURES.md).
+Until then a request worked out state, blockers, next actor, age, totals and the gaps of the chart itself, and summed a person's figures over the workgroups the caller reads.
+
+What is stored (migration `20261229140500_pull_figures`):
+
+- `hub.core_pull_shown`, one row per open pull request: its state, blockers, next actor, age class, kind, responsible task with workgroup and person, and whether it counts.
+  It counts while it is open, of a repository of the setting, and the read of that repository is current (section 3).
+- `hub.core_pull_counted`, one row per organization: the repositories of the setting, whether each read is current, how many are not, and when the hub last checked the figures against the rows.
+- `hub.core_pull_figure`: the figures of a scope, an age and a kind: open, per state, per next actor, per repository, and without a responsible task.
+- `hub.core_pull_open_slot`, `hub.core_pull_open_point` and `hub.core_pull_open_window`: the chart's slots, its points per scope, and what the page says beside its line.
+
+The rules:
+
+- A scope is the whole setting, one workgroup, or one person in one workgroup.
+  No figure depends on which workgroups the caller reads, and no request adds figures up.
+- A person's figures therefore always belong to one workgroup: the query `wg` names it, and without it the default workgroup is meant.
+  A workgroup the caller does not read is `404 not_found`, with or without a person.
+- An age class is the largest bound a pull request has passed: 24 hours, 3 days, 7 days or 30 days.
+  The job moves a row to its next class when it passes the bound; no request compares a time.
+- A total is answered only where a stored figure has exactly the filters of the request: scope, age and kind with at most one of state, next actor, repository or "no task".
+  Any other combination has `total` null, and its list goes on by `more` and `next`.
+- Whether a repository's read is current is stored, and the job changes it, so a request compares no time with 600 seconds.
+- A list and its total come from one snapshot of the database, and the job writes rows and figures in one transaction, so they agree at every moment.
+
+The job `coordinator.next_steps` writes the rows and figures every five seconds:
+
+- For each page of 50 pull requests it reads the facts, derives the next step and stores the step, the facts and the figures in one transaction.
+  So the next actor and the step of [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) come from one derivation.
+- At the end of a pass it settles each organization: which reads are current, which rows count, and every figure counted again from the rows.
+- An advisory lock per organization lets two hubs of a deployment write one after the other; no request takes it.
+- A pull request that cannot be worked out keeps its last row and hides no other; `counted_at` then stays where it was, so the age of the last complete check is visible.
+
+The state "review" is split in two: `review_defects` when Review 1 or Review 2 found defects at the head, `review_missing` when none did and one is missing.
+The two need different work, so one figure for both led nobody anywhere.
+
+The chart:
+
+- A snapshot copies the stored figures of its moment and is complete only while every read is current and the figures were checked within the last minute.
+- The job `pulls.open_history` settles each slot once, as complete, partial or missing, and stores its points per scope.
+  A slot whose snapshot is still to come is no gap.
+- The number of slots, of slots with a count and of gaps, the sign that the newest snapshot is old, and what the points count are stored or taken from the stored scope.
+- A person's points follow the workgroup of the scope; the sum over several workgroups of section 8 is gone.
+
+What follows from it:
+
+- After the deploy the first pass fills the rows and figures, and the history follows from the kept snapshots, a day per transaction, within about a minute.
+  Until then the totals are null and the chart is empty; nothing shows a zero that is not counted.
+- A change of the setting shows after the next pass, at most about five seconds later.
+- A figure that fell to nothing stays stored as 0, and a figure without a row is 0.
+- All six tables are derived (class `3c` of the data model) and in no export; a restored hub fills them again.
+- When [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) is built, its reach becomes one more scope of these figures; until then the scopes are those above.
+
+There is no feature switch.
+
 ### Amendment 2026-12-26: the explaining sentences stand behind the i symbol
 
 The owner's order of 2026-12-26, verbatim:
@@ -351,6 +409,9 @@ The pages follow in a pull request of their own.
 - Gaps filled by the neighbours or drawn as zero: a figure the hub never counted would look like a count.
 - The age filter's chart from today's old pull requests projected back, or the slots before the migration estimated from `created_at`: a pull request closed since would be missing and the figure would not be the one of that time.
 - A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
+- Figures per set of workgroups a caller reads (section 13): there are as many sets as members, and a sum over them in the request is what E-101 forbids.
+- A total for every combination of filters (section 13): the number of figures multiplies with each filter, and a list needs no total to go on.
+- Figures kept by triggers at each write (section 13): the age class and the currency of a read change with time alone, and a trigger would add its work to every webhook.
 
 ## Consequences
 

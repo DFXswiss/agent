@@ -22,6 +22,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
     `until` is the time by which the state must have ended, for `idle` the time the hub orders the job again when nobody works on it; `overdue` says that it passed.
 
 No other field changes, and the request stays as it is.
+Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) `next` is derived together with `work`, and `person_wait` of a pull request the hub does not lead needs a finished head.
 
 ## Hub
 
