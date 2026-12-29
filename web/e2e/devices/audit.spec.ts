@@ -47,8 +47,10 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await rows.first().getByTestId('audit.row.detail.open').click();
   await page.getByTestId('audit.row.event').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/(t/${task}|s/${main.session_id})$`));
-  // the list page keeps the task and reads on while it is scrolled, no control asks for more
+  // the list page keeps the task and reads on while it is scrolled, no control asks for more (a page loaded anew signs
+  // in again)
   await page.goto(`/o/${user.org}/audit?task=${task}`);
+  await page.getByTestId('login.submit').click();
   const all = page.getByTestId('audit.rows');
   await expect(rows.first()).toBeVisible();
   await expect(async () => {
