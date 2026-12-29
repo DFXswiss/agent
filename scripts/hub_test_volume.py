@@ -817,8 +817,7 @@ class Seeder:
         ]
         self.pr_links(founder, org, tasks[:2], counts["pr_links"], members)
         lap("pr links")
-        self.task_links(founder, org, tasks, counts["task_links"])
-        self.task_changes(founder, org, tasks[0], counts["task_changes"])
+        self.links_and_changes(founder, org, tasks, counts)
         lap("task links and changes")
         self.log_queries(founder, org, tasks[0], big["session"], counts["log_queries"])
         lap("log queries")
@@ -1811,6 +1810,11 @@ class Seeder:
                         "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = 1 AND tag = %s",
                         (person.id, org.wg, tag),
                     )
+
+    def links_and_changes(self, founder: Actor, org: Org, tasks: Sequence[str], counts: dict[str, int]) -> None:
+        """The links of the big task (`task_links`) and the changes of its history (`task_changes`)."""
+        self.task_links(founder, org, tasks, counts["task_links"])
+        self.task_changes(founder, org, tasks[0], counts["task_changes"])
 
     def task_changes(self, founder: Actor, org: Org, task: str, count: int) -> None:
         """`count` changes of the urgency of `task` by the founder, a second apart up to now: the audit rows the hub

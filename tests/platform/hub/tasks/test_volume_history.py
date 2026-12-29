@@ -1,5 +1,4 @@
-"""The history of the big task of the volume data set (`scripts/hub_test_volume.py`, `Seeder.task_changes`): the hub's own
-route answers it in pages, so the volume spec measures a list that goes on behind its first page."""
+"""The history of the big task of the volume data set (`scripts/hub_test_volume.py`, `Seeder.task_changes`)."""
 
 from __future__ import annotations
 
@@ -15,6 +14,7 @@ from tests.platform.hub.test_volume_cache import Director, script
 
 
 def test_the_history_of_the_big_task_goes_past_a_page(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own route answers more changes than a page holds, so the volume spec measures a list that goes on."""
     volume: Any = script("hub_test_volume")
     writer, task, count = desk.scene.writer, _capture(desk), volume.COUNTS["task_changes"]
     desk.hub.clock.advance(3_600)
