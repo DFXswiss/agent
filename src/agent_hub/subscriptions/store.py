@@ -57,7 +57,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.credentials.eligibility import eligible_users, org_key_owners
+from agent_hub.credentials.eligibility import ELIGIBLE_USERS, eligible_users, org_key_owners
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
@@ -68,6 +68,7 @@ from agent_hub.credentials.records import (
     record_json,
 )
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
@@ -77,7 +78,7 @@ from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, order, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.reported import by_owner, kind_of
-from agent_hub.subscriptions.shared import released_in, walk_kinds
+from agent_hub.subscriptions.shared import SERVES_OWNER, Release, released_in, walk_kinds
 
 Connection = psycopg.Connection[Any]
 IS_SUBSCRIPTION = "c.kind IN (" + ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS)) + ")"
@@ -697,6 +698,21 @@ def set_use(
     )
 
 
+OWN_ON_DEVICE = (
+    "SELECT c.id, c.owner_id, c.kind FROM hub.credential c WHERE c.owner_id IN (" + ELIGIBLE_USERS + ")"
+    " AND c.kind = ANY(%(kinds)s::text[]) AND c.owner_kind = 'user' AND NOT c.is_primary"
+    " AND " + SERVES_OWNER.format(c="c") + " ORDER BY c.id"
+)
+"""The records persons use for their own sessions besides the marked one (`shared.own_used`), of every person whose
+`CK` a device holds (`eligibility.eligible_users`)."""
+
+
+def own_read(device: UUID | str, kinds: Sequence[str]) -> kept.Read:
+    """The read of `OWN_ON_DEVICE` for `device` and `kinds`: one statement on its own, so the device state counts it
+    with its other lists (`agent_hub.db.kept.foresee`)."""
+    return kept.Read(OWN_ON_DEVICE, {"device": UUID(str(device)), "kinds": sorted(kinds)})
+
+
 def shared_for(
     connection: Connection,
     device: UUID,
@@ -705,6 +721,7 @@ def shared_for(
     *,
     kinds: Sequence[str] | None = None,
     jit_off: bool = False,
+    own: bool = False,
 ) -> list[dict[str, Any]]:
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
     organizations the device serves - the operator's pool only with `platform`, the verified platform state, which the
@@ -715,20 +732,30 @@ def shared_for(
     sealed `use` allows it as well. `kinds`: the programs whose releases the device reads (None:
     `shared.walk_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
     names its `kind`, so the runner opens it as a record of that program; an older runner takes every row for one
-    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`."""
+    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`.
+
+    `own`: the device takes the records persons use for their own sessions (`shared.takes_own`): each of a person whose
+    `CK` it holds is listed as well, with that person's own ID among `orgs` - the record serves the sessions of its
+    owner, whatever organization they are in (`shared.own_used`). A device without it gets the rows as before."""
     asked = walk_kinds() if kinds is None else tuple(kinds)
     releases = released_in(connection, orgs, platform, kinds=asked, jit_off=jit_off)
     named = asked != walk_kinds()
     owners = {release.owner for release in releases}
     holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
+    serving = {release.id: release.orgs() for release in releases}
+    listed = {release.id: release for release in releases}
+    for record, owner, kind in kept.rows(connection, own_read(device, asked)) if own else ():
+        serving[record] = sorted({*serving.get(record, []), str(owner)})
+        listed.setdefault(record, Release(record, owner, str(kind), (str(owner),), ()))
+        holding.add(owner)  # the statement gives the records of persons whose key the device holds
     found = [
         {
             "subscription_id": str(release.id),
             "owner_id": str(release.owner),
-            "orgs": release.orgs(),
+            "orgs": serving[release.id],
             **({"kind": release.kind} if named else {}),
         }
-        for release in releases
+        for release in listed.values()
         if release.owner in holding
     ]
     return sorted(found, key=lambda row: row["subscription_id"])

@@ -1,4 +1,4 @@
-# AGENT-FEATURES-BOUND – the hub keeps up to 72 announced features of a device
+# AGENT-FEATURES-BOUND – the hub keeps up to 80 announced features of a device
 
 Additive contract change (ADR-027 section 3).
 No new route, no new field, no new audit action, no new error code, and no feature of its own.
@@ -16,3 +16,10 @@ No new route, no new field, no new audit action, no new error code, and no featu
 - Deploy order: the hub first, then the runners.
   A shorter announcement stays whole on every hub, and an older runner with this hub changes nothing.
 - The runner version and its minimum stay as they are, and there is no migration.
+
+## 80 since `subscriptions.own` (2026-12-29)
+
+- A fully configured device announces 72 tokens with `subscriptions.own`, so the bound of 72 has no room for a further one.
+  The hub keeps up to 80 (`MAX_FEATURES`), and `devices[].features`, `extra` (80) and `missing` (160) follow; the fixtures at and over the bound too.
+- A hub of 72 keeps all 72 tokens of today, so hub and runners can be updated in any order.
+- The stored fleet answer keeps its form as before.
