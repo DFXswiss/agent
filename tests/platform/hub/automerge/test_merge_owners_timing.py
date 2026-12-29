@@ -1,6 +1,6 @@
-"""U-HUB-automerge (timing, ADR-1191; the owner's decision of 2026-12-28, ADR-695 addendum, Review 1 of #3829): every
-statement the merge owners add or change runs within 100 ms on every single call in the hub's process, on a real
-PostgreSQL, over the volume of the hub's own decision (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull
+"""U-HUB-automerge (timing, ADR-1191; the owner's decision of 2026-12-28, ADR-695 addendum, Review 1 of #3829): what
+every statement the merge owners add or change takes on every single call in the hub's process, on a real PostgreSQL,
+over the volume of the hub's own decision (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull
 requests each, about 303,000 task links of 2,000 tasks, kept facts for every pull request, a quarter of them finished)
 with the most merge owners an organization names (`owners.OWNERS_MAX`), each with a confirmed GitHub account, the
 mirror's row of every finished pull request authored by one of them (the account way of `owners.CORE`) and three ended
@@ -17,8 +17,9 @@ requests of the hub's own pass on 1,000 heads:
   many tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by
   themselves `owners.holds`, `merging.requests.owner_hold`, `heads.published` and `heads.attributed` (`heads_of`).
 
-The maximum, 99th percentile and median are printed only as an aid for reports; every call is asserted below 100 ms
-and every hub statement of the test is held to 100 ms by `tests/platform/hub/statement_budget.py`."""
+The maximum, 99th percentile and median are printed only as an aid for reports. The test judges no time (ADR-3753): the
+slowest call of each statement goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row
+`WORK <name>` of the response-time list, entered from a measuring run, judges it at 100 ms."""
 
 from __future__ import annotations
 
@@ -34,10 +35,11 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import requests as merge_requests
 from agent_hub.outbox import bodies
 from agent_hub.prflow import ready as prflow_ready
-from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
+from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED, role, timed
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED, V7
 from tests.platform.hub.quiet import quiet
 
@@ -95,6 +97,23 @@ OWNED_TABLES = (
     "hub.merge_request",
     "hub.core_head_write",
 )
+WORKS = (
+    ("the seed's links", "merge_owners.unlinked_pulls"),
+    ("no pull request linked", "merge_owners.unlinked_pulls"),
+    ("600 left alone", "merge_owners.unlinked_pulls"),
+    ("unlinked.ROW", "merge_owners.unlinked_row"),
+    ("hubfacts.kept_many", "merge_owners.kept_many"),
+    ("reads.rows", "merge_owners.reads_rows"),
+    ("prflow.ready._by_admin", "merge_owners.ready_by_admin"),
+    ("owners.answer", "merge_owners.answer"),
+    ("owners.put", "merge_owners.put"),
+    ("owners.holds", "merge_owners.holds"),
+    ("requests.owner_hold", "merge_owners.owner_hold"),
+    ("heads.published", "merge_owners.heads_published"),
+    ("heads.attributed", "merge_owners.heads_attributed"),
+)
+"""The piece of measured work of each figure (`tests/platform/hub/measured.py`, ADR-3753), by the start of its name: one
+row `WORK <name>` per statement or read, which takes the slowest of its figures (`measured-work.csv`)."""
 
 
 def links(owner: psycopg.Connection[Any], org: str, count: int) -> list[tuple[str, int, str]]:
@@ -179,7 +198,7 @@ def heads_of(
 
 
 @pytest.mark.timing
-def test_the_statements_of_the_merge_owners_stay_below_100_ms(
+def test_the_statements_of_the_merge_owners_are_measured(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -247,8 +266,5 @@ def test_the_statements_of_the_merge_owners_stay_below_100_ms(
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    over = {
-        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
-        for name, durations in measured.items()
-    }
-    assert not any(over.values()), {name: found for name, found in over.items() if found}
+        work = next(work for start, work in WORKS if name.startswith(start))
+        measured_work(work, max(durations), name)  # its row `WORK <work>` takes the slowest figure, judged there alone
