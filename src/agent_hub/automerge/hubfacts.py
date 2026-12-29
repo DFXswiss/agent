@@ -2402,10 +2402,8 @@ async def _files_moved(
         _swallow(error)
         return True
     found = answer.get("files")
-    if not isinstance(found, list) or len(found) != count:
-        return True
     # an entry out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212)
-    if not all(map(_formed, found)) or not all(map(_formed, files)):
+    if not isinstance(found, list) or len(found) != count or not all(map(_formed, [*found, *files])):
         return True
     return _noticed(found) != _noticed(files)
 
