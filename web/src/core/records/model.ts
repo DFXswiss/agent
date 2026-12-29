@@ -315,6 +315,8 @@ export interface Todo {
 export interface Decision {
   readonly verdict: Verdict;
   readonly blockers: readonly string[];
+  /** How many blockers the hub stores, when a read asked for the first ones only; absent when `blockers` holds all. */
+  readonly blockers_total?: number;
   readonly head_sha: string;
   readonly assessed_at: string;
   /** True only when the decision is of the head of the same answer. */
@@ -519,6 +521,10 @@ export function isDecision(value: unknown): value is Decision {
     Array.isArray(value.blockers) &&
     value.blockers.length <= MAX_BLOCKERS &&
     value.blockers.every((code) => typeof code === 'string' && code.length > 0 && code.length <= CODE_MAX) &&
+    (value.blockers_total === undefined ||
+      (isCount(value.blockers_total) &&
+        value.blockers_total >= value.blockers.length &&
+        value.blockers_total <= MAX_BLOCKERS)) &&
     isSha(value.head_sha) &&
     isTime(value.assessed_at) &&
     typeof value.on_head === 'boolean' &&

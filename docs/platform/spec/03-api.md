@@ -5830,12 +5830,13 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `since` the changes after that time, `after` the changes after that change (its exact time and ID; `next` of the page before); both together, or an `after` that names no change of the organization, `400 request_invalid`.
   - The feed holds the changes of every repository of the organization, also of one no longer listed: its rows stay (E-66).
   - `ignored=0` (the default) leaves out the changes of the pull requests the caller ignores, `ignored=1` lists only theirs; filtered in the statement, so a page, `more` and `next` count only what the caller gets **(ADR-1035 amendment 1)**.
-- Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
+- Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}?blockers`
   - Auth, right: browser, `org:member`
   - Answer: the pull request as in the list, with `checks:[{kind, name, workflow, status, conclusion, github_id, started_at, completed_at, updated_at, heavy, read_at}]` of its head and `reviews:[{comment_id, run, head_sha, result, defects, author, at, read_at}]` (read resource `org.pull`); also a pull request the caller ignores (`ignored` true)
   - Field `decision` **(features `pull_decision_read` and `e93_agent_db_authority`; ADR-1869 part 1)**: only while both switches are on (with either off the answer has no `decision`), the stored decision of the pull request from `hub.core_pull_decision`, read by its key `(repo_id, number)` in the route's one statement.
     It is null when none is stored, else `{head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at, on_head, covers}`.
     `verdict` is the stored word (`merge`, `person`, `wait`, `blocked`, `unknown`, `ended`), `blockers` every stored code in stored order.
+    With the parameter `blockers` (1 to 64, anything else `400 request_invalid` at `/blockers`) it holds only the first ones, and `blockers_total` says how many are stored; without it the answer has no `blockers_total`.
     `on_head` is true only when `head_sha` is the `head_sha` of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
     `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
     A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it.

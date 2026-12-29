@@ -633,13 +633,18 @@ describe('the stored decision', () => {
     expect(screen.queryByTestId('records.decision.blockers.overview.show-all')).toBeNull();
   });
 
-  it('shows ten blockers and leads to the page of all of them', async () => {
+  it.each([
+    ['the first ten and their number', (codes: string[]) => decision('blocked', codes.slice(0, 10), { blockers_total: 12 })],
+    ['every one, as before', (codes: string[]) => decision('blocked', codes)],
+  ])('shows ten blockers and leads to the page of all of them when the hub answers %s', async (_name, answer) => {
     const t = await taskWorld();
     const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks' : 'approvals'));
-    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: answer(codes) }));
     features(t, { pull_records: true });
     show(t);
     const list = await screen.findByTestId('records.decision.blockers');
+    // the page asks for no more than it shows
+    expect(t.client.of(PULL_ROUTE(t))[0]!.target).toMatch(/\?blockers=10$/);
     const lines = () => within(list).getAllByTestId('records.decision.blocker');
     expect(lines()).toHaveLength(10);
     const all = screen.getByTestId('records.decision.blockers.overview.show-all');
@@ -925,6 +930,8 @@ describe('the list pages of the records', () => {
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
     page(t, `list=blockers&org=${t.org}`);
     await waitFor(() => expect(screen.getAllByTestId('records.decision.blocker')).toHaveLength(12));
+    // its own page has no limit
+    expect(t.client.of(PULL_ROUTE(t)).every((call) => !call.target.includes('?'))).toBe(true);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'is a draft' } });
     await waitFor(() => expect(screen.getAllByTestId('records.decision.blocker')).toHaveLength(1));
     cleanup();

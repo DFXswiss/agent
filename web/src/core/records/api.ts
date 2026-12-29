@@ -141,14 +141,17 @@ export interface PullView {
   readonly hold: PullHold | null;
 }
 
-/** The pull request with its records at the head (module comment); `not_found` rejects as the hub answered it. */
+/** The pull request with its records at the head (module comment); `not_found` rejects as the hub answered it. With
+ *  `blockers` its decision holds only so many blockers and their number (`blockers_total`), without it every one. */
 export async function readPull(
   context: Client,
   org: string,
   ref: PullRef,
   wgOf: (task: string | null) => string | null = () => null,
+  blockers: number | null = null,
 ): Promise<PullView> {
-  const answer = await context.client.request('GET', pullPath(org, ref));
+  const query = blockers === null ? '' : `?blockers=${blockers}`;
+  const answer = await context.client.request('GET', `${pullPath(org, ref)}${query}`);
   if (
     !isRecord(answer) ||
     typeof answer.repo !== 'string' ||

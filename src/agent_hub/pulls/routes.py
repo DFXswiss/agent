@@ -145,17 +145,17 @@ def _repo(value: str | None) -> str | None:
     return None if value is None else cast(str, _match("repo", value, REPO_RE, ALIAS_RE)).lower()
 
 
-def _limit(value: str | None, maximum: int) -> int | None:
-    """`limit` of the query, the rows of the answer from 1 to `maximum`, else `400 request_invalid` at `/limit`; None
-    without it: the read's own page."""
+def _limit(value: str | None, maximum: int, name: str = "limit") -> int | None:
+    """`limit` of the query (or the parameter `name`), the rows of the answer from 1 to `maximum`, else `400
+    request_invalid` at its pointer; None without it: the read's own page."""
     if value is None:
         return None
     if len(value) > len(str(maximum)):  # Python does not convert thousands of digits
-        raise _invalid("limit")
+        raise _invalid(name)
     try:
         return parse_count(value, maximum, 1, maximum)
     except HubError:
-        raise _invalid("limit") from None
+        raise _invalid(name) from None
 
 
 def _since(value: str | None) -> datetime | None:
@@ -635,20 +635,30 @@ async def get_github_entries(
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}", auth="browser", right="org:member", read_resource="org.pull"
 )
 async def get_pull(
-    context: Context, principal: CurrentPrincipal, *, org: str, owner: str, name: str, number: str
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    org: str,
+    owner: str,
+    name: str,
+    number: str,
+    blockers: str | None = None,
 ) -> dict[str, Any]:
     if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)):
         raise HubError("not_found")
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
     full_name, wanted = f"{owner}/{name}".lower(), int(number)
+    first = _limit(blockers, read.BLOCKERS_MAX, "blockers")
     switches = context.config.features
     decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)
     records = switches.enabled(features.PULL_RECORDS)
     decides = switches.enabled(features.RECORDS_DECIDE)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        found = read.pull(connection, org_id, user, full_name, wanted, decision=decision, records=decides)
+        found = read.pull(
+            connection, org_id, user, full_name, wanted, decision=decision, records=decides, blockers=first
+        )
         if not records:
             return found
         # pull request records, only while the switch is on: the counts and the records at exactly the head this read

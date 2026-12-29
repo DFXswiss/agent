@@ -173,7 +173,9 @@ const signature = (view: PullView): string =>
     view.headSha,
     view.head.map((row) => row.record.id),
     view.carry.map((item) => item.run),
-    view.decision === null ? null : [view.decision.verdict, view.decision.blockers, view.decision.assessed_at],
+    view.decision === null
+      ? null
+      : [view.decision.verdict, view.decision.blockers, view.decision.blockers_total, view.decision.assessed_at],
     view.hold === null ? null : [view.hold.reason, view.hold.merged_by],
   ]);
 
@@ -195,7 +197,7 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
           notFound(caught) ? { kind: 'not_kept' } : { kind: 'failed', code: requestErrorCode(caught) },
       );
     return settled(
-      readPull(app.tasks, org, pull, wgOf).catch((caught: unknown) => {
+      readPull(app.tasks, org, pull, wgOf, OVERVIEW_LIMIT).catch((caught: unknown) => {
         if (all && notFound(caught)) return readOutside(app.tasks, org, pull, wgOf);
         throw caught;
       }),
@@ -358,16 +360,18 @@ function Blockers({
   org,
   pull,
   codes,
+  total,
 }: {
   readonly org: string;
   readonly pull: PullRef;
   readonly codes: readonly string[];
+  /** The hub's number of them. */
+  readonly total: number;
 }) {
   const { t } = useI18n();
   return (
     <Overview
-      // the hub's answer holds the whole list, so its length is the hub's number
-      total={codes.length}
+      total={total}
       allTo={`${deepLinkPath(pull)}/all`}
       filters={{ [LIST_KEY]: BLOCKERS_LIST, org }}
       testId="records.decision.blockers.overview"
@@ -462,7 +466,12 @@ function DecisionView({
       {decision.blockers.length > 0 && (
         <>
           <h4 className="m-0 text-sm font-medium text-gray-900">{t('records.decision.blockers')}</h4>
-          <Blockers org={org} pull={pull} codes={decision.blockers} />
+          <Blockers
+            org={org}
+            pull={pull}
+            codes={decision.blockers}
+            total={decision.blockers_total ?? decision.blockers.length}
+          />
         </>
       )}
     </div>

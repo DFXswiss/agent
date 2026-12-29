@@ -63,6 +63,9 @@ repository grow for ever, and the row of each one changed since the last vacuum 
 ROWS_MAX = 50
 """The most rows a `limit` of `summary` and of `pulls` asks for: a page that loads on by itself reads short pages, and a
 count (`total`) goes only with such a page, never with one of `PULLS_MAX` rows (ADR-1191)."""
+BLOCKERS_MAX = 64
+"""The most blockers a stored decision holds (the CHECK of `hub.core_pull_decision`), so the most a request can ask
+for."""
 BLOCKED_NAMES = 10
 """The names of blocked repositories an answer with `limit` carries (a list on a page has at most ten entries)."""
 CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "waiting")
@@ -641,12 +644,12 @@ def pulls(
     return answer
 
 
-def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
+def _decision(row: Sequence[Any], head_sha: str, first: int | None) -> dict[str, Any] | None:
     """The stored decision of `DECISION_COLUMNS` as the route answers it, null without a row. `on_head` says only
     that the stored head is the head the same answer names, so a decision of an older head is never shown as one of
     this head; it says nothing about how fresh the decision is: `evaluation.decide` assesses at most 100 open pull
     requests per pass of 60 s, so a complete cycle can take several passes, and `assessed_at` gives the time of the
-    assessment."""
+    assessment. With `first` it holds only so many blockers and says how many are stored (`blockers_total`)."""
     found, decided_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, built_at, changed_at = row
     if not found:
         return None
@@ -654,7 +657,8 @@ def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
         "head_sha": decided_sha,
         "assessed_sha": assessed_sha,
         "verdict": verdict,
-        "blockers": list(blockers),
+        "blockers": list(blockers[:first]),
+        **({} if first is None else {"blockers_total": len(blockers)}),
         "rule_version": rule_version,
         "assessed_at": _time(assessed_at),
         "facts_built_at": _time(built_at),
@@ -673,11 +677,12 @@ def pull(
     *,
     decision: bool = False,
     records: bool = False,
+    blockers: int | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one. It answers
     also a pull request `user` ignores, and says so (`ignored`). With `decision` (the switches `pull_decision_read` and
     `e93_agent_db_authority` both on) the same one statement also reads the stored decision by its key and the answer
-    carries it (`decision`). `records` is the switch `records_decide` (`review_source.params`)."""
+    carries it (`decision`), with `blockers` only its first ones. `records` is the switch `records_decide` (`review_source.params`)."""
     query = PULL_DECISION if decision else PULL
     params = {"org": org, "user": user, "name": full_name, "number": number, **review_source.params(records)}
     row = connection.execute(query, params).fetchone()
@@ -696,7 +701,7 @@ def pull(
         {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[PULL_WIDTH + 1]
     ]
     if decision:
-        item["decision"] = _decision(row[PULL_WIDTH + 3 :], item["head_sha"])
+        item["decision"] = _decision(row[PULL_WIDTH + 3 :], item["head_sha"], blockers)
     return item
 
 

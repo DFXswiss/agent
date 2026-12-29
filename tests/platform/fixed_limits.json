@@ -2778,6 +2778,7 @@
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/read.py": {
+   "BLOCKERS_MAX": "answer",
    "CHANGES_MAX": "answer",
    "PULLS_MAX": "answer",
    "ROWS_MAX": "page",
@@ -6373,6 +6374,7 @@
   },
   "contracts/api/pull.response.json": {
    "/properties/number/maximum": "integer",
+   "/properties/decision/anyOf/0/properties/blockers_total/maximum": "answer",
    "/properties/head_records/maxItems": "answer",
    "/properties/review_carry/maxItems": "answer"
   },
