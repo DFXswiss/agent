@@ -56,7 +56,9 @@ never in `starts`: a runner or controller from before it would take one and star
 
 A session's rerun (`BySession`) starts no check for the first time, because a session never starts a heavy suite itself
 (ADR-889): it is refused `not_ended` when the hub keeps no end of a named check on the head (`ENDED`). The hub
-judges it from what it keeps, so the answer is the same after a restart of the controller, which forgets most ends.
+answers so at once from the results it keeps. Such a result only shows that something reported under the check's name;
+whether a heavy check itself ran on the head only the controller knows, and it refuses every rerun, a member's too, of
+one that did not (`unknown_check`, `agent_runner.ci.controller`).
 """
 
 from __future__ import annotations
@@ -176,7 +178,7 @@ ENDED = (
 )
 """Those of the contexts `agent/<name>` of the named checks that ended on the head: a final commit status or a finished
 check run the hub keeps (`hub.core_check`, by its unique index). A heavy check has its context in every setting of the
-repository's `statuses` and gets it only once it was started; a light one has none where they are `aggregate`."""
+repository's `statuses`; a light one has none where they are `aggregate`."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
     " rerun)"

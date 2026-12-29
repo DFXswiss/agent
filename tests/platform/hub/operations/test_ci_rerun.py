@@ -160,6 +160,9 @@ def test_the_field_belongs_to_its_type(ops: Ops, asking: tuple[str, str]) -> Non
     body = ops.request(session, ci_operations.TYPE) | {ci_operations.FIELD: ASKED | {"checks": []}}
     empty = ops.register(body, extensions=NOT_CONTRACT)
     assert empty.status_code == 400
+    body = ops.request(session, ci_operations.TYPE) | {ci_operations.FIELD: ASKED | {"checks": ["flow", "flow"]}}
+    twice = ops.register(body, extensions=NOT_CONTRACT)
+    assert twice.status_code == 400
 
 
 @switched_off

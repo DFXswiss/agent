@@ -933,6 +933,49 @@ def test_a_rerun_of_a_check_whose_start_got_no_answer_keeps_its_key(tmp_path: Pa
     assert len(set(_lint_keys(link))) == 1
 
 
+def test_a_rerun_never_starts_a_heavy_check_for_the_first_time(tmp_path: Path) -> None:
+    """Whatever a status of the head says: the controller knows no run of the check, so nothing starts; a member's plain
+    start still starts it."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[OTHER][:2], _lints(link)) == (("refused", "unknown_check"), 0)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[START][0], _lints(link)) == ("taken", 1)
+
+
+def test_a_taken_rerun_starts_no_heavy_check_a_changed_definition_has_no_run_of(tmp_path: Path) -> None:
+    """The definition changed between the end of the start and its command: the check has no run under the new one."""
+    control, _link, _github, clock, _logs = _setup(tmp_path)
+    _ticks(control, clock, 1)
+    head = control.heads[(REPO.lower(), 7)]
+    (check,) = [check for check in head.checks if check.name == "lint"]
+    head.orders.add("!lint")
+    assert not control._starts_by_order(head, check)
+    assert control._starts_by_order(head, replace(check, kind="light"))
+    head.orders.add("lint")
+    assert control._starts_by_order(head, check)
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_rerun_after_a_restart_knows_the_run_of_a_heavy_check(tmp_path: Path, ended: bool) -> None:
+    """The ledger names the run, whether it ended (it runs again) or is still open (it goes on)."""
+    if ended:
+        _control, link, github, _before, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    else:
+        control, link, github, before, _logs = _setup(tmp_path)
+        link.hub.starts[START] = start(checks=("lint",))
+        _ticks(control, before, 3)
+    assert _lints(link) == 1
+    link.hub.starts[OTHER] = rerun()
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    _ticks(again, clock, 4)
+    assert link.hub.ended[OTHER][0] == "taken"
+    assert len(set(_lint_keys(link))) == (2 if ended else 1)
+
+
 @pytest.mark.parametrize("release", [True, False])
 def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path, release: bool) -> None:
     """The hub cannot tell whose a release is that no task it knows leads, the controller can: another workgroup's

@@ -133,8 +133,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
    A member's **rerun** (the runner's list `reruns`, ADR-889, amendment of 2026-12-29) takes the same way with its
    names marked (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light
-   one that failed or passed, one that never started starts, and an open one goes on. It counts only from the
-   workgroup that bears the head's run (`StartIntent.wg`, `_start_judged`), else the start ends `unknown_check`.
+   one that failed or passed, a light one that never started starts, and an open one goes on. It counts only from the
+   workgroup that bears the head's run (`StartIntent.wg`), and only when every heavy check it names ran on the head
+   under its definition before (`_known_run`), as the controller knows from its runs and its ledger, never from a status
+   of the head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check`
+   (`_start_judged`).
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -2659,16 +2662,42 @@ class Controller:
         refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun
         (`StartIntent.wg`) counts only from the workgroup that bears the head's run - of the repository for a release
         rule's head, else of the task the head is attributed to: the hub cannot tell whose a release is while it knows
-        no task of it, and may learn the task later than this controller."""
+        no task of it, and may learn the task later than this controller. It starts no heavy check for the first time
+        (`_known_run`): a session asks for it too, and a session never starts a heavy suite itself (ADR-889)."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
         bearer = head.attribution
         if intent.wg is not None and (bearer is None or bearer.owner.wg_id != intent.wg):
             return UNKNOWN_CHECK
+        again = [check for check in head.checks if check.heavy and runs_again(check, frozenset(intent.names))]
+        if not all(self._known_run(head, check.name) for check in again):
+            return UNKNOWN_CHECK
         if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
         return None if intent.unsure else UNKNOWN_CHECK
+
+    def _starts_by_order(self, head: Head, check: Check) -> bool:
+        """Whether a command starts the check the head has no run of: a rerun alone starts no heavy one that never ran
+        (`_known_run`), also when the definition changed after the start was judged (`_start_judged`)."""
+        reruns = {name for name in head.orders if name.startswith(AGAIN)}
+        if orders_check(check, head.orders - reruns):
+            return True
+        return runs_again(check, reruns) and (not check.heavy or self._known_run(head, check.name))
+
+    def _known_run(self, head: Head, name: str) -> bool:
+        """Whether the check has or had a run on the head under its definition: one of this start of the controller, or
+        one the ledger kept of an earlier start, ended (`ended_runs`, which keeps every end of a heavy check) or still
+        open (`orphans`)."""
+        key = (head.repository.key, head.number, head.sha, head.version)
+        return (
+            any(run.check.name == name for run in head.runs)
+            or (*key, name) in self.ended_runs
+            or any(
+                (orphan.repo, orphan.number, orphan.sha, orphan.version) == key and name in dict(orphan.checks)
+                for orphan in self.orphans
+            )
+        )
 
     async def _start_end(self, ident: str, intent: StartIntent, pulls: Sequence[Pull]) -> None:
         """Settle one intent (step 2b of the module docstring). While its head is not followed under the base's
@@ -3087,7 +3116,7 @@ class Controller:
             if check.name not in known
             and (
                 (not check.heavy and head.light)
-                or orders_check(check, head.orders)
+                or self._starts_by_order(head, check)
                 # ADR-1929: the head of a release pull request `staging` -> `main`, once per check and head
                 or (check.heavy and head.release_heavy and head.light)
                 # an `error` end whose retry decision waited at a restart: restored and judged, also on such a draft

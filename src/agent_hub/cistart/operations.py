@@ -25,7 +25,7 @@ from typing import Annotated, Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from agent_hub.auth.fields import Strict
 from agent_hub.cistart import store
@@ -59,6 +59,13 @@ class CiRerun(Strict):
     number: Annotated[int, Field(ge=1, le=2**31 - 1)]
     head_sha: Annotated[str, Field(pattern=SHA_RE)]
     checks: Annotated[list[CheckName], Field(min_length=1, max_length=CHECKS_MAX)]
+
+    @field_validator("checks")
+    @classmethod
+    def _each_once(cls, checks: list[str]) -> list[str]:
+        if len(set(checks)) != len(checks):
+            raise ValueError("a check is named once")
+        return checks
 
 
 def refusal(operation_type: str, request: CiRerun | None) -> tuple[str, str] | None:
