@@ -630,7 +630,7 @@ def newer(copy: Subscription, version: int, record: Mapping[str, Any]) -> bool:
     return cache.later({**copy.record["header"], "version": copy.version}, {**record["header"], "version": version})
 
 
-def chosen(
+def one_copy_each(
     owner: str, own: tuple[int, Mapping[str, Any]] | None, copies: Sequence[Subscription]
 ) -> dict[str, Subscription]:
     """The one login of each record of `owner` that is judged and measured, by ID: of the record cached under the owner

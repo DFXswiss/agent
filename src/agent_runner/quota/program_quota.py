@@ -342,7 +342,7 @@ class ProgramQuotaPoller:
         """The owner's records this device caches: the one under the owner and the kind, fetched from the hub at most
         once per `POLL_S` when it is not cached here or its last fetch was refused, and - towards a hub that takes their
         readings (`by_id`) - every one by its ID (module docstring); a record both caches hold is measured as the login
-        the address round judges (`subscriptions.chosen`)."""
+        the address round judges (`subscriptions.one_copy_each`)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
         unread = current is None or (owner, KIND) in cache.refused(self.context)
@@ -356,7 +356,7 @@ class ProgramQuotaPoller:
         if self.named:
             async with store_session(self.context.pool) as conn:
                 copies = await subscriptions.cached_of(conn, owner, KIND)
-        found = subscriptions.chosen(owner, current, copies)
+        found = subscriptions.one_copy_each(owner, current, copies)
         return [found[record_id] for record_id in sorted(found)]
 
     async def _due(self, item: Subscription, now: float) -> None:

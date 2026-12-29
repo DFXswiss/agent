@@ -106,12 +106,13 @@ class AddressWriter:
 
     async def _held(self, owner: str) -> dict[str, Subscription]:
         """Every subscription record of the owner this device caches, by ID, each as the login the pollers measure
-        (`subscriptions.chosen`): any other one would leave that login waiting for its judgment (`need.waits`)."""
+        (`subscriptions.one_copy_each`): any other one would leave that login waiting for its judgment
+        (`need.waits`)."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
                 copies = await subscriptions.cached_of(conn, owner, kind)
-                found |= subscriptions.chosen(owner, await cache.cached(conn, owner, kind), copies)
+                found |= subscriptions.one_copy_each(owner, await cache.cached(conn, owner, kind), copies)
         return found
 
     async def _owner(self, owner: str, now: float) -> None:

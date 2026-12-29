@@ -4223,7 +4223,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
   The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
   Only a read that may succeed later is repeated, with the next reconcile, and a list without a notice reads changed versions alone.
-  The address round and the pollers choose the same one of two copies of a record (`subscriptions.chosen`).
+  The address round and the pollers take the same one of two copies of a record (`subscriptions.one_copy_each`).
   Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
   The mark `relogin` at the next version proves nothing for such a renewal once the device knows of the reset; the same refresh token still does, since the waiting row is the only copy of the token that replaced it (`quota/renewal.py`, `follows`).
   When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
