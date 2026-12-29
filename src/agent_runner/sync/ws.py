@@ -195,6 +195,7 @@ FEATURES = (
     "model.admin_private",
     "model.program_records",
     "model.program_personal",
+    "subscriptions.own",
     "ready.hub",
     "review.ended",
     "github.release_review",
@@ -277,6 +278,9 @@ exactly the ordered one, renews each on its own, logs one in by its ID (`program
 kept, logged in and renewed by record ID, opened for a session of an organization only when the sealed use allows it,
 and it reads `kind` of a row of `subscriptions.shared` (ADR-1882 as amended on 2026-12-27), so the hub lists such
 releases and sends the login of a person's further one only to such a device;
+`subscriptions.own` - it opens a further subscription of either program whose sealed use names its owner for every
+session of that person (`model.operator.own`, ADR-1882 as amended on 2026-12-28), so the hub lists such a record for the
+own sessions and orders it only to such a device, and an older runner never refuses it;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from
