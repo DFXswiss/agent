@@ -73,18 +73,30 @@ export function CredentialsSection() {
   const [kasRound, setKasRound] = useState(0);
   // every read of the records, numbered as it begins: whichever succeeds first after a login names its address
   const reads = useRef(0);
-  const read = useCallback(async () => {
-    reads.current += 1;
-    const at = reads.current;
-    const found = await loadCredentials(app.tasks);
-    setConnected((current) => named(current, found, at));
-  }, [app]);
-  const load = useCallback(() => {
-    read().then(
-      () => setLoadError(null),
-      (error: unknown) => setLoadError(requestErrorCode(error)),
-    );
-  }, [read]);
+  // the read begun last of those that succeeded: what one begun before it still brings, records or a failure, is
+  // overtaken and changes nothing here, as nothing in the store (`setCredentials`)
+  const succeeded = useRef(0);
+  const read = useCallback(
+    (failed: (code: string) => void) => {
+      reads.current += 1;
+      const at = reads.current;
+      loadCredentials(app.tasks).then(
+        (found) => {
+          if (at < succeeded.current) return;
+          succeeded.current = at;
+          setConnected((current) => named(current, found, at));
+          // an answer ends every failure shown, of the first read and of a later one
+          setLoadError(null);
+          setRefreshError(null);
+        },
+        (error: unknown) => {
+          if (at > succeeded.current) failed(requestErrorCode(error));
+        },
+      );
+    },
+    [app],
+  );
+  const load = useCallback(() => read(setLoadError), [read]);
   useEffect(load, [load]);
   const reload = () => {
     setLoadError(null);
@@ -92,19 +104,14 @@ export function CredentialsSection() {
   };
   // read again while the section is open, never only on mount (owner rule 2026-12-10): as often as the subscription
   // list reads the user's records. A failed re-read says so above the section and clears with the next answer; it
-  // never closes a login, the key field or the mailbox the user is working in
+  // never closes a login, the key field or the mailbox the user is working in, nor what the page says of a subscription
+  // whose token was just saved
+  const reread = useCallback(() => read(setRefreshError), [read]);
   const refresh = useCallback(() => {
     // the organizations' KAS logins join the same refresh: each shown card reads its record again (`OrgKas.tsx`)
     setKasRound((value) => value + 1);
-    read().then(
-      // an answer ends every failure shown, also one of the first read
-      () => {
-        setRefreshError(null);
-        setLoadError(null);
-      },
-      (error: unknown) => setRefreshError(requestErrorCode(error)),
-    );
-  }, [read]);
+    reread();
+  }, [reread]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
   // a link that asks for a login (`RENEW_PARAM`, the action of "My subscriptions" and the hub's notification): that
   // login opens at once (state derived during render, as `?login=` of "My subscriptions"); the mark is taken once and
@@ -159,6 +166,9 @@ export function CredentialsSection() {
   // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
   const claude = loginState(entries, 'claude_subscription', now);
   const openai = loginState(entries, 'openai_subscription', now);
+  // whether the login finished here says that its record leaves the own sessions out; a token saved below it then does
+  // not say the same once more
+  const said = (program: Program, state: typeof claude) => connected[program]?.read === true && state.unused;
   // its device signs in with the mailbox its own record holds, else with the general one
   const login = (program: Program, state: typeof claude) => (
     <ProgramLogin
@@ -166,14 +176,12 @@ export function CredentialsSection() {
       login={state}
       automatic={stored('mailbox') || state.mailbox}
       connected={connected[program]?.email}
-      unused={connected[program]?.read === true && state.unused}
+      unused={said(program, state)}
       asked={asked === program}
       onOpened={opened}
       onDone={done}
     />
   );
-  // what a token entered by hand says of the use it kept, unless the finished login above it says it
-  const unused = (program: Program, state: typeof claude) => state.unused && connected[program] === undefined;
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -192,7 +200,7 @@ export function CredentialsSection() {
       />
       <OrgKasLogins round={kasRound} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
-      <ProgramSubscription provider="claude" stored={claude.stored} unused={unused('claude', claude)} onSaved={load}>
+      <ProgramSubscription provider="claude" stored={claude.stored} said={said('claude', claude)} onSaved={reread}>
         {login('claude', claude)}
       </ProgramSubscription>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
@@ -201,12 +209,7 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription
-            provider="openai"
-            stored={openai.stored}
-            unused={unused('openai', openai)}
-            onSaved={load}
-          >
+          <ProgramSubscription provider="openai" stored={openai.stored} said={said('openai', openai)} onSaved={reread}>
             {login('openai', openai)}
           </ProgramSubscription>
         </>

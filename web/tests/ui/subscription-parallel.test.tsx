@@ -12,6 +12,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { providerName } from '../../src/core/subscriptions/subscriptions';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
+import { FORMS_ADDRESS, FORMS_SECRETS, MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
 import { A, body, reading, type SubHub, world } from '../core/credentials/sub-hub';
 import { adminPrivateTexts, configured } from './admin-private';
 import { mount } from './chat-world';
@@ -798,6 +799,33 @@ describe('the own mailbox on the card', () => {
     expect('mailbox' in (await hub.opened(A))).toBe(false);
     noPassword();
   });
+
+  it.each(PROGRAMS.flatMap((program) => MAILBOX_FORMS.map((one) => ({ program, ...one }))))(
+    'with $form is logged in from and checked only when a device can sign in to it ($program)',
+    async ({ program, mailbox, signsIn }) => {
+      const held = { name: 'Team', mailbox };
+      const { t, hub, d } = await page({ seed: (seeded) => stores(seeded, program, A, held) });
+      features(t, BOTH);
+      const card = await screen.findByTestId(`subcard.${A}`);
+      choose(card, 'login');
+      await screen.findByTestId(`${OF[program].id}.waiting`);
+      // by hand it names the subscription too, so its record keeps the mailbox
+      expect(await d.opened(0)).toEqual({
+        ...OF[program].base,
+        mode: signsIn ? 'automatic' : 'manual',
+        subscription_id: A,
+        extended: true,
+      });
+      fireEvent.click(screen.getByTestId('sublogin.close'));
+      choose(card, 'mailbox.open');
+      // its address is shown and it can be removed either way
+      expect(screen.getByTestId('submailbox.current')).toHaveTextContent(FORMS_ADDRESS);
+      expect(screen.getByTestId('submailbox.remove')).toBeEnabled();
+      expect(screen.queryByTestId('submailbox.check') !== null).toBe(signsIn);
+      expect((await hub.opened(A)).mailbox).toEqual(mailbox);
+      expect(document.body.innerHTML).not.toMatch(FORMS_SECRETS);
+    },
+  );
 
   it('reports a failed write, no parallel device and a failed lookup, and closes', async () => {
     const { t, hub } = await page({ seed });

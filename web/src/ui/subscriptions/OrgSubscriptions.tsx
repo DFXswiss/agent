@@ -15,6 +15,7 @@
 //
 // Nobody but an active admin sees anything of it.
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { logsInByMailbox } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
 import { requestErrorCode } from '../../core/requests/client';
@@ -136,6 +137,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   // name as second line
   const title = titleById(row.key, row.email);
   const blocker = row.need?.blocker ?? null;
+  const byMailbox = logsInByMailbox(row);
   return (
     <div className="flex flex-col gap-2 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
@@ -184,7 +186,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}
-          // with its own mailbox the login is automatic: the provider's check for humans is shown here at once
+          // with an own mailbox a device can sign in with the login is automatic: the provider's check for humans is shown here at once
           input={{
             program: row.provider,
             subscriptionId: row.key,
@@ -192,8 +194,8 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             // on an older device, and where the record does not open, the plain login keeps no name, note or mailbox: one
             // that an own save may have stored since the list was read
             ...(!row.byId && writes.settled() && { plain: true }),
-            mode: row.mailbox !== null ? 'automatic' : 'manual',
-            ...(row.mailbox !== null && { ownMailbox: true }),
+            mode: byMailbox ? 'automatic' : 'manual',
+            ...(byMailbox && { ownMailbox: true }),
           }}
           onDone={done}
           onClose={toggleLogin}
@@ -204,6 +206,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
         <SubscriptionMailbox
           id={row.key}
           email={row.mailbox}
+          checked={byMailbox}
           org={row.org}
           program={row.provider}
           writes={writes}

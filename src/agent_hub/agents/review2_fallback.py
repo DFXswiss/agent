@@ -23,17 +23,17 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
   (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
   (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
-- `no_device`: no other device of the workgroup could ever start the reviewer - no active one the scheduler could take
-  announces the program's runtime and takes a remote child (`agent_hub.operations.placement.startable`), decided before
-  the registration's checks judge the request -, or no device of the organization takes the records that are free, such
-  as one of the operator's pool alone while no platform device runs the program (`agent_hub.agents.review_child`); the
-  next attempt of a refused reviewer falls back by the same rule
-  (`agent_hub.sessions.child_retry.startable`).
+- `no_device`: no device of the workgroup could ever start the reviewer - no active one the scheduler could take
+  announces the program's runtime and takes a remote child, and the parent's own one does not start it either
+  (`agent_hub.operations.placement.startable`), decided before the registration's checks judge the request -, or no
+  device of the organization takes the records that are free, such as one of the operator's pool alone while no platform
+  device runs the program (`agent_hub.agents.review_child`); the next attempt of a refused reviewer falls back by the
+  same rule (`agent_hub.sessions.child_retry.startable`).
 
 **Devices that cannot take the reviewer now are no reason** (ADR-1882 amendment of 2026-12-26): while the devices that
 announce the program's runtime are closed for new sessions (a runner rollout pauses each for minutes), offline or full,
 the reviewer keeps the preferred model and waits like every other child, until the sweep places it on one of them, also
-where the parent's own device, which never starts it, had room for the base's model. The wait has no bound of its own: a
+where a device without that program had room for the base's model. The wait has no bound of its own: a
 first child ends once it waited `agent_hub.sessions.child_retry.OVERDUE`, and an attempt waits as every attempt does.
 
 The next attempt of a reviewer a device refused for lack of capacity is judged again by the same access rule before a
@@ -162,6 +162,7 @@ def quota_used_up(
 
     if _limited(held, model):
         return True
+    reading: dict[str, Any] | None
     if family is None:
         reading = reading_of(connection, owner, owner, primary=True)  # kept with its owner, not with the record
     else:

@@ -7,6 +7,7 @@
 // address with it, and a record whose address nobody can name does not move (ADR-1892 section 6e). Every address and
 // token is invented.
 import { describe, expect, it } from 'vitest';
+import { storeCredential } from '../../../src/core/credentials/records';
 import { setSubscriptionUse } from '../../../src/core/credentials/subscriptions';
 import { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
@@ -29,6 +30,7 @@ import {
   programBody,
   SEAT,
 } from '../credentials/manage-hub';
+import { LATER_FIELDS, MAILBOX_FORMS } from '../credentials/mailbox-forms';
 import { A, body } from '../credentials/sub-hub';
 import { idOf } from '../log/world';
 
@@ -124,6 +126,26 @@ describe('a move to an organization', () => {
     // the way back names none: the hub would make it the login of the own sessions, which its sealed use refuses
     expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, undefined]);
     expect(w.hub.rows.get(FURTHER)!.primary).toBe(false);
+  });
+
+  it.each([
+    ['claude', body],
+    ['openai', programBody],
+  ] as const)('leaves one of %s that holds more than its contract where it is, both ways', async (provider, login) => {
+    const w = await filled();
+    const program = provider === 'openai';
+    const wide = [...MAILBOX_FORMS.map(({ mailbox }) => ({ extra: { mailbox }, alone: true })), ...LATER_FIELDS];
+    for (const { extra, alone } of wide)
+      for (const own of [true, false]) {
+        const content = login({ email: 'further@example.com', ...extra });
+        await w.put(FURTHER, content, { program, own });
+        const move = own
+          ? moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER })
+          : moveBack(w.t.context, w.t.org, provider, FURTHER);
+        await expect(move).rejects.toMatchObject({ code: alone ? 'not_written_whole' : 'newer_record' });
+        expect([w.owner(FURTHER), await w.opened(FURTHER)]).toEqual([own ? 'me' : 'org', content]);
+      }
+    expect([w.jobs.size, writes(w)]).toEqual([0, []]);
   });
 
   it.each([
@@ -392,6 +414,27 @@ describe('a move to an organization', () => {
     await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'signature_hub_outdated' });
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.version]).toEqual(['me', 1]);
   });
+
+  it.each([
+    ['claude', 'claude_subscription', SEAT, body, { kind: 'setup_token' }],
+    ['openai', 'openai_subscription', MINE, programBody, {}],
+  ] as const)(
+    'serves the organization with one of %s whose name had no use when a token was entered by hand',
+    async (provider, kind, id, login, form) => {
+      const w = await filled();
+      const email = 'named@example.com';
+      await w.put(id, login({ email, name: 'Seat' }), { program: provider === 'openai', own: true, primary: true });
+      const token = { token: 'test-entered-by-hand', email, ...form };
+      // the list of the credentials names the record the token goes over
+      const { version } = w.hub.rows.get(id)!;
+      const listed = { kind, version, epoch: 1, updated_at: '2026-01-01T00:00:00.000Z' };
+      w.t.client.on('GET /v1/me/credentials', () => ({ credentials: [listed] }));
+      expect(await storeCredential(w.t.context, kind, token)).toMatchObject({ version: version + 1 });
+      await moveToOrg(w.t.context, w.t.org, { provider, id });
+      expect(w.owner(id)).toBe('org');
+      expect(await w.opened(id)).toEqual({ ...token, name: 'Seat', use: { pool: false, orgs: [w.t.org] } });
+    },
+  );
 
   it('moves the own login of the second provider', async () => {
     const w = await filled();

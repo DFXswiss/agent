@@ -68,6 +68,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
     Each runs `main` alone, with no `pre` and no `post` hook, so nothing runs before the first step and nothing saves at the end of a job by itself.
 11. The job `check` compares the whole event with the budget: the running time of the jobs of its run so far, the static checks of the part `platform` included, the jobs of the newest run of `platform-static` for the same head and event, read from the API with the job's `actions: read`, and the longest measured other automatic work of the event.
     The other work is 13 s for a dispatch and the merge queue (the gate's dispatch) and 71 s for a push (the release pull request, the release source check and the release gate on `staging`).
+    Since 2026-12-29 it is 79 s for a push, because a run of the release gate took 40 s instead of 32 s.
     Where the run of `platform-static` cannot be read, its figure counts: 2 s for a dispatch, measured, and for the merge queue, which is off and so unmeasured, the same figure of a dispatch; an estimate of 5 s for a push.
     It warns when that total passes 540 s, the budget less a margin of 60 s; it never fails or cancels a job, and a failed read of its own run's jobs leaves the comparison out.
 12. No check is dropped or added, and no limit changes: the `timeout-minutes` of every light job stays 10, a safety net against a hung job.

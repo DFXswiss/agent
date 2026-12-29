@@ -1273,7 +1273,7 @@ def _read_up(keys: Keys, orgs: list[str], records: list[str]) -> None:
 
 
 def _also_acts_in(keys: Keys, device: Any, orgs: list[str]) -> None:
-    """`device` - where a review child of the second program runs, never its parent's device - acts in each of `orgs`
+    """`device` - where a review child of the second program runs, here not its parent's device - acts in each of `orgs`
     as the scene's device does (`_admin_org`: a device member, assigned to its workgroup), holds each one's credential
     key and admits the orders of an admin's private organization (`model.admin_private`)."""
     member = (

@@ -54,6 +54,7 @@ The provider measures the quota per subscription only; nobody measures it per pe
   Until then the runner read what the session ran on when it processed the record, so usage that came after a move counted for the subscription the session had moved to.
   The runner takes a named record only when it delivered or resolved that record for the session (`runner.session.held_records`), as far as it knows the whole set; any other gives null.
   An access without a record (a key; until 2026-12-27 also a token file of the operator) gives null.
+  Corrected on 2026-12-29: when the session runs on a subscription by the time the usage is handled, the item also says that the subscription is unknown (`subscription_unknown`), because the hub would else count the request of the former key for that subscription.
   An older guest or relay names nothing: its usage counts for the session's record while the session held exactly one, else for none, because the session may have moved since; nothing is guessed.
   Where the runner cannot name the subscription, the item says so (`subscription_unknown`, to a hub with `subscriptions.usage_unknown`), and the hub keeps the access kind `unknown` instead of deriving a wrong one from `access_origin`.
   Deltas of different

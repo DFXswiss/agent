@@ -11,9 +11,10 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -40,13 +41,39 @@ from tests.platform.hub.tasks.support import audit_rows
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
-    hubdecide.TRIED.clear()
-    hubdecide.TRIED_PULLS.clear()
+    hubdecide.WAITING.clear()
     yield
-    hubdecide.TRIED.clear()
-    hubdecide.TRIED_PULLS.clear()
+    hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()
+
+
+def waits(checkpoints: Checkpoints) -> set[tuple[Any, int]]:
+    """The pull requests of the waiting list a pass decided and that wait now (`hubdecide.TRIED_SECONDS`)."""
+    return waiting_at(checkpoints.outbox.desk.hub.clock())
+
+
+def waiting_at(now: datetime) -> set[tuple[Any, int]]:
+    return {
+        pull
+        for pull, entry in hubdecide.WAITING.items()
+        if not entry.live and entry.until is not None and entry.until > now
+    }
+
+
+def due(checkpoints: Checkpoints) -> set[tuple[Any, int]]:
+    """The pull requests of the waiting list due now."""
+    now = checkpoints.outbox.desk.hub.clock()
+    return {pull for pull, entry in hubdecide.WAITING.items() if hubdecide._due(entry, now)}
+
+
+def put_to_wait(
+    pull: tuple[Any, int], now: datetime, wgs: Collection[str] = ("wg",), built: datetime | None = None
+) -> None:
+    """The pull request `pull` decided at `now` and waiting, with links of the workgroups `wgs`."""
+    until = now + timedelta(seconds=hubdecide.TRIED_SECONDS)
+    entry = hubdecide.Waiting(built or now, next(hubdecide._TURNS), again=True, until=until, wgs=frozenset(wgs))
+    hubdecide.WAITING[pull] = entry
 
 
 def finished(checkpoints: Checkpoints, found: dict[str, Any]) -> None:
@@ -183,7 +210,7 @@ def test_a_build_decides_its_pull_request_also_on_the_facts_decided_before(
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         assert hub_pass(checkpoints, pulls=[(repo, NUMBER)]) == 0
-    assert hubdecide.TRIED == {}  # the lock kept it from the build's decision: the next sweep decides it
+    assert (repo, NUMBER) in due(checkpoints)  # the lock kept it from the build's decision: the next sweep decides it
 
 
 def test_no_merge_is_decided_while_github_computes_the_merge_state(checkpoints: Checkpoints) -> None:
@@ -195,7 +222,7 @@ def test_no_merge_is_decided_while_github_computes_the_merge_state(checkpoints: 
     checkpoints.outbox.desk.execute(flag, hubfacts.MERGEABLE_UNREAD)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts - %s", hubfacts.MERGEABLE_UNREAD)
     assert hub_pass(checkpoints) == 1
 
@@ -372,7 +399,7 @@ def test_a_report_and_the_hub_at_the_same_moment_order_one_merge(checkpoints: Ch
         started = time.monotonic()
         assert hub_pass(checkpoints) == 0  # the lock is held: the hub's pass ends, it does not wait
         assert time.monotonic() - started < 1
-        assert hubdecide.TRIED == {}  # nothing remembered: the next pass decides the link
+        assert waits(checkpoints) == set()  # nothing waits: the next pass decides the link
     device.join(30)
     status, body = results["device"]
     assert status == 200, body
@@ -393,7 +420,7 @@ def test_a_held_audit_lock_leaves_the_link_to_the_next_pass(checkpoints: Checkpo
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         assert hub_pass(checkpoints) == 0
-    assert hubdecide.TRIED == {}
+    assert waits(checkpoints) == set()
     assert requests(checkpoints) == 0
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
@@ -413,7 +440,7 @@ def test_a_held_link_row_leaves_the_link_to_the_next_pass(checkpoints: Checkpoin
         started = time.monotonic()
         assert hub_pass(checkpoints) == 0
         assert time.monotonic() - started < 1
-    assert hubdecide.TRIED == {}
+    assert waits(checkpoints) == set()
     assert requests(checkpoints) == 0
     assert hub_pass(checkpoints) == 1
 
@@ -422,7 +449,7 @@ def test_a_link_removed_after_the_candidates_were_read_is_passed_over(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #2083 at 89229700: a person's `pr unlink` deletes the link between the read of the candidates and
-    its decision; the pass decides nothing for it, remembers nothing and goes on."""
+    its decision; the pass decides nothing for it and goes on."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts())
@@ -430,14 +457,13 @@ def test_a_link_removed_after_the_candidates_were_read_is_passed_over(
     real = hubdecide._candidates
 
     def then_unlinked(*args: Any, **kwargs: Any) -> Any:
-        found = real(*args, **kwargs)
-        assert found
+        read = real(*args, **kwargs)
+        assert read.found
         desk.execute("DELETE FROM hub.pr_link WHERE tag = %s", TAG)
-        return found
+        return read
 
     monkeypatch.setattr(hubdecide, "_candidates", then_unlinked)
     assert hub_pass(checkpoints) == 0
-    assert hubdecide.TRIED == {}
     assert requests(checkpoints) == 0
 
 
@@ -463,26 +489,31 @@ def test_a_link_left_alone_is_decided_again_after_its_time(
     assert len(calls) == 2
 
 
-def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once() -> None:
-    """Review 2 of #2083 at aa7aca36: the job `automerge.hub_decide` and the reader's pass decide in two threads of the
-    hub; one reads `TRIED` (`_left_alone`) while the other remembers and forgets links. Red without `_TRIED_LOCK`:
-    `RuntimeError('dictionary changed size during iteration')`."""
+def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2083 at aa7aca36: the job `automerge.hub_decide`, the reader's pass and the writers that call
+    `again` run in several threads of the hub; one takes the due pull requests of the waiting list (`_taken`) while the
+    others put pull requests into it, leave them and wake them. Red without `_WAITING_LOCK`: `RuntimeError('dictionary
+    changed size during iteration')`."""
+    monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
     stamp = parse_time("2026-12-22T10:00:00.000Z")
+    repo = UUID(int=1)
     errors: list[BaseException] = []
     stop = threading.Event()
 
     def writer() -> None:
         index = 0
         while not stop.is_set():
-            key = ("wg", 1, f"t{index % 500}")
-            hubdecide._remember(key, stamp, stamp + timedelta(seconds=index % 3 - 1))
-            hubdecide._forget(("wg", 1, f"t{(index + 250) % 500}"))
+            hubdecide._enter({(repo, index % 500): stamp + timedelta(seconds=index)}, stamp)
+            with hubdecide._WAITING_LOCK:  # as `_settle` leaves a pull request no longer finished
+                hubdecide.WAITING.pop((repo, (index + 250) % 500), None)
+            if index % 50 == 0:
+                hubdecide.again(every=True)
             index += 1
 
     def reader() -> None:
         try:
             while not stop.is_set():
-                hubdecide._left_alone(stamp)
+                hubdecide._taken(stamp)
         except BaseException as error:  # the test collects what the other thread raised
             errors.append(error)
 
@@ -496,19 +527,23 @@ def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once() -> None:
     assert errors == []
 
 
-def test_the_memory_of_decisions_without_an_order_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hubdecide, "TRIED_MAX", 2)
-    first, second, third = (("wg", 1, "a"), ("wg", 1, "b"), ("wg", 1, "c"))
+def test_the_waiting_list_is_bounded_and_drops_what_it_would_take_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4209 at 75dffb98, finding 4: past `WAITING_MAX` (here two, with three pull requests) the list drops
+    first one with a live attempt, then one that waits, then the due one of the latest turn; what it drops is still
+    finished, so the windows find it again (`test_hubdecide_progress.py` decides every one past the bound)."""
+    monkeypatch.setattr(hubdecide, "WAITING_MAX", 2)
     stamp = parse_time("2026-12-22T10:00:00.000Z")
-    hubdecide._remember(first, stamp, stamp)
-    hubdecide._remember(second, stamp, stamp)
-    hubdecide._remember(second, stamp, stamp)  # a key it holds never empties it
-    assert set(hubdecide.TRIED) == {first, second}
-    hubdecide._remember(third, stamp, stamp)
-    assert set(hubdecide.TRIED) == {third}
-    # an entry ends with its time: `_left_alone` drops it
-    assert hubdecide._left_alone(stamp + timedelta(seconds=hubdecide.TRIED_SECONDS)) == []
-    assert hubdecide.TRIED == {}
+    first, second, third = ((UUID(int=1), number) for number in (1, 2, 3))
+    hubdecide._enter({first: stamp, second: stamp + timedelta(seconds=1)}, stamp)
+    hubdecide._enter({third: stamp + timedelta(seconds=2)}, stamp)
+    assert set(hubdecide.WAITING) == {first, second}  # all due: the latest turn goes
+    hubdecide.WAITING[first] = hubdecide.WAITING[first]._replace(live=True)
+    hubdecide._enter({third: stamp}, stamp)
+    assert set(hubdecide.WAITING) == {second, third}  # the live one goes first
+    put_to_wait(second, stamp)
+    hubdecide._enter({first: stamp}, stamp)
+    assert set(hubdecide.WAITING) == {third, first}  # then the one that waits
+    assert hubdecide._taken(stamp) == [third, first]  # due in the order they became due
 
 
 REPOS, PULLS = 50, 50
@@ -545,15 +580,14 @@ def analyzed(admin: psycopg.Connection[Any]) -> None:
 
 def plan(admin: psycopg.Connection[Any], statement: str, now: datetime) -> list[str]:
     """The lines of the plan of one statement of the pull requests to decide, as a sweep that leaves none alone asks
-    it."""
+    it for its first window."""
     values = {
         "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
-        "tried_repos": [],
-        "tried_numbers": [],
-        "tried_builts": [],
-        "limit": hubdecide.SCAN_LIMIT,
+        "after_repo": hubdecide.FINISHED_START[0],
+        "after_number": hubdecide.FINISHED_START[1],
     }
-    return [line for (line,) in admin.execute("EXPLAIN " + statement.replace("{pulls}", ""), values).fetchall()]
+    text = statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW_LIMIT))
+    return [line for (line,) in admin.execute("EXPLAIN " + text, values).fetchall()]
 
 
 def reads_facts_by_key(lines: list[str]) -> None:
@@ -587,8 +621,7 @@ def reads_by_partial_indexes(admin: psycopg.Connection[Any], now: datetime) -> N
             text = "\n".join(lines)
             assert f" {index} " in text, (finished_ones, text)
             assert "Seq Scan on core_pull " not in text, (finished_ones, text)
-            if statement == hubdecide._REVIEWED_ONCE:
-                reads_facts_by_key(lines)
+            reads_facts_by_key(lines)
 
 
 def reads_facts_by_key_under_old_statistics(admin: psycopg.Connection[Any], now: datetime) -> None:
@@ -608,6 +641,13 @@ def reads_facts_by_key_under_old_statistics(admin: psycopg.Connection[Any], now:
     assert not [line for line in lines if "core_pull_facts_built" in line], lines
 
 
+def found(connection: psycopg.Connection[Any], now: datetime) -> None:
+    """A sweep's windows from the start into an empty waiting list (`hubdecide._scan`), as after a restart."""
+    hubdecide.WAITING.clear()
+    hubdecide._FINISHED_AFTER.clear()
+    hubdecide._scan(connection, now)
+
+
 def test_the_pull_requests_to_decide_are_found_by_their_indexes(
     checkpoints: Checkpoints, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -625,10 +665,13 @@ def test_the_pull_requests_to_decide_are_found_by_their_indexes(
             monkeypatch.setattr(selfmerge, "_BOUND", [self_merge])
             by_admin(checkpoints, task)
             with hub.pool.connection() as connection:
-                assert len(hubdecide._candidates(connection, now, None)) == hubdecide.DECIDE_PER_PASS
-                assert len(hubdecide._candidates(connection, now, [(repo, number) for repo, number in named])) == 5
+                found(connection, now)
+                assert len(hubdecide._candidates(connection, now, None).found) == hubdecide.DECIDE_PER_PASS
+                by_name = hubdecide._candidates(connection, now, [(repo, number) for repo, number in named])
+                assert len(by_name.found) == 5
             by_admin(checkpoints, task, admin=False)
             with hub.pool.connection() as connection:
-                assert hubdecide._candidates(connection, now, None) == []
+                found(connection, now)
+                assert hubdecide._candidates(connection, now, None).found == []
         reads_by_partial_indexes(admin, now)
         reads_facts_by_key_under_old_statistics(admin, now)

@@ -710,11 +710,11 @@ def subscriptions(
     A hosted orchestrator (`Walk.hosted`) is judged by the organization that serves it on each device (`_hosted`), and
     as every other session on the devices where none does.
 
-    Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
-    device of `org` could open it: one that needs a feature while such a device announced it, one of the operator's
-    pool alone while one of them is a platform device (`_opened`). `private` is
-    then the switch of the view's configuration alone: the rule itself reads whether `org` is private,
-    and serves the organizations some device of it acts in (`shared.serving`)."""
+    Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when one
+    device of `org` could open it: the same device serves the organization that offers it, announced the feature it
+    needs and is a platform device where the operator's pool alone releases it (`_opened`). `private` is then the switch
+    of the view's configuration alone: the rule itself reads whether `org` is private, and serves the organizations some
+    device of it acts in (`shared.serving`)."""
     wanted = None if devices is None else [str(device) for device in devices]
     session_of = _Session(str(org), owner, private, task, session, platform)
     if wanted is None or not walk.hosted:
@@ -758,24 +758,24 @@ def _fetched(records: Iterable[_Record]) -> dict[str, str]:
     return {record.id: record.fetched for record in records if record.fetched is not None}
 
 
-def _opened(connection: Connection, org: str, records: Sequence[_Record]) -> list[_Record]:
-    """Those of `records` some device could open for a view that knows no device (`subscriptions`): a device of the
-    session's organization `org`, where its sessions run (as `shared.startable` judges them), that announced the
-    feature the record needs, and for one that only the operator's pool releases a platform device of it. One statement
-    at most for each feature and each of the two ways, none for a record every device opens."""
+def _opened(connection: Connection, asked: _Session, judged: _Judged, admin: Sequence[str]) -> list[_Record]:
+    """The records of `judged` one device could open for a view that knows no device (`subscriptions`). One that the
+    session's organization offers and every device opens counts without a device. For every other one the devices where
+    sessions of the organization run (`shared.session_devices`) are judged one by one, as the placement judges its
+    candidates (`_by_device`): the same device serves the organization that offers the record (`admin`: those besides
+    the session's own one that some device serves), announced the feature the record needs, is a platform device where
+    only the operator's pool releases it, and is of the kind the record verifies for. A fixed number of statements
+    however many records and devices there are, none when every record counts without a device."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
-    @cache
-    def opening(feature: str | None, platform: bool) -> bool:
-        if feature is None and not platform:
-            return True
-        return bool(shared.taking_further(connection, {org}, feature, platform=platform))
-
-    return [
-        record
-        for record in records
-        if (record.orgs and opening(record.needs, False)) or (record.pooled and opening(record.needs, True))
-    ]
+    counted = {record.id for record in judged.records if record.needs is None and asked.org in record.orgs}
+    if len(counted) < len(judged.records):
+        devices = shared.session_devices(connection, asked.org)
+        served = shared.admin_orgs_by_device(connection, asked.org, asked.owner, devices, on=True) if admin else {}
+        on = frozenset(_on_platform(connection, devices)) if asked.platform is not None else frozenset[str]()
+        each = _by_device(connection, asked.org, replace(judged, platform=on, differ=True), devices, served) or {}
+        counted.update(*each.values())
+    return [record for record in judged.records if record.id in counted]
 
 
 def _ordinary(
@@ -818,7 +818,7 @@ def _ordinary(
     judged = _judged(connection, offered, walk, asked.platform, devices)
     records = judged.records
     if devices is None:
-        records = _opened(connection, asked.org, records)
+        records = _opened(connection, asked, judged, union)
     if not serves and (not alone or devices is None or records or held):
         own = None
     by_device = None if devices is None else _by_device(connection, asked.org, judged, devices, served)

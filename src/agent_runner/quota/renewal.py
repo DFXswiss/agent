@@ -34,7 +34,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
    exactly the renewed one, by a device that lost the race - no proof once the record was stored again after the renewed
    login, `cache.generation_ended`), the new tokens are merged into it (its other fields win)
-   and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. The mark alone
+   and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. It goes as well when
+   the provider kept the refresh token and the record was renewed again since (`outdated`). The mark alone
    proves nothing: a login stored in between may be the one that was refused, and its mark is no word about this
    renewal. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
    rotated refresh token, and the hub answers a write `forbidden` and a read by ID `404` both for a record it does not
@@ -106,6 +107,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import PUT_ATTEMPTS, CredentialUnavailable, RecordRefused
 from agent_runner.credentials.subscriptions import Login, Subscription
+from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import claims, refusals
@@ -389,13 +391,22 @@ def _merge(current: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]
     return merged
 
 
+async def ended(context: Any, record: Mapping[str, Any]) -> bool:
+    """The record was stored again after the login `record` was signed, for the renewals of both programs: a hub that
+    serves that login once more would take the renewal, with a release its owner withdrew since."""
+    async with store_session(context.pool) as conn:
+        return await cache.generation_ended(conn, record)
+
+
 async def flush(context: Any, item: Pending) -> bool:
     """Write the pending renewal (module docstring, step 4); True when no row remains."""
     for _attempt in range(PUT_ATTEMPTS):
         body: dict[str, Any] = {}
         try:
             body = await _body(context, _record(item, base=False))
-            stored = await _write(context, _record(item, base=True), body, renewed=True)
+            stored = None  # a base from before the record was stored again is never written over: rebased or kept
+            if not await ended(context, item.base_record):
+                stored = await _write(context, _record(item, base=True), body, renewed=True)
             if stored is not None:
                 await _end(context, item, WRITTEN)
                 _line(context, f"renewed id={item.id} version={stored}")
@@ -457,10 +468,27 @@ def follows(
     return version == base_version + 1 and current.get("relogin") == RELOGIN and "refresh_token" not in current
 
 
+def outdated(base: Mapping[str, Any], new: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """`current`, the present record, holds a later renewal than `new`, the pending one of `base`, for the logins of
+    both programs: the provider kept the refresh token, so `follows` alone would take the older access token for the
+    next one. Every condition is needed, and without its proof the row is kept, which costs one renewal more at most:
+
+    - it holds the refresh token of `new`: one the provider rotated has its only copy in the row;
+    - its access token is not the one `new` replaced: that one ended with the renewal, whatever expiry it names;
+    - it expires later than `new`: an equal expiry, or one that is missing or not readable on either side, proves
+      nothing."""
+    refresh = new.get("refresh_token")
+    if refresh is None or current.get("refresh_token") != refresh or current.get("token") == base.get("token"):
+        return False
+    waiting, present = expires(new), expires(current)
+    return waiting is not None and present is not None and present > waiting
+
+
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
     """After a `version_conflict`: the row merged into the current record (kept), or None (dropped): a newer login won,
-    or the record already holds the renewed login - an earlier write arrived, only its answer was lost. Only both tokens
-    prove that: a provider may rotate the refresh token alone, and the row is the only copy of the new one."""
+    a later renewal of the same login did (`outdated`), or the record already holds the renewed login - an earlier write
+    arrived, only its answer was lost. Only both tokens prove that: a provider may rotate the refresh token alone, and
+    the row is the only copy of the new one."""
     current = await _current(context, item.id, item.owner, primary=item.primary)
     if current is None:
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
@@ -476,9 +504,8 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
-        async with store_session(context.pool) as conn:
-            reset = await cache.generation_ended(conn, item.base_record)
-        if not follows(base, item.base_version, now, current.version, reset=reset):
+        reset = await ended(context, item.base_record)
+        if outdated(base, body, now) or not follows(base, item.base_version, now, current.version, reset=reset):
             await _end(context, item, "newer_login")
             return None
         merged = _merge(now, body)
@@ -676,7 +703,9 @@ class Renewer:
                 marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
                 marked["relogin"] = RELOGIN
                 try:
-                    stored = await _write(self.context, current, marked)
+                    stored = None  # never over a login from before the record was stored again: read once more
+                    if not await ended(self.context, current.record):
+                        stored = await _write(self.context, current, marked)
                 except CredentialUnavailable as exc:
                     if not (current.primary and exc.code == REPLACED):
                         raise
@@ -721,7 +750,9 @@ def _renewed(current: Subscription, body: Mapping[str, Any], fields: Mapping[str
 def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:
     """The token fields of a `200` answer, None without a usable access or refresh token. The provider has rotated the
     refresh token by then, so secondary fields never discard the answer: an `expires_in` out of form counts as
-    `DEFAULT_EXPIRES_IN`, scopes out of form are left out (the record keeps its own)."""
+    `DEFAULT_EXPIRES_IN`, scopes out of form are left out. More than a login may name (`login.full_login.MAX_SCOPES`,
+    the contract's limit) are out of form as a whole, as at the login: a cut list could miss a scope the login needs.
+    Without scopes the record keeps its own."""
     token, refresh, expires_in = answer.get("access_token"), answer.get("refresh_token"), answer.get("expires_in")
     if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
         return None
@@ -736,6 +767,6 @@ def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:
     scope = answer.get("scope")
     items = scope.split() if isinstance(scope, str) else []
     scopes = sorted({item for item in items if SCOPE_RE.fullmatch(item)})
-    if scopes:
+    if scopes and len(items) <= MAX_SCOPES:
         found["scopes"] = scopes
     return found

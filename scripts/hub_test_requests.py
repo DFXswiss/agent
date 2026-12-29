@@ -14,9 +14,9 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   the second program's login; a login that names a further
   subscription (`subscription_id` of its request) writes exactly that one (`PUT /v1/device/subscriptions/{id}`) and
   keeps its name, note, use and mailbox, as the runner does; the hub lists it once its measurement has an outcome,
-  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). When the answered request is a follow-up
-  (the pasted code), the login is the one of the root request it `follows`: that one names the subscription, and the
-  credential is written while answering it, as the runner does. Answers
+  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). The code of a login is a request of its
+  own that names no subscription: its `store` step names the one of the login it finishes (`"subscription_id"`), which
+  the runner knows from the chain. Answers
   `{"request_id", "kind", "body"}` (the opened request body). With `"request_id"` that open request is answered
   instead of the newest, with `"skip": [request_id, ...]` the newest open one not named there (logins side by side,
   KOR-73). A step `{"picture": {"frame", "image"}}` posts the picture of a check for humans to the hub's relay instead
@@ -79,19 +79,6 @@ def _open_request(
     if row is None:
         raise RuntimeError("the device has no open request")
     return str(row[0]), str(row[1]), str(row[2])
-
-
-def _opened_request(
-    signed: Signed, identity: Identity, sig_pub: bytes, *, device: str, request_id: str
-) -> tuple[str, Json]:
-    """`(root_id, body)` of a request the device fetches and opens: the root of its chain - the request a follow-up
-    names in `follows`, else the request itself - and its own body."""
-    fetched = signed(device, "GET", f"/v1/device/requests/{request_id}", None)
-    if fetched.status_code != 200:
-        raise RuntimeError(f"request fetch refused: {fetched.text}")
-    envelope = fetched.json()["envelope"]
-    body: Json = json.loads(request_format.open_request(identity.kem, envelope, sig_pub))
-    return str(envelope["header"]["follows"]) or request_id, body
 
 
 def _user_keys(pool: Pool, user_id: str) -> tuple[bytes, bytes]:
@@ -264,8 +251,12 @@ def answer(
     """Answers the device's newest open request (or `request_id`) with `steps` (module docstring)."""
     identity = identity_of(device)
     request_id, user, kind = _open_request(pool, device, request_id, skip)
+    fetched = signed(device, "GET", f"/v1/device/requests/{request_id}", None)
+    if fetched.status_code != 200:
+        raise RuntimeError(f"request fetch refused: {fetched.text}")
     kem_pub, sig_pub = _user_keys(pool, user)
-    root_id, opened = _opened_request(signed, identity, sig_pub, device=device, request_id=request_id)
+    envelope = fetched.json()["envelope"]
+    opened = json.loads(request_format.open_request(identity.kem, envelope, sig_pub))
     with pool.connection() as connection:
         last = connection.execute(
             "SELECT COALESCE(MAX(seq), 0) FROM hub.device_response WHERE request_id = %s", (request_id,)
@@ -276,26 +267,19 @@ def answer(
             _post_picture(signed, identity, kem_pub, device=device, user=user, kind=kind, request_id=request_id, **step)
             continue
         if "store" in step:
-            # a follow-up (the pasted code) names no subscription: the login is the one of its root request
-            _root, login = (
-                (root_id, opened)
-                if root_id == request_id
-                else _opened_request(signed, identity, sig_pub, device=device, request_id=root_id)
-            )
-            store = dict(step["store"])
-            subscription_id = login.get("subscription_id")
+            named = step["store"].get("subscription_id", opened.get("subscription_id"))
             _store_credential(
                 pool,
                 signed,
                 identity,
                 device=device,
                 user=user,
-                request_id=root_id,
-                store=store,
-                subscription_id=subscription_id,
+                request_id=request_id,
+                store=dict(step["store"]),
+                subscription_id=named,
             )
-            if store.get("kind") in FAMILIES and subscription_id is not None:
-                measured(device, user, str(subscription_id), FAMILIES[store["kind"]])
+            if step["store"].get("kind") in FAMILIES and named is not None:
+                measured(device, user, str(named), FAMILIES[step["store"]["kind"]])
         seq += 1
         header = {
             "v": 1,

@@ -2,6 +2,7 @@
 // anew, it is never shown), remove it, and check it on a device that runs logins side by side
 // (`mailbox.check {subscription_id}`: IMAP login and LIST with the subscription's own mailbox). A device whose login
 // program is missing takes no such check: without another device the failure names that cause (`login_cli_missing`).
+// One that signs in at its provider is shown and removed like every other one; no device reads it, so it has no check.
 import { useEffect, useRef, useState } from 'react';
 import { checkProgress, startCheck } from '../../core/credentials/login';
 import {
@@ -54,6 +55,7 @@ function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
 export function SubscriptionMailbox({
   id,
   email,
+  checked,
   org,
   program,
   writes,
@@ -62,6 +64,8 @@ export function SubscriptionMailbox({
   readonly id: string;
   /** The address of the current own mailbox, null without one. */
   readonly email: string | null;
+  /** A device can sign in with that mailbox (`logsInByMailbox`), so the form offers its check. */
+  readonly checked: boolean;
   /** The organization that owns the subscription (ADR-1892): an active admin sets, removes and checks its mailbox
    *  like the owner, sealed under the organization's key and checked on a device of that key. */
   readonly org?: string;
@@ -138,21 +142,21 @@ export function SubscriptionMailbox({
       >
         {t('subscription-login.mailbox.save')}
       </button>
+      {checked && (
+        <button type="button" className={BUTTON} onClick={() => void runCheck()} data-testid="submailbox.check">
+          {t('subscription-login.mailbox.check')}
+        </button>
+      )}
       {email !== null && (
-        <>
-          <button type="button" className={BUTTON} onClick={() => void runCheck()} data-testid="submailbox.check">
-            {t('subscription-login.mailbox.check')}
-          </button>
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={saving}
-            onClick={() => void write(null)}
-            data-testid="submailbox.remove"
-          >
-            {t('subscription-login.mailbox.remove')}
-          </button>
-        </>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={saving}
+          onClick={() => void write(null)}
+          data-testid="submailbox.remove"
+        >
+          {t('subscription-login.mailbox.remove')}
+        </button>
       )}
       {check !== null && <CheckOutcome prepared={check} />}
       {failure !== null && (

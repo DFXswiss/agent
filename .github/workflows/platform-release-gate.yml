@@ -202,7 +202,7 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository &&
       github.head_ref == 'staging' && github.base_ref == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 3
     steps:
       # the checks of the two lists, of the commit of this workflow file, whichever head they judge
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,15 +222,18 @@ jobs:
           PULL_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
           PULL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           SERVER: ${{ github.server_url }}
-          # Bound the wait for older judgments. An undecided head stays pending until this check runs again.
-          ORDER_WAIT_SECONDS: "15"
+          # Bound the wait for older judgments: longer than a healthy one takes, and short enough that the verdict still
+          # has time in JUDGE_SECONDS. An undecided head stays pending until this check runs again.
+          ORDER_WAIT_SECONDS: "60"
           # The script has to end so many seconds after its start, the wait above, the checks of both lists and
           # every call of GitHub included; the last fifth is kept for the post. What is left up to the job's limit
           # is for the job's setup before it and, after a judgement that broke or ran out of time, for the `pending`
           # it posts (CLOSING_SECONDS). The checks run beside the wait, so the two do not add up. Measured on
-          # 2026-12-24 on a machine with one core: the heavy results check takes 16 to 18 s per head, half of
-          # it the fetch, the response times check 1 to 2 s.
-          JUDGE_SECONDS: "40"
+          # 2026-12-29 at the head of #4093 on a machine with one core: the heavy results check takes 12.5 s
+          # without the time GitHub needs for the 23 MB it fetches, and the tests grew by a third in five days.
+          # It did not end within 32 s there twice. So the limit is a safety net against a run that hangs, far
+          # above a healthy one (ADR-1998).
+          JUDGE_SECONDS: "120"
           POLL_SECONDS: "3"
           RETRY_SECONDS: "1"
           SCRIPTS: ${{ github.workspace }}/scripts
@@ -241,7 +244,7 @@ jobs:
           import hashlib, json, os, re, signal, subprocess, sys, tempfile, time
 
           STARTED = time.monotonic()
-          JUDGE_SECONDS = float(os.environ.get("JUDGE_SECONDS", "40"))
+          JUDGE_SECONDS = float(os.environ.get("JUDGE_SECONDS", "120"))
           # what a run that broke has after JUDGE_SECONDS to set the overall status pending
           CLOSING_SECONDS = 10
           # the part of JUDGE_SECONDS kept for the steps after the verdict: the verdict has to stand before

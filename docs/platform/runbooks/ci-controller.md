@@ -839,9 +839,9 @@ ended is not started again, also when the runner no longer knows its key: the re
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
 digest.
 A light check that ended under a later key than its first (a run again after an infrastructure fault) - a
-`success`, a `failure` or a final `error` - is restored from the ledger's `ended` as ended with its status and starts
+`success`, a `failure` or a final `error` - or ended `cancelled` under any key, is restored from the ledger's `ended` as ended with its status and starts
 nothing, also when the runner no longer keeps its key: a success after a retry stays a success.
-A new command runs such a light check again only after an `error`, as within one run of the controller.
+A new command runs such a light check again only after an `error` or a `cancelled`, as within one run of the controller.
 The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.
@@ -851,7 +851,7 @@ requires only `agent/ci` in its GitHub branch protection does not see that `agen
 To run the heavy check again, post the command again: after a restart a new command runs it again whatever its end
 (the escape hatch of #889 - its red status otherwise keeps blocking the merge), under its next key (the ledger's
 `ended` keeps the key and end of every run of a heavy or ordered check), so the runner never joins the old end.
-Without a new command nothing runs again: a light check that ended for good (a success after a retry, a final `error`) is
+Without a new command nothing runs again: a light check that ended for good (a success after a retry, a final `error`, a `cancelled`) is
 restored as ended with its status.
 A command for another head applies once
 that head is the head again, as above.

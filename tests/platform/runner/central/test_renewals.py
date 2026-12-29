@@ -519,11 +519,11 @@ def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str, k
         assert unheard["handover_id"] not in handed.memory_for(rig.env.context).done
         rig.hub.down = False
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[unheard]))
-        assert handed.memory_for(rig.env.context).done == {unheard["handover_id"]}
+        assert handed.memory_for(rig.env.context).done.keys() == {unheard["handover_id"]}
         assert rig.hub.confirms.pop() == {"handover_id": unheard["handover_id"], "outcome": "refused"}
         # ... and remembered only while the hub still lists it
         await handed.take(rig.env.context, central(rig.env, DEVICE))
-        assert handed.memory_for(rig.env.context).done == set()
+        assert handed.memory_for(rig.env.context).done == {}
         # a sender this device's platform log does not know yet waits for the log; a decertified one is refused
         stranger = {**entry(rig, record, new), "device_id": pid("nobody")}
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[stranger]))
@@ -676,6 +676,38 @@ def test_a_confirmation_the_hub_did_not_get_is_tried_again(store_dsn: str, kind:
 
 
 @EVERY_KIND
+def test_a_confirmation_the_hub_did_not_store_is_sent_again(store_dsn: str, kind: str) -> None:
+    """A hub release from before the generations answers a confirmation and stores nothing, because it does not name the
+    generation: a later state still lists the hand-over, which is confirmed again and not taken again."""
+
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        written = entry(rig, record, renewed(rig, record))
+        refused = entry(
+            rig, record, renewed(rig, record), signer="alice", handover="01930000-0000-7000-8000-0000000000a2"
+        )
+        polls = rig.poller()
+        first = central(rig.env, DEVICE, renewals=[written, refused])
+        for step in range(3):  # the same state again confirms nothing twice
+            await polls.tick(first, NOW + 30 * step)
+        told = [
+            {"handover_id": refused["handover_id"], "outcome": "refused"},
+            {"handover_id": written["handover_id"], "outcome": "written"},
+        ]
+        assert sorted(rig.hub.confirms, key=lambda found: str(found["outcome"])) == told
+        later = central(rig.env, DEVICE, renewals=[written, refused])
+        for step in range(3, 5):
+            await polls.tick(later, NOW + 30 * step)
+        assert sorted(rig.hub.confirms[2:], key=lambda found: str(found["outcome"])) == told
+        assert (len(rig.records.puts), await rig.rows()) == (1, [])
+        await polls.tick(central(rig.env, DEVICE), NOW + 150)
+        memory = handed.memory_for(rig.env.context)
+        assert (len(rig.hub.confirms), memory.done, memory.taken) == (4, {}, {})
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
 def test_a_hand_over_waits_while_the_platform_log_is_behind_the_hubs_head(store_dsn: str, kind: str) -> None:
     """Review 1 of PR 1028 (ADR-471): a sender certified again with new keys is decertified, or its signature fails,
     in a copy of the platform log that is behind the hub's head. The executor waits (`log_behind`) and refuses only
@@ -697,7 +729,7 @@ def test_a_hand_over_waits_while_the_platform_log_is_behind_the_hubs_head(store_
             f"runner.central take_waiting handover={resigned['handover_id']} reason=log_behind",
             f"runner.central take_waiting handover={resigned['handover_id']} reason=log_behind",
         ]
-        assert handed.memory_for(context).done == set()
+        assert handed.memory_for(context).done == {}
         # at the hub's head the same hand-over is refused
         await handed.take(context, central(rig.env, DEVICE, renewals=[resigned]))
         assert rig.hub.confirms == [{"handover_id": resigned["handover_id"], "outcome": "refused"}]

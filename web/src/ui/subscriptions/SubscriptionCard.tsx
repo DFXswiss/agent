@@ -6,9 +6,10 @@
 // ones in its separated last group (log out, remove; remove asks for confirmation as before). The own subscription of
 // the own sessions (one per provider) links to "Model access"; it is changed here like every other one. No token
 // is ever shown.
-// KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
-// automatically from it. Every form opens below the row and works as before. One whose newest measurement
-// failed says why below its line. ADR-1882 as amended on 2026-12-25 and 2026-12-27: the same card is every subscription
+// KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one a
+// device can sign in with logs in automatically from it (`logsInByMailbox`). Every form opens below the row and
+// works as before. One whose newest measurement failed says why below its line. ADR-1882 as amended on 2026-12-25 and
+// 2026-12-27: the same card is every subscription
 // of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it: no "Use" (its use
 // mirror says whom it serves, by default its organization; an admin changes it with the agent tool) and "Move back to
 // me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
@@ -18,6 +19,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   type Labels,
+  logsInByMailbox,
   type Program,
   removeSubscription,
   type Subscription,
@@ -110,7 +112,7 @@ export function cardRow(item: Subscription): SubscriptionRow {
     reading: null,
     changedAt: null,
     need: null,
-    mailbox: item.mailbox !== null,
+    mailbox: logsInByMailbox(item),
   };
 }
 
@@ -138,7 +140,7 @@ function CardLogin({
     subscriptionId: item.id,
     mode: 'manual' as const,
     stored: true,
-    ownMailbox: item.mailbox !== null,
+    ownMailbox: logsInByMailbox(item),
     ...(plain && { plain }),
   };
   return (
@@ -471,6 +473,7 @@ export function SubscriptionCard({
         <SubscriptionMailbox
           id={item.id}
           email={item.mailbox}
+          checked={logsInByMailbox(item)}
           program={item.provider}
           {...(owned !== undefined && { org: owned.org })}
           writes={writes}

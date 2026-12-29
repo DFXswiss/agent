@@ -106,15 +106,15 @@ def test_an_own_subscription_no_device_opens_still_asks_for_the_consent(
     assert _decide(keys, session, now) == crossed
 
 
-@pytest.mark.parametrize("cause", ["token_expired", "token_refused", "renewal_failed"])
+@pytest.mark.parametrize("cause", ["token_expired", "token_refused", "renewal_failed", "login_incomplete"])
 @programs.both
 def test_an_own_subscription_that_needs_a_login_leaves_the_session_to_the_organizations(
     keys: Keys, bound: None, program: programs.Program, cause: str
 ) -> None:
     """`access.LOGIN_CAUSES`, one rule for both programs: an own subscription whose device reported a dead login -
-    expired, refused, or its renewal refused - since its version was stored is no access, and the session takes the
-    organization's without a consent. A login that only ends soon, and a report about an earlier version, leave it in
-    service."""
+    expired, refused, its renewal refused, or a login that never completed - since its version was stored is no access,
+    and the session takes the organization's without a consent. A login that only ends soon, and a report about an
+    earlier version, leave it in service."""
     program.own(keys)
     shared = program.shared(keys)
     _settings(keys, "subscription")
@@ -129,7 +129,9 @@ def test_an_own_subscription_that_needs_a_login_leaves_the_session_to_the_organi
     )
     own = Order("subscription", "own")
     assert _decide(keys, session, now) == own
-    keys.execute("UPDATE hub.subscription_need SET cause = %s", cause)
+    # only a login that never completed names the version it is of (`subscription_need_record_version`)
+    version = 1 if cause == "login_incomplete" else None
+    keys.execute("UPDATE hub.subscription_need SET cause = %s, record_version = %s", cause, version)
     assert _decide(keys, session, now) == Order("subscription", SHARED, shared)
     keys.execute(
         "UPDATE hub.subscription_need SET since = since - interval '1 hour',"

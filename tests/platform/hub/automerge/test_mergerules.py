@@ -57,11 +57,11 @@ def seeding_of(migration: Path) -> str:
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
     selfmerge._BOUND[0] = before
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()
 
@@ -549,11 +549,11 @@ def test_a_rule_for_admins_lifts_review_2_only_for_what_an_admin_created(
     assert hub_pass(checkpoints) == 0  # without an order it waits for a person, whatever the rule says
     [(task,)] = checkpoints.outbox.desk.rows("SELECT DISTINCT task_id::text FROM hub.pr_link")
     assert order(checkpoints, person_id=owner(checkpoints, task), repo=OTHER)[0] == 200
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == merged
     if not merged:
         members(checkpoints, admin=True)
-        hubdecide.TRIED.clear()
+        hubdecide.WAITING.clear()
         assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
 

@@ -70,6 +70,7 @@ GAPS: dict[tuple[str, str], str] = {
     ("PUT", "/v1/vault/items/{id}/send"): G1,
     ("PUT", "/v1/mailboxes/{id}/write"): G1,
     ("POST", "/v1/sessions/{session}/orchestrator"): G1,
+    ("POST", "/v1/orgs/{org}/person-acts"): G1,
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): G1,
 }
 """The routes the gate admits for a local agent and refuses the hosted orchestrator while the feature
@@ -191,16 +192,17 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "orchestration/store.py": (1, "a handover names an agent paired to no session, or the hosted orchestrator"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "automerge/routes.py": (
-        4,
-        "a session rule (E-72): the hosted orchestrator is its user, like a local agent; the last one is the merge "
-        "rules, which a session reads and never changes (ADR-1153, amendment of 2026-12-26)",
+        5,
+        "a session rule (E-72): the hosted orchestrator is its user, like a local agent; the last two are the merge "
+        "rules, which a session reads and never changes (ADR-1153, amendment of 2026-12-26), and the owners whose pull "
+        "requests the hub merges (`merge-owners`), which a session never changes",
     ),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "workflowruns/routes.py": (
-        1,
-        "a session rule (E-72): a session has its own narrower operations (ADR-1259); the hosted orchestrator is its "
-        "user, like a local agent",
+        2,
+        "a session rule (E-72): a session has its own narrower operations (ADR-1259) and never changes the release "
+        "branches that hold its own re-runs; the hosted orchestrator is its user, like a local agent",
     ),
     "cistart/routes.py": (
         1,
@@ -218,9 +220,10 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "it; the hosted orchestrator is its user, like a local agent",
     ),
     "personacts/routes.py": (
-        1,
-        "a session rule (E-72): no session acts on GitHub as a person (ADR-3726); the gate refuses every agent alike "
-        "(`agents.scope.EXCEPTIONS`)",
+        3,
+        "a session rule (E-72): no session acts on GitHub as a person, has the hub read a pull request for an act or "
+        "names the person's GitHub account (ADR-3726, ADR-3819); the hosted orchestrator is its user, like a local "
+        "agent; the act itself is a step of the person (`GAPS`)",
     ),
     "release/routes.py": (
         1,
@@ -258,6 +261,7 @@ the branch is no parity defect. A session rule tells an agent acting as a sessio
 session, E-72) from its user; it treats the hosted orchestrator and a local agent alike."""
 
 TOOL_EQUIVALENT: dict[str, list[str]] = {
+    "ci.rerun": ["task", "ci-rerun", "--task", "t", "--run", "r"],
     "github.list_identities": ["github", "accounts"],
     "github.request_connection": ["github", "connect", "--token", "-"],
     "milestone.link_pr": ["milestone", "link-pr", "--milestone", "m", "--pr", "o/r#1"],

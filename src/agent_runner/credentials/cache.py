@@ -408,30 +408,48 @@ class Known:
         found = [one for one in logins if one["version"] >= version and not self.ended(one) and one not in (but, own)]
         return sorted(found, key=lambda one: (one["ts"], one["version"]), reverse=True)
 
+    def replaced(self, one: Mapping[str, Any], version: int) -> bool:
+        """The login that is written over as `version` was itself signed later than `one`, which had a higher version:
+        it was written over a former version the hub served, by one who knew `one` or after it. So `one` says nothing
+        about this write any more."""
+        return any(held["version"] == version - 1 and later(held, one) for held in self.held)
+
+    def binding(self, version: int) -> list[Mapping[str, Any]]:
+        """The logins of `above` a write of `version` must not go beyond: not the one that left a cache once the login
+        written over was signed later (`replaced`), since that one stays in mind for good (`_stands_in`)."""
+        return [one for one in self.above(version) if one is not self.gone or not self.replaced(one, version)]
+
+    @property
+    def left(self) -> Mapping[str, Any] | None:
+        """The login that left a cache last, None when a cache holds a later one."""
+        return None if self.gone is None or any(later(held, self.gone) for held in self.held) else self.gone
+
     def signed_at(self, now: str, version: int) -> str:
         """The time this device signs `version` of the record at: never before the latest login of it or the start of
         its generation, so no login it replaced looks like one stored again (`former`). Version 1 stores a deleted
-        record again and is signed a millisecond after the logins it knows at least, since a generation begins only
-        with a later time. No other version is ever raised above them: written over a former version the hub serves, it
-        would make a newer login this device knows look like the former one, a withdrawn release for example."""
+        record again, and a version over a former one the hub serves takes the place of a login with the same or a
+        higher number (`binding`): both are signed a millisecond after the logins this device knows at least, also when
+        its clock is behind, so that the present login is told from the one it replaced."""
         times = [str(one["ts"]) for one in (*self.held, *([] if self.gone is None else [self.gone]))]
         last = max([*times, *([] if self.began is None else [self.began])], default=now)
-        if version == 1 and self.above(1):
+        if self.above(1) if version == 1 else self.binding(version):
             last = format_time(parse_time(last) + timedelta(milliseconds=1))
         return max(now, last)
 
 
 async def _known(conn: AsyncConnection[Any], record_id: str, kind: str) -> Known:
+    """One statement: a login that leaves a cache between two reads (`note_gone`) would be in neither of them."""
     cur = await conn.execute(
-        "SELECT began, gone_version, gone_ts FROM runner.subscription_generation WHERE id = %s", (record_id,)
+        "SELECT known.began, known.gone_version, known.gone_ts, held.record, held.is_primary FROM (SELECT 1) one"
+        " LEFT JOIN runner.subscription_generation known ON known.id = %s"
+        " LEFT JOIN (SELECT record, true AS is_primary FROM runner.credential_cache"
+        " WHERE kind = %s AND record->'header'->>'id' = %s"
+        " UNION ALL SELECT record, is_primary FROM runner.subscription_cache WHERE id = %s) held ON true",
+        (record_id, kind, record_id, record_id),
     )
-    began, version, signed = await cur.fetchone() or (None, None, None)
-    cur = await conn.execute(
-        "SELECT record, true FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s"
-        " UNION ALL SELECT record, is_primary FROM runner.subscription_cache WHERE id = %s",
-        (kind, record_id, record_id),
-    )
-    rows = await cur.fetchall()
+    found = await cur.fetchall()
+    began, version, signed = found[0][:3]
+    rows = [row[3:] for row in found if row[3] is not None]
     records = [cast(dict[str, Any], row[0]) for row in rows]
     gone = None if signed is None else {"version": version, "ts": signed}
     return Known(began, gone, [record["header"] for record in records], records, [bool(row[1]) for row in rows])
@@ -452,8 +470,33 @@ async def superseded(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> b
     return (await _known(conn, str(header["id"]), str(header["kind"]))).superseded(header)
 
 
+Login = tuple[int, str]
+"""The version and the signed time of a login of a record."""
+
+
+def _login(header: Mapping[str, Any]) -> Login:
+    return int(header["version"]), str(header["ts"])
+
+
+async def before_write(context: Any, record: Mapping[str, Any]) -> frozenset[Login]:
+    """The logins of the record this device knows right before it writes `record`: a write takes the place of no other
+    one (`_stands_in`). Read under the record's fetch lock of the write (`_fetch_lock`), before its request."""
+    record_id = _generation_id(record)
+    if record_id is None:
+        return frozenset()
+    async with session(context.pool) as conn:
+        known = await _known(conn, record_id, str(record["header"]["kind"]))
+    return frozenset(_login(one) for one in (*known.held, *([] if known.gone is None else [known.gone])))
+
+
 async def _stands_in(
-    context: Any, conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]
+    context: Any,
+    conn: AsyncConnection[Any],
+    owner: str,
+    kind: str,
+    record: Mapping[str, Any],
+    *,
+    before: frozenset[Login],
 ) -> bool:
     """Whether the caches take `record`, which this device wrote and the hub stored just now, over exactly the record it
     was written for. False for one of a generation that ended (`former`): `sealer` signs none, but a renewal may have
@@ -464,8 +507,13 @@ async def _stands_in(
     one shows that the hub had served a former version, and that login - a withdrawn release, for example - is taken
     again once the hub returns to it at a version above this write. One at the very version of this write, signed
     before it, stays refused until its next version (`former`). Until then the write is what the hub holds, so the
-    logins above it leave both caches, and none of them supersedes it (`superseded`). The owner is read again with the
-    next reconcile, which brings a login another device stored right after this write."""
+    logins above it leave both caches, and none of them supersedes it, because it was signed after them (`superseded`,
+    `Known.signed_at`). The last of them stays in mind (`note_gone`): a version between the two that the hub serves
+    again is a former one, signed before that login, for example one from before the release was withdrawn.
+
+    Only what this device knew `before` the write leaves: a login that came while the write ran, read by its ID for
+    example, may be one another device stored right after it, and stays whatever its clock says. The owner is read again
+    with the next reconcile, which brings such a login to both caches."""
     record_id, header = _generation_id(record), record["header"]
     if record_id is None or header["version"] == 1:
         return not await former(conn, record)
@@ -474,21 +522,20 @@ async def _stands_in(
     if known.ended(header):
         return False
     if known.above(header["version"], but=header):
-        version, sig = header["version"], signature(record)
-        others = "version >= %s AND record->>'sig' IS DISTINCT FROM %s"
-        await conn.execute(
-            f"DELETE FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s AND {others}",
-            (kind, record_id, version, sig),
-        )
-        await conn.execute(
-            f"DELETE FROM runner.subscription_cache WHERE id = %s AND {others}", (record_id, version, sig)
-        )
-        await conn.execute(
-            "INSERT INTO runner.subscription_generation (id, gone_version, gone_ts) VALUES (%s, %s, %s)"
-            " ON CONFLICT (id) DO UPDATE SET gone_version = EXCLUDED.gone_version, gone_ts = EXCLUDED.gone_ts,"
-            " changed_at = now()",
-            (record_id, version, header["ts"]),
-        )
+        for held in known.records:
+            old = held["header"]
+            if old["version"] < header["version"] or old["ts"] >= header["ts"] or _login(old) not in before:
+                continue
+            sig = signature(held)
+            await conn.execute(
+                "DELETE FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s"
+                " AND record->>'sig' = %s",
+                (kind, record_id, sig),
+            )
+            await conn.execute(
+                "DELETE FROM runner.subscription_cache WHERE id = %s AND record->>'sig' = %s", (record_id, sig)
+            )
+            await note_gone(conn, held)
         unread(context).add(owner)
     return True
 
@@ -521,7 +568,7 @@ async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
     known = await _known(conn, record_id, str(header["kind"]))
     if known.ended(header) or any(held["version"] == header["version"] and later(held, header) for held in known.held):
         return True
-    before = [*known.held, *([] if known.gone is None else [{**header, **known.gone}])]
+    before = [*known.held, *([] if known.left is None else [{**header, **known.left}])]
     present = [held for held in before if not known.ended(held)]
     if any(stored_again({"header": held}, record, same_version=True) for held in present):
         await conn.execute(
@@ -644,18 +691,20 @@ async def send_expecting(
     return await send(forms[-1])
 
 
-async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
+async def _written(
+    context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any], *, before: frozenset[Login]
+) -> None:
     """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `gives_way` a
     cached record under another ID (one this device missed the move or deletion of) gives way to it in the same
     transaction, as a fetched one does (`fetch`), and so does a former login of a subscription stored again under its
     ID (`stored_again`); else the upsert's guard by version. A subscription also takes the place of every newer login
-    this device knew of its ID (`_stands_in`); one of a generation that ended is not cached.
+    this device knew of its ID `before` the write (`_stands_in`); one of a generation that ended is not cached.
 
     A record of any other kind takes the place of a higher version of its ID as well: the hub stored it just now, over
     the version this device refused as a rollback, and no read of the record ran since (`_fetch_lock`), so the higher
     version is one the hub no longer holds. A GitHub account connected again would stay on its former token else."""
     async with session(context.pool) as conn, conn.transaction():
-        if not await _stands_in(context, conn, owner, kind, record):
+        if not await _stands_in(context, conn, owner, kind, record, before=before):
             _line(context, f"former_not_cached owner={owner} kind={kind} version={version}")
             return
         current = await cached(conn, owner, kind)
@@ -1151,6 +1200,7 @@ async def put_renewal(
     # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the hub
     # before this write never caches its answer after it
     async with _fetch_lock(context, owner, kind):
+        before = await before_write(context, record)
         try:
             write = functools.partial(addresses.write, send, owner=owner)
             answer = await send_expecting(write, body_out, sig, renewed=renewed)
@@ -1161,7 +1211,7 @@ async def put_renewal(
         stored = answer.get("version")
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise CredentialUnavailable("refused", "response_invalid")
-        await _written(context, owner, kind, stored, record)
+        await _written(context, owner, kind, stored, record, before=before)
     _line(context, f"stored owner={owner} kind={kind} version={stored} renewal=true")
     await _stored(context, owner, kind)
     return stored
@@ -1203,10 +1253,10 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
         async with session(context.pool) as conn:
             known = await _known(conn, record_id, kind)
         signed = known.signed_at(signed, version + 1)
-        above = known.above(version + 1) if version > 0 else []
-        if above:
+        binding = known.binding(version + 1) if version > 0 else []
+        if binding:
             copies = zip(known.records, known.primary, strict=True)
-            newest, primary = next((copy for copy in copies if copy[0]["header"] == above[0]), (None, False))
+            newest, primary = next((copy for copy in copies if copy[0]["header"] == binding[0]), (None, False))
             words = await _words_of(context, owner, kind, newest)
             narrow = functools.partial(narrowed, owner, kind, words, primary=primary)
     header = credential_format.new_header(
@@ -1441,6 +1491,7 @@ async def put(
         # after it: an `async with` may in principle swallow an exception, so a narrowing inside does not hold outside)
         stored: int | None = None
         async with _fetch_lock(context, owner, kind):
+            before = await before_write(context, body_out["record"])
             try:
                 write = functools.partial(addresses.write, send, owner=owner)
                 answer = await _transient(
@@ -1455,7 +1506,7 @@ async def put(
                 if not isinstance(found, int) or isinstance(found, bool) or found < 1:
                     raise CredentialUnavailable("refused", "response_invalid")
                 stored = found
-                await _written(context, owner, kind, stored, body_out["record"])
+                await _written(context, owner, kind, stored, body_out["record"], before=before)
         if stored is None:
             continue  # `version_conflict`: the slot is read again, outside the lock
         _line(context, f"stored owner={owner} kind={kind} version={stored}")

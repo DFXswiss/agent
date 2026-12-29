@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from agent_doubles.login_cli import codes
-from agent_platform import claude, subaddresses, subscriptions
+from agent_platform import claude, ownlogins, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
@@ -62,7 +62,7 @@ def stored_body(hub: HubFake, user: User, kind: str = claude.KIND) -> dict[str, 
 
 
 def _told(record_id: str, use: object = "own_sessions") -> dict[str, Any]:
-    """What an answer says of the record that holds the login (`claude._whom`)."""
+    """What an answer says of the record that holds the login (`credentials.whom`)."""
     step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
     return {"subscription_id": record_id, "use": use, "next": step}
 
@@ -795,6 +795,24 @@ def test_the_same_token_is_not_written_into_the_own_record_again(tool: Tool, hub
     assert (account.id, claude.KIND) not in hub.credentials
 
 
+@pytest.mark.parametrize("primary", [True, False])
+@pytest.mark.parametrize("command", [("connect",), ("sync",), ("watch", "--iterations", "1")])
+def test_a_login_seals_no_use_into_a_named_record_without_one(
+    tool: Tool, hub: HubFake, account: User, command: tuple[str, ...], primary: bool
+) -> None:
+    """A sealed nobody would be a choice of the owner, which a move to an organization keeps: the record stays without a
+    use, whether it is the primary one or a further one."""
+    before = {"token": "before-" + "b" * 30, "email": LOCAL_ADDRESS, "kind": "login_token", "name": "Seat"}
+    held = None if primary else add(hub, account.id, sealed(hub, account, before))
+    if primary:
+        seal(hub, account, claude.KIND, before)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", *command)
+    assert code == 0, document
+    body = stored_body(hub, account) if held is None else stored(hub, account, held)
+    assert (body["token"], body["name"], "use" in body) == (TOKEN, "Seat", False)
+
+
 def _unlisted(hub: HubFake, account: User, **fields: object) -> str:
     """An own record the hub leaves out of the list, before its first measurement or of an account nobody names: only
     `own_addresses` names it."""
@@ -974,7 +992,7 @@ def test_an_own_record_that_keeps_changing_ends_with_the_conflict(
     tool.claude_keychain(login(token=TOKEN + "b"))
     code, document = tool.run("claude", "sync")
     assert (code, document["error"], document["hub_error"]) == (1, "hub_refused", "version_conflict")
-    assert len(compared) == claude.COMPARISONS
+    assert len(compared) == ownlogins.COMPARISONS
     assert state_of(hub).puts == []
     assert (account.id, claude.KIND) not in hub.credentials
 

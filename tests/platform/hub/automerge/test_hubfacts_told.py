@@ -58,7 +58,7 @@ MERGE_SECONDS = 5.0
 def fresh_memory() -> Iterator[None]:
     def clear() -> None:
         TOLD.clear()
-        hubdecide.TRIED.clear()
+        hubdecide.WAITING.clear()
         hubfacts.reset()
         policy.set_hand_over(False)
         policy.configure()
@@ -411,7 +411,7 @@ def test_missing_facts_are_rebuilt_at_once_and_ready_and_merge_follow(
     plain = hubfacts.build
 
     async def build(*args: Any, **named: Any) -> hubfacts.Built:
-        clock.advance(0.01)  # the next build is taken later: the hub leaves a decided build alone (`hubdecide.TRIED`)
+        clock.advance(0.01)  # the next build is taken later: the hub leaves a decided build alone (`hubdecide.WAITING`)
         return await plain(*args, **named)
 
     monkeypatch.setattr(hubfacts, "build", build)

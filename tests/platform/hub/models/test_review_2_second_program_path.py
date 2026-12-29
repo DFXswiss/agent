@@ -10,8 +10,8 @@ and the profile the coordinator's real Review 2 job names - and passes, in order
 2. the registration with the fields the runner sends for it (`child_model`, `child_profile`, set by the test from the
    checked request: the runner's `agent_runner.operations.register.build` and `pipeline._child_model` do not run) at
    the real hub: H4b, the child's own combination, its access order on the owner's own record of the family;
-3. the placement on another device that runs the second program (`agent_hub.operations.placement.device_for`: never
-   the parent's device, whose runner would start the child without its program);
+3. the placement on another device that runs the second program (`agent_hub.operations.placement.device_for`: not the
+   parent's device, whose older runner would start the child without its program);
 4. that device's state and the runner's parsing of it (`agent_runner.sessions.desired`, `program_fields`): the program
    and the model reach the runner's parser. The order passed to `agent_runner.model.ordered.model_of` is built by the
    test from the hub's row, and `model_of` returns the program's model without reading it, so this step is no check of
@@ -96,7 +96,7 @@ def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
     assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
     kind, source = _order(keys, child)[:2]
     assert (kind, source) == ("subscription", "own")
-    # 3. placed on the other device that runs the second program, never with its parent
+    # 3. placed on the other device that runs the second program: the parent's runner has not announced `child.program`
     assert answer.get("child_elsewhere") is True
     assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
     # 4. that device's runner reads the child from its device state: the second program with the hub's model
@@ -124,15 +124,18 @@ def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
     _gates(keys.state(keys.device), ASTRA)
 
 
-def test_a_review_child_of_a_task_with_a_dedicated_mac_falls_back_to_the_base_model(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reads", [False, True], ids=["older-runner", "child-program"])
+def test_a_review_child_of_a_task_with_a_dedicated_mac_stays_on_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, reads: bool
 ) -> None:
-    """ADR-1882, amendment "the reviewer never starts on its parent's device": a task that holds a dedicated Mac keeps
-    its children with their parent (ADR-325), so no reviewer of the second program starts for it, also while another
-    device runs the program and has room - never started on the wrong program. By the amendment of 2026-12-23 the
-    reviewer runs the base's model instead, as an ordinary child kept with its parent (reason `no_device`)."""
+    """A task that holds a dedicated Mac keeps its children with their parent (ADR-325), also while another device runs
+    the program and has room. The reviewer of the second program starts there while the runner starts a child on the
+    program the answer names (`child.program`; ADR-1882, second amendment of 2026-12-29); with an older one, which
+    would start the wrong program, it runs the base's model instead (reason `no_device`)."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
+    if reads:
+        keys.execute("UPDATE hub.device SET features = array_append(features, 'child.program')")
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
     now = keys.hub.clock()
     keys.execute(
@@ -152,7 +155,10 @@ def test_a_review_child_of_a_task_with_a_dedicated_mac_falls_back_to_the_base_mo
     assert ops.operation(str(body["operation_id"]))[:2] == ("accepted", None)
     child = str(response.json()["child_session_id"])
     assert keys.rows("SELECT requested_model, device_id::text FROM hub.session WHERE id = %s", child) == [
-        ("claude-fable-5-2", keys.device.id)
+        (ASTRA if reads else "claude-fable-5-2", keys.device.id)
     ]
-    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
-    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("no_device",)]
+    own = keys.rows("SELECT session_id::text, agent_program FROM hub.session_combination")
+    assert own == ([(child, CODEX)] if reads else [])
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == (
+        [] if reads else [("no_device",)]
+    )

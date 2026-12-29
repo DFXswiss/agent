@@ -47,7 +47,9 @@ again with new keys in the entries it does not have yet (ADR-471). Only at the h
 A record this device is itself writing a renewal for, or of which it took another hand-over that is not confirmed yet,
 is taken after that one ended. A taken hand-over the hub no longer lists (another executor closed every copy with its
 outcome) is forgotten (`take_closed`), so the next hand-over of its record does
-not wait for it.
+not wait for it. A confirmed hand-over a later state of the hub still lists was not closed: the hub skips a confirmation
+that does not name the generation of its row, as hub code of before sends one to the store. It is confirmed again with
+the same outcome, not taken again.
 
 The tokens stay inside the sealed records, which only open under the owner's `CK`; nothing of a hand-over is logged
 but IDs and codes.
@@ -92,13 +94,14 @@ class Memory:
     """What this daemon knows of the hand-overs: the ones a runner device was told about once (`said`, for the log, and
     `unproven`, the ones an older hub said ended; each record, replaced version and generation), and on a central
     executor the ones it took (`taken`: hand-over -> record) and the ones it confirmed while the desired state still
-    lists them (`done`: a state read before the confirmation is not taken again). A hand-over is the hub's copy of one
-    generation, so its ID tells two generations of a record apart."""
+    lists them (`done`: hand-over -> its outcome and the list it was confirmed from; a state read before the
+    confirmation is not taken again). A hand-over is the hub's copy of one generation, so its ID tells two generations
+    of a record apart."""
 
     said: set[tuple[str, int, str]] = field(default_factory=set)
     unproven: set[tuple[str, int, str]] = field(default_factory=set)
     taken: dict[str, str] = field(default_factory=dict)
-    done: set[str] = field(default_factory=set)
+    done: dict[str, tuple[str, object]] = field(default_factory=dict)
 
 
 def memory_for(context: Any) -> Memory:
@@ -348,8 +351,11 @@ async def _confirm(context: Any, found: Handed, outcome: str) -> bool:
     return True
 
 
-async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> None:
+async def _take_one(context: Any, memory: Memory, found: Handed, listed: object, late: bool) -> None:
     if found.handover in memory.done:
+        outcome, seen = memory.done[found.handover]
+        if seen is not listed and await _confirm(context, found, outcome):  # a later state lists it still
+            memory.done[found.handover] = (outcome, listed)
         return
     ended = renewal.watched(context)
     waiting = await renewal.waits(context, found.subscription)
@@ -358,9 +364,10 @@ async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> 
         if waiting and reason is None:
             return
         # with a reason the row of this hand-over went; one that waits now is a later renewal, of another login perhaps
-        if await _confirm(context, found, ENDED.get(reason or "", "written")):
+        outcome = ENDED.get(reason or "", "written")
+        if await _confirm(context, found, outcome):
             del memory.taken[found.handover]
-            memory.done.add(found.handover)
+            memory.done[found.handover] = (outcome, listed)
             ended.pop(found.subscription, None)  # one hand-over of a record is taken at a time
         return
     if waiting or found.subscription in memory.taken.values():
@@ -371,7 +378,7 @@ async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> 
     if row == REFUSED:
         _line(context, f"take_refused handover={found.handover} id={found.subscription}")
         if await _confirm(context, found, REFUSED):
-            memory.done.add(found.handover)
+            memory.done[found.handover] = (REFUSED, listed)
     elif isinstance(row, str):
         _line(context, f"take_waiting handover={found.handover} reason={row}")
     else:
@@ -401,10 +408,11 @@ async def take(context: Any, desired: Mapping[str, Any] | None) -> None:
             continue
         seen.add(found.handover)
         try:
-            await _take_one(context, memory, found, late)
+            await _take_one(context, memory, found, listed, late)
         except Exception as exc:  # one entry never holds up the ones after it, nor the rest of the tick
             _line(context, f"take_failed handover={found.handover} error={type(exc).__name__}")
-    memory.done &= seen  # the hub lists a confirmed hand-over no more: nothing to remember
+    # the hub lists a confirmed hand-over no more: nothing to remember
+    memory.done = {handover: ended for handover, ended in memory.done.items() if handover in seen}
     if isinstance(listed, list):
         # a taken hand-over the hub lists no more was closed by another executor (`written`, `gone`
         # and `superseded` close every copy): nothing is left to confirm here, and a later hand-over

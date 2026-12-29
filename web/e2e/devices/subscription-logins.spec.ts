@@ -141,7 +141,11 @@ test('two subscriptions log in side by side with progress, a check for humans an
     {
       body: { step: 'done' },
       final: true,
-      store: { kind: 'claude_subscription', email: 'seat-2@example.com' },
+      store: {
+        kind: 'claude_subscription',
+        email: 'seat-2@example.com',
+        subscription_id: manualBody.subscription_id,
+      },
     },
   ]);
   expect(code.body).toEqual({ code: 'the-code#state' });
@@ -209,7 +213,7 @@ test('one subscription of each provider logs in side by side by link and code, e
       {
         body: { step: 'done' },
         final: true,
-        store: { kind: 'claude_subscription', email: 'seat-4@example.com' },
+        store: { kind: 'claude_subscription', email: 'seat-4@example.com', subscription_id: firstId },
       },
     ],
     { skip: [second.request_id] },
