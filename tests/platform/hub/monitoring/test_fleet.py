@@ -1252,22 +1252,55 @@ def test_another_process_lays_a_change_over_the_answer_it_never_read(watch: Watc
 def test_a_failed_lay_keeps_the_change(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The operator's change is committed when the hub lays it over the stored answer: a failure there is logged, the
-    change stands, and the next build shows it."""
+    """The operator's change is committed when the hub lays it over the stored answer: a failure there is logged and the
+    change stands. No read shows the figures from before it, whole or in parts: each gets `503 unavailable` with
+    `Retry-After: 1` until the next build, which shows the change (Review 2 of #4444)."""
     reader = admin(watch)
-    read(reader)
+    before = read(reader)["summary"]["paused"]
     settled(reader)
 
     def broken(_pool: Any, _copies: Any) -> None:
         raise RuntimeError("no database")
 
-    monkeypatch.setattr(fleet_store, "lay", broken)
     path = f"/v1/platform/devices/{watch.own.id}/pause"
-    response = reader.browser.put(path, json={"paused": True, "reason": "maintenance"})
-    assert (response.status_code, response.json()["changed"]) == (200, True), response.text
-    assert "a device's change could not be laid over the stored answer" in caplog.text
-    own = next(item for item in read(reader)["devices"] if item["device_id"] == watch.own.id)
-    assert own["pause"]["reason"] == "maintenance"
+    with monkeypatch.context() as patch:
+        patch.setattr(fleet_store, "lay", broken)
+        patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+        assert reader.browser.get(ROUTE).status_code == 200
+        response = reader.browser.put(path, json={"paused": True, "reason": "maintenance"})
+        assert (response.status_code, response.json()["changed"]) == (200, True), response.text
+        assert "a device's change could not be laid over the stored answer" in caplog.text
+        for part in ("", "?part=summary", "?limit=1", f"?part=device&device={watch.own.id}"):
+            refusal = reader.browser.get(ROUTE + part)
+            assert (refusal.status_code, refusal.headers.get("retry-after")) == (503, "1"), part
+    found = read(reader)
+    own = next(item for item in found["devices"] if item["device_id"] == watch.own.id)
+    assert (own["pause"]["reason"], found["summary"]["paused"]) == ("maintenance", before + 1)
+
+
+def test_a_change_after_a_laid_one_is_never_hidden_by_it(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reads compare the devices with what was laid last, not with the build: a laid change is served, a further one
+    nothing laid is not, of the same device or of another one, and the next `lay` makes both served."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+
+    def status() -> int:
+        return int(reader.browser.get(ROUTE).status_code)
+
+    closed(watch, reader, watch.own.id)
+    assert status() == 200
+    change = "UPDATE hub.device SET placement_pause_reason = %s WHERE id = %s"
+    watch.desk.execute(change, "another reason", watch.own.id)
+    assert status() == 503
+    watch.desk.execute(change, "maintenance", watch.own.id)  # as laid
+    assert status() == 200
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", watch.shared.id)
+    assert status() == 503
+    laid(reader.browser)
+    devices = {item["device_id"]: item for item in reader.browser.get(ROUTE).json()["devices"]}
+    assert (devices[watch.own.id]["pause"]["reason"], watch.shared.id in devices) == ("maintenance", False)
 
 
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:

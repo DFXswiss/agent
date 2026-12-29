@@ -7,12 +7,14 @@ from __future__ import annotations
 from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.workgroups import jobs, totals
+from agent_hub.db import snapshot
+from agent_hub.workgroups import jobs, read, routes, totals
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -212,6 +214,84 @@ def test_the_candidates_follow_the_platform_devices(world: World, fleet: Fleet) 
     desk.execute("UPDATE hub.device SET certified_seq = %s WHERE id = %s", devices[0][1], devices[0][0].id)
     searched = draft.founder.browser.get(url, params={"limit": "10", "search": devices[2][0].id}).json()
     assert (len(searched["candidates"]), searched["total"]) == (1, 1)
+
+
+@pytest.mark.parametrize("listed", [OUTDATED, CANDIDATES, DEVICES])
+def test_a_change_and_its_count_between_the_rows_and_the_total_contradict_nothing(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, listed: str
+) -> None:
+    """Review 2 of #4444: after a request read its rows, another commits a change and the job counts it, before the
+    request reads the total. Rows and total are of one snapshot, so the answer names the number of its rows, and the
+    next answer both as they are then."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    devices = [fleet.platform_device()[0] for _ in range(2)]
+    vms = [desk.vm(desk.scene.device, "running") for _ in range(2)]
+    report(desk, vms[0])
+    totals.count(desk.hub.pool)
+    candidates = f"/v1/workgroups/{draft.default_wg}/device-candidates?limit=10"
+    browser, path, change, args = {
+        OUTDATED: (
+            desk.scene.admin.browser,
+            f"/v1/workgroups/{desk.wg}?outdated=10",
+            "UPDATE hub.vm SET upgrade = %s WHERE id = %s",
+            (REPORT, vms[1]),
+        ),
+        CANDIDATES: (
+            draft.founder.browser,
+            candidates,
+            "UPDATE hub.device SET certified_seq = NULL WHERE id = %s",
+            (devices[0].id,),
+        ),
+        DEVICES: (
+            desk.scene.admin.browser,
+            f"/v1/orgs/{desk.org}/devices?limit=10",
+            "UPDATE hub.org_member SET removed_seq = 99 WHERE principal_id = %s",
+            (desk.scene.other_device.id,),
+        ),
+    }[listed]
+
+    def numbers() -> tuple[int, int | None]:
+        """The rows the answer lists and the total it names."""
+        response = browser.get(path)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if listed == OUTDATED:
+            return sum(len(device["vms"]) for device in body["devices"]), body.get("outdated_total")
+        return len(body["candidates" if listed == CANDIDATES else "devices"]), body.get("total")
+
+    before, total = numbers()
+    assert total == before > 0
+    original = totals.stored
+    asked: list[str] = []
+
+    def overtaken(*given: Any) -> int | None:
+        asked.append(given[1])
+        if len(asked) == 1:
+            desk.execute(change, *args)
+            totals.count(desk.hub.pool)
+        return original(*given)
+
+    monkeypatch.setattr(totals, "stored", overtaken)
+    assert numbers() == (before, before)
+    after = before + (1 if listed == OUTDATED else -1)
+    assert numbers() == (after, after)
+    assert asked == [listed, listed]
+
+
+def test_the_lists_are_read_in_one_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a database: each of the three routes hands its whole read to `agent_hub.db.snapshot`, and asks the pool
+    for no connection of its own."""
+    monkeypatch.setattr(snapshot, "read", lambda pool, _work: {"snapshot of": pool})
+    context: Any = SimpleNamespace(pool="the pool")
+    scope = UUID("0190f000-0000-7000-8000-000000000001")
+    window = read.device_window(None, "10")
+    found = (
+        routes._workgroup(context, scope, scope, 10),
+        routes._candidates(context, scope, scope, window, None),
+        routes._org_devices(context, scope, scope, window, retired=None, kind=None, device=None),
+    )
+    assert found == ({"snapshot of": "the pool"},) * 3
 
 
 def test_a_change_during_the_count_keeps_its_mark(desk: Desk, migrated_db: HubDatabase) -> None:

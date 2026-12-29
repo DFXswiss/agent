@@ -12,6 +12,8 @@ Additive contract change (ADR-027 section 3) of two routes, so that a client sho
 
 Since #4444 the hub counts the `total` of both routes without `search` and without `device`, and the `outdated_total` of `GET /v1/workgroups/{wg}?outdated=`, in the background and stores it (`agent_hub.workgroups.totals`, KONZEPT E-101).
 Between a change of the counted rows and its count, about two seconds, the field is absent, as from an older hub: a client shows no number then, never a zero.
+The rows and the stored total of an answer come from one snapshot of the database, so a total an answer names never contradicts its rows.
+Whether there are more entries than an answer names never depends on the total: a page says it with `next_before`, and `GET /v1/workgroups/{wg}?outdated=` with the optional `outdated_more` (`api/workgroup-get.response.json`), so the way to all of them stays while the number is absent.
 What a `search` finds, and the one `device`, the hub counts with the rows, for no job knows their text; such a page always names its `total`.
 
 A request without `before` and `limit` answers as before, without `total`.

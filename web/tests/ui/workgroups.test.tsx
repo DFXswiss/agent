@@ -545,6 +545,44 @@ describe('workgroup screen', () => {
     );
   });
 
+  it('leads to all outdated VMs while the hub names no number of them, and only when there are more', async () => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: '2026-11-25T10:00:00.000Z',
+      state: 'waiting',
+      holds: [],
+      sessions: [],
+      status: 'moves',
+      without_state: [],
+    };
+    const vms = Array.from({ length: 11 }, (_, i) => ({
+      vm_id: `vm-${String(i).padStart(8, '0')}`,
+      state: 'stopped',
+      sessions: 0,
+      upgrade,
+    }));
+    // between a change and its count: the first ten VMs, more of them, and no number
+    const uncounted = (rows: typeof vms, more: boolean) => (_body: unknown, target: unknown) => ({
+      ...outdatedAnswer(dev1.id, rows, String(target)),
+      outdated_total: undefined,
+      outdated_more: more,
+    });
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, uncounted(vms.slice(0, 10), false));
+    w.client.on(`GET /v1/workgroups/${one}`, uncounted(vms, true));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = (wg: string) => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === wg)!;
+    for (const wg of [one, w.world.defaultWg]) {
+      await waitFor(() => expect(within(row(wg)).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(10));
+    }
+    const all = within(row(one)).getByTestId('workgroups.vm-switch.all.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${w.org}/workgroups/${one}/vms`);
+    expect(within(row(w.world.defaultWg)).queryByTestId('workgroups.vm-switch.all.show-all')).toBeNull();
+  });
+
   it('shows ten outdated VMs, holds and sessions, and leads to the list page of all of them', async () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;

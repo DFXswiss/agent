@@ -56,8 +56,14 @@ changed rows and every number they move, counted once and stored in the row (`mo
 `20261229201500_fleet_answer_moved`, `fleet_pages.moved`). So whoever made the change sees it in the very next answer,
 and no request counts it (KONZEPT E-101). `lay` and the store of a build take the lock of the row first and compare the
 `fleet.Marks` of the devices after it, in a statement of its own (`CHANGED_SQL`), so of a build and a change that meet
-the later one finds the other: none is lost. A change by another writer (a release's pause, the platform log) shows with
-the next build or the next `lay`.
+the later one finds the other: none is lost.
+
+**Never a value known to be wrong.** `lay` runs after the commit, so it can fail while the change stands, and other
+writers (a release's pause, the platform log) lay nothing. So every read compares what the listed devices hold now with
+what the stored answer shows of them, in its one statement (`READ_SQL`: by the devices' primary keys, up to the first
+difference, no count). A difference nothing laid over makes the answer none: the reader gets `503 unavailable` with
+`Retry-After: 1` and has asked for the next build, whose store holds the change. The operator's change stays successful,
+whatever becomes of the answer.
 
 Why no job of `agent_hub.jobs.JobRunner`: a job runs every interval in every hub, read or not; a build every second
 without a reader took the device's writes beside it over 100 ms (`test_metrics_push_timing`). The builder runs only
@@ -71,6 +77,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -173,11 +180,15 @@ write-ahead log's buffers with every store, and the statement wrote the log itse
 READ_SQL = (
     "SELECT r.admin, r.orgs, f.seq, f.built_at, CASE WHEN n.newer THEN f.overview END,"
     " CASE WHEN n.newer AND f.pages_of = f.seq THEN f.pages END,"
-    " CASE WHEN n.newer AND f.pages_of IS DISTINCT FROM f.seq THEN f.checks END, f.moved"
+    " CASE WHEN n.newer AND f.pages_of IS DISTINCT FROM f.seq THEN f.checks END, f.moved,"
+    " EXISTS (SELECT 1 FROM jsonb_each(f.marks) AS k(id, mark) LEFT JOIN hub.device d ON d.id = k.id::uuid"
+    f" WHERE CASE WHEN d.id IS NULL THEN 'null'::jsonb ELSE {fleet.MARK_SQL} END"
+    " <> coalesce(l.marks -> k.id, k.mark))"
     f" FROM (SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE {fleet.ADMIN_WHERE}) AS admin,"
     f" ARRAY({fleet.READER_ORGS_SQL}) AS orgs) r"
     f" LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL AND f.form = {FORM}"
     " LEFT JOIN LATERAL (SELECT (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) AS newer) n ON true"
+    " LEFT JOIN LATERAL (SELECT f.moved::jsonb -> 'marks' AS marks OFFSET 0) l ON true"
 )
 """Only an answer of this release's form (`FORM`).
 The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
@@ -185,7 +196,9 @@ The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet
 was built for; its bytes and its index only when the process holds no copy of that number and that time (the last two
 parameters, NULL without a copy), and instead of the index the orgs' parts of its CI checks when a hub of an earlier
 release stored the answer: it leaves the index of an older one (`pages_of`, the number of the answer it belongs to);
-and what an operator changed since the build (`moved`, `lay`): one statement, one row."""
+what an operator changed since the build (`moved`, `lay`), and whether a listed device holds something else now than the
+answer with `moved` shows (`fleet.MARK_SQL` against the mark laid last, else the one of the build; `OFFSET 0`: `moved`
+is parsed once, not per device): one statement, one row."""
 HELD_SQL = (
     "SELECT f.seq, f.built_at, CASE WHEN n.newer THEN f.overview END, CASE WHEN n.newer THEN f.pages END"
     f" FROM {NO_DISK_WAIT}, hub.fleet_answer f"
@@ -196,14 +209,15 @@ HELD_SQL = (
 when the process holds no copy of that number and that time, as `READ_SQL`."""
 CHANGED_SQL = (
     "SELECT k.id, d.state::text, d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason::text,"
-    " d.placement_paused_release::text, d.vm_class::text"
+    f" d.placement_paused_release::text, d.vm_class::text, CASE WHEN d.id IS NOT NULL THEN {fleet.MARK_SQL}::text END"
     " FROM hub.fleet_answer f CROSS JOIN LATERAL jsonb_each(f.marks) AS k(id, mark)"
     " LEFT JOIN hub.device d ON d.id = k.id::uuid"
     f" WHERE f.id = 1 AND (d.id IS NULL OR {fleet.MARK_SQL} <> k.mark)"
 )
 """The `fleet.Marks` now of those devices the stored answer lists that hold others than in the build's snapshot or have
-no row any more (then without a `state`), compared by the database (`fleet.MARK_SQL`, by the devices' primary keys). It
-runs after the row is held, so it sees every change committed before that."""
+no row any more (then without a `state`), compared by the database (`fleet.MARK_SQL`, by the devices' primary keys), and
+as the last column that mark as JSON text (NULL without a row). It runs after the row is held, so it sees every change
+committed before that."""
 LAY_SQL = "UPDATE hub.fleet_answer SET moved = %s WHERE id = 1 AND moved IS DISTINCT FROM %s"
 """What an operator changed since the build, beside the stored answer (`fleet_pages.moved`)."""
 
@@ -276,7 +290,8 @@ class Stored:
 
 def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     """`403 forbidden` unless the user is a platform admin; else the stored answer for this reader (`READ_SQL`), None
-    while none of this release's form (`FORM`) was built.
+    while none of this release's form (`FORM`) was built, and while a listed device changed since and nothing laid the
+    change over the answer (module docstring): its figures are then known to be wrong, and the next build has it.
     One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
     holds none of its number and `built_at` (then kept there)."""
@@ -304,6 +319,8 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     # the database sends the bytes whenever the number or the time built for differs
     if known is None or (known.seq, known.built_at) != (row[2], row[3]):
         raise RuntimeError("fleet: the stored answer came without its bytes")
+    if row[8]:
+        return None
     return Stored(row[3], known, copies, row[7], frozenset(str(org) for org in row[1]))
 
 
@@ -326,9 +343,11 @@ def lay(pool: Any, copies: Copies) -> None:
 
 
 def _lay(connection: Any, copy: Copy) -> None:
-    """Compare the devices of the stored answer `copy`, whose row the transaction holds, and store what changed."""
-    marks = fleet.marks_of(connection.execute(CHANGED_SQL).fetchall())
-    moved = fleet_pages.moved(copy.index, marks) if marks else None
+    """Compare the devices of the stored answer `copy`, whose row the transaction holds, and store what changed with
+    the marks it was made of, which the reads compare with (`READ_SQL`)."""
+    rows = connection.execute(CHANGED_SQL).fetchall()
+    held = {row[0]: None if row[7] is None else json.loads(row[7]) for row in rows}
+    moved = fleet_pages.moved(copy.index, fleet.marks_of(rows), held) if rows else None
     connection.execute(LAY_SQL, (moved, moved))
 
 

@@ -332,7 +332,7 @@ class Index:
         return found
 
 
-def moved(index: Index, marks: fleet.Marks) -> str | None:
+def moved(index: Index, marks: fleet.Marks, held: Mapping[str, Any] | None = None) -> str | None:
     """What an operator changed since the build of the answer (`fleet.Marks` of the changed devices) as JSON, None when
     it changes nothing: the hub stores it beside the answer when the change is made (`fleet_store.lay`), and a request
     lays it over the answer without counting (`View`, KONZEPT E-101).
@@ -341,7 +341,9 @@ def moved(index: Index, marks: fleet.Marks) -> str | None:
     - `rows`: per changed device its `state`, `pause` and `vm_class` now, with the one state (`status`) that follows
       from them; `flags`: per changed device its flags now;
     - `figures`: the figures of the answer as they stand now (`fleet.figures_after`);
-    - `totals`: the numbers of the lists now, as the section `totals` (`prepared`)."""
+    - `totals`: the numbers of the lists now, as the section `totals` (`prepared`);
+    - `marks`: `held`, what each changed device holds now as the database writes it (`fleet.MARK_SQL`, null without a
+      row): a read compares the devices with it (`fleet_store.READ_SQL`) and serves nothing that misses a change."""
     gone: list[int] = []
     rows: dict[int, dict[str, Any]] = {}
     before: list[dict[str, Any]] = []
@@ -387,6 +389,7 @@ def moved(index: Index, marks: fleet.Marks) -> str | None:
             totals["vms_total"] - len(dropped),
             vms_by,
         ),
+        "marks": held or {},
     }
     return _json(value).decode()
 

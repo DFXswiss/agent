@@ -1,16 +1,22 @@
 """The stored fleet answer names the form of its fields (`fleet_store.FORM`, contracts/changes/VM-SLOTS.md): a hub
 serves only an answer of its own form. This test holds the number to the contract, so a change of the fields is never
-forgotten there."""
+forgotten there. It serves no answer either that misses a change of a device it lists."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 from collections.abc import Iterator
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
-from agent_hub.platform import fleet_store
+import pytest
+
+from agent_hub.platform import fleet_pages, fleet_store
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "api" / "platform-fleet.response.json"
 REFERENCE = "$ref"
@@ -76,6 +82,62 @@ def test_a_change_of_the_fleet_contract_decides_about_the_form_of_the_stored_ans
         "the fields of the fleet answer changed: raise fleet_store.FORM when an answer stored before no longer fits the"
         f" contract, and enter {fleet_store.FORM} or the new number here with {digest}"
     )
+
+
+def test_an_answer_that_misses_a_change_is_never_served() -> None:
+    """Review 2 of #4444: a device changed since the build and nothing laid that over the answer (the hub failed after
+    the change was stored). The statement of the read says so in its last column, and the read serves no figure; the
+    copy of the answer stays for the next one, so a read after `lay` needs no bytes."""
+    built_at = datetime(2026, 12, 29, tzinfo=UTC)
+    rows: list[tuple[Any, ...]] = [
+        (True, [], 7, built_at, b"{}", b"index", None, None, True),
+        (True, [], 7, built_at, None, None, None, '{"marks": {}}', False),
+    ]
+    asked: list[Any] = []
+
+    def execute(_statement: str, given: Any, **_named: Any) -> Any:
+        asked.append(given[-2:])
+        return SimpleNamespace(fetchone=lambda: rows[len(asked) - 1])
+
+    connection = SimpleNamespace(execute=execute, closed=False, autocommit=False)
+    pool = SimpleNamespace(connection=lambda: nullcontext(connection))
+    copies = fleet_store.Copies()
+    user = UUID("0190f000-0000-7000-8000-000000000001")
+    assert fleet_store.read(pool, user, copies) is None
+    found = fleet_store.read(pool, user, copies)
+    assert found is not None
+    assert (found.copy.answer, found.moved) == (b"{}", '{"marks": {}}')
+    assert asked == [(None, None), (7, built_at)]
+
+
+def test_a_laid_change_keeps_what_the_reads_compare_with(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`fleet_store.lay` stores with a change what each changed device held (`fleet.MARK_SQL`), null for one without a
+    row: a read compares the devices with exactly that. Without a change it stores nothing."""
+    changed = [
+        ("a", "active", None, None, None, None, "M5", '["active", null, null, null, null, "M5"]'),
+        ("b", None, None, None, None, None, None, None),
+    ]
+    given: list[Any] = []
+    stored: list[Any] = []
+
+    def moved(_index: Any, marks: Any, held: Any) -> str:
+        given.append((marks, held))
+        return "laid"
+
+    monkeypatch.setattr(fleet_pages, "moved", moved)
+
+    def execute(statement: str, params: Any = None) -> Any:
+        if statement == fleet_store.LAY_SQL:
+            stored.append(params)
+        return SimpleNamespace(fetchall=lambda: changed)
+
+    copy: Any = SimpleNamespace(index=None)
+    fleet_store._lay(SimpleNamespace(execute=execute), copy)
+    held = {"a": ["active", None, None, None, None, "M5"], "b": None}
+    assert given == [({"a": ("active", None, "M5"), "b": (None, None, None)}, held)]
+    changed.clear()
+    fleet_store._lay(SimpleNamespace(execute=execute), copy)
+    assert stored == [("laid", "laid"), (None, None)]
 
 
 def test_the_digest_covers_the_definitions_of_the_other_contracts() -> None:

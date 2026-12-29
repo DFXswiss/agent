@@ -29,7 +29,10 @@ Additive change (ADR-027 section 3).
   over the stored answer before it answers the change, with every number it moves (`moved`, migration
   `20261229201500_fleet_answer_moved`): whoever made the change sees it in the very next answer, and no request counts
   it (KONZEPT E-101).
-  The pause a release sets shows with the next build.
+- A change the hub could not lay over the answer stays successful, and no read shows the values from before it: a read
+  compares the listed devices with the answer in its one statement and answers `503 unavailable` with `Retry-After: 1`
+  until the next build, which it asked for, has the change.
+  The same holds for the pause a release sets, which the hub lays over nothing.
 - An answer older than 5 seconds says so (`outdated`) and the hub logs it once; a build that fails is logged with its
   cause and the answer stored before stays, its age visible.
 - An older hub sends neither field, and the clients then show neither.

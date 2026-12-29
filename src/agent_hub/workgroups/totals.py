@@ -18,7 +18,8 @@ change committed meanwhile keeps its own mark for the next step. `TOTALS_LOCK` l
 could otherwise store the older of their counts last.
 
 `stored` answers a total only while no mark of its scope stands, else None: the page then shows no number, never a wrong
-one, until the job counted (`INTERVAL_SECONDS` of the job)."""
+one, until the job counted (`INTERVAL_SECONDS` of the job). The caller reads it in the snapshot of the rows it stands
+beside (`agent_hub.db.snapshot`); in a later one a change and its count could lie between the two."""
 
 from __future__ import annotations
 

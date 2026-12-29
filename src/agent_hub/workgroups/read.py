@@ -14,7 +14,8 @@
   with access (active members, not revoked), newest grant first. With `outdated` (LISTS-ADMIN) the answer is what a
   row of the list of workgroups shows: `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first
   ones with these VMs alone, each with at most as many `holds`, `sessions` and `without_state` and their numbers
-  (`agent_hub.vmswitch.service.first`), and no `members`.
+  (`agent_hub.vmswitch.service.first`), `outdated_more`, whether there are more of them than `devices` names, also while
+  `outdated_total` waits for its count, and no `members`.
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
   assigned to it, and only when the org has platform access (ADR-026; otherwise none). Order: online devices first,
@@ -61,8 +62,10 @@ between two requests. The list without `before`/`limit` names none. The VMs of `
 the answer only.
 
 These totals and `outdated_total` are stored before a page asks (KONZEPT E-101, `agent_hub.workgroups.totals`) and left
-out for the moment between a change and its count. Only the total of a `search` and of the one `device` is counted with
-the rows (`COUNTED`): a search is a text a person types, and the one device is a row of the answer or not.
+out for the moment between a change and its count. The change writes its mark in its own transaction, and the routes
+read the rows and the total in one snapshot (`agent_hub.db.snapshot`): a total an answer names is that of its rows. Only
+the total of a `search` and of the one `device` is counted with the rows (`COUNTED`): a search is a text a person types,
+and the one device is a row of the answer or not.
 """
 
 from __future__ import annotations
@@ -200,16 +203,17 @@ def _total(connection: Connection, listed: str, scope: UUID, name: str = totals.
     return {} if found is None else {"total": min(found, DEVICES_TOTAL_MAX + 1)}
 
 
-def _first_outdated(devices: list[dict[str, Any]], most: int) -> list[dict[str, Any]]:
-    """`devices` of an answer to `outdated` from the devices with their outdated VMs."""
+def _first_outdated(devices: list[dict[str, Any]], most: int) -> dict[str, Any]:
+    """`devices` and `outdated_more` of an answer to `outdated` from the devices with their outdated VMs."""
     found: list[dict[str, Any]] = []
-    left = most
+    left, more = most, False
     for device in devices:
         shown_here = device["vms"][:left]
+        more = more or len(device["vms"]) > left
         left -= len(shown_here)
         if shown_here:
             found.append({**device, "vms": [{**vm, "upgrade": first(vm["upgrade"], most)} for vm in shown_here]})
-    return found
+    return {"devices": found, "outdated_more": more}
 
 
 def workgroup(
@@ -282,7 +286,7 @@ def workgroup(
         return answer
     total = totals.stored(connection, totals.OUTDATED, wg_id)
     counted = {} if total is None else {"outdated_total": total}
-    return {**answer, "devices": _first_outdated(devices, outdated), **counted}
+    return {**answer, **_first_outdated(devices, outdated), **counted}
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:

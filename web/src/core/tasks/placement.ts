@@ -65,6 +65,9 @@ export interface WorkgroupDevices {
   /** How many outdated VMs the workgroup has as the hub says it in an answer to `outdated`, more than `devices` names;
    *  null in any other answer: this client counts nothing (KONZEPT E-101). */
   readonly outdatedTotal: number | null;
+  /** Whether the workgroup has more outdated VMs than `devices` names, as the hub says it in an answer to `outdated`,
+   *  also while it names no number; false in any other answer. */
+  readonly outdatedMore: boolean;
 }
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -120,6 +123,7 @@ export async function loadWorkgroupDevices(
     vmPerTask: body.vm_per_task === true,
     sessionVmCpus: count(body.session_vm_cpus) && body.session_vm_cpus > 0 ? body.session_vm_cpus : null,
     outdatedTotal: count(body.outdated_total) ? body.outdated_total : null,
+    outdatedMore: body.outdated_more === true,
   };
 }
 
