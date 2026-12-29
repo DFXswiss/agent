@@ -11,12 +11,14 @@ owner's hook changes nothing of an owner's checks) are each checked."""
 from __future__ import annotations
 
 import itertools
+import sys
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
 from agent_hub.db.migrate import load_migrations
+from agent_hub.dfx_app import display
 from agent_hub.ghmirror import checks, checkstore, ci, cli, facts, projector, rebuild, store, totals
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FIXED_NOW
@@ -691,13 +693,57 @@ def test_more_displays_than_read_leave_the_checks_known(writer: Connection) -> N
         assert (found.state, found.counts) == ("failure", {"failure": 1})
 
 
-@pytest.mark.parametrize("name", ["agent/ci", "Agent/approval", " agent/lint", "\u00a0agent/ci"])
-def test_a_verdict_of_the_hubs_app_is_a_check(writer: Connection, name: str) -> None:
-    """Whatever the database takes for a space, the rule of `display.shown` judges each row."""
+SPACES = "".join(char for char in map(chr, range(1, sys.maxunicode + 1)) if not char.strip())
+"""Every character Python's `str.strip()` takes off, but the NUL no text of the database holds."""
+VERDICTS = ["agent/ci", "Agent/approval", " agent/lint", "\u00a0agent/ci", "agent/light-checksv"]
+OWN_APP = (6080269, "dfx-agent")
+
+
+@pytest.mark.parametrize("newer", [0, 2 * ci.MAX_ROWS], ids=["alone", "behind more displays than are read"])
+@pytest.mark.parametrize("name", [*VERDICTS, "\x0bagent/ci", "\u3000AGENT/CI\u2028"])
+def test_a_verdict_of_the_hubs_app_is_a_check(writer: Connection, name: str, newer: int) -> None:
+    """Whatever the database takes for a space, the rule of `display.shown` judges each row, and no number of newer
+    displays hides one it does not name a display."""
     with writer.transaction(force_rollback=True):
-        deliver(writer, [Sent("status", status(70, "success", 1))])
-        add_runs(writer, 1000, 1, name, (6080269, "dfx-agent"), one=True, result="failure")
-        assert head(writer).state == "failure"
+        add_runs(writer, 1, 1, name, OWN_APP, one=True, result="failure")
+        add_runs(writer, 100, 1, "agent/approval", OWN_APP, one=True)
+        add_runs(writer, 1000, newer, "shown", OWN_APP)
+        found = head(writer)
+        assert (found.state, found.reasons) == ("failure", ())
+        assert {11, 110} <= {item.id for item in found.runs}
+
+
+def test_the_displays_the_database_reads_apart_are_displays(writer: Connection) -> None:
+    """`ci.DISPLAYS` names nothing `display.shown` does not, whatever stands around a verdict's name and in whatever
+    case: only a row Python would call a display may miss the bound of the checks."""
+    names = {
+        *VERDICTS,
+        "agent/light-checks",
+        "due tests",
+        "run of agent/x",
+        "vagent/ci",
+        "agent",
+        "agent /ci",
+        "a\u200bgent/ci",
+    }
+    names |= {f"{space}{name}" for space in SPACES for name in ("agent/ci", "agent/light-checks", "due tests")}
+    names |= {f"{name}{space}" for space in SPACES for name in ("agent/ci", "agent/light-checks")}
+    # every character with other small letters, before a verdict's name, and those that give one of its letters in it
+    cased = {char for char in map(chr, range(1, 0x30000)) if char.lower() != char}
+    names |= {f"{char}agent/ci" for char in cased}
+    folded = {char for char in cased if set(char.lower()) & set("agent/")} | set("AGENT")
+    names |= {"agent/ci".replace(letter, char) for letter in "agent" for char in folded}
+    found = writer.execute(
+        "SELECT r.name, " + ci._SHOWN + " IS TRUE FROM (SELECT unnest(%s::text[]) AS name, %s::bigint AS app_id,"
+        " %s::text AS app_slug) r",
+        (*display.app(), sorted(names), *OWN_APP),
+    ).fetchall()
+    assert len(found) == len(names) > 1_000
+    apart = {name for name, by_sql in found if by_sql}
+    assert {"agent/light-checks", "due tests", "agent /ci"} <= apart
+    assert [name for name in sorted(apart) if not display.shown(*OWN_APP, name)] == []
+    # what is a display and not read as one holds the prefix, and only counts to the bound of the checks
+    assert {name for name, by_sql in found if not by_sql and "agent/" not in name.lower()} == set()
 
 
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])

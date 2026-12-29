@@ -88,7 +88,7 @@ from .github_accounts import AccountError
 from .hub import Hub, HubError
 from .pr_guard_config import PrGuardLookupError, fetch_trusted_pr_guard, one_review_for
 from .pr_lifecycle import (
-    LIGHT_STATUS,
+    HUB_STATUSES,
     a38_passed_job_names_from_comment,
     required_check_matches,
 )
@@ -1116,6 +1116,10 @@ def phase_accept(store: Store, worker: WorkerConfig, task: dict[str, Any], runne
 
 
 def _rollup_state(check: dict[str, Any]) -> str:
+    """The state of a rollup entry; one that has not ended did not pass, whatever its conclusion says."""
+    status = str(check.get("status") or "").lower()
+    if status not in ("", "completed") and str(check.get("conclusion") or "").lower() in CI_SUCCESS:
+        return status
     for key in ("conclusion", "state", "status"):
         raw = check.get(key)
         if isinstance(raw, str) and raw:
@@ -1343,9 +1347,10 @@ def _proves_a_run(check: object, known: git_act.Known) -> bool:
 
     A display only repeats a run, so an entry that may be one proves nothing (ADR-3794 point 4): a check
     run without a workflow counts only when the hub keeps a check of its name that itself ended so. The
-    one status that may be a display, of an old head, is ``LIGHT_STATUS``.
+    hub's own statuses prove nothing either: ``agent/hub`` always passes, and ``agent/light-checks`` is the
+    display of an old head.
     """
-    if not isinstance(check, dict) or _check_name(check) == LIGHT_STATUS:
+    if not isinstance(check, dict) or _check_name(check) in HUB_STATUSES:
         return False
     if check.get("workflowName") or git_act.kind_of(check) == "status":
         return True
@@ -1491,7 +1496,7 @@ def _observe_exact_head_ci(
     passed_a38: frozenset[str] = frozenset(),
 ) -> _CiObservation:
     """Shared exact-head CI observation for ``phase_ci`` and Ready-side rechecks."""
-    started = time.monotonic()
+    started = git_act.clocks()
     try:
         pr = _fetch_pr_json(runner, target, number, fields)
     except CiObservationTransportError:

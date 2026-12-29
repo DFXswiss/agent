@@ -156,6 +156,14 @@ CASES: dict[str, tuple[list[Entry], Entry]] = {
     ),
     "stale mirror: the check stands alone at the start of the display": ([FOREIGN], answer(shows(goes()))),
     "stale mirror: the display goes, the hub knows it queued": ([goes(at=LATER)], answer(shows(goes("QUEUED")))),
+    "stale mirror: queued in the hub, going in the list, one start": ([goes()], answer(shows(goes("QUEUED")))),
+    "stale mirror: going in the hub, queued in the list, one start": ([goes("QUEUED")], answer(shows(goes()))),
+    "stale mirror: another unfinished state, one start": ([goes("WAITING")], answer(shows(goes("QUEUED")))),
+    "no start: queued in both, GitHub says none": (
+        [goes("QUEUED", UNSET)],
+        answer(shows(goes("QUEUED", UNSET), at=AT)),
+    ),
+    "no start: not even a time in the hub": ([goes("QUEUED", UNSET)], answer(shows(goes("QUEUED", UNSET)))),
     "stale mirror: the display ended, the hub knows it going": ([ended()], answer(shows(goes()))),
     # the hub knows more than GitHub's list, which was read first
     "mirror ahead: the display is not in the list yet": ([FOREIGN], answer(shows(ended(), stored_at=SECOND))),
@@ -216,6 +224,7 @@ CASES: dict[str, tuple[list[Entry], Entry]] = {
         [{**goes(), "conclusion": "FAILURE"}],
         answer(shows(goes())),
     ),
+    "contradiction in the list: passed before the end": ([{**goes(), "conclusion": "SUCCESS"}], answer(shows(goes()))),
     **{
         f"missing in the hub's answer: {key}": ([FOREIGN], answer(shows(ended(), **{key: ...})))
         for key in ("kind", "name", "status", "conclusion", "at", "stored_at")
@@ -262,10 +271,10 @@ def test_a_failure_that_came_after_the_rollup_is_reported(pull: Entry, case: str
     """Two snapshots: the rollup has the failed display alone, the later list a failure in its place. The coordinator
     reads one list only, so it sees the check with its next look."""
     pull.update(answer(shows(ended())))
-    [_, before] = listed([BUILD, ended()])
-    assert measured([BUILD, ended()], [before]) == OK
+    [build, before] = listed([BUILD, ended()])
+    assert measured([BUILD, ended()], [build, before]) == OK
     after = {key: value for key, value in (before | LISTS[case]).items() if value is not ...}
-    assert measured([BUILD, ended()], [after]) == f"check {after['name']} is FAILURE"
+    assert measured([BUILD, ended()], [build, after]) == f"check {after['name']} is FAILURE"
     assert observed([BUILD, ended()]) == "green"
     # the entry as the rollup of the next look has it, beside the display
     late = ended(name=after["name"], link=after["link"], at=after.get("completedAt", LATER))
@@ -294,6 +303,13 @@ def test_a_passed_display_is_no_proof_of_a_run(pull: Entry, checks: tuple[Entry,
     assert observed([PASSED]) == "pending"
     assert observed([PASSED, posted("SUCCESS", "agent/light-checks")]) == "pending"
     assert observed([PASSED, BUILD]) == "green"
+
+
+def test_the_status_that_always_passes_is_no_proof_of_a_run(pull: Entry) -> None:
+    """`agent/hub` is `success` whatever the hub explains in it, so the hub never counts it."""
+    pull.update(answer())
+    assert observed([posted("SUCCESS", "agent/hub")]) == "pending"
+    assert observed([posted("SUCCESS", "agent/hub"), posted("SUCCESS", "a status")]) == "green"
 
 
 def test_a_passed_check_of_another_app_the_hub_keeps_proves_its_run(pull: Entry) -> None:

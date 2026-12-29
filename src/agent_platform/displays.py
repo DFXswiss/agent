@@ -3,7 +3,7 @@
 `gh` names no App with a check, so a reader of its list cannot tell a display of the hub from a check of another App.
 The hub knows the App of each check run from GitHub's deliveries and names the displays of a head in its answer of one
 pull request (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `displays`). `read` asks the hub alone, never GitHub
-(KONZEPT E-93), and answers the displays by name, conclusion and GitHub's time, since `gh` prints no ID either, and the
+(KONZEPT E-93), and answers the displays by name, state and GitHub's time, since `gh` prints no ID either, and the
 names and conclusions the hub keeps as checks. Whatever the hub cannot say leaves out what it concerns, with the reason
 in `unknown`: every such entry is then a check.
 
@@ -36,9 +36,11 @@ SETTLED_SECONDS = 10.0
 """How long before the caller's read of GitHub's list the hub must have stored a display: GitHub's list may be a few
 seconds behind its own deliveries."""
 
-Entry = tuple[str, str, str, datetime]
-"""A display as `gh` shows it: its kind (`check_run`), its name, its conclusion in small letters (empty while it has not
-ended) and GitHub's time of that state (its end, else its start)."""
+Entry = tuple[str, str, str, str, datetime]
+"""A display as `gh` shows it: its kind (`check_run`), its name, its status and its conclusion in small letters (the
+conclusion empty while it has not ended) and GitHub's time of that state (its end, else its start)."""
+Clocks = tuple[float, float]
+"""`time.monotonic()` and `time.time()` of one moment."""
 
 
 @dataclass(frozen=True)
@@ -105,7 +107,7 @@ def _entry(item: object) -> tuple[Entry, datetime] | None:
         return None
     if at is None or stored is None or (status.lower() == "completed") != bool(conclusion):
         return None
-    return (str(item.get("kind")), name, conclusion.lower(), at), stored
+    return (str(item.get("kind")), name, status.lower(), conclusion.lower(), at), stored
 
 
 def _time(value: object) -> datetime | None:
@@ -116,9 +118,15 @@ def _time(value: object) -> datetime | None:
     return None if found.tzinfo is None else found.astimezone(UTC)
 
 
-def read(repo: str, number: int, head: str, started: float, environ: Mapping[str, str] | None = None) -> Displays:
+def passed(since: Clocks) -> float:
+    """The seconds since `since` by the clock that says more: the monotonic one may stand still while the computer
+    sleeps, and the wall clock may be set back."""
+    return max(time.monotonic() - since[0], time.time() - since[1])
+
+
+def read(repo: str, number: int, head: str, started: Clocks, environ: Mapping[str, str] | None = None) -> Displays:
     """The displays of the pull request `number` of `repo` at the commit `head`, from the first organization of this
-    account that keeps the repository; `started` is `time.monotonic()` from before the caller read GitHub's list."""
+    account that keeps the repository; `started` is from before the caller read GitHub's list."""
     try:
         account = Account.open(Home.from_env(os.environ if environ is None else environ))
         try:
@@ -129,7 +137,7 @@ def read(repo: str, number: int, head: str, started: float, environ: Mapping[str
                     pull = hub.row(org, repo, number)
                     if pull is None:
                         return Displays(unknown="the hub holds no such pull request")
-                    return of_answer(pull, head, time.monotonic() - started)
+                    return of_answer(pull, head, passed(started))
         finally:
             account.close()
     except PlatformError as error:

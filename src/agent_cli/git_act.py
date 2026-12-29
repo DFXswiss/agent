@@ -33,9 +33,10 @@ def _fail_detail(completed: Completed, fallback: str) -> str:
     return detail or fallback
 
 
-Display = tuple[str, str, str, datetime]
-"""What an entry is known by where ``gh`` prints no ID: its kind (``check_run``), its name, its conclusion in small
-letters (empty while it has not ended) and the time of that state (its end, else its start)."""
+Display = tuple[str, str, str, str, datetime]
+"""What an entry is known by where ``gh`` prints no ID: its kind (``check_run``), its name, its status and its
+conclusion in small letters (the conclusion empty while it has not ended) and the time of that state (its end, else its
+start)."""
 
 
 class Known(NamedTuple):
@@ -49,12 +50,17 @@ class Known(NamedTuple):
     """Why it says nothing, or not all."""
 
 
-def known_displays(repo: str, number: int, head: str, started: float) -> Known:
+def clocks() -> tuple[float, float]:
+    """Both clocks of this moment: one alone may miss time (``agent_platform.displays.passed``)."""
+    return time.monotonic(), time.time()
+
+
+def known_displays(repo: str, number: int, head: str, started: tuple[float, float]) -> Known:
     """Which entries among the checks of ``head`` only show something (ADR-3794), or why none is known.
 
     ``gh`` names no App with a check, and neither its name nor its link proves one. The hub of agent.dfx.swiss knows the
     App from GitHub's deliveries, so only what it names is a display; every other entry is a check. ``started`` is
-    ``time.monotonic()`` from before the rollup was read: a display the hub knows only since then may be missing there.
+    ``clocks()`` from before the rollup was read: a display the hub knows only since then may be missing there.
     """
     try:
         from agent_platform.displays import read
@@ -88,7 +94,9 @@ def _display_of(entry: Mapping[str, object]) -> Display | None:
         return None
     ended = status.upper() == "COMPLETED"
     at = _time(entry.get("completedAt" if ended else "startedAt"))
-    return None if at is None or ended != bool(conclusion) else ("check_run", name, conclusion.lower(), at)
+    if at is None or ended != bool(conclusion):
+        return None
+    return "check_run", name, status.lower(), conclusion.lower(), at
 
 
 def _names(entry: object) -> set[str]:
@@ -103,7 +111,8 @@ def without_displays(rollup: Iterable[object], displays: Collection[Display]) ->
     """The entries of ``statusCheckRollup`` but those that are proven displays. ``rollup`` is the whole one.
 
     An entry is left out only when it is the only one of its name, of any kind and also counting the jobs of workflows,
-    and the hub knows a display with its kind, name, state and time. With a second entry of the name all of them count.
+    and the hub knows a display with its kind, name, status, conclusion and time. With a second entry of the name all
+    of them count.
     That one entry of the name is the display rests on this: a check suite holds the check runs of one App for one
     commit (GitHub's REST guide on checks), so a check of another App never replaces the display in GitHub's list but
     stands beside it, and ``gh pr view`` reads every page of that list and drops nothing (only ``gh pr checks`` does).
@@ -209,8 +218,11 @@ def _name(entry: object) -> str:
 
 
 def _rollup_state(entry: Mapping[str, object]) -> object:
-    """The state `gh pr checks` would give an entry of the rollup: a check run that has not ended has no conclusion."""
-    return entry.get("state") or entry.get("conclusion") or entry.get("status")
+    """The state `gh pr checks` would give an entry of the rollup: the conclusion only of a check run that ended."""
+    status = entry.get("status")
+    if status and str(status).upper() != "COMPLETED":
+        return status
+    return entry.get("state") or entry.get("conclusion") or status
 
 
 def _listed(entry: Mapping[str, object], state: object, link: object) -> tuple[str, ...] | None:
@@ -271,7 +283,7 @@ def measure_mergeable(
             raise GitActError("empty branch name")
         selector = branch
 
-    started = time.monotonic()
+    started = clocks()
     completed = runner(
         [
             "gh", "pr", "view", selector, "--repo", target_repo,
@@ -337,6 +349,12 @@ def measure_mergeable(
         _name(item)  # an entry without a name is an error, whatever else it says
         if not item.get("workflowName"):
             seen.add(_listed(item, _rollup_state(item), item.get("detailsUrl") or item.get("targetUrl")))
+    # A job of a workflow is judged in that later list, which has the newest run of each: one that is missing there says
+    # that the list is of another head.
+    jobs = {(_name(item), str(item.get("workflow") or "")) for item in checks}
+    for item in rollup:
+        if item.get("workflowName") and (_name(item), str(item["workflowName"])) not in jobs:
+            raise GitActError(f"check {_name(item)} is missing in gh pr checks")
     for item in checks:
         name, listed = _name(item), _listed(item, item.get("state"), item.get("link"))
         # an entry the rollup had is judged there; one it did not have came later, and nothing proves it a display

@@ -51,7 +51,8 @@ lists then empty:
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
   not be read names it, or a GitHub Actions run's workflow run is not held or names no readable file (above);
-- `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs; the displays are not among them.
+- `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs; the displays are not among them,
+  but for one whose name holds the prefix of the verdicts (`_SHOWN`).
 
 Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
 (E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None without one.
@@ -126,13 +127,15 @@ the rows of one state.
 `head_checks` opens no transaction of its own: it reads on the caller's connection, with the snapshot semantics of the
 transaction the caller supplies, since a reader cannot in general change the isolation of a caller's established
 transaction."""
-_NAME = "lower(btrim(r.name, E' \\t\\n\\r\\f\\v'))"
 _SHOWN = (
     "((r.app_id = %s OR (r.app_id IS NULL AND r.app_slug = %s))"
-    f" AND ({_NAME} = '{derive.LIGHT_STATUS}' OR NOT starts_with({_NAME}, '{display.OWN_PREFIX}')))"
+    f" AND (r.name = '{derive.LIGHT_STATUS}' OR strpos(lower(r.name), '{display.OWN_PREFIX}') = 0))"
 )
-"""`display.shown` in SQL, only to bound the checks and the displays apart: `head_checks` judges every row it read by
-`display.shown` itself."""
+"""The rows of the hub's App that are displays whatever stands before a verdict's prefix: a part of `display.shown`,
+never more, only to bound the checks and the displays apart. It trims nothing, since a database and Python do not take
+the same characters for a space: a name with the prefix anywhere but the exact one of the light checks is read with the
+checks, where `head_checks` judges every row by `display.shown` itself. So a verdict is never cut off by the bound of
+the displays, and an odd name of a display can only make the head `too_many`."""
 _RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
@@ -146,9 +149,9 @@ DISPLAYS = _RUNS + "TRUE ORDER BY r.id DESC LIMIT %s"
 no number of displays takes a check's place. Beyond `MAX_ROWS` the older ones are left out: a display decides
 nothing."""
 RUNS = _RUNS + "NOT TRUE ORDER BY r.id DESC LIMIT %s"
-"""The commit's runs of the owner without the displays; the last column is the workflow file of the run's suite in a
-workflow run of the same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow
-run of the suite for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
+"""The commit's other runs of the owner, every check among them; the last column is the workflow file of the run's
+suite in a workflow run of the same owner, `''` for a held workflow run without a file and NULL when the mirror holds
+no workflow run of the suite for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
 The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
 is found, whether GitHub keeps the suite across a re-run's attempts or gives each attempt a new one; a suite belongs to
 one commit, so the lookup reads the index `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`,

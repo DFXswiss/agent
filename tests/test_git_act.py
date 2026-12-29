@@ -666,7 +666,8 @@ def _gh_rollup(entries: list[dict]) -> list[dict]:
 def _shows(*entries: dict) -> frozenset:
     """The displays the hub knows: check runs of these entries' names, states and times."""
     return frozenset(
-        ("check_run", entry["name"], _state(entry)["conclusion"].lower(), datetime.fromisoformat(entry["at"]))
+        ("check_run", entry["name"], *(_state(entry)[key].lower() for key in ("status", "conclusion")),
+         datetime.fromisoformat(entry["at"]))
         for entry in entries
     )
 
@@ -678,8 +679,8 @@ def _measure(
     asked: list[tuple[str, int, str]] = []
     reads: list[str] = []
 
-    def known(repo: str, number: int, head: str, started: float) -> git_act.Known:
-        assert 0 <= time.monotonic() - started < 60
+    def known(repo: str, number: int, head: str, started: tuple[float, float]) -> git_act.Known:
+        assert 0 <= time.monotonic() - started[0] < 60 and 0 <= time.time() - started[1] < 60
         asked.append((repo, number, head))
         return git_act.Known(displays, unknown=unknown)
 
@@ -770,6 +771,18 @@ def test_an_entry_that_came_after_the_rollup_is_a_check() -> None:
         return Completed(0, json.dumps(_gh_checks([PASSED, late]) if "checks" in argv else view), "")
 
     with pytest.raises(GitActError, match="check due tests is FAILURE"):
+        measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
+
+
+def test_a_job_of_the_head_the_later_list_does_not_have_is_no_pass() -> None:
+    """The branch moved between the two reads: the later list has nothing of the red job of the head it is asked about."""
+
+    def runner(argv: list[str]) -> Completed:
+        rollup = _gh_rollup([PASSED, {**PASSED, "name": "lint", "state": "FAILURE"}])
+        view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA, "statusCheckRollup": rollup}
+        return Completed(0, json.dumps(_gh_checks([PASSED]) if "checks" in argv else view), "")
+
+    with pytest.raises(GitActError, match="check lint is missing in gh pr checks"):
         measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
 
 

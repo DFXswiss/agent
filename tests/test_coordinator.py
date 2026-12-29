@@ -2031,8 +2031,9 @@ STATUS = {"__typename": "StatusContext", "context": "test", "startedAt": ENDED, 
 
 
 def shows(*entries: tuple[str, str], ended: str = "failure") -> frozenset:
-    """The displays the hub knows, each by its name and time, all with one conclusion (empty: not ended)."""
-    return frozenset(("check_run", name, ended, datetime.fromisoformat(at)) for name, at in entries)
+    """The displays the hub knows, each by its name and time, all with one conclusion (empty: in progress)."""
+    status = "completed" if ended else "in_progress"
+    return frozenset(("check_run", name, status, ended, datetime.fromisoformat(at)) for name, at in entries)
 
 
 def observe_ci(

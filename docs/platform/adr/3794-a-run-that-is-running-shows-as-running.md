@@ -73,18 +73,24 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    So whatever is ambiguous is a check, and an entry of that list is a display only when all of this holds:
    - It is the only entry of its name in the whole list, of any kind, in whatever case and also counting the jobs of workflows.
      GitHub keeps the check runs of each App in a check suite of its own, so a check of another App stands beside the display and never in its place.
-   - The hub knows a display with its name, its state (not ended, or ended with the same conclusion) and GitHub's time of that state: the end of a check run that ended, else its start.
+   - The hub knows a display with its name, exactly its status, its conclusion and GitHub's time of that state: the end of a check run that ended, else its start.
      The hub names of each name only the newest display, since GitHub shows no older one.
    - The hub had stored that display ten seconds before the caller began to read GitHub's list.
      The caller reads the list first and the hub after it, so a display that came in between is not in the list yet, and a check with its name would stand there alone.
      The times of a display say nothing about that, because the hub sets them to those of the run.
+     The caller measures how long ago its read began by the monotonic and by the wall clock and takes the larger time, since the first may stand still while the computer sleeps.
 
    Every other entry counts, so a display whose change the hub has not read yet, or read only seconds ago, holds the head for that moment.
+   GitHub sends no delivery when a check run only goes from `queued` to `in_progress`, so `agent/light-checks` counts from then until its end; the light checks run meanwhile, and the head is not ready anyway.
+   The hub sends no start with a `queued` entry: nothing has started, and GitHub would count the wait as time the checks ran.
+   Where GitHub's list then shows no start, the entry matches nothing and counts until it ends.
    A commit status is never a display: of a context GitHub shows only the newest status, whoever posted it.
    So a status `agent/light-checks` that did not pass, from before this decision, holds its old head until the next push.
-   A passed entry without a workflow proves no run to the coordinator unless the hub keeps a check of its name that itself ended so, also while the hub says nothing; commit statuses other than `agent/light-checks` prove it.
+   A passed entry without a workflow proves no run to the coordinator unless the hub keeps a check of its name that itself ended so, also while the hub says nothing.
+   Commit statuses prove it, but not the hub's own: `agent/light-checks`, and `agent/hub`, which is `success` whatever it says.
    `gh pr checks` lists of one name, workflow and event only the newest entry, so the step judges those without a workflow in `statusCheckRollup`, which drops none.
    That list is read a moment later: a failure there without a workflow is the one of `statusCheckRollup` only when name, state, link, start and end are the same, and counts otherwise.
+   A job of a workflow is judged in the later list; one of `statusCheckRollup` that is missing there stops the step, since that list is then of another head.
    That is one more field of its one `gh pr view`, no further request, and so opens no new way to GitHub beside the gap of E-93 that this step already is.
 5. **No display can carry the name of a verdict.**
    The operation `run.display` (role `coordinator`, metadata at read, checks at write) sends one form of body only and refuses each of these names before anything reaches GitHub:

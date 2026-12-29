@@ -1090,6 +1090,8 @@ DISPLAY_APP = 6080269
 LIGHT_STATUS = "agent/light-checks"
 """The status in which the hub of agent.dfx.swiss shows the state of the light checks (`agent_hub.pulls.derive`): it
 repeats what the workflow runs above say, up to a minute later, so it is no check and never blocks Ready."""
+HUB_STATUSES = frozenset({"agent/hub", LIGHT_STATUS})
+"""The hub's own statuses (`agent_hub.pulls.derive.HUB_STATUSES`). `agent/hub` is `success` whatever it explains."""
 
 
 def _display(check: Mapping) -> bool:
