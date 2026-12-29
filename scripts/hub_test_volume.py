@@ -112,6 +112,7 @@ from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
 from agent_hub.pulls import derive, lists, overview, skips
 from agent_hub.release import text as release_text
+from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -147,6 +148,7 @@ COUNTS: dict[str, int] = {
     "community_messages": 2_000,
     "pr_links": 1_000,
     "task_links": 1_000,
+    "task_changes": 180,
     "log_queries": 500,
     "shared_subscriptions": 400,
     "subscriptions": 64,
@@ -261,6 +263,8 @@ the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in m
 `todos`: the to-dos of the small task (pull request records, behind the switch `task_todos`), a person's each, every
 seventh dropped, more than two pages of the hub's list (50), so the card shows ten and `/o/:org/t/:task/todos` all, in
 more than one page; the small task, whose few events let the browser's bounded walk open every text.
+`task_changes`: the changes of the big task's urgency in the audit (`Seeder.task_changes`), more than one page of 100 of
+its history, so `/o/:org/t/:task/history` opens at its head with older entries behind it.
 `timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
 timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
 `blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows.
@@ -814,7 +818,8 @@ class Seeder:
         self.pr_links(founder, org, tasks[:2], counts["pr_links"], members)
         lap("pr links")
         self.task_links(founder, org, tasks, counts["task_links"])
-        lap("task links")
+        self.task_changes(founder, org, tasks[0], counts["task_changes"])
+        lap("task links and changes")
         self.log_queries(founder, org, tasks[0], big["session"], counts["log_queries"])
         lap("log queries")
         self.monitors(org, tasks, counts["monitors"])
@@ -1806,6 +1811,19 @@ class Seeder:
                         "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = 1 AND tag = %s",
                         (person.id, org.wg, tag),
                     )
+
+    def task_changes(self, founder: Actor, org: Org, task: str, count: int) -> None:
+        """`count` changes of the urgency of `task` by the founder, a second apart up to now: the audit rows the hub
+        writes for a change of the fields (`agent_hub.sessions.taskstate.audit`), in turn to "high" and back to
+        "normal". An even `count` ends with the urgency the task has."""
+        first = now() - timedelta(seconds=count)
+        actor = taskstate.Actor("user", UUID(founder.id))
+        row = taskstate.TaskRow(UUID(task), UUID(org.id), UUID(org.wg), UUID(founder.id), "working", None)
+        with self.pool.connection() as connection, connection.transaction(), audit_chain.held(connection):
+            for index in range(count):
+                detail = {"urgency": "normal" if index % 2 else "high"}
+                at = first + timedelta(seconds=index)
+                taskstate.audit(connection, actor, "task.fields", row, at, detail=detail)
 
     def task_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
         """`count` links of the big task (ADR-455 section 4; the hub's bound is 1 000 per task), "relates to" the next
