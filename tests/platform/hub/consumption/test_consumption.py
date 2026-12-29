@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.consumption import figures, jobs, read, totals
@@ -180,13 +181,29 @@ def add_charge(watch: Watch, session: str, amount: int) -> None:
     )
 
 
+def add_sample(hub: Any, kind: str, entity: str, at: datetime, device: str, **extra: Any) -> None:
+    """One raw sample, kept as the newest of its entity too, as the outbox handler of the samples does."""
+    insert_sample(hub, kind, entity, at, device, **extra)
+    _execute(
+        hub,
+        "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
+        " VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT (entity_kind, entity_id) DO UPDATE"
+        " SET ts = EXCLUDED.ts, session_id = EXCLUDED.session_id WHERE l.ts < EXCLUDED.ts",
+        kind,
+        entity,
+        at,
+        device,
+        extra.get("session_id"),
+    )
+
+
 def add_samples(
     scene: Scene, kind: str, entity: str, at: datetime, values: list[tuple[Any, Any]], **extra: Any
 ) -> None:
     """One sample every 15 s from `at` with `(cpu_ratio, mem_used_bytes)`."""
     for index, (cpu, memory) in enumerate(values):
         ts = at + timedelta(seconds=15 * index)
-        insert_sample(scene.hub, kind, entity, ts, scene.watch.own.id, cpu_ratio=cpu, mem_used_bytes=memory, **extra)
+        add_sample(scene.hub, kind, entity, ts, scene.watch.own.id, cpu_ratio=cpu, mem_used_bytes=memory, **extra)
 
 
 def build(watch: Watch) -> Scene:
@@ -702,7 +719,7 @@ def test_the_egress_is_priced_at_its_time_live_and_once_folded(watch: Watch) -> 
     # another task whose bucket lies before every egress price: shown without a price, left out of the total
     other = add_task(watch)
     early = add_session(watch, other, created=timedelta(hours=3), ended=None, state="working")
-    insert_sample(hub, "session", early, start - timedelta(hours=2), watch.own.id, net_tx_bytes=gib)
+    add_sample(hub, "session", early, start - timedelta(hours=2), watch.own.id, net_tx_bytes=gib)
     scene.roll()
     # 0.5 GiB x 0.12 + 0.75 GiB x 0.24 + the work VM's 1 GiB x 0.12 = 0.06 + 0.18 + 0.12 USD
     expected = {"resource": "egress", "unit": "gib", "quantity": 2.25, "amount_micro_usd": 360_000}
@@ -808,7 +825,7 @@ def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
     every task with a session that runs or ended within `SETTLED`, and of the others the next ones of its walk, which
     begins again after the last one. A pass that finds the same figures writes nothing."""
     monkeypatch.setattr(figures, "BATCH", 1)
-    monkeypatch.setattr(figures, "WALK_BATCHES", 1)
+    monkeypatch.setattr(figures, "WALK", 1)
     hub = watch.hub
     running, ended, *old = sorted(add_task(watch) for _ in range(4))
     never = {"tokens": 0, "value": 0, "core_time": None, "memory_peak": None, "runtime": 0, "equivalent": 0}
@@ -838,6 +855,41 @@ def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
     assert (kept(running)["value"], kept(old[0])["value"]) == (80, 70)
     assert [run(hub) for _ in range(4)] == [0, 0, 1, 1]
     assert kept(old[1]) == done | {"value": 80, "equivalent": 80}
+
+
+def test_a_batch_is_bounded_by_its_tasks_and_their_live_entities(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: one statement of the job reads the rollups of a few sessions and work VMs, however many a task has."""
+    monkeypatch.setattr(figures, "BATCH", 3)
+    monkeypatch.setattr(figures, "ENTITIES", 4)
+    tasks = [UUID(int=number) for number in range(8)]
+    live = {
+        tasks[place]: [("session", str(count)) for count in range(many)] for place, many in ((4, 3), (5, 2), (6, 9))
+    }
+    assert list(figures._batches(tasks, live)) == [tasks[0:3], tasks[3:5], tasks[5:6], tasks[6:7], tasks[7:8]]
+    assert list(figures._batches([], live)) == []
+
+
+def test_a_pass_holds_no_transaction_between_its_statements(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A batch commits before the next one: another connection sees its figures, and a failure of a later batch loses
+    none of them."""
+    monkeypatch.setattr(figures, "BATCH", 1)
+    hub, now = scene.hub, scene.hub.clock()
+    other = add_task(scene.watch)
+    real = figures._batches
+
+    def failing(tasks: Any, live: Any) -> Any:
+        batches = real(tasks, live)
+        yield next(batches)
+        raise RuntimeError("the second batch")
+
+    monkeypatch.setattr(figures, "_batches", failing)
+    with hub.pool.connection() as connection:
+        assert UUID(scene.task) in figures.at_work(connection, now)
+        with pytest.raises(RuntimeError, match="the second batch"):
+            figures.refresh(connection, [UUID(scene.task), UUID(other)], now)
+        assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        kept = _rows(hub, "SELECT tokens FROM hub.task_figure WHERE task_id = %s", scene.task)
+    assert kept == [(scene.body()["total"]["tokens"],)]
 
 
 def test_a_page_by_a_figure_reads_the_kept_rows_of_its_index_alone(scene: Scene) -> None:

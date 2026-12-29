@@ -165,12 +165,12 @@ _NEWEST = (
 """The newest sample of the task's entities that counts (`ran`: a stopped work VM's sample is no measurement)."""
 
 
-def live_egress(owners: str, owner: str, where: str) -> str:
+def live_egress(owners: str, owner: str, where: str, rollups: str = "hub.metric_rollup") -> str:
     """The live egress (ADR-477 section 7): per owner (`owner`, a column of the relation `owners` with its
     `entity_kind` and `entity_id`), entity and egress price the bytes of the rollups after the fold cursor that match
     `where` (over the rollup row `r`) - `owner, resource, price_id, quantity`, the rows the fold will add to
     `reservation_counter`."""
-    deltas = egress_deltas(f"r.ts >= {SINCE} AND {where}")
+    deltas = egress_deltas(f"r.ts >= {SINCE} AND {where}", rollups)
     return (
         f"SELECT o.{owner}, 'egress'::text AS resource, x.price_id, sum(x.bytes) AS quantity"
         f" FROM (SELECT d.*, {egress_price('d.ts')} AS price_id FROM ({deltas}) d WHERE d.bytes > 0) x"

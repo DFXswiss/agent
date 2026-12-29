@@ -9,15 +9,15 @@ The job `consumption.task_figures` (`TaskFigures`) computes them every `SECONDS`
 
 - of every task with a session that has not ended or ended within `SETTLED`: the last reports, samples and reservations
   of a session arrive after its end;
-- of the next tasks of a walk over all of them, `WALK_BATCHES` batches a pass, which takes in everything else: a fold of
-  old samples, a restored hub, a correction. The walk starts anew with the hub process.
+- of the next `WALK` tasks of a walk over all of them, which takes in everything else: a fold of old samples, a restored
+  hub, a correction. The walk starts anew with the hub process.
 
 So the figures of a list are those of the last pass, at most about `SECONDS` old for a task at work; the tab
 "Consumption" of a task computes its own at the request."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -25,17 +25,22 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.consumption import prices
-from agent_hub.consumption.read import OF_TASK, SINCE, TOKENS, live_egress
+from agent_hub.consumption.read import SINCE, TOKENS, live_egress
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, SAMPLE_SECONDS
 
 Connection = psycopg.Connection[Any]
+Live = dict[UUID, list[tuple[str, str]]]
 SECONDS = 30.0
 """The interval of the job: a running session changes the runtime of its task in every pass, and each change writes the
 row and its index entries."""
 SETTLED = timedelta(hours=1)
-BATCH = 100
-"""The tasks of one statement."""
-WALK_BATCHES = 10
+BATCH = 25
+"""The most tasks of one statement."""
+ENTITIES = 25
+"""The most sessions and work VMs with live rollups of one statement: each has one rollup per five minutes since the
+fold cursor, which stands about the raw retention (7 h) behind. With both bounds a batch takes some 10 ms (#4196)."""
+WALK = 1000
+"""The tasks a pass takes of the walk."""
 
 ORDERS = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent")
 """The figures a task list can be ordered by (ADR-477 sections 4 and 7; `agent_hub.tasks.read.list_tasks`), each an
@@ -53,53 +58,65 @@ KEPT = {
 """The column of `hub.task_figure` of each figure of `ORDERS`."""
 MEASURED = ("core_time", "memory_peak")
 
-_ENTITIES = (
-    "ents AS (SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.task_id FROM hub.session s"
-    " WHERE s.task_id = ANY(%(tasks)s)"
-    " UNION SELECT 'workvm', m.entity_id, s.task_id FROM hub.metric_sample m"
-    " JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm' AND s.task_id = ANY(%(tasks)s))"
+_LIVE_ENTITIES = (
+    "SELECT s.task_id, l.entity_kind, l.entity_id FROM hub.metric_latest l CROSS JOIN LATERAL"
+    " (SELECT s.task_id FROM hub.session s WHERE s.id = CASE l.entity_kind WHEN 'session' THEN l.entity_id::uuid"
+    " ELSE l.session_id END OFFSET 0) s"
+    f" WHERE l.entity_kind IN ('session', 'workvm') AND l.ts >= {SINCE}"
 )
-"""The sessions and work VMs of the tasks (a work VM through the sessions its raw samples name)."""
+"""The sessions and work VMs sampled since the fold cursor with their task, so every one with a rollup not folded yet:
+one row per entity from the newest samples (`hub.metric_latest`), never the raw ones. A work VM belongs to the session
+of its newest sample, by the rule of the fold (`agent_hub.monitoring.rollup.owners`)."""
 _LIVE = (
-    "live AS (SELECT x.task_id,"
+    "ents AS MATERIALIZED (SELECT * FROM unnest(%(kinds)s::text[], %(ids)s::text[], %(owners)s::uuid[])"
+    " AS e(entity_kind, entity_id, task_id)),"
+    " rolled AS MATERIALIZED (SELECT x.entity_kind, x.entity_id, x.task_id, r.* FROM ents x CROSS JOIN LATERAL"
+    " (SELECT r.ts, r.samples, r.cpu_ratio_avg, r.mem_used_bytes_max, r.net_tx_bytes FROM hub.metric_rollup r"
+    f" WHERE r.entity_kind = x.entity_kind AND r.entity_id = x.entity_id AND r.ts >= {SINCE} OFFSET 0) r),"
+    " live AS (SELECT r.task_id,"
     f" sum(r.cpu_ratio_avg::float8 * least(r.samples * {SAMPLE_SECONDS}, {BUCKET_SECONDS})) AS cpu,"
-    " max(r.mem_used_bytes_max)::bigint AS mem FROM hub.metric_rollup r JOIN ents x"
-    " ON x.entity_kind = r.entity_kind AND x.entity_id = r.entity_id"
-    f" WHERE r.ts >= {SINCE} GROUP BY x.task_id),"
+    " max(r.mem_used_bytes_max)::bigint AS mem FROM rolled r GROUP BY r.task_id),"
     f" live_egress AS (SELECT r.task_id, sum({prices.AMOUNT_SQL}) AS amount"
-    f" FROM ({live_egress('ents', 'task_id', OF_TASK)}) r"
+    f" FROM ({live_egress('ents', 'task_id', 'true', rollups='rolled')}) r"
     " JOIN hub.market_price p ON p.id = r.price_id GROUP BY r.task_id)"
 )
-"""Per task the CPU core seconds and the memory peak of the rollups after the fold cursor (`live`) and the micro-USD of
-their egress (`live_egress`, each row rounded as `task_consumption` rounds it)."""
-_USAGE = "FROM hub.session s JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = t.id"
-_STORED = "FROM hub.metric_total k WHERE k.task_id = t.id"
+"""The rollups after the fold cursor of the entities of the batch, each entity's own by its key (`OFFSET 0`, as
+`agent_hub.monitoring.rollup.ROLLUP`) and read once (`rolled`); per task their CPU core seconds and memory peak (`live`)
+and the micro-USD of their egress (`live_egress`, each row rounded as `task_consumption` rounds it)."""
+_KEPT_SUMS = (
+    " CROSS JOIN LATERAL (SELECT"
+    f" coalesce(sum({' + '.join(f'u.{name}' for name in TOKENS)}), 0)::bigint AS tokens,"
+    " coalesce(sum(u.cost_micro_usd), 0)::bigint AS value,"
+    " coalesce(sum(floor(greatest(extract(epoch FROM coalesce(s.ended_at, %(now)s) - s.created_at), 0) * 1000)), 0)"
+    "::bigint AS runtime"
+    " FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = t.id) su"
+    " CROSS JOIN LATERAL (SELECT sum(k.cpu_core_seconds) AS cpu, max(k.mem_peak_bytes) AS mem FROM hub.metric_total k"
+    " WHERE k.task_id = t.id) st"
+    f" CROSS JOIN LATERAL (SELECT coalesce(sum({prices.AMOUNT_SQL}), 0) AS amount FROM hub.session s"
+    " JOIN hub.reservation_counter r ON r.session_id = s.id JOIN hub.market_price p ON p.id = r.price_id"
+    " WHERE s.task_id = t.id) sr"
+)
+"""The sums of the stored rows of the task `t`: its sessions with their usage (`su`), its folded totals (`st`) and its
+reservations (`sr`)."""
 _FIGURES = {
-    "tokens": f"(SELECT coalesce(sum({' + '.join(f'u.{name}' for name in TOKENS)}), 0) {_USAGE})::bigint",
-    "value": f"(SELECT coalesce(sum(u.cost_micro_usd), 0) {_USAGE})::bigint",
-    # null when never measured (the sum and the maximum of nothing), never 0
+    "tokens": "su.tokens",
+    "value": "su.value",
+    # null when never measured, never 0
     "core_time": (
-        f"round(1000 * (SELECT sum(part) FROM (SELECT k.cpu_core_seconds AS part {_STORED}"
-        " UNION ALL SELECT lv.cpu) parts))::bigint"
+        "CASE WHEN st.cpu IS NOT NULL OR lv.cpu IS NOT NULL"
+        " THEN round(1000 * (coalesce(st.cpu, 0) + coalesce(lv.cpu, 0)))::bigint END"
     ),
-    "memory_peak": f"(SELECT max(part) FROM (SELECT k.mem_peak_bytes AS part {_STORED} UNION ALL SELECT lv.mem) parts)",
-    "runtime": (
-        "(SELECT coalesce(sum(floor(greatest(extract(epoch FROM coalesce(s.ended_at, %(now)s) - s.created_at), 0)"
-        " * 1000)), 0) FROM hub.session s WHERE s.task_id = t.id)::bigint"
-    ),
-    "equivalent": (
-        f"((SELECT coalesce(sum(u.cost_micro_usd), 0) {_USAGE})"
-        f" + (SELECT coalesce(sum({prices.AMOUNT_SQL}), 0) FROM hub.reservation_counter r"
-        " JOIN hub.session s ON s.id = r.session_id JOIN hub.market_price p ON p.id = r.price_id"
-        " WHERE s.task_id = t.id) + coalesce(le.amount, 0))::bigint"
-    ),
+    "memory_peak": "greatest(st.mem, lv.mem)",
+    "runtime": "su.runtime",
+    "equivalent": "(su.value + sr.amount + coalesce(le.amount, 0))::bigint",
 }
-"""The SQL of each figure over the task row `t`, its live rollups `lv` and their egress `le` (`_LIVE`)."""
+"""The SQL of each figure over the sums of the task (`_KEPT_SUMS`), its live rollups `lv` and their egress `le`
+(`_LIVE`)."""
 _REFRESH = (
-    f"WITH {_ENTITIES}, {_LIVE},"
+    f"WITH {_LIVE},"
     f" now_is AS MATERIALIZED (SELECT t.id, {', '.join(f'{_FIGURES[name]} AS {KEPT[name]}' for name in ORDERS)}"
     " FROM hub.task t LEFT JOIN live lv ON lv.task_id = t.id LEFT JOIN live_egress le ON le.task_id = t.id"
-    " WHERE t.id = ANY(%(tasks)s))"
+    f"{_KEPT_SUMS} WHERE t.id = ANY(%(tasks)s))"
     f" UPDATE hub.task_figure f SET {', '.join(f'{column} = n.{column}' for column in KEPT.values())}"
     f" FROM now_is n WHERE f.task_id = n.id AND ({', '.join(f'f.{column}' for column in KEPT.values())})"
     f" IS DISTINCT FROM ({', '.join(f'n.{column}' for column in KEPT.values())})"
@@ -110,6 +127,11 @@ _AT_WORK = (
     " ORDER BY 1"
 )
 """The tasks whose figures still change, the ended sessions per workgroup on the index `session_wg_ended`."""
+
+
+def _no_jit(connection: Connection) -> None:
+    """No JIT compilation for the rest of the transaction: it takes longer than any statement of the job."""
+    connection.execute("SET LOCAL jit = off")
 
 
 def order_key(order: str) -> str:
@@ -123,22 +145,53 @@ def picked(row: str = "f") -> str:
     return ", ".join(f"{row}.{KEPT[name]}" for name in ORDERS)
 
 
+def live_entities(connection: Connection) -> Live:
+    """Per task its sessions and work VMs with rollups not folded yet, as (`entity_kind`, `entity_id`)."""
+    found: Live = {}
+    with connection.transaction():
+        _no_jit(connection)
+        for task, kind, entity in connection.execute(_LIVE_ENTITIES, prepare=False).fetchall():
+            found.setdefault(task, []).append((kind, entity))
+    return found
+
+
+def _batches(tasks: Sequence[UUID], live: Live) -> Iterator[list[UUID]]:
+    """The tasks in batches of at most `BATCH` tasks and `ENTITIES` live entities, a task with more of them alone."""
+    batch: list[UUID] = []
+    held = 0
+    for task in tasks:
+        entities = len(live.get(task, ()))
+        if batch and (len(batch) == BATCH or held + entities > ENTITIES):
+            yield batch
+            batch, held = [], 0
+        batch.append(task)
+        held += entities
+    if batch:
+        yield batch
+
+
 def refresh(connection: Connection, tasks: Sequence[UUID], now: datetime) -> int:
-    """Compute the figures of the tasks at `now` and keep those that changed, `BATCH` tasks a statement; the number of
-    changed rows. Planned for its own values (`prepare=False`): a kept plan does not know how few tasks it is for."""
+    """Compute the figures of the tasks at `now` and keep those that changed; the number of changed rows. Every batch
+    is one statement in a transaction of its own, so it holds its rows no longer than it runs and a failure loses no
+    batch before it. The caller has no transaction open. Planned for its own values (`prepare=False`): a kept plan does
+    not know how few tasks it is for."""
+    live = live_entities(connection)
     changed = 0
-    for start in range(0, len(tasks), BATCH):
+    for batch in _batches(tasks, live):
+        entities = [(kind, entity, task) for task in batch for kind, entity in live.get(task, ())]
+        kinds, ids, owners = ([row[place] for row in entities] for place in range(3))
+        values = {"tasks": batch, "now": now, "kinds": kinds, "ids": ids, "owners": owners}
         with connection.transaction():
-            found = connection.execute(
-                _REFRESH, {"tasks": list(tasks[start : start + BATCH]), "now": now}, prepare=False
-            )
-            changed += found.rowcount
+            _no_jit(connection)
+            changed += connection.execute(_REFRESH, values, prepare=False).rowcount
     return changed
 
 
 def at_work(connection: Connection, now: datetime) -> list[UUID]:
     """The tasks with a session that has not ended, or ended within `SETTLED`."""
-    return [row[0] for row in connection.execute(_AT_WORK, (now - SETTLED,)).fetchall()]
+    with connection.transaction():
+        _no_jit(connection)
+        return [row[0] for row in connection.execute(_AT_WORK, (now - SETTLED,)).fetchall()]
 
 
 class TaskFigures:
@@ -151,17 +204,17 @@ class TaskFigures:
         """One pass; the number of changed rows."""
         now = context.clock()
         with context.pool.connection() as connection:
-            changed = refresh(connection, at_work(connection, now), now)
-            return changed + refresh(connection, self._walk(connection), now)
+            tasks = list(dict.fromkeys([*at_work(connection, now), *self._walk(connection)]))
+            return refresh(connection, tasks, now)
 
     def _walk(self, connection: Connection) -> list[UUID]:
-        most = BATCH * WALK_BATCHES
-        found = connection.execute(
-            "SELECT task_id FROM hub.task_figure WHERE %(after)s::uuid IS NULL OR task_id > %(after)s::uuid"
-            " ORDER BY task_id LIMIT %(most)s",
-            {"after": self._after, "most": most},
-            prepare=False,
-        ).fetchall()
+        with connection.transaction():
+            found = connection.execute(
+                "SELECT task_id FROM hub.task_figure WHERE %(after)s::uuid IS NULL OR task_id > %(after)s::uuid"
+                " ORDER BY task_id LIMIT %(most)s",
+                {"after": self._after, "most": WALK},
+                prepare=False,
+            ).fetchall()
         tasks = [row[0] for row in found]
-        self._after = tasks[-1] if len(tasks) == most else None
+        self._after = tasks[-1] if len(tasks) == WALK else None
         return tasks
