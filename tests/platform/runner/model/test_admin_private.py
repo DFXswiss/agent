@@ -208,18 +208,18 @@ def _org_records(monkeypatch: pytest.MonkeyPatch, held: dict[str, str]) -> list[
     asked: list[str] = []
 
     @asynccontextmanager
-    async def opened_header(_context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], Any]]:
+    async def opened_copy(_context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], Any]]:
         assert kind == resolver.ORG_KIND
         asked.append(owner)
         if owner not in held:
             raise cache.CredentialUnavailable("key_missing")
-        yield {"id": held[owner]}, LOGIN
+        yield {"header": {"id": held[owner]}}, LOGIN
 
     @asynccontextmanager
     async def no_store(_pool: Any) -> AsyncIterator[Any]:
         yield None
 
-    monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(cache, "opened_copy", opened_copy)
     monkeypatch.setattr(resolver, "store_session", no_store)
     without_program_records(monkeypatch)
     return asked

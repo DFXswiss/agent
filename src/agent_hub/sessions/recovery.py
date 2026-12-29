@@ -91,7 +91,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import NoPlacement
-from agent_hub.sessions import failover, model_kinds, prompts, rows
+from agent_hub.sessions import failover, model_kinds, prompts, rechoice, rows
 from agent_hub.sessions.derive import RESTS, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
@@ -566,7 +566,9 @@ def start(
 ) -> UUID:
     """Create the attempt after the failure of `failed` is stored (module docstring); its ID. It waits unplaced until
     its time; the scheduler places it then (`agent_hub.scheduler.reschedule`). `wait` False: its time is now (a prompt
-    a person waits for was never delivered, `agent_hub.failover.watchdog`)."""
+    a person waits for was never delivered, `agent_hub.failover.watchdog`). After a start without a model access the hub
+    chooses the program of a task that never worked again (`agent_hub.sessions.rechoice`), but not when only the device
+    kept it from its access: another one is tried for the same program first."""
     takes = (*plan.again, *plan.pending)
     if plan.again:
         connection.execute(
@@ -583,6 +585,8 @@ def start(
         # a chain of attempts: the instruction is still the earlier session's (module docstring); `failover_of` carries
         # the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
         marks = plan.carried
+    if plan.cause in model_kinds.REASONS and not health.device_access(connection, failed):
+        rechoice.choose_again(connection, task, created)
     create_main_session(
         connection,
         task,

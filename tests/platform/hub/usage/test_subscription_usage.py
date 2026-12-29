@@ -250,7 +250,7 @@ def test_a_second_program_subscription_of_somebody_else_records_nothing(meter: M
     for record in (theirs, elsewhere):
         assert _push(meter, session, record) == ("ok", None)
     assert _rows(meter) == []
-    assert _access(meter, session) == ["own_subscription"]  # by the session's own access, as before
+    assert _access(meter, session) == ["unknown"]  # never the session's own access: another record served it
 
 
 @pytest.mark.parametrize(("kind", "primary"), [(FIRST, False), (SECOND, False), (SECOND, True)])

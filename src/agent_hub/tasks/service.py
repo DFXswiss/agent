@@ -125,7 +125,7 @@ from agent_hub.scheduler.core import (
     NoPlacement,
     after_answer,
 )
-from agent_hub.sessions import prompts, recovery, rows
+from agent_hub.sessions import model_kinds, prompts, rechoice, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -1292,6 +1292,9 @@ def add_prompt(
                 first=main is None,
                 catalog=context.config.model_catalog,
             )
+            if task.state_reason in model_kinds.REASONS:
+                # the task found no model access: the hub chooses the program it chose itself again
+                rechoice.choose_again(connection, task, now)
             move, decision = _follow_up_placement(connection, task, main, now, plan=planned)
             new_id = new_session_id(now)
             create_main_session(

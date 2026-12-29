@@ -77,13 +77,14 @@ After a committed change the noticed devices get `credentials {owner_id}`; a wri
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
 the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A login - by a browser or the agent tool
-every new version that does not say that the login stayed (`same_login`), by a device one that answers a request or,
-made by the platform itself, names the account's `address` - continues the tasks it serves that wait for an access
-(`_continue_tasks`, `agent_hub.sessions.model_retry`, ADR-079): of an organization's subscription the hosted
-orchestrators of its members, of a person's the owner's tasks. So does a write whose `use` releases the record to the
-pool, an organization or its person for the first time (`store.releases_further`), also when the login stayed, and a
-transfer after which the record serves someone it did not serve before (`store.serves`). A new name, note or mailbox, a
-use that releases it no further, a device's renewal, a re-seal and the repeat of a stored item continue none.
+every new version that says neither that the login stayed (`same_login`) nor that it ended (`logout`), by a device one
+that answers a request or, made by the platform itself, names the account's `address` - continues the tasks it serves
+that wait for an access (`_continue_tasks`, `agent_hub.sessions.model_retry`, ADR-079): of an organization's
+subscription the hosted orchestrators of its members, of a person's the owner's tasks. So does a write whose `use`
+releases the record to the pool, an organization or its person for the first time (`store.releases_further`), also when
+the login stayed, and a transfer after which the record serves someone it did not serve before (`store.serves`). A new
+name, note or mailbox, a use that releases it no further, a logout, a device's renewal, a re-seal and the repeat of a
+stored item continue none.
 """
 
 from __future__ import annotations
@@ -220,6 +221,9 @@ class PutBody(BaseModel):
     same_login: Literal[True] | None = None
     """The login is the one of the stored version, only the owner's words or the use changed: the claims of a renewal go
     along (`agent_hub.credentials.claims`). Refused with a new record and with `address`, which names an account."""
+    logout: Literal[True] | None = None
+    """The new version holds no login any more (ADR-1882 as amended on 2026-12-29): no task continues. Refused with a
+    new record and with `same_login`; an `address` with it does what it does without."""
 
 
 def _compared(record_id: str, version: int, sig: str) -> records.Compared:
@@ -1062,6 +1066,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
     if body.same_login is not None and (body.expected_version == 0 or body.address is not None):
         raise HubError("params_invalid")
+    if body.logout is not None and (body.expected_version == 0 or body.same_login is not None):
+        raise HubError("params_invalid")
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
     bind_scheduler(context)
@@ -1110,9 +1116,10 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
-        # without `same_login` the hub takes a new version for a login: the agent tool names no address for the login of
-        # the computer it writes into a record (#4201), and a logout says nothing else either
-        if further or (change.stored and body.same_login is None):
+        # a version that says neither `same_login` nor `logout` is a login: the agent tool names no address for the
+        # login of the computer it writes into a record (#4201). A record whose login ended serves nobody, whoever its
+        # use names
+        if body.logout is None and (further or (change.stored and body.same_login is None)):
             _continue_tasks(connection, effects, owner, kind, now)
         return change, account, owner.id, effects
 

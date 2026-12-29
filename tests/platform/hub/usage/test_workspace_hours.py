@@ -146,7 +146,8 @@ def _hours(actor: Actor, org: str, **query: str) -> Any:
         ((True, True, True), "own", "subscription", "provider", "pool"),  # the pool before anything else
         ((False, True, True), "platform", None, "provider", "own_subscription"),  # the owner's primary record
         ((False, False, True), "own", "api_key", "list_price", "shared"),  # released to the session's organization
-        ((False, False, False), "platform", "subscription", "list_price", "platform"),  # may not serve: the runner's
+        ((False, False, False), "platform", "subscription", "list_price", "unknown"),  # may not serve (any more)
+        ((False, False, False), "own", "subscription", "list_price", "unknown"),
         (None, "operator", "subscription", "list_price", "pool"),  # a token file, by a runner of before 2026-12-27
         (None, "platform", "api_key", "list_price", "platform"),
         (None, "own", "subscription", "list_price", "own_subscription"),
@@ -169,8 +170,7 @@ def test_the_access_kind_of_an_item(
 ) -> None:
     assert tokens.access_of(record, origin, session_access, cost_basis) == expected
     # the runner cannot name the subscription that served it: no kind is derived from what the session runs on now
-    kept = record is not None and any(record)
-    assert tokens.access_of(record, origin, session_access, cost_basis, True) == (expected if kept else "unknown")
+    assert tokens.access_of(record, origin, session_access, cost_basis, True) == (expected if record else "unknown")
 
 
 # ------------------------------------------------------------------------------------------------- the recording
@@ -192,8 +192,10 @@ def test_every_usage_item_is_recorded_whatever_served_it(meter: Meter) -> None:
     _push(meter, session, own, triggered_by=writer.id, access_origin="own", model="m-1")  # the same row: added
     _push(meter, session, shared, triggered_by=reader.id, access_origin="own", model="m-1")
     _push(meter, session, pooled, access_origin="operator", model="m-1")  # nobody named: the session's owner
-    # a record that may not serve the session: its tokens count by the runner's access
+    # a record that may not serve the session and one the hub does not hold: `access_origin` is of another access, the
+    # one the session ran on when the runner handled the usage (Review 1 of #3329)
     _push(meter, session, elsewhere, triggered_by=reader.id, access_origin="platform", model="m-1")
+    _push(meter, session, new_id(), triggered_by=reader.id, access_origin="own", model="m-4")
     _push(meter, session, None, access_origin="operator", model="m-2")  # a token file, by a former runner
     _push(meter, session, None, triggered_by=meter.scene.stranger.id)  # no prompt of the stranger: the owner's
     # ADR-103 section 1: the runner cannot say which subscription served it, so the session's access now says nothing
@@ -204,7 +206,8 @@ def test_every_usage_item_is_recorded_whatever_served_it(meter: Meter) -> None:
         (writer.id, "own_subscription", "m-1"): (2, 200, 40, 2000, 60, 3000),
         (reader.id, "shared", "m-1"): one,
         (writer.id, "pool", "m-1"): one,
-        (reader.id, "platform", "m-1"): one,
+        (reader.id, "unknown", "m-1"): one,
+        (reader.id, "unknown", "m-4"): one,
         (writer.id, "pool", "m-2"): one,
         # an older runner names no model and no access: the session's model and its access kind
         (writer.id, "own_subscription", _model(meter, session)): one,

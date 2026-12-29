@@ -20,7 +20,7 @@ KEYS = (b"k" * 32, b"s" * 32)
 
 
 def _account(view: dict[str, Any]) -> Any:
-    return SimpleNamespace(call=lambda method, path, body=None: view, identity=object())
+    return SimpleNamespace(call=lambda method, path, body=None: view, identity=object(), user_id=uuid7())
 
 
 def test_a_resumed_login_names_the_organization_of_its_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -65,7 +65,7 @@ def test_the_code_of_an_admins_login_names_the_organization(monkeypatch: pytest.
     # a user's own login: the code alone, no organization
     prepared["org"] = None
     sent.clear()
-    creds.claude_login(cast(Any, SimpleNamespace()), args, cast(Any, context))
+    creds.claude_login(_account({}), args, cast(Any, context))
     assert sent == [((device, KEYS), "claude.login", {"code": "the-code"}, request, {"org": None})]
 
 

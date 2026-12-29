@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "A device says that the subscription of late usage is unknown when the session ran on an access without a record before, and marks a refused login only while no owner stored it again."}

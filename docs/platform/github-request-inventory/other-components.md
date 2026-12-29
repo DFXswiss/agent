@@ -500,7 +500,7 @@ Scheduled workflows:
 
 Polling loops in workflow steps:
 
-- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 15 seconds (`ORDER_WAIT_SECONDS`).
+- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 60 seconds (`ORDER_WAIT_SECONDS`).
   The older runs are read with `status={status}&per_page=100`, the newer ones with `per_page=10&page={n}` up to the first run that is not newer.
   It looks for older runs once and again after every wait, and for newer ones at the start, after every wait and before each changed status it posts, but not before the `pending` of a run that broke or ran out of time.
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).

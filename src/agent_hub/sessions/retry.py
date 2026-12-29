@@ -46,7 +46,7 @@ import psycopg
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load, settings
 from agent_hub.scheduler.core import AFTER_ANSWER, CAPACITY_EXHAUSTED, Decision, NoPlacement, after_answer
-from agent_hub.sessions import failover, prompts
+from agent_hub.sessions import failover, prompts, rechoice
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow
@@ -129,8 +129,12 @@ def start(
     connected model access (`agent_hub.sessions.model_retry`, ADR-079), which is never held back. The attempt is
     triggered by the author of the first prompt it takes over (`triggered_by`, ADR-083 section 2). `later`: the attempt
     is created waiting and placed by the scheduler's worker right after the answer (`scheduler.core.after_answer`,
-    ADR-2431) - a request that may create many of them (`model_retry.after_credential`) places none itself."""
+    ADR-2431) - a request that may create many of them (`model_retry.after_credential`) places none itself. Before the
+    attempt after a login the hub chooses the program of a task again that got one while nobody had an access
+    (`agent_hub.sessions.rechoice`)."""
     created = attempt.created
+    if reason == prompts.MODEL_RETRY_REASON:
+        rechoice.choose_again(connection, task, created)
     limit = settings.capacity_refusals()
     # the attempt counts as the next one in the row: the refusals before it are the row of the refused session
     held = reason == REASON and refusals(_newest(connection, task.id, limit)) >= limit

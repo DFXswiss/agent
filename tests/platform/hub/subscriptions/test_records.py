@@ -592,12 +592,27 @@ def test_a_write_and_a_removal_hold_only_while_the_compared_record_is_the_same(d
     assert removal(newer, state(other)).json() == {"kind": kind}
 
 
+def _hidden(desk: Desk, owner: Actor) -> None:
+    """Two records no list shows, beside the ones stored so far: one whose login never completed and one without an
+    outcome of its first measurement; the ones from before get an outcome (`seen`)."""
+    broken, now = _created(desk, owner), desk.hub.clock()
+    seen(desk.hub)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, record_version, since, fetched_at,"
+            " device_id) VALUES (%s, %s, 'login_incomplete', 1, %s, %s, %s)",
+            (broken["header"]["id"], owner.id, now, now, desk.scene.device.id),
+        )
+    _created(desk, owner)
+
+
 def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:
+    """No page holds or counts a record no list shows (`_hidden`)."""
     writer, path = desk.scene.writer, "/v1/me/subscriptions"
     assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200
     for _ in range(3):
         _created(desk, writer)
-    seen(desk.hub)
+    _hidden(desk, writer)
     whole = writer.browser.get(path).json()
     listed = whole["subscriptions"]
     assert (len(listed), "subscriptions_total" in whole) == (4, False)
@@ -610,11 +625,12 @@ def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:
 
 
 def test_the_own_subscriptions_are_chosen_and_ordered(desk: Desk) -> None:
-    """`need`, `state` and `sort` over every own record; the page names the addresses of its rows alone."""
+    """`need`, `state` and `sort` over every own record a list shows (`_hidden`); the page names the addresses of its
+    rows alone, an answer with `limit` those of every own record."""
     writer, path = desk.scene.writer, "/v1/me/subscriptions"
     for _ in range(4):
         _created(desk, writer)
-    seen(desk.hub)
+    _hidden(desk, writer)
     made = [str(row["id"]) for row in writer.browser.get(path).json()["subscriptions"]]  # newest change first
     newest, idle, renewing, waiting = made
     now = desk.hub.clock()
@@ -643,7 +659,7 @@ def test_the_own_subscriptions_are_chosen_and_ordered(desk: Desk) -> None:
     assert [row["id"] for row in page["own_addresses"]] == [waiting]
     cut = writer.browser.get(path, params={"limit": "1", "need": "1"}).json()
     assert ([row["id"] for row in cut["subscriptions"]], cut["subscriptions_total"]) == ([renewing], 2)
-    assert len(cut["own_addresses"]) == 4
+    assert len(cut["own_addresses"]) == 6
 
 
 def test_a_choice_of_own_subscriptions_names_its_wrong_parameter(desk: Desk) -> None:

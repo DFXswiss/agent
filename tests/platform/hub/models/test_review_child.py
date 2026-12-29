@@ -26,7 +26,13 @@ from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.device.features import (
+    CAPACITY_MOVE,
+    CHILD_PROGRAM,
+    MODEL_ACCESS_ORDER,
+    SUBAGENT_BESIDE,
+    SUBAGENT_RETRY,
+)
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
 from agent_hub.operations import placement
@@ -59,9 +65,9 @@ ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placem
 
 def _main(keys: Keys) -> tuple[str, str, Any]:
     """A normal first-program task whose main session works on the scene's device; its task, session and operations.
-    Both devices run the second program and take remote children; the other one (`keys.issuer`) has room for a child:
-    a review child of the second program never stays with its parent (ADR-1882, amendment "the reviewer never starts
-    on its parent's device" of 2026-12-21), so it goes there."""
+    Both devices run the second program and take remote children; the other one (`keys.issuer`) has room for a child.
+    The parent's runner has not announced `child.program`, so a review child of the second program does not stay with
+    its parent and goes there (ADR-1882, second amendment of 2026-12-29)."""
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, CAPACITY_MOVE, CODEX_RUNTIME)
@@ -167,8 +173,8 @@ def test_an_accepted_program_runs_the_review_2_of_a_first_program_task_with_its_
     assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", session) == []
     # its access: the owner's own record of the family, of the pinned kind - never a Claude record
     assert _order(keys, child)[:2] == ("subscription", "own")
-    # never on its parent's device: the other device starts it from its device state, which names the program and
-    # the model of the child (the first program for its parent)
+    # not on its parent's device, whose runner is an older one: the other device starts it from its device state, which
+    # names the program and the model of the child (the first program for its parent)
     assert answer.get("child_elsewhere") is True
     assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
     state = keys.state(keys.device)
@@ -301,16 +307,16 @@ def test_a_review_child_goes_only_to_a_device_that_runs_the_program(
     assert keys.rows("SELECT reason FROM hub.review2_fallback") == [("no_device",)]
 
 
+@pytest.mark.parametrize("reads", [False, True], ids=["older-runner", "child-program"])
 @pytest.mark.parametrize("case", ["moves", "no_move", "bound"])
-def test_a_review_child_never_stays_on_its_parents_device(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str
+def test_a_review_child_stays_with_its_parent_only_where_the_runner_starts_its_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, case: str, reads: bool
 ) -> None:
-    """ADR-1882, amendment "the reviewer never starts on its parent's device" of 2026-12-21: the parent's runner would
-    start a child kept with it from the registration answer, which names no program - the task's program on the
-    reviewer's model, refused `model_not_served`. So while only the parent's device runs the second program (with room,
-    and also when it takes no remote child), and for a task whose children stay with their parent (a test workgroup,
-    ADR-112) even while another device runs it, no child of the second program exists: the reviewer runs the base's
-    model instead (ADR-1882 amendment of 2026-12-23, reason `no_device`)."""
+    """ADR-1882, second amendment of 2026-12-29: while only the parent's device runs the second program, the reviewer
+    starts there from the registration answer, which names its program and model - also when that device takes no remote
+    child. An older runner would start the first program on the reviewer's model (`model_not_served`), and the one VM of
+    a test workgroup's task (ADR-112) holds the task's program alone, whatever the runner reads: there no child of the
+    second program exists, and the reviewer runs the base's model instead (reason `no_device`)."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
@@ -324,21 +330,33 @@ def test_a_review_child_never_stays_on_its_parents_device(
             _desk(keys).wg,
             keys.bill.scene.admin.id,
         )
+    if reads:
+        keys.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", CHILD_PROGRAM, keys.device.id
+        )
     _desk(keys).set_capacity(keys.device, ROOM)
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
-    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
-    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
-    assert keys.rows("SELECT reason FROM hub.review2_fallback") == [("no_device",)]
+    stays = reads and case != "bound"
+    [(model, device)] = keys.rows("SELECT requested_model, device_id::text FROM hub.session WHERE id = %s", child)
+    assert model == (ASTRA if stays else FABLE)
+    own = keys.rows("SELECT agent_program, model_id FROM hub.session_combination")
+    assert own == ([(CODEX, ASTRA)] if stays else [])
+    assert keys.rows("SELECT reason FROM hub.review2_fallback") == ([] if stays else [("no_device",)])
+    if stays:
+        assert device == keys.device.id
+        assert "child_elsewhere" not in answer
+        named = answer["child_program"]
+        assert (named["agent_program"], named["program"]["model_id"]) == (CODEX, ASTRA)
+        assert _order(keys, child)[:2] == ("subscription", "own")
     # an ordinary child of the task is placed as before
     operation, _answer = _review(ops, session, FABLE)
     assert ops.operation(operation)[:2] == ("accepted", None)
 
 
 def _kept_with_parent(keys: Keys, child: str) -> None:
-    """The review child as a hub before the ADR-1882 amendment "the reviewer never starts on its parent's device" of
-    2026-12-21 placed it: on its parent's device."""
+    """The review child placed on its parent's device, as with a runner that announced `child.program`."""
     keys.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", keys.device.id, child)
 
 
@@ -375,17 +393,18 @@ def _closed(keys: Keys, device: Any, *, closed: bool = True) -> None:
 
 
 def _refused_review_child(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False, closed: bool = False
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False, closed: bool = False, beside: bool = False
 ) -> tuple[str, str, str, Any]:
-    """A review child of the second program placed with its parent (by a hub before the ADR-1882 amendment "the
-    reviewer never starts on its parent's device", `_kept_with_parent`), whose device refuses it for lack of capacity
-    (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`); the other device (`issuer`) is
+    """A review child of the second program placed with its parent (`_kept_with_parent`), whose device refuses it for
+    lack of capacity (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`), and the
+    parent's takes one placed later only with `beside` (`subagent.beside`); the other device (`issuer`) is
     online with room for a child, runs the second program only with `runs` and is `closed` for new sessions. Task,
     parent, refused child, the other device."""
     task, session, child, _ops = _child(keys, monkeypatch)
     _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer
-    _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
+    later = (SUBAGENT_BESIDE,) if beside else ()
+    _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME, *later)
     _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, *([CODEX_RUNTIME] if runs else []))
     room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
     desk.online(other, room)
@@ -402,11 +421,12 @@ def _refused_review_child(
 def test_a_refused_review_child_falls_back_when_no_device_could_ever_start_the_attempt(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1882 amendment of 2026-12-23: while no other device announces the second program's runtime, the next attempt
-    of a refused review child (`agent_hub.sessions.child_retry.startable`) never waits without a device - it is an
-    ordinary child of the task on the base's model, placed as any attempt, and the task keeps the fallback `no_device`;
-    the task keeps its pin. The attempt and its fallback choose from candidates read once, without the disk
-    reservations `load.refreshed` reads after the placement lock (ADR-1191)."""
+    """ADR-1882 amendment of 2026-12-23: while no other device announces the second program's runtime and the parent's
+    takes no child placed later, the next attempt of a refused review child
+    (`agent_hub.sessions.child_retry.startable`) never waits without a device - it is an ordinary child of the task on
+    the base's model, placed as any attempt, and the task keeps the fallback `no_device`; the task keeps its pin. The
+    attempt and its fallback choose from candidates read once, without the disk reservations `load.refreshed` reads
+    after the placement lock (ADR-1191)."""
     reads: list[bool] = []
     within: list[list[bool]] = []
     inputs, start = load.inputs, child_retry.start
@@ -434,6 +454,28 @@ def test_a_refused_review_child_falls_back_when_no_device_could_ever_start_the_a
     assert keys.rows("SELECT reason, model FROM hub.review2_fallback WHERE task_id = %s", task) == [
         ("no_device", FABLE)
     ]
+
+
+def test_a_refused_review_child_waits_for_its_parents_device_while_that_one_alone_runs_its_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882, second amendment of 2026-12-29: the parent's device runs the second program and takes a child placed
+    later (`subagent.beside`), so the next attempt keeps the preferred model and waits for it like any other child; no
+    fallback is kept. It starts there as soon as the device has room."""
+    from agent_hub.scheduler import jobs  # noqa: PLC0415
+
+    task, _session, child, _other = _refused_review_child(keys, monkeypatch, beside=True)
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device is None
+    combination = "SELECT agent_program, model_id FROM hub.session_combination WHERE session_id = %s"
+    assert keys.rows(combination, attempt) == [(CODEX, ASTRA)]
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == []
+    keys.hub.clock.advance(1)
+    _desk(keys).online(keys.device, ROOM)
+    _desk(keys).set_capacity(keys.device, ROOM)
+    jobs.sweep(keys.hub.app.state.hub)
+    assert _attempts_of(keys, child) == [(attempt, keys.device.id)]
+    assert keys.rows(combination, attempt) == [(CODEX, ASTRA)]
 
 
 def test_a_refused_review_child_keeps_its_model_and_waits_for_a_closed_device_of_its_program(
@@ -465,7 +507,6 @@ def test_a_waiting_review_child_goes_to_its_parents_device_once_that_takes_one_p
     """ADR-2928: a review child that waits for a closed device of its program is placed on its parent's device as soon
     as that has room, with its own combination, which the runner reads in its device state - only with a runner that
     announced `subagent.beside`. While it waits it names why (`state_reason`)."""
-    from agent_hub.device.features import SUBAGENT_BESIDE  # noqa: PLC0415
     from agent_hub.scheduler import jobs  # noqa: PLC0415
 
     _task, _session, child, _other = _refused_review_child(keys, monkeypatch, runs=True, closed=True)
