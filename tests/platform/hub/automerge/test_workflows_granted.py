@@ -10,10 +10,11 @@ The job compares with nothing it saw before (Review 2 of #4187 at 3a67f86b): eve
 ended before a kept verification showing the grant, at most once per verification, so a revocation and grant between two
 passes, a token exchange GitHub refused between two verifications that both show the grant, a restart of the hub, a
 failed pass and a failed later page leave no refusal undecided, and a refusal GitHub repeats while the grant says
-`write` is decided again once per newer verification; it counts nothing towards `store.MAX_REFUSALS`, so it never stops
-the link (Review 2 of #4187 at 0e71c55e, finding 1b). Red at 3a67f86b: the job only acted on
-a change of the grant it saw (`jobs._SEEN`), so those heads stayed refused for good, and a failed second page woke
-nothing.
+`write` is decided again once per newer verification, until `store.MAX_REFUSALS` of the head stop the link (Review 2
+of #4187 at 515e2272, hint 7). The placeholder is kept only where the hub watches the grant (`policy.grant_watched`,
+finding 2), and a link another transaction holds is skipped for the next pass (finding 3). Red at 3a67f86b: the job only
+acted on a change of the grant it saw (`jobs._SEEN`), so those heads stayed refused for good, and a failed second page
+woke nothing.
 
 Every pass here is the job's real pass (`jobs.verify`, with a provider of the test), its wake the real one up to the
 loop of the woken job (`fresh_memory`), and the hub's next decision after it keeps what the hub remembers as the job's
@@ -25,7 +26,6 @@ import asyncio
 import contextlib
 import importlib
 import threading
-import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -73,9 +73,12 @@ class Loop:
 
 
 @pytest.fixture(autouse=True)
-def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+def fresh_memory(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[list[str]]:
     """The jobs the hub's decisions wake run in this process (`job_runner._LOOPS`), so every wake is the real one
-    (`hubdecide.again`, `hubdecide.wake_writers`, `agent_hub.jobs.wake`) and its effect is seen (`WAKES`)."""
+    (`hubdecide.again`, `hubdecide.wake_writers`, `agent_hub.jobs.wake`) and its effect is seen (`WAKES`). The hub of
+    a test starts first: its start without a token source names the grant unwatched (`app._merging_stopped`)."""
+    if "checkpoints" in request.fixturenames:
+        request.getfixturevalue("checkpoints")
     woken: list[str] = []
     WOKEN[0] = woken
     WAKES.clear()
@@ -84,10 +87,12 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         loop: Any = Loop(name, woken)  # stands in for the job's event loop
         monkeypatch.setitem(job_runner._LOOPS, name, (loop, WAKES[name]))
     hubdecide.WAITING.clear()
+    policy.set_grant_watched(True)  # the shared provider's job watches the grant, as on the hub that runs it
     yield woken
     hubdecide.WAITING.clear()
     told.TOLD.clear()
     policy.set_hand_over(False)
+    policy.set_grant_watched(False)
     policy.configure()
 
 
@@ -229,7 +234,8 @@ def test_a_grant_orders_the_refused_head_again_once_with_the_same_facts(
     ordered(checkpoints, workflows)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     before, (_state, _reason, refusals, key) = kept_facts(checkpoints), kept_state(checkpoints)
-    assert (refusals, key is not None) == (0, True)  # a refusal about the installation counts nothing against the head
+    # counted like every refusal, waiting for a new head or the grant
+    assert (refusals, key) == (1, store.LACKING_FACTS)
     # the lack known: nothing moves, nothing is woken
     assert verified(checkpoints, None, at(checkpoints, 2)) == []
     nothing_again(checkpoints)
@@ -243,7 +249,7 @@ def test_a_grant_orders_the_refused_head_again_once_with_the_same_facts(
     # the wake of the job's real pass (`hubdecide.again`): due now
     assert [entry.until for entry in hubdecide.WAITING.values()] == [None]
     assert WAKES[hubdecide.JOB].is_set()  # the real wake ended the wait of the sweep (`agent_hub.jobs.wake`)
-    assert kept_state(checkpoints) == ("waiting", "refused", 0, None)  # only its facts key; no refusal counted
+    assert kept_state(checkpoints) == ("waiting", "refused", 1, None)  # only its facts key; the refusal stays counted
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]  # the end stays
     assert kept_facts(checkpoints) == before  # the same head and the same kept facts
@@ -346,15 +352,15 @@ def test_a_refusal_between_two_passes_that_both_show_the_grant_is_decided_again(
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 
 
-def test_a_refusal_github_repeats_while_the_grant_says_write_is_decided_once_per_verification_and_never_stops(
+def test_a_refusal_github_repeats_while_the_grant_says_write_stops_the_head_after_max_refusals(
     checkpoints: Checkpoints,
 ) -> None:
-    """Review 2 of #4187 at 0e71c55e, finding 1b: GitHub keeps refusing a head while every verification shows the
-    grant. The refusal says something about the installation, not about the head, so it counts nothing towards
-    `MAX_REFUSALS` and never stops the link: each refusal is decided again by the first verification after it, once - a
-    second pass on the same verification and passes while the grant is missing order nothing, which is the pause -,
-    and every attempt is a new request written at most once. Red at 0e71c55e: the third refusal stopped the link for
-    ever, also when GitHub had revoked the grant during a listing and granted it again later."""
+    """Review 2 of #4187 at 515e2272, hint 7: GitHub keeps refusing a head while every verification shows the grant.
+    Each refusal is decided again by the first verification after it, once - a second pass on the same verification and
+    passes while the grant is missing order nothing, which is the pause -, and every attempt is a new request written
+    at most once; but each refusal counts towards `MAX_REFUSALS`, so the head stops after three and the task is told,
+    instead of an order and a notice after each verification without end. Red at 515e2272: such a refusal counted
+    nothing, and the head was ordered again after every verification, 12 times an hour, for good."""
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     for minutes in (2, 3):
@@ -362,20 +368,38 @@ def test_a_refusal_github_repeats_while_the_grant_says_write_is_decided_once_per
         nothing_again(checkpoints)
     assert verified(checkpoints, "write", at(checkpoints, 4)) == [hubdecide.JOB]
     ordered_again(checkpoints)
-    for attempt in range(store.MAX_REFUSALS + 1):
-        minutes = 5 + 2 * attempt
+    for attempt in range(2, store.MAX_REFUSALS):
+        minutes = 3 + 2 * attempt
         refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, minutes))  # GitHub refuses again
-        assert kept_state(checkpoints)[:3] == ("waiting", "refused", 0)
+        assert kept_state(checkpoints) == ("waiting", "refused", attempt, store.LACKING_FACTS)
         assert verified(checkpoints, "write", at(checkpoints, minutes - 1)) == []  # the same verification: the pause
         nothing_again(checkpoints)
         assert verified(checkpoints, "write", at(checkpoints, minutes + 1)) == [hubdecide.JOB]  # the next one
         ordered_again(checkpoints)
-    assert requests_of(checkpoints) == [
-        *[("refused", policy.WORKFLOWS_REFUSED)] * (store.MAX_REFUSALS + 2),
-        ("queued", None),
-    ]
-    refused(checkpoints, "github_refused", at(checkpoints, 20))  # a refusal for another reason still counts
-    assert kept_state(checkpoints)[:3] == ("waiting", "refused", 1)
+    ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 20))  # the third refusal of the head
+    assert hub_pass(checkpoints) == 0
+    assert kept_state(checkpoints)[:3] == ("stopped", "stopped", store.MAX_REFUSALS)
+    for minutes in (21, 22):  # a stopped link is never decided again by a verification
+        assert verified(checkpoints, "write", at(checkpoints, minutes)) == []
+        nothing_again(checkpoints)
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED)] * store.MAX_REFUSALS
+
+
+def test_without_a_watched_grant_new_facts_order_the_refused_head_again(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4187 at 515e2272, finding 2: the organization's own installation is the writer (`writer=yes`, no
+    shared provider), so no job watches the grant of `workflows` (`policy.grant_watched`). A refusal for it keeps the
+    facts of its attempt, not `store.LACKING_FACTS`, so new facts of the same head - here after the organization
+    granted the permission and develop moved - order it again, as before #4187. Red at 515e2272: the refusal kept the
+    placeholder, whose clearing job ends without a provider, and the head waited `refused` for good."""
+    policy.set_grant_watched(False)
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    (_state, _reason, refusals, key) = kept_state(checkpoints)
+    assert (refusals, key not in (None, store.LACKING_FACTS)) == (1, True)  # the facts of the attempt, counted
+    finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True, "facts_key": "E" * 42 + "A"}))  # new facts of the head
+    hubdecide.WAITING.clear()
+    ordered_again(checkpoints)
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 
 
 def refusals_audited(checkpoints: Checkpoints) -> int:
@@ -387,9 +411,9 @@ def refusals_audited(checkpoints: Checkpoints) -> int:
 
 
 def test_new_facts_of_the_same_head_order_nothing_while_the_permission_is_missing(checkpoints: Checkpoints) -> None:
-    """Review 1 of #4187 at f012c1f7: the refusal for the missing permission `workflows` counts nothing towards
-    `MAX_REFUSALS`, so new facts of the same head - develop moves, and the comparison of the base is part of the facts
-    key - must not order it again either: one attempt, one refusal told, however often develop moves while the
+    """Review 1 of #4187 at f012c1f7: while the hub watches the grant, new facts of the same head - develop moves, and
+    the comparison of the base is part of the facts key - must not order a refusal for the missing permission
+    `workflows` again: one attempt, one refusal told, however often develop moves while the
     permission is missing; once a verification shows the grant, the head is ordered again. Red at f012c1f7: every
     move of develop ordered the head again, GitHub refused it again, and the task heard one more `refused`, without an
     end."""
@@ -399,7 +423,7 @@ def test_new_facts_of_the_same_head_order_nothing_while_the_permission_is_missin
         # develop moved: the same head with new facts (`support.kept_facts` keys the test's facts key with them)
         finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True, "facts_key": f"{'D' * 41}{moved}A"}))
         nothing_again(checkpoints)
-        assert kept_state(checkpoints)[:3] == ("waiting", "refused", 0)
+        assert kept_state(checkpoints)[:3] == ("waiting", "refused", 1)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED)]
     assert refusals_audited(checkpoints) == 1
     assert verified(checkpoints, "write", at(checkpoints, 5)) == [hubdecide.JOB]
@@ -520,46 +544,73 @@ def test_a_failed_second_page_still_wakes_the_states_the_first_changed(
     assert cleared == 2
 
 
-def test_a_link_left_alone_under_its_lock_ends_no_run_early(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A statement whose links were all left alone under their lock (their row changed while it waited) changed none,
-    but more refusals follow: the run goes on after the last request it found and decides them, and ends when a
-    statement finds fewer than `PER_STATEMENT`. Red before: the run ended at the first statement that changed none."""
-    ordered(checkpoints)
-    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
-    second_link(checkpoints)
-    monkeypatch.setattr(granted, "PER_STATEMENT", 1)  # one link per statement: the first finds only the locked one
-    desk = checkpoints.outbox.desk
-    [(first, other)] = desk.rows(
+def links_in_order(checkpoints: Checkpoints) -> tuple[str, str]:
+    """The tags of the two links in the order the run probes their requests (the partial index's)."""
+    [(first, other)] = checkpoints.outbox.desk.rows(
         "SELECT (array_agg(s.tag ORDER BY m.wg_id, m.idempotency_key))[1],"
         " (array_agg(s.tag ORDER BY m.wg_id, m.idempotency_key))[2] FROM hub.merge_request m"
         " JOIN hub.auto_merge_state s ON s.wg_id = m.wg_id AND textcat('auto-', s.ordered::text) = m.idempotency_key"
     )
+    return str(first), str(other)
+
+
+def run_beside(checkpoints: Checkpoints, grant: datetime) -> tuple[threading.Thread, list[granted.Run | Exception]]:
+    """`decide_again` started in a thread of its own with the grant at `grant`; its result or its failure."""
     done: list[granted.Run | Exception] = []
 
     def run() -> None:
         try:
-            done.append(granted.decide_again(desk.hub.pool, {ACCOUNT: at(checkpoints, 2)}))
-        except Exception as failed:  # reported by the assertion below
+            done.append(granted.decide_again(checkpoints.outbox.desk.hub.pool, {ACCOUNT: grant}))
+        except Exception as failed:  # reported by the assertion of the caller
             done.append(failed)
 
     worker = threading.Thread(target=run, name="decide_again")
+    worker.start()
+    return worker, done
+
+
+def test_a_link_another_transaction_holds_is_skipped_and_taken_by_the_next_pass(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4187 at 515e2272, finding 3: a report holds the row of a matching link locked (here for as long as
+    the run takes) while it keeps the facts of the refusal. The run never waits for it: it skips that link, goes on
+    after the last request it probed, decides the second link, and ends; the next pass, once the lock is gone, decides
+    the skipped one. Red at 515e2272: the statement waited for the lock (`FOR UPDATE` without `SKIP LOCKED`), so a row
+    held for 120 ms made one statement take over 100 ms, and here the run never ended while the lock stood."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    second_link(checkpoints)
+    monkeypatch.setattr(granted, "PER_STATEMENT", 1)  # one link per statement: the first finds only the held one
+    desk = checkpoints.outbox.desk
+    first, other = links_in_order(checkpoints)
     with owner.transaction():
-        # a report changes the first link meanwhile (its attempt outdated: no facts of a refusal kept); the run's first
-        # statement finds it and waits for its lock
-        owner.execute("UPDATE hub.auto_merge_state SET reason = 'outdated', facts_key = NULL WHERE tag = %s", (first,))
-        worker.start()
-        # pg_locks is read live; pg_stat_activity would stay as it was first read in this transaction
-        blocking = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND %s = ANY(pg_blocking_pids(pid)))"
-        deadline = time.monotonic() + 10
-        while owner.execute(blocking, (owner.info.backend_pid,)).fetchone() != (True,):
-            assert time.monotonic() < deadline, "the run never waited for the lock of the first link"
-            time.sleep(0.001)
-    worker.join(10)
-    assert done == [granted.Run(1, False)]  # the first link left alone under its lock, the second decided again
-    rows = desk.rows("SELECT tag, reason FROM hub.auto_merge_state")
-    reasons = {row[0]: row[1] for row in rows}
+        owner.execute("SELECT 1 FROM hub.auto_merge_state WHERE tag = %s FOR UPDATE", (first,))  # held, unchanged
+        worker, done = run_beside(checkpoints, at(checkpoints, 2))
+        worker.join(5)
+        assert not worker.is_alive(), "the run waited for the lock of the held link"
+        assert done == [granted.Run(1, False)]  # the held link skipped, the second decided again
+    keys = {row[0]: row[1] for row in desk.rows("SELECT tag, facts_key FROM hub.auto_merge_state")}
+    assert (keys[first] is not None, keys[other]) == (True, None)
+    assert granted.decide_again(desk.hub.pool, {ACCOUNT: at(checkpoints, 3)}) == granted.Run(1, False)  # the next pass
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_state WHERE facts_key IS NULL") == [(2,)]
+
+
+def test_a_link_changed_before_the_run_locks_it_is_left_alone_and_ends_no_run_early(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A statement whose links all changed before it locked them (a report took an outdated attempt: no facts of a
+    refusal kept) changed none, but more refusals follow: the run goes on after the last request it probed and decides
+    them, and ends when a statement finds fewer than `PER_STATEMENT`. Red before: the run ended at the first statement
+    that changed none."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    second_link(checkpoints)
+    monkeypatch.setattr(granted, "PER_STATEMENT", 1)  # one link per statement: the first finds only the changed one
+    desk = checkpoints.outbox.desk
+    first, other = links_in_order(checkpoints)
+    desk.execute("UPDATE hub.auto_merge_state SET reason = 'outdated', facts_key = NULL WHERE tag = %s", first)
+    assert granted.decide_again(desk.hub.pool, {ACCOUNT: at(checkpoints, 2)}) == granted.Run(1, False)
+    reasons = {row[0]: row[1] for row in desk.rows("SELECT tag, reason FROM hub.auto_merge_state")}
     assert reasons == {first: "outdated", other: "refused"}
     [(cleared,)] = desk.rows("SELECT tag FROM hub.auto_merge_state WHERE facts_key IS NULL AND reason = 'refused'")
     assert cleared == other
@@ -599,7 +650,7 @@ def test_a_refusal_behind_a_later_report_is_decided_again(checkpoints: Checkpoin
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET reason = 'checks'")  # the report not read yet
     assert verified(checkpoints, "write", at(checkpoints, 2)) == [hubdecide.JOB]
-    assert kept_state(checkpoints) == ("waiting", "checks", 0, None)
+    assert kept_state(checkpoints) == ("waiting", "checks", 1, None)
     ordered_again(checkpoints)  # the same facts again: ordered
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 

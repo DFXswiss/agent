@@ -21,18 +21,22 @@ attempt has (`store._outcome`): the next decision of the link orders again on th
 next pass finds it waiting. Nothing else is touched: no other refusal, no attempt that is open or handed over (its
 request stays in the queue), no stopped link, no facts key of any other state, no request a person made (origin `api`)
 and no request of the merge coordinator (origin `coordinator`).
-A refusal for the missing permission `workflows` says something about the installation, not about the head: it counts
-nothing towards `store.MAX_REFUSALS` (`store.Outcome.lacking`, Review 2 of #4187 at 0e71c55e), so it never stops a
-link - GitHub may revoke the grant while a verification lists the repositories and grant it again later -, and while
-the permission is missing nothing but a new head orders the link again, so the task is told of it once.
+The states wait so only where the hub watches the grant (`merging.policy.grant_watched`: the executor writes through
+the shared provider, whose job runs this module); with the organization's own installation as the writer a refusal
+for the permission keeps its facts and new facts order it again (`store._executed`, Review 2 of #4187 at 515e2272).
+While the permission is missing nothing but a new head orders the link again, so the task is told of it once. Such a
+refusal counts towards `store.MAX_REFUSALS` like every refusal (Review 2 of #4187 at 515e2272): a GitHub that keeps
+refusing while every verification shows the grant stops the head after three refusals and the task is told, instead
+of an order after each verification without end.
 
 At most once per verification, without any memory of the job: a cleared state no longer matches, and the next attempt
 is ordered only after the run that cleared it, so its refusal ends after the verification the run used and waits for a
 newer one. The time of a verification is the moment before GitHub was asked for the installation's permissions
 (`Verified.at`, `Further.at`), so a refusal after a revocation during the rest of that check never looks older than it.
 A refusal GitHub repeats while the verifications say `write` is so decided again at most once per pass of the job
-(`jobs.INTERVAL_SECONDS`, 12 per hour), which is the pause; each attempt is a new request the executor writes at most
-once, and a refusal wrote nothing. A start of the hub, a failed or partial pass, a
+(`jobs.INTERVAL_SECONDS`), which is the pause, and at most until `store.MAX_REFUSALS` of the head stop the link; each
+attempt is a new request the executor writes at most once, and a refusal wrote nothing. A start of the hub, a failed
+or partial pass, a
 failed later page or a revocation and grant between two passes need nothing of their own: the next verification that
 shows the grant decides every refusal before it.
 
@@ -43,11 +47,13 @@ plan to it). No index names a column the decisions change on their links except 
 stay updates within their page (HOT). It reads at most `PER_STATEMENT` rows of that partial index per statement and
 filters them only afterwards, so neither a long history of refusals decided before nor the refusals of other accounts
 ever make one statement read more; it locks the
-states it changes in the order of their keys, as a report does (`store._LOCKED_MANY`), so the two never wait for each
-other in a cycle; a link whose row changed meanwhile is checked again under its lock and left alone. The next statement
-goes on after the last request the one before probed (`_REFUSED_AFTER`), so neither a link left alone nor a page of
-refusals without a link ends a run early, and none is probed twice. It runs in the job, never in a request path
-(ADR-1191).
+states it changes in the order of their keys, as a report does (`store._LOCKED_MANY`), and skips a state another
+transaction holds locked (`SKIP LOCKED`), so the statement never waits for a report - each statement stays at or below
+100 ms also while a report holds a matching row (ADR-1191, Review 2 of #4187 at 515e2272) -, and the next pass of the
+job takes the skipped state, which still matches: a run decides nothing twice and loses nothing. A link whose row
+changed meanwhile is checked again under its lock and left alone. The next statement goes on after the last request
+the one before probed (`_REFUSED_AFTER`), so neither a link left alone or skipped nor a page of refusals without a link
+ends a run early, and none is probed twice. It runs in the job, never in a request path (ADR-1191).
 """
 
 from __future__ import annotations
@@ -79,7 +85,7 @@ _STATEMENT = (
     " locked AS (SELECT s.wg_id, s.epoch, s.tag, found.granted FROM hub.auto_merge_state s"
     " JOIN found ON s.wg_id = found.wg_id AND s.epoch = found.epoch AND s.tag = found.tag"
     " WHERE found.state = 'waiting' AND s.ordered = found.ordered AND s.state = 'waiting' AND s.facts_key IS NOT NULL"
-    ' ORDER BY s.wg_id, s.epoch, s.tag COLLATE "C" FOR UPDATE OF s),'
+    ' ORDER BY s.wg_id, s.epoch, s.tag COLLATE "C" FOR UPDATE OF s SKIP LOCKED),'
     " changed AS (UPDATE hub.auto_merge_state s"
     " SET facts_key = NULL, updated_at = GREATEST(s.updated_at, locked.granted)"
     " FROM locked"
@@ -95,7 +101,8 @@ refused for the missing permission, exactly the rows of the partial index (`prob
 of those of the accounts' repositories and auto-merge's origins that ended before the verification of their account
 that shows the grant (`matching`, `accounts` and `granted` paired by position) the link
 whose last attempt each was, when that link waits with the facts of the refusal (whatever reason a later report shows)
-or is still `merging`; the facts key of the waiting ones cleared under their lock. One row: how many requests it
+or is still `merging`; the facts key of the waiting ones cleared under their lock, a state another transaction holds
+locked skipped for the next pass (`SKIP LOCKED`, module docstring). One row: how many requests it
 probed, how many states it changed, whether a link is still `merging` on such a request, and the key of the last
 request it probed (`Step`)."""
 _REFUSED = _STATEMENT.replace("<after>", "")
@@ -157,9 +164,10 @@ def decide_again(pool: Any, grants: Mapping[str, datetime]) -> Run:
 
     Each statement goes on after the last request the statement before probed, in the order of the partial index, and
     the run ends when a statement probed fewer than `PER_STATEMENT`: nothing more is left. So neither a link left alone
-    under its lock nor a long history of refusals decided before or of other accounts ends a run early or makes one
-    statement read more than `PER_STATEMENT` requests, and the run never probes the same request twice: it ends after
-    one statement per `PER_STATEMENT` rows of the partial index and one more."""
+    under its lock or skipped while another transaction holds it (the next pass takes it) nor a long history of
+    refusals decided before or of other accounts ends a run early or makes one statement read more than
+    `PER_STATEMENT` requests, and the run never probes the same request twice: it ends after one statement per
+    `PER_STATEMENT` rows of the partial index and one more."""
     paired = sorted({account.lower(): since for account, since in grants.items()}.items())
     values = {
         "accounts": [account for account, _since in paired],

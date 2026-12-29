@@ -48,9 +48,18 @@
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
-  A refusal of GitHub is recorded `refused` only after the same read, on the first attempt too, since a late earlier
-  write is refused again and an enqueue GitHub merged before the writer's settling read looks refused; a read that
-  fails leaves it unclear.
+  A refusal reads nothing at GitHub (KONZEPT E-93 points 3 and 8, Review 2 of #4187 at 515e2272): no read where no
+  write was sent, and none after the write. A refusal that cannot hide a merge - the first attempt, and an answer that
+  is GitHub's definite refusal of the write just sent or a refusal before any write - is recorded at once. One that may
+  hide a merge (`_unsettled`: an earlier write of the request may still have merged, or the answer to a sent enqueue
+  was unclear and GitHub's queue no longer held it, `queue_refused`) is decided by the hub's own facts alone, as
+  `agent_hub.personacts.settle` decides a person's merge: the reader's row merged at exactly the pinned head and the
+  mirror of GitHub's deliveries with its merge commit (`_MERGED_KNOWN`) end it `merged`; until they do it waits
+  `queued` with `UNCONFIRMED` (no attempt, no write, looked at in the executor's passes, `_unconfirmed_waits`), and
+  only after `CONFIRM_SECONDS` without them is the refusal recorded where the facts show the pull request not merged
+  at its head - else `failed` (`MERGE_UNCONFIRMED`): the reader shows the merge and the mirror never names its commit,
+  or the hub keeps no facts of the pull request (`_OUTSIDE_MERGED_KNOWN`), so a merge it cannot rule out is never
+  recorded as refused.
   The write carries the kept fact whether exactly the pinned head changes a workflow file (`scoped`: yes, no or not
   known): the writer asks for the permission `workflows` for yes and not known, and a merge that lacks it ends
   `refused` with `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
@@ -155,6 +164,38 @@ BLOCKER = re.compile(r"[a-z][a-z0-9_]{0,39}")
 """The form of one code of `blockers` (migration `20261219171500_merge_request_blockers`)."""
 UNWRITTEN = "writer_unavailable"
 """The reason of a request the writer could not even begin (its token did not come): back without an attempt."""
+MERGE_UNCONFIRMED = "merge_unconfirmed"
+UNCONFIRMED: dict[str, str] = {
+    "github_refused": MERGE_UNCONFIRMED,
+    policy.WORKFLOWS_REFUSED: "merge_unconfirmed_workflows",
+}
+"""The reason a request waits with after a refusal that may hide a merge (`_unsettled`), by the reason the refusal
+would be recorded with: queued, no attempt, decided by the hub's facts alone (module docstring, "One write")."""
+UNCONFIRMED_ENDS = {waiting: ended for ended, waiting in UNCONFIRMED.items()}
+"""The reason each waiting reason of `UNCONFIRMED` is recorded with once `CONFIRM_SECONDS` passed without a merge."""
+CONFIRM_SECONDS = 600
+"""How long a refusal that may hide a merge waits for the hub's facts of the pull request (`_MERGED_KNOWN`) at most,
+from its refusal; a merge's delivery reaches the hub within seconds (`agent_hub.personacts.settle.UNCLEAR` alike)."""
+UNSETTLED_CODES = frozenset({"queue_refused"})
+"""The writer's refusals that follow a sent write whose answer was unclear (`github_writer.AppWriter._settled`): GitHub
+may have merged the queue entry before the writer's read, so the refusal may hide a merge."""
+_MERGED_KNOWN = (
+    "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha FROM hub.core_repo r"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = p.number AND g.merged"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = %(head)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""Whether the hub's own facts show the pull request merged at exactly the pinned head, and the merge commit the mirror
+of GitHub's deliveries names (KONZEPT E-93 point 8, `agent_hub.personacts.settle.DUE` alike): the unique name of a
+listed `hub.core_repo`, the unique key of `hub.core_pull` and of `hub.gh_pull`, at most one row; no read of GitHub."""
+_OUTSIDE_MERGED_KNOWN = (
+    "SELECT state = 'merged' AND head_sha = %(head)s, NULL::text FROM hub.pull_record_pull"
+    " WHERE org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND state IS NOT NULL"
+)
+"""`_MERGED_KNOWN` of a request of origin `requests.OUTSIDE`: the state the hub's own read of a pull request outside
+the core repositories keeps (`requests.OUTSIDE_PULL`, `pull_record_pull_key`, at most one row); no mirror names its
+merge commit, so such a merge is never confirmed `merged` by the facts - after `CONFIRM_SECONDS` it ends `failed`."""
 _EXPIRED = (
     "UPDATE hub.merge_request SET attempts = least(attempts + 1, 10), lease_until = NULL, claim_id = NULL,"
     " updated_at = %(now)s, state = 'queued',"
@@ -441,11 +482,11 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
                     f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
                 ).fetchone()
                 return cast(tuple[Any, ...], looked)
-            if not _still_pending(connection, row, now):
+            if not _still_pending(connection, row, now) and not _unconfirmed_waits(connection, row, now):
                 return _running(connection, row, now)
-            # no fresh facts of its head yet: only `looked_at` moves (a bump column - no version, no audit), so it is no
-            # longer due and the next request of the base is taken in the same pass (Review 2 of #2043: a waiting
-            # request held back every younger one of its base)
+            # no fresh facts of its head yet, or no facts that settle a refusal that may hide a merge: only `looked_at`
+            # moves (a bump column - no version, no audit), so it is no longer due and the next request of the base is
+            # taken in the same pass (Review 2 of #2043: a waiting request held back every younger one of its base)
             connection.execute(
                 "UPDATE hub.merge_request SET looked_at = %s WHERE id = %s",
                 (now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS), row[ID]),
@@ -508,6 +549,32 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)
     return not fresh or (row[ORIGIN] == release_text.ORIGIN and release_gate.unseen(connection, row, now))
+
+
+def _merge_known(connection: Connection, row: tuple[Any, ...]) -> tuple[bool | None, str | None]:
+    """Whether the hub's own facts show the request's pull request merged at exactly its pinned head - None when the
+    hub keeps no facts of the pull request at all, so they can say neither -, and the merge commit the mirror names for
+    it (`_MERGED_KNOWN`, `_OUTSIDE_MERGED_KNOWN`; None while the mirror names none)."""
+    keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD]}
+    statement = _OUTSIDE_MERGED_KNOWN if row[ORIGIN] == requests.OUTSIDE else _MERGED_KNOWN
+    found = connection.execute(statement, keys).fetchone()
+    if found is None:
+        return None, None
+    if found[0] is not True:
+        return False, None
+    return True, found[1]
+
+
+def _unconfirmed_waits(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
+    """A request that waits after a refusal that may hide a merge (`UNCONFIRMED`) is not claimed while the hub's facts
+    settle nothing yet: no merge commit known, no cancel, and less than `CONFIRM_SECONDS` since its refusal. Anything
+    else claims it, and `_confirmed` settles it."""
+    if row[REASON] not in UNCONFIRMED_ENDS or row[CANCEL]:
+        return False
+    if cast(datetime, row[UPDATED]) <= now - timedelta(seconds=CONFIRM_SECONDS):
+        return False
+    merged, sha = _merge_known(connection, row)
+    return not (merged and sha is not None)
 
 
 def _review_limit(review: release_review.Review) -> int:
@@ -972,6 +1039,8 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     waits or was left."""
     if row[STATE] == "queued":
         return _look(pool, clock, row, assessor, writer)
+    if row[REASON] in UNCONFIRMED_ENDS:  # a refusal that may hide a merge: the hub's facts settle it, never a write
+        return _confirmed(pool, clock, row)
     request = pinned(row)
     if request.attempts > 0:
         done = _retried(pool, clock, row, writer)
@@ -990,42 +1059,103 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
         written = writer.merge(scoped(pool, row), cast(str, assessment.method))
     except WriterError:  # the writer could not begin (its token did not come): nothing was written
         written = Written(UNWRITTEN)
-    return _record(pool, clock, row, writer, written)
+    return _record(pool, clock, row, written)
 
 
-def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
-    """Record the writer's answer: `merged`; for a refusal first the read of the pull request's merge state, on the
-    first attempt too - an earlier unclear write of this request, or an enqueue GitHub took and merged before the
-    writer's settling read (Review 2 of #4187 at 0e71c55e), may have merged it; a read that fails makes it unclear -,
-    else `refused` (`github_refused`, `queue_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows`
-    is missing); back to `queued` after an unclear one (one more attempt, read before the next write: `_retried`) and
-    after an enqueue (`ENQUEUED`, none)."""
+def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], written: Written) -> str:
+    """Record the writer's answer: `merged`; a refusal with no read of GitHub (module docstring, "One write"): at once
+    where it cannot hide a merge, else by the hub's own facts (`_unsettled`, `_unconfirmed`) - `refused`
+    (`github_refused`, also for `queue_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows` is
+    missing); back to `queued` after an unclear one (one more attempt: `_retried`) and after an enqueue (`ENQUEUED`,
+    none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
     out_of_scope = written.outcome == "refused" and written.code == SCOPE_REFUSED
-    if written.outcome == "refused" and not out_of_scope:
-        try:
-            sha = writer.merged_at(pinned(row))  # never a refusal recorded for a pull request GitHub merged
-        except WriterError as error:  # the state is not known: no refusal recorded, read again before any write
-            sha, written = None, Written("unclear", code=error.code)
-        if sha is not None:
-            return _merged(pool, clock, row, sha)
+    if written.outcome == "refused" and not out_of_scope and _unsettled(row, written):
+        return _unconfirmed(pool, clock, row, _refusal_reason(written))
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
         if written.outcome == "refused":
             # ADR-1778: outside the known scope; ADR-1759: the permission `workflows` is missing, named as such
-            named = written.code == policy.WORKFLOWS_REFUSED
-            reason = SCOPE_REFUSED if out_of_scope else policy.WORKFLOWS_REFUSED if named else "github_refused"
-            released = fresh[ORIGIN] == release_text.ORIGIN and not out_of_scope
-            missing = release_review.of_merge(connection, fresh[ID]).failure if released else None
-            if missing is not None:  # the GitHub approval of the release never came
-                _end(connection, fresh, "refused", missing, clock(), reasons=(missing, reason))
-                return missing
-            _end(connection, fresh, "refused", reason, clock())
-            return reason
+            reason = SCOPE_REFUSED if out_of_scope else _refusal_reason(written)
+            return _refused(connection, fresh, reason, clock(), released=not out_of_scope)
         return _back(connection, fresh, written, clock())
+
+
+def _refusal_reason(written: Written) -> str:
+    """The reason a refusal of the writer is recorded with (`_record`): `policy.WORKFLOWS_REFUSED` when the permission
+    `workflows` is missing, named as such (ADR-1759), else `github_refused`."""
+    return policy.WORKFLOWS_REFUSED if written.code == policy.WORKFLOWS_REFUSED else "github_refused"
+
+
+def _refused(connection: Connection, fresh: tuple[Any, ...], reason: str, now: datetime, *, released: bool) -> str:
+    """End the claimed request `refused` with `reason`; a release whose GitHub approval never came (`released`, its
+    origin) with that failure first."""
+    missing = release_review.of_merge(connection, fresh[ID]).failure if released and _released(fresh) else None
+    if missing is not None:  # the GitHub approval of the release never came
+        _end(connection, fresh, "refused", missing, now, reasons=(missing, reason))
+        return missing
+    _end(connection, fresh, "refused", reason, now)
+    return reason
+
+
+def _released(row: tuple[Any, ...]) -> bool:
+    return bool(row[ORIGIN] == release_text.ORIGIN)
+
+
+def _unsettled(row: tuple[Any, ...], written: Written) -> bool:
+    """Whether a refusal may hide a merge (module docstring, "One write"): an earlier write of the request may still
+    have merged (an attempt before, `attempts`), or the answer to a sent enqueue was unclear and the writer's read no
+    longer found the entry (`UNSETTLED_CODES`). The first write's definite refusal, and a refusal before any write, hide
+    none."""
+    return int(row[ATTEMPTS]) > 0 or written.code in UNSETTLED_CODES
+
+
+def _unconfirmed(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str) -> str:
+    """A refusal that may hide a merge (`_unsettled`), with no read of GitHub: `merged` when the hub's facts show the
+    merge with its commit (`_MERGED_KNOWN`), else back to `queued` with the waiting reason of `reason` (`UNCONFIRMED`),
+    without an attempt and without a write, until the facts settle it (`_unconfirmed_waits`, `_confirmed`)."""
+    with pool.connection() as connection, connection.transaction():
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        merged, sha = _merge_known(connection, fresh)
+        if not (merged and sha is not None):
+            return _wait_unconfirmed(connection, fresh, UNCONFIRMED[reason], clock())
+    return _merged(pool, clock, row, sha)
+
+
+def _wait_unconfirmed(connection: Connection, fresh: tuple[Any, ...], waiting: str, now: datetime) -> str:
+    """Back to `queued` with `waiting` (`UNCONFIRMED`), no attempt, looked at again in the executor's passes."""
+    _wait_queued(connection, fresh, now, waiting)
+    return waiting
+
+
+def _confirmed(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """Settle a claimed request that waits after a refusal that may hide a merge (`UNCONFIRMED`) by the hub's facts
+    alone, never by a read or a write at GitHub: `merged` with the commit the mirror names; `cancelled` on a cancel;
+    else `CONFIRM_SECONDS` passed since its refusal (the claim took it only then, `_unconfirmed_waits`, as the claim
+    itself moves `updated_at`): `refused` with the refusal's reason where the hub's facts show the pull request not
+    merged at its head, else `failed` (`MERGE_UNCONFIRMED`): the reader shows the merge and the mirror never named its
+    commit, or the hub keeps no facts of the pull request - a merge the hub cannot rule out is never refused."""
+    with pool.connection() as connection, connection.transaction():
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        merged, sha = _merge_known(connection, fresh)
+        if not (merged and sha is not None):
+            now = clock()
+            if fresh[CANCEL]:
+                _end(connection, fresh, "cancelled", "cancelled", now)
+                return "cancelled"
+            waiting = str(fresh[REASON])
+            if merged is not False:  # merged, or no facts that could tell: never recorded as refused
+                _end(connection, fresh, "failed", MERGE_UNCONFIRMED, now)
+                return MERGE_UNCONFIRMED
+            return _refused(connection, fresh, UNCONFIRMED_ENDS[waiting], now, released=True)
+    return _merged(pool, clock, row, sha)
 
 
 def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:

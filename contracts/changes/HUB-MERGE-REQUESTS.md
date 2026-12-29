@@ -92,7 +92,10 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
   - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `opt_out`, `task_closed`, `no_merge_account`, `link_conditions` (the last three only for the origin `coordinator`), `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.
     The workgroup's own criteria refusing exactly the head (ADR-1316 D-7): `branch_protected`, `checks_not_green`, `approvals_missing`.
-  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the hub's shared credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `attempts_exhausted`; a request waits without a reason while the hub has no writer (ADR-1660 section 7).
+  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the hub's shared credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
+    A request waits without a reason while the hub has no writer (ADR-1660 section 7).
+    `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.
+    The request waits up to 10 minutes for the hub's synced facts (KONZEPT E-93), then ends `merged`, `refused` or `failed` with `merge_unconfirmed`.
     It also fails with `workflows_permission_missing`: GitHub refused a merge that changes or may change a workflow file for the missing permission `workflows`, or the installation does not grant it for good for a head whose facts name a workflow change (ADR-1759 section 3).
     That request stays ended.
     Once the organization grants `workflows`, a new request follows by itself only for a request auto-merge ordered (origin `auto_merge` or `merge_order`) whose link is still a candidate and not stopped, while the hub's shared provider serves the organization.

@@ -842,7 +842,7 @@ A pull request of a core repository such a person opened on github.com, or whose
 The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
-A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
+A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.TRIED_SECONDS` lets a pull request with links wait in `hubdecide.WAITING`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
 Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
