@@ -91,8 +91,8 @@ LISTS_ESTIMATE = {"develop": 10}
 """The step `The two lists of the release gate` of the part `platform` (ADR-2559, amendment of 2026-12-27), which
 judges both lists on develop and on a pull request; on staging and main it ends at once. `scripts/list_checks.py` took
 9.6 s on one core over the whole repository; no run has measured the step yet."""
-KINDS_ESTIMATE = {"develop": 45}
-KINDS_RUN = "tr-af0c07aeca2c"
+KINDS_ESTIMATE = {"develop": 27}
+KINDS_RUN = "tr-20a195ed259c"
 """The check of the subscription kinds in the static checks of the part `platform` (ADR-3383), which staging and main
 get with the next release: the longest of three runs of `scripts/subscription_kinds.py` on one core in the platform's
 test run `KINDS_RUN`, rounded up, without the fetch of develop's history. Each run read the whole tree
@@ -211,7 +211,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 526, "develop": 481, "staging": 443, "main": 273}
+SUMS = {"pull_request": 526, "develop": 463, "staging": 443, "main": 273}
 """The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
@@ -869,11 +869,11 @@ def test_the_measured_cold_update_stays_within_the_limit() -> None:
     assert total == SUMS["pull_request"] == 526
     steps = LISTS_ESTIMATE["develop"]
     assert total + steps <= LIMIT_SECONDS < BUDGET_SECONDS
-    # the check of the kinds counted in full, though it runs beside mypy: over the warning, also with the longest cold
-    # run of the part `web` since its cached environment, and within the budget either way
+    # the check of the kinds counted in full, though it runs beside mypy: over the warning with the part `web` of
+    # before its cached environment, under it with the longest cold run since, and within the budget either way
     steps += KINDS_ESTIMATE["develop"]
-    assert total + steps - WEB_UPDATE[0] + COLD_UPDATE[(CHECK, "web")][0] > LIMIT_SECONDS
-    assert total + steps <= BUDGET_SECONDS
+    assert LIMIT_SECONDS < total + steps <= BUDGET_SECONDS
+    assert total + steps - WEB_UPDATE[0] + COLD_UPDATE[(CHECK, "web")][0] <= LIMIT_SECONDS
 
 
 def test_the_budget_step_reads_through_env_and_never_fails_the_job(files: dict[str, Any]) -> None:

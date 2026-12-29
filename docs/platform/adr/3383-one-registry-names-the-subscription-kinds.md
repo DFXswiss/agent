@@ -43,6 +43,8 @@ Status: Accepted (2026-12-27).
    Two property tests hold the check to it with generated heads of loops, slashes and names bound again, and `kind_generated.json` keeps what two earlier versions of the script found.
    In every doubtful case the place is a finding and a person decides: a class field of the same name, a parameter with the constant as its default, a loop over the constant, a name that `global`, a loop or a branch binds again.
    The text of a name that is bound again is not certain either: it is unknown or what any of its bindings gives, so a kind may be put together from it.
+   Every import that binds a name counts, and so does the constant of the module when a function binds the name it imports once more: together the readings may single out a kind that none of them does alone.
+   A kind joined from constant texts is found wherever it is split, also inside the name of its provider, and also when its halves stand in two files.
    In a contract a description, a list of values, a constant value, a pattern, a default or a field name is a finding when it names some of the kinds and not all.
    A list that names every kind is none, also when the branches of a schema (`oneOf`, `anyOf`) share it out.
    `enum` and `const` side by side hold together, so a `const` for one kind is a finding beside an `enum` of all.
@@ -96,7 +98,7 @@ Status: Accepted (2026-12-27).
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
    The platform check `static` of `.agent/ci.json` starts for a change of any folder the script reads (`AREAS`), so also for one of `web/src` or `contracts` alone (`STATIC_PATHS` of `scripts/agent_ci_check.py`).
-   A run takes about 27 s on one core, and about 7 s more when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
+   A run takes about 19 s on one core, and about 5 s more when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
    Of the merge base it judges only the files the answer needs, and it parses a file again only when its text differs from the tree.
    The constants are still resolved across all files, so a constant that changes in an imported file counts.
 7. **The suites run for every kind.**
@@ -124,6 +126,7 @@ The review looks for these:
 - a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
 - a kind joined by a call (`"_".join((family, "subscription"))`, in the web `family.concat('_subscription')`) or filled in whole (`"%s%s" % (family, ENDING)`);
 - a kind whose ending the check does not follow: one in a local variable, a choice (`ENDING if new else ""`) or, in the web, behind a namespace (`names.ENDING`), and one cut elsewhere (`family + "_" + WORD`) in a file that shows no other word of the topic;
+- a kind that `%` or `format` fills inside the name of its provider (`"%sude_subscription"`), and the exact number of kinds in a text with more than 256 readings, which the check still reports as a place;
 - a name of the web that hides an imported constant: the check takes it for the constant;
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
 - a lookup by a call (`CREDENTIAL_KINDS.get(family)`), one in a table made of keywords or pairs (`dict(first=...)`) and one in a table of the web (`KINDS['claude']`);
