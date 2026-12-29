@@ -891,6 +891,7 @@ async def pull_of_branch(
     others: bool,
     timed: bool = False,
     open_only: bool = False,
+    head_repo: str | None = None,
 ) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
@@ -902,19 +903,35 @@ async def pull_of_branch(
     the pull request of its own time. With `open_only` (the same rows as `timed`) a pull request the store knows closed
     at or before `at` counts for none (`OPEN_NOW`, decided once per distinct candidate number, then the candidate rows
     are filtered by it), so a branch name reused after its pull request was closed never gives the closed one the new
-    head; the statement of every other call stays as it was."""
+    head; the statement of every other call stays as it was.
+
+    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), only a pull request whose
+    head lies in that repository counts (Review 2 of #4403 at 4eea3ae2, finding 2): a creation names the repository of
+    its head (`result.fork`, else `repo`); a read and a merge preparation name none and count only for a write to `repo`
+    itself. So a branch of a fork never takes the pull request of the same branch name in the repository the fork
+    belongs to, and a fork's own pull request keeps its write."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
         " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
-        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'"
+        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'{headed}"
     )
+    kinds = [
+        ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
+        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
+        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
+    ]
+    if head_repo is not None and head_repo.lower() != repo.lower():
+        kinds = kinds[:1]  # a read or a merge preparation names no repository of the head: none of a fork's write
+    created = " AND lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)"
     union = " UNION ALL ".join(
-        named.format(number=number, type=kind, branch=head, typed=typed)
-        for kind, number, head, typed in (
-            ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
-            ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
-            ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
+        named.format(
+            number=number,
+            type=kind,
+            branch=head,
+            typed=typed,
+            headed=created if head_repo is not None and kind == "github.create_pull_request" else "",
         )
+        for kind, number, head, typed in kinds
     )
     if others:
         where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
@@ -930,7 +947,7 @@ async def pull_of_branch(
             f" still_open AS (SELECT number FROM (SELECT DISTINCT number FROM named) found WHERE {OPEN_NOW})"
             f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY {order} LIMIT 1"
         )
-    cur = await conn.execute(statement, {"branch": branch, "repo": repo, "task": task_id, "at": at})
+    cur = await conn.execute(statement, {"branch": branch, "repo": repo, "task": task_id, "at": at, "head": head_repo})
     row = await cur.fetchone()
     return None if row is None else int(row[0])
 

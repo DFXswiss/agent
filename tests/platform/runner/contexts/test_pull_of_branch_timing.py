@@ -119,7 +119,7 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
             began = time.perf_counter()
             found.add(
                 await store.pull_of_branch(
-                    conn, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True
+                    conn, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True, head_repo=REPO
                 )
             )
             took.append((time.perf_counter() - began) * 1000)
@@ -159,7 +159,15 @@ async def plans(ck: Any, now: datetime) -> list[str]:
         explaining = Explaining(conn)
         for others in (False, True):
             await store.pull_of_branch(
-                cast(Any, explaining), TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True
+                cast(Any, explaining),
+                TASK,
+                REPO,
+                BRANCH,
+                at=now,
+                others=others,
+                timed=not others,
+                open_only=True,
+                head_repo=REPO,
             )
     return explaining.plans
 

@@ -338,7 +338,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.rebase": (
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
     ),
-    "github.push": ("sha",),  # `contexts.involvement.head_of`, `contexts.store.head_of_branch`
+    # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the fork it moved (`involvement.target`)
+    "github.push": ("sha", "fork"),
     "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
