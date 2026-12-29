@@ -194,6 +194,22 @@ describe('reading the record', () => {
     expect(record.state.error).toBeNull();
   });
 
+  it('still reads what a reconnect missed when an older page is read before the retry of its failed read', async () => {
+    const { hub, timers, record } = setup(range(1, 50), 20);
+    await record.pull();
+    hub.put([read(51)]);
+    hub.fail = new HubError('unavailable', 503);
+    await record.pull();
+    expect(record.state).toMatchObject({ error: 'unavailable', more: true });
+    hub.fail = null;
+    await record.older();
+    await settle();
+    expect(hub.requests.slice(2)).toEqual([recordTarget(TARGET, 31, 20), recordTarget(TARGET, NEWEST, 20)]);
+    expect(seqs(record)).toEqual(range(11, 51));
+    expect(record.state.error).toBeNull();
+    expect(timers.pending).toEqual([]);
+  });
+
   it('ignores answers and failures after stop', async () => {
     const { hub, timers, record } = setup([1]);
     const pending = record.pull();

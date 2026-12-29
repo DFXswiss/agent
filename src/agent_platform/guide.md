@@ -1176,7 +1176,7 @@ agent-platform monitor list                     # every monitor you read: a firs
                                                 # (total <n>: running, degraded, stale, paused, off), then one line
                                                 # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
-agent-platform monitor list --state stale --limit 100 [--before <next_before>]  # one state, page by page
+agent-platform monitor list [--state stale] [--limit 100] [--before <next_before>]  # one state, page by page
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once
@@ -1531,7 +1531,7 @@ A change counts with the next re-run.
 
 ```sh
 agent-platform repo release-branches show --org <org_id>             # the list, who set it and when
-agent-platform repo release-branches set --org <org_id> --branch <name>...   # org admins; the whole list, --branch per name; --none for an empty one
+agent-platform repo release-branches set --org <org_id> --branch main --branch staging   # org admins; the whole list, --branch per name; --none for an empty one
 ```
 
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
@@ -2692,7 +2692,8 @@ agent-platform subscriptions check --request <request_id> --out frame.jpg   # a 
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
-agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --session <session_id>, --login <request_id>, --mac <session_id>
+agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
+agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -2765,7 +2766,7 @@ agent-platform confirmations decline --id <confirmation_id>      # decline one; 
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
-agent-platform platform fleet-series --range 24h                 # the platform's load and work per step (platform admins)
+agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"

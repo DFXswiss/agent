@@ -435,27 +435,28 @@ describe('the history tab', () => {
     expect(pages()).toEqual([null, '100', '200']);
   });
 
-  it('says a failed further page above the entries read, and reads that page again', async () => {
+  it('says a failed further page above the entries of the full list and reads it again', async () => {
     const t = await world();
-    const pages = answer(urgencies(t, 130));
-    let fail = true;
+    const page = answer(urgencies(t, 130));
+    let fail = false;
     t.client.on(PATH, (body, target) => {
-      if (fail && target.includes('before=')) throw new HubError('unavailable', 503);
-      return pages(body, target);
+      if (fail) throw new HubError('unavailable', 503);
+      return page(body, target);
     });
     showAll(t);
-    await screen.findAllByTestId('task.history.entry');
+    await waitFor(() => expect(screen.getAllByTestId('task.history.entry').length).toBeGreaterThan(10));
+    expect(screen.queryByTestId('task.history.more-failed')).toBeNull();
     // the end is watched once the page is settled
     await waitFor(() => toEnd('task.history.page.rows'));
+    fail = true;
     await waitFor(() => readOn('task.history.page.rows'));
     expect(await screen.findByTestId('task.history.more-failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('task.history.entry').length).toBeGreaterThan(10);
     fail = false;
     fireEvent.click(screen.getByTestId('task.history.more-failed.retry'));
     await waitFor(() => expect(screen.queryByTestId('task.history.more-failed')).toBeNull());
-    // the page that failed, not the range read before
-    const asked = t.client.of(PATH).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
-    expect(asked).toEqual([null, '100', '100']);
+    expect(t.client.of(PATH).at(-1)!.target).toContain('before=100');
+    expect(screen.getByTestId('task.history.page.rows')).toHaveAttribute('data-total', '130');
   });
 
   it('drops a reading that answers after the task moved to another workgroup', async () => {

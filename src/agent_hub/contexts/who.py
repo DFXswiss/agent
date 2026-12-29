@@ -30,6 +30,15 @@ of 2026-12-16); no GitHub call.
 With `before` or `limit` the answer is one page of the tasks of all named places together, newest first, with
 `next_before` and `total` (`agent_hub.contexts.took_part`): `tasks` in the order of the page, and `places` only the
 tags a link or a task of the page names.
+
+`made=1` asks for that page and for what decides who answers for the pull request, whatever the page: `made`, the oldest
+rows in which a session created or adopted it, each with its place, and `made_tasks`, the tasks (as in `tasks`) of the
+first `took_part.MADE_MAX` candidates in the order the client weighs them - those rows, then the links of devices, then
+the links of persons, the oldest first. The links themselves stand on every page.
+
+`POST /v1/me/pr-involvement` with a body `{at, before, limit, made}` answers the same page for up to `PLACES_POSTED`
+tags: an address carries no more than the `PLACES_MAX` of the `GET`, and a pull request read in several requests has no
+order and no total. It writes nothing but its audit row.
 """
 
 from __future__ import annotations
@@ -46,7 +55,9 @@ from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 PLACES_MAX = 200
-"""The tags one request names at most (`at`): every epoch of every workgroup a person reads, with room to spare."""
+"""The tags the address of one request names at most (`at`)."""
+PLACES_POSTED = 1000
+"""The tags the body of one request names at most."""
 Place = tuple[UUID, int, str]
 OPENED_MAX = 3
 """The oldest `task.meta` events of a task the answer carries (`opened`): the client takes the signed author of the
@@ -93,6 +104,14 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
+def _candidates(page: took_part.Page) -> list[str]:
+    """The tasks that may answer for the pull request (module docstring, `made_tasks`)."""
+    links = [answer["link"] for answer in page.answers.values() if answer["link"] is not None]
+    links.sort(key=lambda link: (link["linked_by"] is not None, link["created_at"]))
+    tasks = [row["task_id"] for _place, row in page.made or []] + [link["task_id"] for link in links]
+    return list(dict.fromkeys(tasks))[: took_part.MADE_MAX]
+
+
 def lookup(
     connection: Connection,
     user: UUID,
@@ -101,26 +120,38 @@ def lookup(
     now: Any,
     online_seconds: int,
     page: paging.Window | None = None,
+    made: bool = False,
 ) -> dict[str, Any]:
     """The answer of the route for the named places (module docstring); `now` is the hub's time of the links'
-    `watch` and `untold` (with the devices' `online_seconds`, ADR-608); with `page` that page of the tasks."""
+    `watch` and `untold` (with the devices' `online_seconds`, ADR-608); with `page` that page of the tasks, and with
+    `made` beside it what decides who answers for the pull request."""
     wgs = list(dict.fromkeys(place[0] for place in places))
     readable = rights.readable_wgs(connection, user, wgs)
     wanted = [place for place in dict.fromkeys(places) if place[0] in readable]
     extra: dict[str, Any] = {}
     order: list[str] = []
+    candidates: list[str] = []
     if page is None:
         answers = involvement.read_places(connection, wanted, now=now, online_seconds=online_seconds, named_only=True)
     else:
-        part = took_part.read(connection, wanted, page, now=now, online_seconds=online_seconds)
+        part = took_part.read(connection, wanted, page, now=now, online_seconds=online_seconds, made=made)
         answers, extra = part.answers, part.extra()
         order.extend(str(task) for task in part.tasks)
+        if part.made is not None:
+            candidates = _candidates(part)
+            extra["made"] = [
+                {"wg_id": str(wg), "epoch": epoch, "tag": tag, "row": row} for (wg, epoch, tag), row in part.made
+            ]
     found: list[dict[str, Any]] = []
     for (wg, epoch, tag), answer in answers.items():
         found.append({"wg_id": str(wg), "org_id": str(readable[wg]), "epoch": epoch, "tag": tag, "answer": answer})
         order.extend(task["task_id"] for task in answer["tasks"])
     ids = list(dict.fromkeys(order))
-    rows = {str(row[0]): row for row in connection.execute(_TASKS, (OPENED_MAX, ids)).fetchall()} if ids else {}
+    asked = list(dict.fromkeys([*ids, *candidates]))
+    rows = {str(row[0]): row for row in connection.execute(_TASKS, (OPENED_MAX, asked)).fetchall()} if asked else {}
+    if "made" in extra:
+        # only tasks of a workgroup the caller reads, as every other task of the answer
+        extra["made_tasks"] = [_task(rows[task]) for task in candidates if task in rows and rows[task][2] in readable]
     return {
         "places": found,
         "tasks": [_task(rows[task]) for task in ids if task in rows],

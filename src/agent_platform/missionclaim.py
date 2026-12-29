@@ -36,7 +36,8 @@ HOSTED = "hosted"
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 LEAD_HOURS = 24
 """How long a lead holds when neither `--until` nor `--hours` names its end."""
-WORDS = "mission orchestrator auftrag durchgang pass"
+WORDS = "mission orchestrator durchgang pass"
+"""They follow the words of a command's own group: a search answers five commands, fewer than carry these."""
 
 
 def declare(account: Account, args: Any, context: Context) -> None:
@@ -183,34 +184,36 @@ def _force_option(sub: Any) -> None:
 
 def _register_claim(tree: Tree, mission: Any) -> None:
     group = tree.group("claim", "Who runs the passes of the user's orchestrators.", parent=mission)
-    words = f"{WORDS} claim anspruch belegen freigeben übergeben"
-    for name, text, then in (
-        ("take", "Take the passes while nobody holds them, or renew the own claim.", "mission claim renew"),
+    words = f"claim anspruch belegen freigeben übergeben {WORDS}"
+    for name, text, after in (
+        ("take", "Take the passes while nobody holds them, or renew the own claim.", "renew --as orchestrator"),
         ("renew", "Renew the own claim before it expires.", ""),
-        ("handover", "Give the own claim to another orchestrator.", "mission claim show"),
+        ("handover", "Give the own claim to another orchestrator.", "show"),
         ("release", "End the own claim, so another orchestrator can take it at once.", ""),
     ):
-        example = f"mission claim {name} --as orchestrator" + (" --to hosted" if name == "handover" else "")
+        to = " --to hosted" if name == "handover" else ""
+        example = f"agent-platform mission claim {name} --as orchestrator{to}"
+        then = f"agent-platform mission claim {after}" if after else ""
         sub = tree.command(group, name, _claim(name), text, example=example, words=words, then=then)
         if name != "release":
             sub.add_argument("--minutes", type=int, help="how long it holds without a renewal (5 to 120, default 45)")
         if name == "handover":
             _to_options(sub)
     text = "Who holds the claim on the passes, since when and until when."
-    tree.command(group, "show", _show, text, example="mission claim show", words=words)
+    tree.command(group, "show", _show, text, example="agent-platform mission claim show", words=words)
 
 
 def _register_lead(tree: Tree, mission: Any) -> None:
     group = tree.group("lead", "Which orchestrator leads a task or a pull request.", parent=mission)
-    words = f"{WORDS} lead leitung zuweisung führt pull request pr aufgabe task"
+    words = f"lead leitung zuweisung führt pull request pr aufgabe task {WORDS}"
     sub = tree.command(
         group,
         "set",
         _set,
         "Lead a task (with its pull requests) or one pull request until a time (default 24 hours).",
-        example="mission lead set --as release-lead --pr DFXswiss/agent#2809 --hours 24",
+        example="agent-platform mission lead set --as release-lead --task <task_id> [--hours 24]",
         words=words,
-        then="mission lead end",
+        then="agent-platform mission lead end --as release-lead --task <task_id>",
     )
     _target_options(sub)
     _end_options(sub)
@@ -220,7 +223,7 @@ def _register_lead(tree: Tree, mission: Any) -> None:
         "handover",
         _handover,
         "Give the own lead to another orchestrator; its end stays unless a new one is named.",
-        example="mission lead handover --as release-lead --task <task_id> --to orchestrator",
+        example="agent-platform mission lead handover --as release-lead --task <task_id> --to orchestrator",
         words=words,
     )
     _target_options(sub)
@@ -232,7 +235,7 @@ def _register_lead(tree: Tree, mission: Any) -> None:
         "end",
         _end,
         "End the own lead before its time.",
-        example="mission lead end --as release-lead --task <task_id>",
+        example="agent-platform mission lead end --as release-lead --pr <owner>/<name>#<n>",
         words=words,
     )
     _target_options(sub)
@@ -242,7 +245,7 @@ def _register_lead(tree: Tree, mission: Any) -> None:
         "list",
         _leads,
         "The live leads: who leads what, since when and until when.",
-        example="mission lead list",
+        example="agent-platform mission lead list",
         words=words,
         trim="first",
     )
@@ -251,26 +254,28 @@ def _register_lead(tree: Tree, mission: Any) -> None:
 
 def _register_watch(tree: Tree, mission: Any) -> None:
     group = tree.group("watch", "The tasks the passes watch.", parent=mission)
-    words = f"{WORDS} watch beobachten aufgabe task"
+    words = f"watch beobachten aufgabe task {WORDS}"
+    listed = "agent-platform mission watch list"
     for name, text in (("add", "Watch a task in the passes."), ("remove", "Watch a task no more.")):
-        example = f"mission watch {name} --task <task_id>"
-        sub = tree.command(group, name, _watch(name), text, example=example, words=words, then="mission watch list")
+        example = f"agent-platform mission watch {name} --task <task_id>"
+        sub = tree.command(group, name, _watch(name), text, example=example, words=words, then=listed)
         sub.add_argument("--task", required=True, help="the task")
     text = "The tasks the passes watch, the newest first."
-    tree.command(group, "list", _watched, text, example="mission watch list", words=words, trim="first")
+    tree.command(group, "list", _watched, text, example=listed, words=words, trim="first")
 
 
 def _register_passes(tree: Tree, mission: Any) -> None:
     group = tree.group("passes", "The passes the platform starts for the hosted orchestrator.", parent=mission)
-    words = f"{WORDS} passes durchgänge hosted wake zeitplan pause pausieren fortsetzen"
+    words = f"passes durchgänge hosted wake zeitplan pause pausieren fortsetzen {WORDS}"
     text = "The state of the passes, why they stand still, the last and the next one."
-    tree.command(group, "show", _passes, text, example="mission passes show", words=words)
+    shown = "agent-platform mission passes show"
+    tree.command(group, "show", _passes, text, example=shown, words=words)
     for name, line in (
         ("pause", "Start no more passes until they are resumed; a pass that runs goes on."),
         ("resume", "Start the passes again by their schedule."),
     ):
-        example = f"mission passes {name}"
-        tree.command(group, name, _steer(name), line, example=example, words=words, then="mission passes show")
+        example = f"agent-platform mission passes {name}"
+        tree.command(group, name, _steer(name), line, example=example, words=words, then=shown)
 
 
 def register(tree: Tree) -> None:

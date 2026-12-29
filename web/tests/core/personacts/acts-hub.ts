@@ -62,6 +62,19 @@ export const actsPage = (change: Record<string, unknown> = {}) => ({
   ...change,
 });
 
+/** `page` as the hub answers it to a read of `target`: with `conditions` of what each act passed over the first ones and
+ *  the number of all, without it the whole lists and no number. */
+export function shortActs(page: ReturnType<typeof actsPage>, target: string) {
+  const conditions = new URLSearchParams(target.split('?')[1]).get('conditions');
+  if (conditions === null) return page;
+  const newest = (page.newest as ReturnType<typeof actRow>[]).map((row) => ({
+    ...row,
+    passed_over: row.passed_over.slice(0, Number(conditions)),
+    passed_over_total: row.passed_over.length,
+  }));
+  return { ...page, newest };
+}
+
 /** The read of a pull request whose repository the hub does not keep. */
 export const outside = (change: Record<string, unknown> = {}) => ({
   outcome: 'read',

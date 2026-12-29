@@ -390,9 +390,9 @@ pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task
   user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
-  fetched_at:time device_id:uuid
+  fetched_at:time device_id:uuid whole_at:time
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
-  device_id:uuid unreadable_since:time
+  device_id:uuid unreadable_since:time whole_at:time windows_at:json
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
@@ -1014,7 +1014,7 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time failed_only:flag state:code
+  outcome_at:time failed_only:flag state:code passed_over_total:number
 person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
   account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
   word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
@@ -1023,6 +1023,7 @@ github_account: corepulls | user_id:uuid account_id:number named_at:time confirm
   proof_account:number proof_record:uuid proof_sig:bytes
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
+  conditions_total:number
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
 repo_change: overview | id:uuid org_id:uuid watch_id:uuid at:time kind:code tag:code item_id:uuid ref:code
   from_value:code to_value:code

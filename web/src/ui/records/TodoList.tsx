@@ -367,7 +367,7 @@ function DoneDialog({
     // the head the hub keeps for the pull request: the page's when it is that pull request, else read from the hub
     const same =
       pull !== null && pull.headSha !== null && pullLabel(pull.ref).toLowerCase() === pullLabel(ref).toLowerCase();
-    const headSha = same ? pull.headSha! : (await readPull(app.tasks, org, ref)).headSha;
+    const headSha = same ? pull.headSha! : (await readPull(app.tasks, org, ref, undefined, OVERVIEW_LIMIT)).headSha;
     onDone(
       await withReason(() => finishTodo(app.tasks, task, row.todo.id, { repo: ref.repo, number: ref.number, headSha })),
     );

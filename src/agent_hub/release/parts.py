@@ -4,8 +4,9 @@ A request of `GET /v1/workgroups/{wg}/release-overview` with `limit` alone is an
 hold at most `limit` entries, each with its total. The short list of the checks (`exception.shown`) begins with those
 that did not pass and names beside it how many there are. One with `part` is answered with a page of that one list
 instead (`page`), in the order of the overview, at most `limit` entries behind the cursor `before`. Every page of the
-checks (`overview._checks_page`) also says whole what a person confirms there: the open checks, the exception and the
-lock (`overview._confirmed`).
+checks (`overview._checks_page`) also says whole what a person confirms there: the open checks, the exception, the lock
+and the person's own act (`overview._confirmed`). Neither parameter shortens the conditions of that act, which a client
+sends with the approval: only `conditions`, a parameter of its own, does.
 
 The cursor is made of the sort key of the last entry (`key`, `cursor`), not of its position: an entry that comes or goes
 between two pages moves no other one out of the reader's sight. It holds a long name shortened, with the hash of the

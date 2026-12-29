@@ -157,6 +157,60 @@ describe('the list page of the people', () => {
     expect(asked(t)[0]!.target).toContain('limit=100');
   });
 
+  it('orders the people by name on demand', async () => {
+    const t = await world((_query, { me }) => ({
+      people: [
+        { user_id: me.id, roles: ['starter', 'owner'] },
+        { user_id: BOB, roles: ['person'] },
+      ],
+      next_before: null,
+      total: 2,
+    }));
+    const header = { id: 'bob', kind: 'member.profile', ref: BOB, author: BOB, ts: '2026-11-21T12:00:00.000Z' };
+    const profile = { ...verified(t, 'member.profile', { display_name: 'Bob' }), scopeId: t.org, header };
+    putEvents(t.store, t.org, [profile]);
+    mount(t, [{ path: '/o/:org/t/:task/people', element: <PeopleScreen /> }], `/o/${t.org}/t/${TASK}/people?sort=name`);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.people.name').map((name) => name.textContent)).toEqual(['Bob', 'You']),
+    );
+  });
+
+  it('keeps the people beside a failed read and reads again what failed', async () => {
+    let fail = false;
+    const t = await world((query) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return query.has('before')
+        ? { people: starters(1, 100), next_before: null, total: 101 }
+        : { people: starters(100), next_before: 'b', total: 101 };
+    });
+    const queries = () => asked(t).map((call) => call.target.split('?')[1]);
+    const again = async () => {
+      expect(await screen.findByTestId('task.people.page.more-failed')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.getAllByTestId('task.people.row').length).toBeGreaterThan(0);
+      fail = false;
+      const asks = queries().length;
+      fireEvent.click(screen.getByTestId('task.people.page.more-failed.retry'));
+      await waitFor(() => expect(screen.queryByTestId('task.people.page.more-failed')).toBeNull());
+      return queries().slice(asks);
+    };
+    mount(t, [{ path: '/o/:org/t/:task/people', element: <PeopleScreen /> }], `/o/${t.org}/t/${TASK}/people`);
+    await screen.findAllByTestId('task.people.row');
+    // the task gets another person: the people are read again from the start
+    fail = true;
+    const changed = taskRow(t, { assignee_id: t.me.id, updated_at: '2027-01-01T00:00:00.000Z' }) as TaskRow;
+    act(() => putTasks(t.store, [changed]));
+    const first = await again();
+    expect(first).toHaveLength(1);
+    expect(first[0]).not.toContain('before=');
+    // a further page
+    await waitFor(() => toEnd('task.people.page.rows'));
+    fail = true;
+    await waitFor(() => readOn('task.people.page.rows'));
+    const further = await again();
+    expect(further).toHaveLength(1);
+    expect(further[0]).toContain('before=b');
+  });
+
   it('reads the title of its task once when a link opened the page directly', async () => {
     const t = await world(() => ({ people: starters(1), next_before: null, total: 1 }));
     const titleReads = () => t.client.calls.filter((call) => call.target.includes('kinds=task.meta'));

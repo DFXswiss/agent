@@ -201,13 +201,15 @@ def test_quota_snapshots_keep_the_newest_fetch(meter: Meter, subscription_kind: 
         ' WHERE owner_id = %s ORDER BY "window"',
         writer,
     ) == [("five_hour", 12.5, False, None, meter.low.id), ("weekly:opus", 85.0, True, "warning", meter.low.id)]
-    # a newer fetch replaces a window, an older one (a late retry, the previous polling device) does not
-    assert meter.quota(writer, window("five_hour", 40, resets), fetched=meter.time()) == ("ok", None)
+    # a newer fetch replaces the windows, an older one (a late retry, the previous polling device) none, and it brings
+    # back none that a newer complete one left out
+    newer = (window("five_hour", 40, resets), window("weekly:opus", 85))
+    assert meter.quota(writer, *newer, fetched=meter.time()) == ("ok", None)
     older = (window("five_hour", 1, resets), window("seven_day", 3))
     assert meter.quota(writer, *older, fetched=meter.time(-60)) == ("ok", None)
     assert meter.rows(
         'SELECT "window", used_percent FROM hub.quota_snapshot WHERE owner_id = %s ORDER BY "window"', writer
-    ) == [("five_hour", 40.0), ("seven_day", 3.0), ("weekly:opus", 85.0)]
+    ) == [("five_hour", 40.0), ("weekly:opus", 85.0)]
     # rule E-66: the replaced reading is kept in row_history (the older fetch replaced nothing)
     assert meter.rows(
         "SELECT op, row_key ->> 'window', old_values, sel_kind, sel_id::text FROM hub.row_history"
@@ -246,8 +248,15 @@ def test_me_quotas_shows_only_own_rows_newest_first(meter: Meter, subscription_k
     scene = meter.scene
     for owner in (scene.writer, scene.reader):
         meter.subscribe(owner)
-    assert meter.quota(scene.writer.id, window("five_hour", 5, meter.time(600)), fetched=meter.time(-5)) == ("ok", None)
     assert meter.quota(scene.writer.id, window("seven_day", 50), window("weekly:opus", 90)) == ("ok", None)
+    meter.execute(  # a window only an earlier reading named, which no complete one left out since
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
+        " VALUES (%s, 'five_hour', 5, %s, %s, %s)",
+        scene.writer.id,
+        meter.time(600),
+        meter.time(-5),
+        meter.low.id,
+    )
     assert meter.quota(scene.reader.id, window("five_hour", 77)) == ("ok", None)
     response = scene.writer.browser.get("/v1/me/quotas")
     assert response.status_code == 200, response.text

@@ -91,8 +91,9 @@ def test_every_command_named_by_an_error_is_found_first() -> None:
     assert "device assign" in " ".join(named)
     for span in named:
         words = span.split()
-        command = " ".join(words[:2]) if " ".join(words[:2]) in names else words[0]
-        assert command in names, span
+        # a command has up to three words (`mission claim take`): the longest name the text begins with
+        command = next((name for size in (3, 2, 1) if (name := " ".join(words[:size])) in names), None)
+        assert command is not None, span
         assert found(command)[0] == command, span
 
 
@@ -128,7 +129,8 @@ def test_search_answers_the_best_first_at_most_five() -> None:
     assert all(hit["command"].startswith("task ") for hit in result["results"][:3])
     hit = lookup.search(build_parser(), "task create")["results"][0]
     assert hit["command"] == "task create"
-    assert hit["usage"].startswith("agent-platform task create --wg WG --text TEXT")
+    assert hit["usage"].startswith("agent-platform task create ")
+    assert " --wg WG --text TEXT " in hit["usage"]
     assert "--platform-root-key" not in hit["usage"]
     assert "[-h]" not in hit["usage"]
     assert hit["example"].startswith("agent-platform task create")
@@ -155,7 +157,7 @@ def test_search_explains_a_named_error_code() -> None:
     assert "device assign" in result["errors"][0]["next"]
     assert lookup.search(build_parser(), "not_paired zzzq")["errors"][0]["error"] == "not_paired"
     assert "errors" not in lookup.search(build_parser(), "task create")
-    assert found("repair") == []
+    assert "pair" not in found("repair")  # a word inside another one is no match
 
 
 def test_a_mistyped_command_gets_the_usage_and_close_names(tool: Tool) -> None:

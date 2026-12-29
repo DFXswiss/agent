@@ -23,6 +23,11 @@
       "type": "string",
       "pattern": "^([1-9]|1[0-9]|20)$",
       "description": "the tasks of the page, 1 to 20, 10 without it; with before or limit the answer is one page of the tasks, the one that took part last first (LISTS-TOOK-PART)"
+    },
+    "made": {
+      "type": "string",
+      "const": "1",
+      "description": "asks for one page (10 tasks without limit) and beside it, whatever the page, for what decides who answers for the pull request: made and made_tasks (LISTS-TOOK-PART-MADE)"
     }
   },
   "required": [

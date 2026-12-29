@@ -1,14 +1,16 @@
 // Everything one act of a person passed over (ADR-3726; calm pages C4), on the sub-page of the pull request's page
 // (`/github/:owner/:repo/pull/:number/all?list=passed&org=&act=`), whose section shows the first ten below the act
-// (`PersonActs.tsx`): in the hub's order, with a search over the words. The hub names the newest ten acts, so an older
-// one, like an address without a valid organization or act, has no conditions here.
+// (`PersonActs.tsx`): every one, in the hub's order or by the words (`?sort=`), with a search over them. The hub names
+// the newest ten acts, so an older one, like an address without a valid organization or act, has no conditions here.
 import '../../core/i18n/lazy/acts';
 import '../../core/i18n/lazy/pulls';
+import { useCallback, useMemo } from 'react';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { ACT_KEY, deepLinkPath } from '../../core/pulls/deeplink';
 import { loadActs } from '../../core/personacts/acts';
 import { isUuid } from '../../core/records/model';
-import { FullListPage } from '../calm/FullListPage';
+import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { asGiven, byText } from '../calm/orders';
 import { useQueryParam } from '../calm/useQuery';
 import { useI18n } from '../i18n';
 import { useHubPages } from '../merges/pages';
@@ -18,7 +20,7 @@ import { conditionAttributes, conditionKey, ConditionRow, reasonText } from './w
 
 export function PassedAll({ pull }: { readonly pull: PullRef }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [org] = useQueryParam('org');
   const [act] = useQueryParam(ACT_KEY);
   const known = isUuid(org) && isUuid(act);
@@ -31,6 +33,14 @@ export function PassedAll({ pull }: { readonly pull: PullRef }) {
         }
       : null,
   );
+  const text = useCallback((code: string) => reasonText(t, code), [t]);
+  const sorts = useMemo<readonly SortDef<string>[]>(
+    () => [
+      { id: 'given', label: t('acts.passed.all.sort.given'), compare: asGiven },
+      { id: 'name', label: t('acts.passed.all.sort.name'), compare: byText(text, locale) },
+    ],
+    [t, text, locale],
+  );
   const name = pullLabel(pull);
   return (
     <FullListPage<string>
@@ -41,9 +51,10 @@ export function PassedAll({ pull }: { readonly pull: PullRef }) {
       getKey={conditionKey}
       Row={ConditionRow}
       rowAttributes={conditionAttributes}
-      text={(code) => reasonText(t, code)}
+      text={text}
       searchLabel={t('acts.passed.all.search')}
       searchPlaceholder={t('acts.passed.all.search')}
+      sorts={sorts}
       ready={read.status === 'ready'}
       testId="acts.passed.all"
       empty={

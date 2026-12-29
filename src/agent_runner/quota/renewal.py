@@ -372,12 +372,14 @@ async def _current(context: Any, record_id: str, owner: str, *, primary: bool) -
 async def _write(context: Any, item: Subscription, body: Mapping[str, object], *, renewed: bool = False) -> int | None:
     """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`. `renewed`:
     it holds the login the provider gave for the refresh token of `item` (`cache.send_expecting`), no mark."""
-    owner, (version, sig) = item.owner, item.state
+    owner, (version, sig), base = item.owner, item.state, item.record
     if not item.primary:
-        return await subscriptions._put(context, owner, item.id, item.state, body, request_id=None, renewed=renewed)
-    sealed = await subscriptions.seal(context, owner, item.id, version, body)
-    kind = str(item.record["header"]["kind"])
-    return await cache.put_renewal(context, owner, kind, sealed, version, sig=sig, renewed=renewed)
+        return await subscriptions._put(
+            context, owner, item.id, item.state, body, request_id=None, renewed=renewed, words=base
+        )
+    sealed = await subscriptions.seal(context, owner, item.id, item.state, body)
+    kind = str(base["header"]["kind"])
+    return await cache.put_renewal(context, owner, kind, sealed, version, sig=sig, renewed=renewed, words=base)
 
 
 async def _body(context: Any, found: Subscription) -> dict[str, Any]:
@@ -509,7 +511,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
             await _end(context, item, "newer_login")
             return None
         merged = _merge(now, body)
-        sealed = await subscriptions.seal(context, item.owner, item.id, current.version, merged)
+        sealed = await subscriptions.seal(context, item.owner, item.id, current.state, merged)
         merged.clear()
         rebased = Pending(item.id, item.owner, current.version, current.record, sealed, primary=item.primary)
         await _keep(context, rebased, instead_of=item.base_version + 1)
@@ -614,7 +616,8 @@ class Renewer:
 
     async def _exchange(self, current: Subscription, body: dict[str, Any], now: float, *, forced: bool) -> bool:
         try:
-            seal = await cache.sealer(self.context, current.owner, current.kind, current.id, version=current.version)
+            version, sig = current.state
+            seal = await cache.sealer(self.context, current.owner, current.kind, current.id, version=version, over=sig)
         except CredentialUnavailable as exc:
             _line(self.context, f"renew_failed id={current.id} stage=key reason={exc.reason}")
             self._hold(current.id, now)

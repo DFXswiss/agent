@@ -9,6 +9,7 @@ import type { Page, Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { pick, search } from '../helpers/picker.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
+import { PageUser } from '../helpers/user.ts';
 
 const API_KEY = 'api-key-not-real';
 /** The default entry while the hub has `task_handling` on ("Default (settings)" only while it is off). */
@@ -26,6 +27,19 @@ const STARTED_ORDER =
  *  model), and its label. */
 const ROLE_MODEL = 'claude-opus-5-6';
 const ROLE_LABEL = 'Claude Opus 5.6';
+/** The most matches the searched field shows (`PICKER_LIMIT` of `src/ui/lists/Picker.tsx`). */
+const SHOWN = 10;
+/** The words of each reason a model is withheld for (`model.task.withheld.*`). */
+const WITHHELD: Readonly<Record<string, string>> = {
+  verified_organizations_only: 'only for organizations the provider verified',
+  retired: 'retired',
+};
+
+/** What the test reads of the hub's list of models. */
+interface HubModels {
+  readonly models: readonly { readonly model_id: string; readonly label: string; readonly retires: string | null }[];
+  readonly withheld: readonly { readonly model_id: string; readonly label: string; readonly reason: string }[];
+}
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isModelChange = (request: Request) =>
@@ -61,18 +75,31 @@ test('the form "New task" lists the models with their reasons and sends the chos
   await search(page, 'composer.model', 'opus');
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5 – no access');
   await expect(option(page, 'claude-opus-5-5')).toHaveAttribute('aria-disabled', 'true');
-  await expect(option(page, 'claude-opus-4-5')).toContainText('retires 2027-01-22');
-  // the models the provider withholds, with their reasons
-  await select.fill('Not offered by the provider');
-  const withheld = page.getByTestId('composer.model.withheld.option');
-  await expect(withheld).toHaveCount(7);
-  await expect(option(page, 'claude-mythos-5-2')).toHaveText(
-    'Not offered by the provider – Claude Mythos 5.2 – only for organizations the provider verified',
+  // the hub's list says what the field has to show: on its end day a model moves from the offered to the withheld ones
+  const listed = (await (
+    await PageUser.open(page, user.recoveryCode)
+  ).request('GET', `/v1/orgs/${user.org}/models`)) as HubModels;
+  expect([...listed.models, ...listed.withheld].map((item) => item.model_id)).toContain('claude-opus-4-5');
+  for (const { model_id, label, retires } of listed.models) {
+    if (retires === null) continue;
+    const text = `${label} – retires ${retires}`;
+    await search(page, 'composer.model', text);
+    await expect(option(page, model_id)).toContainText(text);
+  }
+  // the models the provider withholds, with their reasons: the field shows at most ten matches, so each is searched by
+  // its name, and the number of all matches says that the field has no other one
+  expect(new Set(listed.withheld.map((item) => item.reason))).toEqual(new Set(Object.keys(WITHHELD)));
+  for (const { model_id, label, reason } of listed.withheld) {
+    const text = `Not offered by the provider – ${label} – ${WITHHELD[reason]}`;
+    await search(page, 'composer.model', text);
+    await expect(option(page, model_id)).toContainText(text);
+    await expect(option(page, model_id)).toHaveAttribute('aria-disabled', 'true');
+  }
+  await search(page, 'composer.model', 'Not offered by the provider');
+  const total = listed.withheld.length;
+  await expect(page.getByTestId(`composer.model.${total > SHOWN ? 'more' : 'count'}`)).toHaveText(
+    total > SHOWN ? `Showing ${SHOWN} of ${total} – type to narrow the list` : `Matches: ${total}`,
   );
-  await expect(option(page, 'claude-opus-4-1-20250805')).toHaveText(
-    'Not offered by the provider – Claude Opus 4.1 – retired',
-  );
-  await expect(page.locator('[data-testid="composer.model.withheld.option"][aria-disabled="false"]')).toHaveCount(0);
   // an own API key offers them
   await storeApiKey(page, user.org);
   await search(page, 'composer.model', 'opus');

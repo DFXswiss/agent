@@ -56,6 +56,8 @@
   "passed": "Übergangene offene Bedingungen: {count}",
   "passed.all.title": "Übergangene offene Bedingungen in {name}",
   "passed.all.search": "Bedingungen durchsuchen",
+  "passed.all.sort.given": "In der Reihenfolge der Aktion",
+  "passed.all.sort.name": "Alphabetisch",
   "passed.none": "Diese Aktion hat nichts übergangen, oder sie gehört nicht mehr zu den neuesten zehn.",
   "state.waiting": "Wird geschrieben",
   "state.done": "Auf GitHub geschrieben",

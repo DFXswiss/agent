@@ -436,6 +436,77 @@ describe('task tab CI', () => {
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/ci`);
   });
 
+  it('keeps the runs on their page beside a failed read of a newer one, which it reads again', async () => {
+    const { t } = await logWorld();
+    let fail = false;
+    show(t, '/ci', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return null;
+    });
+    await screen.findByTestId('ci.empty');
+    await arrive(t, [entry(t, body({ state: 'passed' }))]);
+    const shown = () => screen.getAllByTestId('ci.run').map((run) => run.dataset.run);
+    expect(shown()).toEqual([RUN]);
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+    fail = true;
+    act(() => putEvents(t.store, t.wg, [entry(t, body({ state: 'running' }), NEXT)]));
+    expect(await screen.findByTestId('ci.failed')).toBeInTheDocument();
+    expect(shown()).toEqual([RUN]);
+    fail = false;
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    await waitFor(() => expect(shown()).toEqual([NEXT, RUN]));
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+  });
+
+  it('says on the page of the runs that none of them can be opened here', async () => {
+    const { t } = await logWorld();
+    show(t, '/ci', () => ({
+      runs: [
+        {
+          run: RUN,
+          device_id: t.devices[0]!.id,
+          first_at: '2026-12-06T12:00:00.000Z',
+          last_at: '2026-12-06T12:00:00.000Z',
+          events: [],
+          events_total: 1,
+          events_next_before: null,
+        },
+      ],
+      next_before: null,
+      total: 1,
+    }));
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('These runs of the CI checks cannot be opened here'),
+    );
+    expect(screen.queryByTestId('ci.run')).toBeNull();
+  });
+
+  it('knows no run on the page of the checks without one in the address and leads back to the tab', async () => {
+    const { t } = await logWorld();
+    show(t, '/ci/checks');
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
+    );
+    expect(screen.getByTestId('ci.checks.all.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=ci`);
+    expect(t.client.of(RUNS)).toHaveLength(0);
+  });
+
+  it('opens and closes the timeline of an ended check on the page of the checks', async () => {
+    const { t } = await logWorld();
+    t.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('not_found', 404);
+    });
+    putEvents(t.store, t.wg, [entry(t, body({ check: 'ended', state: 'passed', job_id: JOB_ID, exit_code: 0 }))]);
+    show(t, `/ci/checks?run=${RUN}`);
+    const open = await screen.findByTestId('job.memory.open');
+    expect(screen.queryByTestId('job.memory')).toBeNull();
+    fireEvent.click(open);
+    await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
+    expect(t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${JOB_ID}`);
+    fireEvent.click(screen.getByTestId('job.memory.open'));
+    await waitFor(() => expect(screen.queryByTestId('job.memory')).toBeNull());
+  });
+
   it('names a run it does not know and loads nothing else', async () => {
     const { t } = await logWorld();
     show(t, `?tab=ci&run=${NEXT}`);

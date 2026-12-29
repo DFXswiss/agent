@@ -705,6 +705,7 @@
     "release.rollout.lost": "state",
     "release.sign.checks.none": "empty",
     "release.sign.conditions.none": "empty",
+    "release.sign.conditions.unread": "state",
     "release.sign.no_grant": "state",
     "release.sign.none": "empty",
     "release.targets.ask.conflict": "state",

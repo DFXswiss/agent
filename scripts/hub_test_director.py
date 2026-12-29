@@ -4,9 +4,10 @@ The runner (and its outbox, HUB-10) is not part of the web suite, so this proces
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
 - `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_use_pct"?: int, "cores"?: bool, "queued"?:
-  int, "promised_full"?: bool}`: a new platform device with real keys (it reports its free memory; with `cpu_use_pct`
-  also that CPU use, its measured, promised and queued memory as a current runner does, CAPACITY-STATE and E-71;
-  `cores` false leaves its cores out, `queued` VMs wait in its queue, `promised_full` has all its memory promised).
+  int, "promised_full"?: bool, "features"?: [str]}`: a new platform device with real keys (it reports its free memory;
+  with `cpu_use_pct` also that CPU use, its measured, promised and queued memory as a current runner does,
+  CAPACITY-STATE and E-71; `cores` false leaves its cores out, `queued` VMs wait in its queue, `promised_full` has all
+  its memory promised; `features` are announced besides `FEATURES`, for example the second program's login).
   Every online device reports a load measurement with each heartbeat (ADR-819: without a fresh load score the hub
   places no session on a device), stored through the hub's own `agent_hub.stream.presence.record_load`: the given CPU
   use, else `CPU_USE_PCT`, and the used share of its VM memory as its RAM use -
@@ -348,8 +349,10 @@ class Director:
         cores: bool = True,
         queued: int = 0,
         promised_full: bool = False,
+        features: Sequence[str] = (),
     ) -> str:
-        """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring)."""
+        """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring);
+        `features` are announced besides `FEATURES`."""
         identity = Identity.generate()
         device_id = str(uuid7())
         found = invite_format.invite_secrets(invite_format.generate_code())
@@ -397,7 +400,8 @@ class Director:
         # what a current runner announces on its live channel (`agent_runner.sync.ws.FEATURES`): the hub holds back
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
         with self.pool.connection() as connection, connection.transaction():
-            connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (list(FEATURES), device_id))
+            announced = [*FEATURES, *features]
+            connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (announced, device_id))
         # and the version of its runner (`Agent-Runner-Version`, KONZEPT E-89) and its class, also for a device created
         # offline
         self.report_runner(device_id)
@@ -733,6 +737,7 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                         cores=bool(body.get("cores", True)),
                         queued=int(body.get("queued", 0)),
                         promised_full=bool(body.get("promised_full", False)),
+                        features=[str(item) for item in body.get("features", [])],
                     )
                     return self._send(200, {"device_id": device})
                 if (match := ONLINE_RE.match(self.path)) is not None:

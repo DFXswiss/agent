@@ -33,8 +33,9 @@ import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '.
 import type { DeployTarget } from '../deploy/targets';
 import type { Envelope } from '../crypto/request';
 import { ACT_FAILURES } from '../personacts/acts';
+import { hubPullPath } from '../pulls/address';
 import type { ApprovalKey } from './approvalKeys';
-import type { ExceptedCheck } from './overview';
+import { type ExceptedCheck, isWhole } from './overview';
 import { type GithubApproval, githubApprovalOf } from './releaseReview';
 import {
   checkTime,
@@ -67,8 +68,7 @@ export async function loadReleasePull(
   repo: string,
   number: number,
 ): Promise<ReleasePull> {
-  const [owner, name] = repo.split('/') as [string, string];
-  const row = await context.client.request('GET', `/v1/orgs/${enc(org)}/pulls/${enc(owner)}/${enc(name)}/${number}`);
+  const row = await context.client.request('GET', hubPullPath(org, repo, number));
   if (
     !isPlainObject(row) ||
     typeof row.repo !== 'string' ||
@@ -286,6 +286,8 @@ export const unusedKeys = (keys: readonly ApprovalKey[], approval: ApprovalReque
 export interface OwnAct {
   readonly act: 'merge' | 'rollout';
   readonly conditions: readonly string[];
+  /** How many there are, beside a list the page read in part, which `sign` and `send` refuse. */
+  readonly conditions_total?: number;
   /** The pull request's node ID a merge signs: the one draft the executor may mark ready. */
   readonly node_id: string | null;
   /** The right the page showed, with the number of the account that writes. */
@@ -305,6 +307,11 @@ export interface ApproveInput {
   /** Never beside `exception`. */
   readonly own?: OwnAct;
 }
+
+/** The person's own act as an approval takes it: every condition it passes over is named, for the hub takes one check for
+ *  all of them and would not notice the rest. */
+const confirmed = (own: OwnAct | undefined): OwnAct | undefined =>
+  own === undefined || isWhole(own) ? own : invalid();
 
 /** The request options of the approval gesture: exactly the shown text's signed-data blob, exactly one key, personal
  *  user verification, no extensions. */
@@ -338,9 +345,11 @@ export interface Signed {
 }
 
 /** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
- *  A cancelled gesture rejects with `CeremonyCancelled`. Nothing is sent here. */
+ *  A cancelled gesture rejects with `CeremonyCancelled`; with an own act that names only some of its conditions no
+ *  gesture is asked for. Nothing is sent here. */
 export async function sign(context: Context, credentials: Credentials, input: ApproveInput): Promise<Signed> {
-  const { proposal, key } = input;
+  const { proposal, key, exception } = input;
+  const own = confirmed(input.own);
   const { text, requestId } = proposal.request;
   const assertion = await getAssertion(credentials, await approvalOptions(text, key, input.rpId));
   if (!equalBytes(bytesOf(assertion.rawId), b64uDecode(key.credentialId)))
@@ -354,7 +363,6 @@ export async function sign(context: Context, credentials: Credentials, input: Ap
     },
   );
   const entry = await signatureEntry(proposal.target, requestId, key.fingerprint, signature, context.now());
-  const { exception, own } = input;
   return {
     wg: input.wg,
     proposal,
@@ -440,8 +448,9 @@ export async function send(
 ): Promise<ApprovalRequest> {
   let current = signed;
   try {
+    const own = confirmed(signed.own);
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    const { proposal, key, signature, exception, own } = current;
+    const { proposal, key, signature, exception } = current;
     const sealed = await seal(current).catch((failure: unknown) => {
       if (own !== undefined) throw failure;
       unsealed();

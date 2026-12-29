@@ -61,8 +61,6 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
 /** The reads without a limit whose entries no list shows, by module and read, each with what they are for. This is no
  *  list of places to repair: a read whose entries a page lists never belongs here. */
 export const UNSHOWN: Readonly<Record<string, string>> = {
-  'src/core/pulls/responsible.ts | lookupPull':
-    'the one responsible task of every workgroup of the reader; the list beside it is its own read of ten',
   'src/core/work/types.ts | loadTypes': 'the names of the task types and the choices of a field',
 };
 

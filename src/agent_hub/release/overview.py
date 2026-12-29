@@ -14,7 +14,9 @@ section 12).
   as they are now, the ones that did not pass (`open`), `lock`, the one reason why the release takes no approval, and
   whether the asking person may except those checks (`exception`, `exception.withheld`). With `limit` its lists are
   short and name their totals, with `part` it is one page of one list (`release.parts`); a page of the checks names
-  every open one, since the approval and its exception are confirmed there. The caller reads it in one snapshot
+  every open one, since the approval and its exception are confirmed there. `own` names every condition the person
+  passes over: only a request with `conditions` gets the first ones with their number, for a client that signs what
+  it read without asking for less would sign past what it never showed. The caller reads it in one snapshot
   (`agent_hub.db.snapshot`), so the checks and the lock belong to the head it names. The hub's own tables only
   (ADR-1191).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
@@ -241,17 +243,19 @@ def _confirmed(
     found: exception.Found | None,
     *,
     wg: UUID,
+    conditions: int | None = None,
 ) -> dict[str, Any]:
     """What a person confirms with the approval, whole: the one state of the checks, the open ones an exception names,
     whether the person may give one, the lock - the same judgement as `admit`, over every check - and the person's own
-    act as the job `personacts.offers` stored it."""
+    act as the job `personacts.offers` stored it, with `conditions` only so many of its conditions and their stored
+    number."""
     lock = _held(connection, scope.org, row, found, scope.now) or exception.refusal(found)
     return {
         "checks_state": exception.UNREAD if found is None else found.state,
         "open": [] if found is None else list(found.names),
         "exception": _exception(connection, scope.org, scope.person, found, lock),
         "lock": lock,
-        "own": personal.offered(connection, scope, number, wg=wg),
+        "own": personal.offered(connection, scope, number, wg=wg, first=conditions),
     }
 
 
@@ -311,8 +315,10 @@ def view(
     number: int,
     now: datetime,
     ask: parts.Asked | None = None,
+    conditions: int | None = None,
 ) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` (`wg:read`, module docstring)."""
+    """`GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=&conditions=` (`wg:read`, module
+    docstring)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     if repo.lower() != REPO:
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
@@ -326,7 +332,7 @@ def view(
     if ask is not None and ask.part not in (None, parts.CHECKS):
         return {**pair, **_page(connection, row, ask)}
     found = exception.read(connection, org, number, now, wg)
-    confirmed = _confirmed(connection, Scope(user, org, now), number, row, found, wg=wg)
+    confirmed = _confirmed(connection, Scope(user, org, now), number, row, found, wg=wg, conditions=conditions)
     if ask is not None and ask.part is not None:
         return {**pair, **_checks_page(found, ask), **confirmed}
     unread = dict.fromkeys(("pulls", "pulls_total", "migrations", "switches"))

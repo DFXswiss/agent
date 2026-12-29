@@ -24,7 +24,8 @@
     ["outcome", "text"],
     ["outcome_at", "timestamp with time zone"],
     ["state", "text"],
-    ["failed_only", "boolean"]
+    ["failed_only", "boolean"],
+    ["passed_over_total", "integer"]
   ],
   "closed": [
     ["act", ["merge", "ready", "approve", "close", "reopen", "rerun", "dispatch", "rollout"]],
@@ -38,11 +39,19 @@
     "branch"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["person_act_passed_over_total", "O", ["row", "before", "insert", "update"], "person_act_passed_over_total"]
+  ],
   "notes": {
     "columns": [
       "one act of a person on GitHub through their own account (ADR-3726, migration 20261228123000_person_acts),",
       "its state as shown (KONZEPT E-101, migration 20261228164000_person_offers)",
-      "failed_only: a re-run of the failed jobs alone (migration 20261228191500_person_acts_any_repository)"
+      "failed_only: a re-run of the failed jobs alone (migration 20261228191500_person_acts_any_repository);",
+      "how many conditions it passed over (KONZEPT E-101, migration 20261229050500_condition_totals)"
+    ],
+    "triggers": [
+      "the number of the conditions passed over, counted when they are written, for every writer (migration",
+      "20261229050500_condition_totals; 1 = row, 2 = before, 4 = insert, 16 = update of passed_over or its number)"
     ],
     "plaintext_allowed": [
       "the repository and the branch an act names, in the clear for a core repository (ADR-1137) and for one the person",
