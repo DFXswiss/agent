@@ -24,7 +24,7 @@ import pytest
 
 from agent_hub import cli as hub_cli
 from agent_hub import vm_size
-from agent_hub.consumption import cli, prices, read, unheld
+from agent_hub.consumption import cli, figures, prices, read, unheld
 from agent_hub.consumption.outbox import capacity
 from agent_hub.consumption.routes import market_prices
 from agent_hub.crypto.encoding import format_time
@@ -65,9 +65,9 @@ def _consumption(bill: Bill, task: str) -> dict[str, Any]:
 
 
 def _equivalent_figure(bill: Bill, task: str) -> int:
-    figures = read.order_figures(bill.hub.clock())
-    query = f"WITH {read.LIVE} SELECT {figures['equivalent']} FROM {read.ORDER_FROM} WHERE t.id = %s"
-    return int(bill.rows(query, task)[0][0])
+    with bill.hub.pool.connection() as connection:
+        figures.refresh(connection, [UUID(task)], bill.hub.clock())
+    return int(bill.rows("SELECT equivalent_micro_usd FROM hub.task_figure WHERE task_id = %s", task)[0][0])
 
 
 def test_a_shared_vm_priced_at_the_price_of_its_time(bill: Bill) -> None:

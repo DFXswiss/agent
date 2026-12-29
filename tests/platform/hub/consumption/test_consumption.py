@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.consumption import read, totals
+from agent_hub.consumption import figures, jobs, read, totals
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.monitoring.rollup import (
     FIGURE_NAMES,
@@ -180,13 +181,29 @@ def add_charge(watch: Watch, session: str, amount: int) -> None:
     )
 
 
+def add_sample(hub: Any, kind: str, entity: str, at: datetime, device: str, **extra: Any) -> None:
+    """One raw sample, kept as the newest of its entity too, as the outbox handler of the samples does."""
+    insert_sample(hub, kind, entity, at, device, **extra)
+    _execute(
+        hub,
+        "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
+        " VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT (entity_kind, entity_id) DO UPDATE"
+        " SET ts = EXCLUDED.ts, session_id = EXCLUDED.session_id WHERE l.ts < EXCLUDED.ts",
+        kind,
+        entity,
+        at,
+        device,
+        extra.get("session_id"),
+    )
+
+
 def add_samples(
     scene: Scene, kind: str, entity: str, at: datetime, values: list[tuple[Any, Any]], **extra: Any
 ) -> None:
     """One sample every 15 s from `at` with `(cpu_ratio, mem_used_bytes)`."""
     for index, (cpu, memory) in enumerate(values):
         ts = at + timedelta(seconds=15 * index)
-        insert_sample(scene.hub, kind, entity, ts, scene.watch.own.id, cpu_ratio=cpu, mem_used_bytes=memory, **extra)
+        add_sample(scene.hub, kind, entity, ts, scene.watch.own.id, cpu_ratio=cpu, mem_used_bytes=memory, **extra)
 
 
 def build(watch: Watch) -> Scene:
@@ -667,15 +684,21 @@ def _egress_price(hub: Any, usd_pico: int, valid_from: datetime) -> int:
     return int(found[0][0])
 
 
+def _kept(watch: Watch, task: str) -> dict[str, Any]:
+    """The task's kept figures, computed at the hub clock."""
+    with watch.hub.pool.connection() as connection:
+        figures.refresh(connection, [UUID(task)], watch.hub.clock())
+    found = _rows(watch.hub, f"SELECT {figures.picked()} FROM hub.task_figure f WHERE f.task_id = %s", task)
+    return dict(zip(figures.ORDERS, found[0], strict=True))
+
+
 def _egress(watch: Watch, task: str) -> tuple[dict[str, Any] | None, int, int]:
     """The egress of the task's equivalent, its total and the task list's figure `equivalent`."""
     response = watch.admin.browser.get(f"/v1/tasks/{task}/consumption")
     assert response.status_code == 200, response.text
     equivalent = response.json()["total"]["equivalent"]
     egress = next((item for item in equivalent["resources"] if item["resource"] == "egress"), None)
-    figures = read.order_figures(watch.hub.clock())
-    query = f"WITH {read.LIVE} SELECT {figures['equivalent']} FROM {read.ORDER_FROM} WHERE t.id = %s"
-    return egress, int(equivalent["total_micro_usd"]), int(_rows(watch.hub, query, task)[0][0])
+    return egress, int(equivalent["total_micro_usd"]), _kept(watch, task)["equivalent"]
 
 
 def test_the_egress_is_priced_at_its_time_live_and_once_folded(watch: Watch) -> None:
@@ -696,7 +719,7 @@ def test_the_egress_is_priced_at_its_time_live_and_once_folded(watch: Watch) -> 
     # another task whose bucket lies before every egress price: shown without a price, left out of the total
     other = add_task(watch)
     early = add_session(watch, other, created=timedelta(hours=3), ended=None, state="working")
-    insert_sample(hub, "session", early, start - timedelta(hours=2), watch.own.id, net_tx_bytes=gib)
+    add_sample(hub, "session", early, start - timedelta(hours=2), watch.own.id, net_tx_bytes=gib)
     scene.roll()
     # 0.5 GiB x 0.12 + 0.75 GiB x 0.24 + the work VM's 1 GiB x 0.12 = 0.06 + 0.18 + 0.12 USD
     expected = {"resource": "egress", "unit": "gib", "quantity": 2.25, "amount_micro_usd": 360_000}
@@ -758,11 +781,12 @@ def _list(watch: Watch, order: str, *, contract: bool = True, **query: str) -> A
     )
 
 
-@pytest.mark.parametrize("order", read.ORDERS)
+@pytest.mark.parametrize("order", figures.ORDERS)
 def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
     small = add_task(scene.watch)
     add_session(scene.watch, small, created=timedelta(seconds=30), ended=timedelta(seconds=20), model=None)
     empty = add_task(scene.watch)
+    jobs.JOBS[0].run(scene.hub)
     first = _list(scene.watch, order, limit="1")
     assert first.status_code == 200, first.text
     seen = [row["task_id"] for row in first.json()["tasks"]]
@@ -792,6 +816,98 @@ def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
     assert totals["equivalent"]["total_micro_usd"] == sum(
         session["equivalent"]["total_micro_usd"] for session in scene.body()["sessions"]
     )
+
+
+def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-477 section 4: a new task has its row at once, with nothing consumed and nothing measured. A pass computes
+    every task with a session that runs or ended within `SETTLED`, and of the others the next ones of its walk, which
+    begins again after the last one. A pass that finds the same figures writes nothing."""
+    monkeypatch.setattr(figures, "BATCH", 1)
+    monkeypatch.setattr(figures, "WALK", 1)
+    hub = watch.hub
+    running, ended, *old = sorted(add_task(watch) for _ in range(4))
+    never = {"tokens": 0, "value": 0, "core_time": None, "memory_peak": None, "runtime": 0, "equivalent": 0}
+    columns = f"SELECT {figures.picked()} FROM hub.task_figure f WHERE f.task_id = %s"
+
+    def kept(task: str) -> dict[str, Any]:
+        return dict(zip(figures.ORDERS, _rows(hub, columns, task)[0], strict=True))
+
+    assert [kept(task) for task in (running, ended, *old)] == [never] * 4
+    day = timedelta(days=1)
+    for task, end in ((running, None), (ended, timedelta(minutes=30)), (old[0], day), (old[1], day)):
+        created = timedelta(hours=1) if end is None else end + timedelta(hours=1)
+        session = add_session(watch, task, created=created, ended=end, state="working" if end is None else "stopped")
+        add_usage(hub, session, (1, 10, 5, 0, 0, 0), cost=70, basis="provider", model=OPUS)
+    done = never | {"tokens": 15, "value": 70, "runtime": 3_600_000, "equivalent": 70}
+    run = figures.TaskFigures()
+    # the walk begins with the smallest IDs, here the two tasks at work
+    assert run(hub) == 2
+    assert [kept(task) for task in (running, ended, *old)] == [done, done, never, never]
+    assert run(hub) == 0
+    assert run(hub) == 1
+    assert [kept(task) for task in old] == [done, never]
+    assert run(hub) == 1
+    assert kept(old[1]) == done
+    _execute(hub, "UPDATE hub.usage_counter SET cost_micro_usd = 80")
+    assert run(hub) == 2  # the walk is at its end: the tasks at work alone
+    assert (kept(running)["value"], kept(old[0])["value"]) == (80, 70)
+    assert [run(hub) for _ in range(4)] == [0, 0, 1, 1]
+    assert kept(old[1]) == done | {"value": 80, "equivalent": 80}
+
+
+def test_a_batch_is_bounded_by_its_tasks_and_their_live_entities(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: one statement of the job reads the rollups of a few sessions and work VMs, however many a task has."""
+    monkeypatch.setattr(figures, "BATCH", 3)
+    monkeypatch.setattr(figures, "ENTITIES", 4)
+    tasks = [UUID(int=number) for number in range(8)]
+    live = {
+        tasks[place]: [("session", str(count)) for count in range(many)] for place, many in ((4, 3), (5, 2), (6, 9))
+    }
+    assert list(figures._batches(tasks, live)) == [tasks[0:3], tasks[3:5], tasks[5:6], tasks[6:7], tasks[7:8]]
+    assert list(figures._batches([], live)) == []
+
+
+def test_a_pass_holds_no_transaction_between_its_statements(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A batch commits before the next one: another connection sees its figures, and a failure of a later batch loses
+    none of them."""
+    monkeypatch.setattr(figures, "BATCH", 1)
+    hub, now = scene.hub, scene.hub.clock()
+    other = add_task(scene.watch)
+    real = figures._batches
+
+    def failing(tasks: Any, live: Any) -> Any:
+        batches = real(tasks, live)
+        yield next(batches)
+        raise RuntimeError("the second batch")
+
+    monkeypatch.setattr(figures, "_batches", failing)
+    with hub.pool.connection() as connection:
+        assert UUID(scene.task) in figures.at_work(connection, now)
+        with pytest.raises(RuntimeError, match="the second batch"):
+            figures.refresh(connection, [UUID(scene.task), UUID(other)], now)
+        assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        kept = _rows(hub, "SELECT tokens FROM hub.task_figure WHERE task_id = %s", scene.task)
+    assert kept == [(scene.body()["total"]["tokens"],)]
+
+
+def test_a_page_by_a_figure_reads_the_kept_rows_of_its_index_alone(scene: Scene) -> None:
+    """Each order is an index of `hub.task_figure`, so no page sorts the tasks of the workgroup (ADR-1191)."""
+    with scene.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        connection.execute("SET LOCAL enable_bitmapscan = off")
+        connection.execute("SET LOCAL enable_sort = off")
+        for order in figures.ORDERS:
+            key = figures.order_key(order)
+            plan = connection.execute(
+                f"EXPLAIN SELECT f.task_id FROM hub.task_figure f WHERE f.wg_id = %s AND ({key}, f.task_id) < (5, %s)"
+                f" ORDER BY {key} DESC, f.task_id DESC LIMIT 10",
+                (scene.watch.mine.default_wg, scene.task),
+            ).fetchall()
+            text = "\n".join(line for (line,) in plan)
+            assert "Sort" not in text, (order, text)
+            assert "using task_figure_" in text, (order, text)
 
 
 def test_the_figure_order_refuses_a_foreign_cursor(scene: Scene) -> None:
