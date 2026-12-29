@@ -85,11 +85,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    another head (an older one, or one of another pull request) starts nothing (`ci.order_dropped reason=not_the_head`,
    logged once) but is read again on every poll, so a command for a head newer than the poll's list of pull requests
    applies once that head is listed; a check that already has a run on the head is not started twice - except one
-   whose run ended `error` (a fault of the platform, never `failure` or `success`): a new command that names it
-   replaces that run by a new one (`_order_again`, the restart path of a person, or of a session on a person's order,
-   after an infrastructure fault). Within one run of the controller that is never a check that ended `failure` or
-   `success`; after a restart a new command runs a heavy check again whatever its end (`_new_run`, the escape hatch of
-   #889). A light check
+   whose run ended `error` (a fault of the platform) and a heavy one whose run ended `failure`: a new command that
+   names it replaces that run by a new one (`_order_again`, the restart path of a person, or of a session on a
+   person's order). Within one run of the controller that is never a check that ended `success` nor a light one that
+   ended `failure`; after a restart a new command runs a heavy check again whatever its end (`_new_run`, the escape
+   hatch of #889). A light check
    a command names runs also on a draft without the label `ci` (`Run.ordered`), also one that already waits there,
    queued or stopped by `_pause`. A heavy check that ran always gets its own status `agent/<name>`, also when the
    repository's `statuses` is `aggregate` (`posts_check`). **A replay never starts a check again; only a new comment
@@ -677,7 +677,7 @@ class Run:
     """A person's manual command named the check (ADR-889): a light one runs also on a draft without the label `ci`."""
     attempt: int = 0
     """How often the check was stopped before it ended (`Controller._pause`), queued again by the hub's retry schedule
-    (`Controller._again`) or ordered again by a new command after an `error` (`Controller._grow_runs`): part of its key
+    (`Controller._again`) or ordered again by a new command (`Controller._grow_runs`): part of its key
     from the first time on, so the runner never joins the earlier check again."""
     tries: int = 0
     """How often the hub's retry schedule queued the check again after an infrastructure fault (`Controller._again`);
@@ -2221,7 +2221,8 @@ class Controller:
         restored with that decision waiting (`Run.awaiting`, the rest of `UNJUDGED_KEEP_S` from its end), so it is
         judged - never started afresh under its first key, never audited twice. A run a person's new command orders
         takes the next key, so it runs anew and never joins the old end: a heavy check whatever its end (the escape
-        hatch of #889 after a restart), a light check only after an `error` - as within one run of the controller
+        hatch of #889 after a restart; within one run of the controller after an `error` or a `failure`), a light
+        check only after an `error` - as within one run of the controller
         (`_order_again`), or whatever its end when a member's rerun names it (`runs_again`), which never
         starts under the first key."""
         ordered = orders_check(check, head.orders)
@@ -3226,8 +3227,8 @@ class Controller:
         that failed (asked again on the next poll). The head's first run audits it `accepted`. A command that names a
         check with an open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label
         `ci` - queued, or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
-        except one that ended `error` (a fault of the platform, never `failure` or `success`): a new command that names
-        it orders it again (`_order_again`), also one whose retry decision still waits for the hub's schedule
+        except one that ended `error` (a fault of the platform) and a heavy one that ended `failure`: a new command
+        that orders it runs it again (`_order_again`), also one whose retry decision still waits for the hub's schedule
         (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
         applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
         was (`runs_again`), and never joins an end the runner kept of the first key. Whether a running check it
@@ -3239,9 +3240,11 @@ class Controller:
             if asked and not await self._follow(head, run):
                 head.unanswered.add(AGAIN + run.check.name)
             named = orders_check(run.check, head.orders)
-            again = run.state in FINAL and (run.restored or runs_again(run.check, head.orders))
+            red = run.check.heavy and STATUS_OF.get(run.state) == "failure"
+            again = run.state in FINAL and (run.restored or red or runs_again(run.check, head.orders))
             if named and (run.state == "error" or again):
-                # (`Run.restored`: a heavy end of an earlier start, which a new command runs again whatever it was)
+                # (`Run.restored`: a heavy end of an earlier start, which a new command runs again whatever it was;
+                # `red`: without it the hub would show the start `taken` while nothing runs)
                 self._order_again(head, run)
             if named and run.state not in FINAL:
                 run.ordered = True
@@ -3294,8 +3297,9 @@ class Controller:
         return True
 
     def _order_again(self, head: Head, run: Run) -> None:
-        """A new manual command names a check of the head that ended `error` (ADR-889 manual start, module docstring
-        step 2a), a heavy check whose end an earlier start left (`Run.restored`, ADR-1929), or a member's rerun names a
+        """A new manual command names a check of the head that ended `error` or a heavy one that ended `failure`
+        (ADR-889 manual start, module docstring step 2a), a heavy check whose end an earlier start left
+        (`Run.restored`, ADR-1929), or a member's rerun names a
         check whatever its end was (`runs_again`): the ended run is
         replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status `pending` "queued" until
         it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1

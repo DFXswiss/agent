@@ -839,15 +839,29 @@ def _lints(link: FakeLink) -> int:
     return sum(name == "lint" for _number, _sha, name in _started(link))
 
 
+@pytest.mark.parametrize("state", ["failed", "timed_out"])
+def test_a_plain_start_runs_a_heavy_check_that_failed_again_once(tmp_path: Path, state: str) -> None:
+    """DFXswiss/backend#7169 on 2026-12-29: the hub showed three starts `taken`, and no run and no status came."""
+    control, link, _github, clock, logs = _ended(tmp_path, state, HEAVY_DEFINITION)
+    first = _lint_keys(link)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 4)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == len(first) + 1
+    assert "ci.check_ordered_again number=7 check=lint" in logs
+
+
 @pytest.mark.parametrize("definition", [HEAVY_DEFINITION, DEFINITION])
 @pytest.mark.parametrize("state", ["failed", "timed_out", "passed"])
 def test_a_rerun_runs_an_ended_check_again_whatever_its_end(tmp_path: Path, state: str, definition: bytes) -> None:
-    """A start of the same name runs no check that failed or passed again; a rerun does, once and under a new key."""
+    """A plain start runs no check that passed and no light one that failed again; a rerun does, once and under a new
+    key."""
     control, link, _github, clock, logs = _ended(tmp_path, state, definition)
     assert _lints(link) == 1
-    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
-    _ticks(control, clock, 3)
-    assert _lints(link) == 1
+    if definition == DEFINITION or state == "passed":
+        link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+        _ticks(control, clock, 3)
+        assert _lints(link) == 1
     link.hub.starts[OTHER] = rerun()
     _ticks(control, clock, 4)
     assert _lints(link) == 2

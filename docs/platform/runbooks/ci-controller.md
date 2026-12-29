@@ -768,9 +768,10 @@ so the checks start within `poll_seconds`; a heavy check then waits for the defe
 by this command (a member's rerun does that on the same head, `agent-platform task ci-rerun`) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
 number=<n> check=<name>`).
+A heavy check that ended `failure` runs again the same way, by the command or by `agent-platform pr ci-start --check <name>`.
 A light check that ended `failure` or `success` is never run again by a command, also after
-a restart of the controller; a heavy one neither within one run of the controller, but after a restart a new command
-runs a heavy check again whatever its end (below).
+a restart of the controller; a heavy one that ended `success` neither within one run of the controller, but after a
+restart a new command runs a heavy check again whatever its end (below).
 Nothing runs again by itself except by the hub's retry schedule.
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
