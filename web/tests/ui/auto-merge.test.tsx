@@ -14,7 +14,7 @@ import {
   AUTO_MERGE_STATES,
   READ_DETAIL_CODES,
 } from '../../src/core/pulls/autoMerge';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
@@ -198,8 +198,11 @@ describe('the auto-merge of a linked pull request', () => {
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
     await t.world.batch(t.ada, [{ type: 'grant', subject: t.me.id, wg: one, access: 'read' }]);
     act(() => setLog(t.store, t.org, t.world.log!));
+    act(() => addKeys(t.store, t.org, t.world.held.get(t.me.id)!));
     const row = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id, wg: one });
     await tab(t, [{ ...row, auto_merge: { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 } }], one);
+    // the link opens, so only the missing right leaves the settings out
+    expect(screen.queryByTestId('pulls.unavailable')).toBeNull();
     expect(opened().getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'bad');
     expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent('stopped after three refused merges');
     details();
@@ -208,20 +211,25 @@ describe('the auto-merge of a linked pull request', () => {
   });
 
   it('offers an admin the settings without write access of their own, until the workgroup is archived', async () => {
-    const t = await taskWorld();
+    const t = await taskWorld({ member: true });
     const one = await idOf('wg auto-merge admin');
-    await t.world.batch(t.me, [{ type: 'wg_create', wg: one, epoch: 1 }]);
-    await t.world.batch(t.me, [{ type: 'grant', subject: t.me.id, wg: one, access: 'read' }]);
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    await t.world.batch(t.ada, [{ type: 'grant', subject: t.me.id, wg: one, access: 'read' }]);
+    await t.world.batch(t.ada, [{ type: 'role', subject: t.me.id, role: 'admin' }]);
     act(() => setLog(t.store, t.org, t.world.log!));
+    act(() => addKeys(t.store, t.org, t.world.held.get(t.me.id)!));
+    expect(t.world.state.isAdmin(t.me.id)).toBe(true);
     expect(t.world.state.canWriteWg(t.me.id, one)).toBe(false);
-    const row = await sealedRow(t, { task: TASK, ref: REF, wg: one });
+    const row = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id, wg: one });
     await tab(t, [{ ...row, auto_merge: MERGE }], one);
     expect(opened().getByTestId('pulls.auto-merge.settings')).toBeVisible();
     // what else a writer does in the row stays with writers
     expect(opened().queryByTestId('pulls.person.change')).toBeNull();
-    await t.world.batch(t.me, [{ type: 'wg_archive', wg: one }]);
+    await t.world.batch(t.ada, [{ type: 'wg_archive', wg: one }]);
     act(() => setLog(t.store, t.org, t.world.log!));
     await waitFor(() => expect(opened().queryByTestId('pulls.auto-merge.settings')).toBeNull());
+    // the link itself still opens: the archive alone took the settings away
+    expect(opened().queryByTestId('pulls.unavailable')).toBeNull();
   });
 
   it('says why a head is in no class (ADR-1276), and the rule itself when the hub names no reason', async () => {
