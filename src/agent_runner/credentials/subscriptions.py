@@ -421,13 +421,13 @@ async def held_at_hub(
     return FURTHER if primary and record_id not in marked else STORED
 
 
-def _drop_refused(context: Any, owner: str, kind: str, listed: Mapping[str, int], primary: frozenset[str]) -> None:
-    """Forget the refused answers for records read by ID that the owner's list no longer names, or names as the primary
-    one of the second program, which is read under its owner: nobody asks by that ID again, so no answer would end the
-    refusal, and it would say of every later login of the record that it is a former one (`quota.unopened`)."""
-    further = set(listed) if kind == KIND else set(listed) - primary
+def _drop_refused(context: Any, owner: str, kind: str, listed: Mapping[str, int], by_id: set[str]) -> None:
+    """Forget the refused answers for records read by ID that the owner's list no longer names, or names outside `by_id`:
+    the primary one of the second program, which is read under its owner. Nobody asks by that ID again, so no answer
+    would end the refusal, and it would say of every later login of the record that it is a former one
+    (`quota.unopened`)."""
     for key, found in list(cache.refused(context).items()):
-        if key == (found.id, kind) and found.id not in further and (found.owner == owner or found.id in listed):
+        if key == (found.id, kind) and found.id not in by_id and (found.owner == owner or found.id in listed):
             del cache.refused(context)[key]
 
 
@@ -458,7 +458,7 @@ async def sync_listed(
         read = await cache.login_of(conn, owner, kind) if first else None
     if not first and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
-    _drop_refused(context, owner, kind, listed, primary)
+    _drop_refused(context, owner, kind, listed, set(listed) if first else set(listed) - primary)
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
