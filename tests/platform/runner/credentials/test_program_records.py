@@ -860,13 +860,13 @@ def _meanwhile(monkeypatch: pytest.MonkeyPatch, module: Any, name: str, happens:
     monkeypatch.setattr(module, name, called)
 
 
-@pytest.mark.parametrize("found", ["deleted", "another-record"])
+@pytest.mark.parametrize("found", ["deleted", "another-record", "another-record-by-its-id"])
 def test_a_read_by_an_id_never_undoes_what_a_later_read_of_the_owner_found(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, found: str
 ) -> None:
     """The hub answers the read of the primary record by its ID. Before this device caches it, the record is deleted, or
-    another one takes its place, and the read of the organization says so: that stays, and the organization is read
-    again."""
+    another one takes its place, and the read of the organization, or of the other record by its ID, says so: that
+    stays, and the organization is read again."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         record = hub.add(login("former", **RELEASED), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=4)
@@ -875,8 +875,11 @@ def test_a_read_by_an_id_never_undoes_what_a_later_read_of_the_owner_found(
         async def meanwhile() -> None:
             del hub.served[record]
             del env.hub.records[(ORG_A, PROGRAM_KIND)]
-            if found == "another-record":
-                hub.add(login("other"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+            if found != "deleted":
+                other = hub.add(login("other"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+            if found == "another-record-by-its-id":
+                assert await subscriptions.fetch(env.context, other, PROGRAM_KIND) is not None
+                return
             assert (await cache.fetch(env.context, ORG_A, PROGRAM_KIND) is None) is (found == "deleted")
 
         _meanwhile(monkeypatch, subscriptions, "verify", meanwhile)
@@ -889,6 +892,54 @@ def test_a_read_by_an_id_never_undoes_what_a_later_read_of_the_owner_found(
         assert (None if held is None else held[1]) == present
         with pytest.raises(CredentialUnavailable):
             await token_of(env, record)
+
+    run(store_dsn, body)
+
+
+def test_a_read_by_an_id_never_undoes_an_overlapping_read_of_the_owner(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read of the organization began first. While it is on its way the hub answers the read of the primary record
+    by its ID, another record takes its place, and the hub answers the organization with that one: it stays."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        record = hub.add(login("former", **RELEASED), owner=ORG_A, kind=PROGRAM_KIND, primary=True, version=4)
+        answered, reads = asyncio.Event(), list[asyncio.Task[Any]]()
+
+        async def read() -> None:
+            answered.set()
+
+        async def meanwhile() -> None:
+            reads.append(asyncio.create_task(subscriptions.fetch(env.context, record, PROGRAM_KIND)))
+            await answered.wait()
+            del hub.served[record]
+            hub.add(login("other"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+
+        _meanwhile(monkeypatch, subscriptions, "verify", read)
+        _meanwhile(monkeypatch, cache._sync(env.context).client, "request", meanwhile)
+        async with asyncio.timeout(20):
+            present = await cache.fetch(env.context, ORG_A, PROGRAM_KIND)
+            await asyncio.gather(*reads)
+        assert present is not None
+        assert present["header"]["id"] != record
+        async with env.pool.connection() as conn:
+            held = await cache.cached(conn, ORG_A, PROGRAM_KIND)
+        assert held is not None
+        assert held[1] == present
+        assert ORG_A in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+def test_a_record_with_the_id_of_its_owner_is_refused_and_holds_no_read_up(store_dsn: str) -> None:
+    """The locks of a read are named by the record and by its owner: such a record would wait for its own read."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.add(login("present"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, record_id=ORG_A)
+        async with asyncio.timeout(20):
+            for _again in range(2):
+                with pytest.raises(RecordRefused, match="header_invalid"):
+                    await subscriptions.fetch(env.context, ORG_A, PROGRAM_KIND)
 
     run(store_dsn, body)
 
@@ -936,7 +987,7 @@ def test_a_login_a_withdrawal_overtook_is_sealed_anew(
 
         async def meanwhile() -> None:
             withdrawn = login("present", **WITHDRAWN)
-            hub.add(withdrawn, owner=ALICE, kind=kind, record_id=record, version=6, ts=WALL - 10)
+            hub.add(withdrawn, owner=ALICE, kind=kind, record_id=record, version=6, ts=WALL + 10)
             assert await subscriptions.fetch(env.context, record, kind) is not None
             hub.served[record], env.hub.records[(ALICE, kind)] = former, former.record
 

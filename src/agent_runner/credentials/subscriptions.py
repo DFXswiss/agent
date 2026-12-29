@@ -309,9 +309,10 @@ async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:
 async def verify(
     context: Any, record_id: str, owner: str, record: object, kind: str = KIND
 ) -> tuple[dict[str, object], bytes]:
-    """The checked header and the author's key (`RecordRefused` otherwise)."""
+    """The checked header and the author's key (`RecordRefused` otherwise). No record has the ID of its owner: the two
+    name the locks of a read, the record's and then the owner's (`_fetched`), which would wait for itself."""
     header, key = await cache.verify_record(context, owner, kind, record)
-    if header["id"] != record_id:
+    if header["id"] != record_id or record_id == owner:
         raise RecordRefused("header_invalid")
     return header, key
 
@@ -410,8 +411,12 @@ async def _fetched(
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
         # a primary record of the second program goes to its owner's cache (`_as_primary`), under the owner's lock
         owners = cache._fetch_lock(context, owner, kind) if primary and kind != KIND else nullcontext()
-        async with owners, session(context.pool) as conn, conn.transaction():
-            stored = await cache.taken(conn, found.record, functools.partial(_take, context, conn, found, kind, asked))
+        async with owners:
+            async with session(context.pool) as conn, conn.transaction():
+                take = functools.partial(_take, context, conn, found, kind, asked)
+                stored = await cache.taken(conn, found.record, take)
+            if stored and primary and kind != KIND:
+                cache.settled(context, owner, kind)
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict", primary_of=owner if primary else None)
     except RecordRefused as refused:

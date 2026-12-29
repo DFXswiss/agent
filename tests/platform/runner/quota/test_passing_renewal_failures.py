@@ -1314,7 +1314,7 @@ def test_a_renewal_a_withdrawal_overtook_is_sealed_anew(
     before, waiting = cache.before_write, [True]
     released, withdrawn = (
         {**login_of(kind, "0"), "use": {"pool": pool, "orgs": orgs}}
-        for pool, orgs in ((True, [ORG_A, owner]), (False, [owner]))
+        for pool, orgs in ((True, sorted({ORG_A, owner})), (False, [owner]))
     )
 
     async def body(scene: Scene, provider: Provider) -> None:
@@ -1326,7 +1326,7 @@ def test_a_renewal_a_withdrawal_overtook_is_sealed_anew(
             if waiting:
                 waiting.clear()
                 of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": not scene.primary}
-                scene.hub.add(withdrawn, version=5, record_id=scene.id, ts=WALL - 10, **of)
+                scene.hub.add(withdrawn, version=5, record_id=scene.id, ts=WALL + 10, **of)
                 if scene.primary:
                     assert await subscriptions.fetch(scene.env.context, scene.id, scene.record_kind) is not None
                     scene.env.hub.records[slot_of] = base.record

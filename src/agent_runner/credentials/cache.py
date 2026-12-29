@@ -272,7 +272,7 @@ async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
     before = [listener for kinds, listener in _listeners(context).before if kind in kinds]
     if before:
         await _before_purge(context, owner, kind, before)
-    settled(context, owner, kind, asking(context))
+    settled(context, owner, kind)
     async with session(context.pool) as conn, conn.transaction():
         current = await cached(conn, owner, kind)
         if current is not None:
@@ -772,7 +772,7 @@ async def _written(
     A record of any other kind takes the place of a higher version of its ID as well: the hub stored it just now, over
     the version this device refused as a rollback, and no read of the record ran since (`_fetch_lock`), so the higher
     version is one the hub no longer holds. A GitHub account connected again would stay on its former token else."""
-    settled(context, owner, kind, asking(context))
+    settled(context, owner, kind)
     async with session(context.pool) as conn, conn.transaction():
         if not await _stands_in(context, conn, owner, kind, record, before=before):
             _line(context, f"former_not_cached owner={owner} kind={kind} version={version}")
@@ -938,7 +938,7 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
             stored = await taken(conn, record, functools.partial(_take_fetched, context, conn, owner, kind, record))
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict")
-        settled(context, owner, kind, asked)
+        settled(context, owner, kind)
         answered(context, owner, str(header["id"]), kind, asked)
     except RecordRefused as failure:
         failure.record = record
@@ -1039,8 +1039,8 @@ SETTLED = "credentials_settled"
 
 
 def _settled(context: Any) -> dict[tuple[str, str], int]:
-    """`(owner, kind)` -> the place among the fetches (`Asked.order`) of what this device learnt last of the owner's
-    record: a fetch that cached one, a deletion, or an own write."""
+    """`(owner, kind)` -> the place among the fetches (`Asked.order`) at which this device learnt last of the owner's
+    record: a fetch that cached one, also by its ID, a deletion, or an own write."""
     found = getattr(context, SETTLED, None)
     if not isinstance(found, dict):
         found = {}
@@ -1048,11 +1048,12 @@ def _settled(context: Any) -> dict[tuple[str, str], int]:
     return cast(dict[tuple[str, str], int], found)
 
 
-def settled(context: Any, owner: str, kind: str, asked: Asked) -> None:
-    """The owner's cached record of `kind`, or that there is none, is what the hub said to the fetch `asked`. A read of
-    a record by its ID that began before says nothing about which one is the owner's (`subscriptions._as_primary`)."""
-    seen = _settled(context)
-    seen[owner, kind] = max(asked.order, seen.get((owner, kind), 0))
+def settled(context: Any, owner: str, kind: str) -> None:
+    """This device learns now which record of `kind` is the owner's, or that there is none; under the owner's fetch
+    lock. A read of a record by its ID that began before says nothing about it any more (`subscriptions._as_primary`),
+    also one that began after the request of the fetch that is cached now: which of the two the hub answered last
+    nobody knows."""
+    _settled(context)[owner, kind] = asking(context).order
 
 
 def settled_after(context: Any, owner: str, kind: str, asked: Asked) -> bool:

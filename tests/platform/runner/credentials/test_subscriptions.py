@@ -762,8 +762,8 @@ def test_a_login_that_arrives_while_a_write_runs_stays(
             assert not await cache.superseded(conn, present)
         env.hub.records[(ALICE, kind)] = present
         hub.served[record] = Served(ALICE, primary, present)
-        env.hub.get_refusals.append((503, {"error": "overloaded"}))
-        hub.refusals[record] = 503, {"error": "overloaded"}
+        env.hub.get_refusals.append((503, {"error": "unavailable"}))
+        hub.refusals[record] = 503, {"error": "unavailable"}
         with pytest.raises((CredentialUnavailable, HubRefusal)):
             await _serving(env, record, kind, primary=primary)
         env.hub.get_refusals.clear()
