@@ -32,7 +32,12 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
   (`scope_mismatch`, `token_refused`) is never kept or used, so there is no downgrade to a personal token or another
   App. Tokens are kept in memory only, per `TokenKey` (App and role, installation, tenant, repository, permissions), and
-  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key.
+  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key. A token whose permissions
+  name `workflows: write` (`UNKEPT`, the operation `merge.workflows`) is never kept: it is minted for each use - the
+  one write that needs it, every request of a client made before - and forgotten, so GitHub judges the installation's
+  present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
+  installation: `forbidden`), whatever the provider's own verifications said meanwhile (ADR-1759 section 3). Only
+  `not_granted` ends a merge `workflows_permission_missing`; `forbidden` puts it back (`merging.github_writer`).
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
@@ -143,6 +148,9 @@ VERIFY_SECONDS = 600
 """A verification older than this is stale and is renewed before the next token (`verify`)."""
 RENEW_MARGIN_SECONDS = 300
 """A token is renewed this long before GitHub's `expires_at`."""
+UNKEPT = ("workflows", "write")
+"""The permission whose tokens are never kept (module docstring): one that names it is minted at each use, so GitHub
+judges the present grant every time (ADR-1759 section 3)."""
 TOKEN_PREFIX = "ghs_"
 """The prefix of an App installation token; a personal token (`ghp_`, `github_pat_`) or a user token is refused."""
 _TOKEN_RE = re.compile(r"ghs_[A-Za-z0-9_.-]{1,4092}")
@@ -784,6 +792,7 @@ class DfxAppProvider:
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
             if app.get("id") != identity.app_id or app.get("slug") != identity.slug:
                 raise self._refuse("identity_mismatch", status)
+            asked = self._clock()  # the verification's time: before GitHub is asked for the permissions (`Verified.at`)
             status, found = self._app_get(f"/app/installations/{self._app.installation_id}")
             if status == 404:
                 raise self._refuse("installation_missing", status)
@@ -802,7 +811,7 @@ class DfxAppProvider:
                 raise self._refuse("installation_mismatch", status)
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
-            verified = Verified(self._clock(), {str(k): str(v) for k, v in permissions.items()})
+            verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
             self._account, self._verified, self._refusal = account, verified, None
             return verified
 
@@ -893,12 +902,14 @@ class DfxAppProvider:
             canonical.lower(),
             tuple(sorted(operation.permissions.items())),
         )
-        self._token(key, canonical, operation.permissions)
+        if _kept(key):  # a token that is never kept is minted at its use, not here as well (`UNKEPT`)
+            self._token(key, canonical, operation.permissions)
         return key
 
     def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
         """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
-        refused nothing is answered, and a stale binding is verified again before a new token is minted."""
+        refused nothing is answered, and a stale binding is verified again before a new token is minted. A token of
+        `UNKEPT` is minted at every call and never kept (module docstring)."""
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
@@ -939,21 +950,18 @@ class DfxAppProvider:
             token, expires = found.get("token"), found.get("expires_at")
             if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
                 raise DfxAppError("token_refused", status)
-            if found.get("permissions") != dict(permissions) or found.get("repository_selection") != "selected":
-                raise DfxAppError("scope_mismatch", status)
-            repositories = found.get("repositories")
             if (
-                not isinstance(repositories, list)
-                or len(repositories) != 1
-                or not isinstance(repositories[0], dict)
-                or str(repositories[0].get("full_name", "")).lower() != repo.lower()
+                found.get("permissions") != dict(permissions)
+                or found.get("repository_selection") != "selected"
+                or not _only(found.get("repositories"), repo)
             ):
                 raise DfxAppError("scope_mismatch", status)
             until = _expires(expires)
             now = self._clock()
             if until is None or until - RENEW_MARGIN_SECONDS <= now:
                 raise DfxAppError("invalid_answer", status)
-            self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
+            if _kept(key):
+                self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
 
     def installed_repositories(self) -> frozenset[str] | None:
@@ -1127,15 +1135,22 @@ class DfxAppProvider:
         wanted = owner.lower()
         return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
 
-    def granted_levels(self, permission: str) -> dict[str, str | None]:
-        """The level of `permission` per account (its login in lower case) of every installation whose verification is
-        kept, the provider's own (`verify`) and the further ones (`verify_further`), from memory, without the provider's
-        lock and without a call to GitHub (KONZEPT E-93): the job `dfx_app.verify` compares it before and after its
-        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`)."""
+    def granted_at(self, permission: str, level: str) -> dict[str, float]:
+        """Per account (its login in lower case) whose kept verification grants `permission` at `level`, the time of
+        that verification (`Verified.at`, `Further.at`), for the provider's own installation (`verify`) and the further
+        ones (`verify_further`), from memory, without the provider's lock and without a call to GitHub (KONZEPT E-93):
+        the job `dfx_app.verify` decides again every refusal for its lack that ended before it (`automerge.granted`)."""
         account, verified = self._account, self._verified
-        found = {item.account.login.lower(): item.permissions.get(permission) for item in self._further.values()}
+        found = {
+            item.account.login.lower(): item.at
+            for item in self._further.values()
+            if item.permissions.get(permission) == level
+        }
         if account is not None and verified is not None:
-            found[account.login.lower()] = verified.permissions.get(permission)
+            if verified.permissions.get(permission) == level:
+                found[account.login.lower()] = verified.at
+            else:
+                found.pop(account.login.lower(), None)
         return found
 
     def further_pending(self) -> bool:
@@ -1250,11 +1265,11 @@ class DfxAppProvider:
                 ask = self._further_asks[installation_id] = self._further_asks.get(installation_id, 0) + 1
             result: Further | str
             try:
-                account, granted = self._named("further", installation_id, account_id)
+                account, granted, asked = self._named("further", installation_id, account_id)
                 repos = self._installed(installation_id, account.login)
                 if repos is None:
                     raise DfxAppError("invalid_answer")
-                result = Further(installation_id, account, granted, repos, self._clock())
+                result = Further(installation_id, account, granted, repos, asked)  # the time of the permissions' read
             except DfxAppError as error:
                 result = error.code
             with self._lock:  # no `_refuse` falls between the check and the store (as `verify_head_read`)
@@ -1330,7 +1345,7 @@ class DfxAppProvider:
     def _head_checked(self, installation_id: int, account_id: int) -> HeadRead:
         """The checks of `verify_head_read` at GitHub (module docstring, "Head read installation"); any failure is the
         `DfxAppError` of its code, which the caller turns into the refusal of the head read installation."""
-        other, granted = self._named("head_read", installation_id, account_id)
+        other, granted, asked = self._named("head_read", installation_id, account_id)
         operation = self.identity.operations.get(HEAD_OPERATION)
         if operation is None:
             raise DfxAppError("unknown_operation")
@@ -1339,12 +1354,14 @@ class DfxAppProvider:
         repos = self._installed(installation_id, other.login)
         if repos is None:
             raise DfxAppError("invalid_answer")
-        return HeadRead(installation_id, other, granted, repos, self._clock())
+        return HeadRead(installation_id, other, granted, repos, asked)
 
-    def _named(self, use: str, installation_id: int, account_id: int) -> tuple[Account, dict[str, str]]:
+    def _named(self, use: str, installation_id: int, account_id: int) -> tuple[Account, dict[str, str], float]:
         """The account and the permissions of another installation of the App than the provider's own, as GitHub names
         them: of this App, on exactly the account `account_id` of type Organization, not suspended; any failure is the
-        `DfxAppError` of its code, a refusal named after its `use` (`head_read`, `further`)."""
+        `DfxAppError` of its code, a refusal named after its `use` (`head_read`, `further`). The third value is the
+        verification's time (`HeadRead.at`, `Further.at`): taken right before GitHub is asked for the permissions, so a
+        refusal GitHub gave after a revocation during the rest of the check (the listing) never looks older than it."""
         identity = self.identity
         self._fresh()  # the organization's binding of the App and its own installation hold first
         with self._lock:
@@ -1354,6 +1371,7 @@ class DfxAppProvider:
         if installation_id == self._app.installation_id or account_id == account.id:
             # never a second way to the provider's own installation or account: they stay bound as they are
             raise DfxAppError(f"{use}_same_as_primary")
+        asked = self._clock()
         status, found = self._app_get(f"/app/installations/{installation_id}", installation_id)
         if status == 404:
             raise DfxAppError(f"{use}_installation_missing", status)
@@ -1372,7 +1390,7 @@ class DfxAppProvider:
             raise DfxAppError(f"{use}_mismatch", status)
         if found.get("suspended_at") is not None:
             raise DfxAppError(f"{use}_suspended", status)
-        return other, {str(k): str(v) for k, v in permissions.items()}
+        return other, {str(k): str(v) for k, v in permissions.items()}, asked
 
     def head_read_installation(self) -> tuple[int, int] | None:
         """The verified head read installation and the ID of its account, from memory; None without a fresh one. A
@@ -1433,6 +1451,21 @@ class DfxAppProvider:
             kept = self._tokens.get(key)
             if kept is not None and kept.value == token:
                 del self._tokens[key]
+
+
+def _kept(key: TokenKey) -> bool:
+    """Whether the token of `key` may be kept: not when its permissions name `UNKEPT`."""
+    return UNKEPT not in key.permissions
+
+
+def _only(repositories: object, repo: str) -> bool:
+    """Whether a minted token's `repositories` name exactly the one repository asked for."""
+    return (
+        isinstance(repositories, list)
+        and len(repositories) == 1
+        and isinstance(repositories[0], dict)
+        and str(repositories[0].get("full_name", "")).lower() == repo.lower()
+    )
 
 
 def _expires(value: object) -> float | None:
