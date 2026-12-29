@@ -181,8 +181,8 @@ def _measured(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def own_subscriptions(value: object) -> list[dict[str, Any]] | None:
-    """Every own subscription of an answer (`subscriptions` of `GET /v1/me/quotas` and of the own part of an org's) by its
-    ID, in the hub's order; one without an ID or a provider is left out. None from a hub of an older release."""
+    """Every own subscription of an answer (`subscriptions` of `GET /v1/me/quotas` and of the own part of an org's) by
+    its ID, in the hub's order; one without an ID or a provider is left out. None from a hub of an older release."""
     if not isinstance(value, list):
         return None
     return [

@@ -3,8 +3,8 @@
 `org_quotas(connection, org, user, now=..., window=..., platform=...)` answers, for a member of the org (the caller
 checks `org:member`):
 
-- `own`: the caller's own subscriptions. `subscriptions` names every one by its record ID, of every provider in one form:
-  its quota windows, since when it refuses the read (`unreadable`) and its latest observed limit (`limited`,
+- `own`: the caller's own subscriptions. `subscriptions` names every one by its record ID, of every provider in one
+  form: its quota windows, since when it refuses the read (`unreadable`) and its latest observed limit (`limited`,
   `hub.subscription_limit`), as `GET /v1/me/quotas` (`agent_hub.subscriptions.ownquotas`, ADR-1892 section 6i). The same
   three fields beside the list stay for older clients: of the one record a form without an ID means (section 6g).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the

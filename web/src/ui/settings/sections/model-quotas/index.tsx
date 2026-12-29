@@ -2,8 +2,8 @@
 // /v1/orgs/{org}/quotas`), on the page "Model access" of the category "AI subscriptions" (ADR-642): first the link to
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of each own subscription that has one, by
-// its name and its provider (ADR-1892 section 6i; shown here only), then whether the organization may use the operator's
-// pool - the permission alone: it says nothing of the subscriptions released, through the pool or for the organization
+// its name and its provider (ADR-1892 section 6i; shown here only), then whether the organization may use the
+// operator's pool - the permission alone: it says nothing of the subscriptions released, through the pool or for the organization
 // itself, which are rows of that list - and whether DFX access over OpenRouter is available. Read when the organization
 // changes, on "Reload" and again while the page is open (`useFreshReload`). The organization is named and can be chosen
 // in place (`ActiveOrg`, KOR-68).
@@ -37,8 +37,8 @@ function LimitLine({ limited, testId }: { readonly limited: Limited; readonly te
   );
 }
 
-/** The last observed limit of each own subscription that has one: each under its one name (`fullName`) as the list of the
- *  subscriptions names it, by its ID until that list is read; a hub of an older release names one without an ID. */
+/** The last observed limit of each own subscription that has one: each under its one name (`fullName`) as the list of
+ *  the subscriptions names it, by its ID until that list is read; a hub of an older release names one without an ID. */
 function OwnLimits({ own }: { readonly own: readonly OwnQuota[] }) {
   const { t } = useI18n();
   const { fullName, titleById } = useTexts();

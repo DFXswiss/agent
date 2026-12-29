@@ -363,9 +363,8 @@ describe('model access and quotas', () => {
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({ ...QUOTAS, own }));
     mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
     act(() => setActiveOrg(t.store, t.org));
-    await waitFor(() =>
-      expect(screen.getAllByTestId('model-quotas.own.entry')[0]).toHaveTextContent('claude@example.com (Team) · Claude'),
-    );
+    const named = 'claude@example.com (Team) · Claude';
+    await waitFor(() => expect(screen.getAllByTestId('model-quotas.own.entry')[0]).toHaveTextContent(named));
     const entries = screen.getAllByTestId('model-quotas.own.entry');
     expect(entries.map((entry) => entry.dataset.id)).toEqual([id(1), id(2)]);
     expect(entries[0]).toHaveTextContent(`Last observed limit: ${clock(AT)} – free from ${clock(LATER)}`);

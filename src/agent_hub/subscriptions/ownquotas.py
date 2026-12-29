@@ -1,9 +1,9 @@
 """The quotas of every own subscription of a person, by its record ID (ADR-1892 section 6i): the list `subscriptions` of
 `GET /v1/me/quotas` and of the `own` part of `GET /v1/orgs/{org}/quotas`.
 
-`own_quotas(connection, owner, kinds)` gives one entry per listed record of the owner of `kinds`, of every provider in the
-same form: `subscription_id`, `provider`, and - as the fields of before name them for the one record a form without an ID
-means - `windows`, `unreadable` and `limited`. A figure is read by the ID of its record alone, so no entry shows one of
+`own_quotas(connection, owner, kinds)` gives one entry per listed record of the owner of `kinds`, of every provider in
+the same form: `subscription_id`, `provider`, and - as the fields of before name them for the one record a form without
+an ID means - `windows`, `unreadable` and `limited`. A figure is read by the ID of its record alone, so no entry shows one of
 another record or of one that is gone: the readings and the limits are removed with their record.
 
 A record is in the list when "My subscriptions" lists it (`outcomes.LISTED`). One whose measurement failed before its

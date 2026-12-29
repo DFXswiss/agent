@@ -60,7 +60,7 @@ describe('org quotas', () => {
       expect(parseOrgQuotas({ ...QUOTAS, summary })).toEqual(found);
   });
 
-  it('reads every own subscription of both providers by its ID, each with its own figures (ADR-1892 section 6i)', () => {
+  it('reads every own subscription of both providers by its ID, with its own figures (ADR-1892 section 6i)', () => {
     const id = (last: number) => `0190f000-0000-7000-8000-00000000060${last}`;
     const row = { windows: [], unreadable: null, limited: null };
     const subscriptions = [

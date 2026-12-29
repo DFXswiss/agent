@@ -1,10 +1,11 @@
 // Model access and quotas of an organization (ADR-081 section 6, 03-api.md `GET /v1/orgs/{org}/quotas`): every own
-// subscription of the caller by its record ID, of every provider (`own`, ADR-1892 section 6i: its windows as `quotas.ts`
-// reads them, since when it is not readable, the latest observed limit) - from a hub of an older release the one
+// subscription of the caller by its record ID, of every provider (`own`, ADR-1892 section 6i: its windows as
+// `quotas.ts` reads them, since when it is not readable, the latest observed limit) - from a hub of an older release the one
 // subscription its fields name, without an ID and a provider -, whether the organization may use the operator's shared
 // subscriptions and whether DFX access over OpenRouter is available. No count and no list of the shared ones: they are
 // rows of "My subscriptions" (the hub's summary, `subscriptions/summary.ts`, ADR-091 section 3b); the `summary` and the
-// `operator.subscriptions` of a hub of an older release are ignored. "Not readable" is shown as such with the last observed limit time; nothing is estimated. An answer
+// `operator.subscriptions` of a hub of an older release are ignored. "Not readable" is shown as such with the
+// last observed limit time; nothing is estimated. An answer
 // without the own part or the two flags is `unavailable` (a hub of an older release has no such route and answers
 // `not_found`). The settings section "Model access and quotas" reads it.
 import { HubError } from '../net/signedFetch';

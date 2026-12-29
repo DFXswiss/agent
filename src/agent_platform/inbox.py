@@ -16,7 +16,8 @@
   are those of the one subscription a form without an ID means, as before: the newest row per window (`five_hour`,
   `seven_day`, `weekly:<model>`), malformed rows left out, ordered five hours, week, then by model; no rows: not
   available. `unreadable_since` (KOR-40): since when the subscription refuses the read (a long-lived token of
-  `claude setup-token` may not read quotas; sessions still run), else null. With `--org` the model access of an org (`agent_platform.modelaccess`, ADR-081).
+  `claude setup-token` may not read quotas; sessions still run), else null. With `--org` the model access of an org
+  (`agent_platform.modelaccess`, ADR-081).
 - `monitoring --org`: `GET /v1/monitoring/overview?org=` (devices with the hub's capacity figures, VMs, sessions with
   their VM and `context_share`, their work VMs, every sample with its network rates, its shares of memory and disk and
   `stale_at`, and the hub's `summary`); with

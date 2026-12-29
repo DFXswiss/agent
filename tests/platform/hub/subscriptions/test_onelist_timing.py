@@ -5,7 +5,7 @@ second and its primary one, 401 records. An organization's one list is measured 
 `test_org_program_manage_timing.py`.
 
 Every subscription has a reading, an observed limit, a need of a login, a use, `HELD` limits that hold and `ENDED` ended
-ones; the quotas by record ID of a person and of the `own` part of an organization's are read of all of them. Behind them
+ones; the quotas by record ID of a person and of the `own` part of an organization's are read of all. Behind them
 lie the records and limits of other owners of `test_org_program_subscription_timing`. The form of before is measured
 beside the one list: it is made of the same reads and must not get slower. Marked `timing`: CI runs it without
 coverage tracing."""
