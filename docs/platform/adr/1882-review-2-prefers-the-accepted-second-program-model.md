@@ -1420,6 +1420,7 @@ The owner ordered that no difference between the kinds remains.
    The clients now say `logout`, and the hub does neither, for both programs.
    The write by ID takes the same word since the amendment "Both programs alike where work starts" of 2026-12-29: a logout there continues no waiting task of the owner or the organization, for both programs, and it ends no used-up mark, as before.
    No device writes a logout, so the runner sends no such word.
+   Since the same amendment the hub also keeps which version ended the login, so nothing takes it for one later (its point 3).
    A hub from before does not know the word and is asked again without it, so the logout still brings the account's address.
 7. **"Model access" logs in only where the record keeps its own.**
    Its login names no record, so for either program it is offered on, and sent to, only a device that keeps the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`, `keepsPrimary`: for the first program `subscription_parallel` with `subscriptions.own_words`, as `claude login` of the agent tool).
@@ -1612,7 +1613,14 @@ Four places on the hub still gave one program less than the other.
    A write by ID that says `logout` stores the logged-out record and starts nothing, as the write by kind does; without the word it is a login, so an older client keeps working.
    The agent tool and the web say it and repeat the write without it when an older hub refuses the field.
    No runner writes a logout.
+   A logout stores a newer version of the record, so a session created before it that reported its missing access after it took the logout for a login, and so did an attempt that still waited.
+   The hub now keeps the version that ended the login (`hub.credential.ended_version`), written by kind and by ID, and leaves the record out wherever it asks which login a task can continue with: the owner's own, one released to its organization and one that serves a hosted orchestrator.
+   A new name, a renewal, a new key and a move to another owner carry the mark, and a login ends it.
+   The column is null for every record stored before, so every stored subscription counts as before; a logout from then, or one an older hub or an older client stored, stays unknown until the next one.
+   While both versions of the hub run, a new name the older one stores after a logout lets the mark lapse.
+   The mark decides only what continues a task; which accesses a session is offered does not change.
 4. **A view without a device counts an access only where one device does everything.**
    The check before a canary asked for each condition whether some device meets it: one device could serve the organization and another one open the record.
-   One and the same device now serves the organization that offers the record, announced the feature it needs, and is a platform device where the operator's pool alone releases it (`agent_hub.scheduler.reach`).
-   What the organization itself offers and every device opens still counts without a device.
+   One and the same device now serves the organization that offers the record, announced the feature it needs, is a platform device where the operator's pool alone releases it, is of the kind the record verifies for, and opens the credentials of its owner (`agent_hub.scheduler.reach`).
+   What the organization itself offers without a needed feature counts without a device only while it verifies on both kinds of devices.
+   A record an excluded platform device wrote is therefore no access of an organization that has platform devices alone.

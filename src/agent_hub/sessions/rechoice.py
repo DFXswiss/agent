@@ -8,8 +8,9 @@ program. A login of either program continues it all the same (`agent_hub.session
 (`agent_hub.sessions.retry.start`), by the platform's own attempt (`agent_hub.sessions.recovery.start`), and by every
 other start after such a failure through `after_failure`: a person's follow-up (`agent_hub.tasks.service.add_prompt`),
 the watch and auto-fix (`agent_hub.contexts.watch._start`), the guard of open pull requests and the coordinator's wake
-(`agent_hub.openpulls.store.start_main`), a monitor's run (`agent_hub.monitorops.placement.place`) and the notices of a
-hosted orchestrator (`agent_hub.monitorops.orchestrator.place`).
+(`agent_hub.openpulls.store.start_main`), a monitor's run (`agent_hub.monitorops.placement.place`), the notices of a
+hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next session of one a move released
+(`agent_hub.sessions.prompts.carry_over`).
 
 - It is the choice of a new task of the owner at that moment: the same rules, among the accesses there are now.
 - It holds only for a task whose program the hub chose (`by_hub`), that never worked and that has a main session which

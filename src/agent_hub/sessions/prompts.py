@@ -920,9 +920,13 @@ def carry_over(
       (`moved_row`, with the job's cooldown `task.moved_at`), so the task page shows the move: to the device the next
       session is placed on; without a next session to the stored target, where the next follow-up places it first;
       without both, the next follow-up writes it with the device it placed the session on (`pending_move`,
-      `follow_up`).
+      `follow_up`). A released session that failed for want of an access lets the hub choose the program again first
+      (`agent_hub.sessions.rechoice.after_failure`); when that changed, the scheduler places the next session, since
+      the stored target and the room were found for the program before.
     Every next session is created after the end and after the last carried prompt, with `triggered_by` the author of
     the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint."""
+    from agent_hub.sessions import rechoice  # noqa: PLC0415 - the choice reads modules that import this one
+
     move = released(connection, session_id, now)
     if task.state == "closed" or not create:
         return None
@@ -955,9 +959,10 @@ def carry_over(
     # after every carried prompt of the task (all of them belong to the ended session, the newest), so they stay
     # carried ones; `triggered_by` is the author of the first carried one
     created = max(now, *(prompt.received_at + TICK for prompt in takes))
+    chosen_again = move is not None and rechoice.after_failure(connection, task, created)
     decision = (
         moved_to(connection, task, move, created, plan=plan)
-        if move is not None
+        if move is not None and not chosen_again
         else load.decide(
             connection,
             task.wg_id,

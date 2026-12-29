@@ -51,7 +51,9 @@ the scheduler's worker and never in the request of the write.
 - `planned(connection, task, session_id, reason, now)` runs in the transaction that stores the failure: a credential
   that serves the session, stored after the failed session was created (it arrived while the start ran) gets its
   attempt at once; otherwise the next credential write creates it. Every change of the record's `updated_at` counts
-  here, a renewal or a rotation as well: the failed start may not have read it. So every stored credential leads to at
+  here, a renewal or a rotation as well: the failed start may not have read it. Only a record its owner logged out of
+  never counts, here and on the worker (`records.LOGGED_IN`): a logout leaves the task waiting whether it comes before
+  or after the failure, and what is written into the record then brings no login. So every stored credential leads to at
   most one attempt per task: an attempt that fails again for the same reason (the device could not open the credential
   yet) waits for the next write.
 """

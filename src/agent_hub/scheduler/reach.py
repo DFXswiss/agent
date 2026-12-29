@@ -740,7 +740,8 @@ def subscriptions(
 
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when one
     device of `org` could open it: the same device serves the organization that offers it, announced the feature it
-    needs and is a platform device where the operator's pool alone releases it (`_opened`). `private` is then the switch
+    needs, is a platform device where the operator's pool alone releases it, is of the kind the record verifies for and
+    opens its owner's credentials (`_opened`). `private` is then the switch
     of the view's configuration alone: the rule itself reads whether `org` is private, and serves the organizations some
     device of it acts in (`shared.serving`)."""
     wanted = None if devices is None else [str(device) for device in devices]
@@ -788,21 +789,34 @@ def _fetched(records: Iterable[_Record]) -> dict[str, str]:
 
 def _opened(connection: Connection, asked: _Session, judged: _Judged, admin: Sequence[str]) -> list[_Record]:
     """The records of `judged` one device could open for a view that knows no device (`subscriptions`). One that the
-    session's organization offers and every device opens counts without a device. For every other one the devices where
-    sessions of the organization run (`shared.session_devices`) are judged one by one, as the placement judges its
-    candidates (`_by_device`): the same device serves the organization that offers the record (`admin`: those besides
-    the session's own one that some device serves), announced the feature the record needs, is a platform device where
-    only the operator's pool releases it, and is of the kind the record verifies for. A fixed number of statements
-    however many records and devices there are, none when every record counts without a device."""
+    session's organization offers, that needs no feature and that verifies on both kinds of devices counts without a
+    device. For every other one the devices where sessions of the organization run (`shared.session_devices`) are judged
+    one by one, as the placement judges its candidates (`_by_device`, `lacking`): the same device serves the
+    organization that offers the record (`admin`: those besides the session's own one that some device serves),
+    announced the feature the record needs, is a platform device where only the operator's pool releases it, is of the
+    kind the record verifies for, and opens the credentials of its owner. A fixed number of statements however many
+    records and devices there are, none when every record counts without a device."""
+    from agent_hub.credentials.eligibility import owners_by_device  # noqa: PLC0415 - eligibility reaches the scheduler
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
-    counted = {record.id for record in judged.records if record.needs is None and asked.org in record.orgs}
+    everywhere = judged.there & judged.elsewhere
+    counted = {
+        record.id
+        for record in judged.records
+        if record.needs is None and asked.org in record.orgs and record.id in everywhere
+    }
     if len(counted) < len(judged.records):
         devices = shared.session_devices(connection, asked.org)
         served = shared.admin_orgs_by_device(connection, asked.org, asked.owner, devices, on=True) if admin else {}
         on = frozenset(_on_platform(connection, devices)) if asked.platform is not None else frozenset[str]()
         each = _by_device(connection, asked.org, replace(judged, platform=on, differ=True), devices, served) or {}
-        counted.update(*each.values())
+        opens = owners_by_device(connection, devices, {record.owner for record in judged.records})
+        counted.update(
+            record.id
+            for device, ids in each.items()
+            for record in judged.records
+            if record.id in ids and record.owner in opens.get(device, set())
+        )
     return [record for record in judged.records if record.id in counted]
 
 

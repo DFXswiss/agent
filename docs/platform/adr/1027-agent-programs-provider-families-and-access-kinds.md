@@ -917,7 +917,7 @@ Decided by the pull request, each with its reason:
 2. **The next attempt chooses the program again.**
    Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).
    That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up, also one that opens a task closed since.
-   It holds as well for every other start of the hub after such a failure: a report on a pull request, auto-fix, the guard of open pull requests, the coordinator's wake, a monitor's run and the notices of a hosted orchestrator (`rechoice.after_failure`).
+   It holds as well for every other start of the hub after such a failure: a report on a pull request, auto-fix, the guard of open pull requests, the coordinator's wake, a monitor's run, the notices of a hosted orchestrator and the next session of one a move released (`rechoice.after_failure`).
    When only its device kept the session from its access, the platform's own starts keep the program and try another device first.
    Reason: a login that continues a task which then starts on the other program would end in the same failure.
 3. **What somebody decided stays.**

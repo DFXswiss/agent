@@ -321,6 +321,40 @@ def test_a_logout_of_the_own_login_is_no_new_login(
     assert calls[2:] == [(writer.id, kind, None, False)]
 
 
+@each_kind()
+def test_the_own_record_stays_logged_out_until_a_login(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The hub keeps the version that ended the login (`hub.credential.ended_version`): a new name and a key rotation
+    write a newer version without a login and carry it, and a login ends it, so what waits for one never takes any of
+    them for it (`records.LOGGED_IN`)."""
+    monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
+    kind, writer = subscription_kind, desk.scene.writer
+    state = f"SELECT c.version, c.ended_version, {records.LOGGED_IN} FROM hub.credential c WHERE c.owner_id = %s"
+    record = desk.record(writer, kind)
+    assert desk.put(writer, record, 0).status_code == 200
+    assert desk.world.rows(state, writer.id) == [(1, None, True)]
+
+    def write(version: int, **sealed: Any) -> dict[str, Any]:
+        return desk.record(writer, kind, version=version, record_id=record["header"]["id"], **sealed)
+
+    def stored(newer: dict[str, Any], **said: Any) -> tuple[Any, ...]:
+        version = newer["header"]["version"]
+        sent = {"record": newer, "expected_version": version - 1, **said}
+        answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
+        assert (answer.status_code, answer.json()) == (200, {"version": version})
+        [found] = desk.world.rows(state, writer.id)
+        return tuple(found)
+
+    assert stored(write(2), same_login=True) == (2, None, True)
+    assert stored(write(3), logout=True) == (3, 3, False)
+    named = write(4)
+    assert stored(named, same_login=True) == (4, 4, False)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {kind: named})).status_code == 200
+    assert desk.world.rows(state, writer.id) == [(5, 5, False)]
+    assert stored(write(6, epoch=2, key=desk.key_only(writer, 2))) == (6, None, True)
+
+
 @pytest.mark.parametrize(
     ("kind", "expected", "said"),
     [

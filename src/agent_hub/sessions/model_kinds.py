@@ -10,7 +10,9 @@ serve the session (`serving`), so a login never starts a hopeless attempt of a t
 - `agent_hub.sessions.recovery` (ADR-371) and `agent_hub.contexts.watch`: whether the owner holds such a credential, so
   the failure is one of the platform.
 
-Of these kinds a subscription counts only while it serves its owner's own sessions (`SERVES`).
+Of these kinds a subscription counts only while it serves its owner's own sessions (`SERVES`). A subscription its owner
+logged out of counts nowhere here, whoever it serves, until a login is stored in it (`records.LOGGED_IN`): the logout is
+a new version of the record as a login is, so without this a session that fails after it would take it for a login.
 
 The rule: a pinned task takes exactly the kind of its pin, as `agent_hub.agents.pinning.effective` holds it now; a task
 without an effective pin takes the first program's own kinds its owner's preference walks (`agent_hub.models.access
@@ -41,12 +43,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.agents import combinations, pinning
+from agent_hub.credentials import records
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF
@@ -68,9 +72,9 @@ MODEL_KINDS = FIRST_KINDS + tuple(
 )
 """Every credential kind that gives a session model access (05-runner.md section 10.1), of both agent programs."""
 NO_KINDS: frozenset[str] = frozenset()
-SERVES = f"({shared.OWN_RECORD.format(owner='c.owner_id')} OR NOT {shared.SERVING_KIND})"
+SERVES = f"({shared.OWN_RECORD.format(owner='c.owner_id')} OR NOT {shared.SERVING_KIND}) AND {records.LOGGED_IN}"
 """SQL over a credential `c` of a person: it gives the person's own sessions access - a subscription while it is the
-person's own one (`shared.OWN_RECORD`), an API key always."""
+person's own one (`shared.OWN_RECORD`) and its owner did not log out of it (`records.LOGGED_IN`), an API key always."""
 CHOSEN_AGAIN = (
     f"CASE WHEN c.task_id IS NULL THEN COALESCE(h.agent_profile->>'name', '') = '{ORCHESTRATOR}'"
     f" ELSE c.by_hub AND c.access_kind <> '{combinations.PLATFORM}' END AND (h.model_id IS NULL OR h.model_by_role)"
@@ -179,18 +183,16 @@ def of_session(connection: Connection, session_id: UUID, reason: str | None) -> 
     return serving(facts_of(connection, session_id, reason))
 
 
-STORED_SINCE = (
-    "SELECT 1 FROM hub.credential c WHERE c.id = ANY(%s::uuid[])"
-    " AND c.updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %s) LIMIT 1"
-)
-"""One of the records was stored after the session was created."""
+_STORED = f"SELECT max(c.updated_at) FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND {records.LOGGED_IN}"
+"""When the newest of some records that hold a login was stored, NULL when none holds one."""
 
 
 _HOSTED = (
-    "SELECT s.id, s.org_id, s.owner_id, t.id, t.wg_id, t.placement_device_id::text FROM hub.session s"
+    "SELECT s.id, s.org_id, s.owner_id, t.id, t.wg_id, t.placement_device_id::text, s.created_at FROM hub.session s"
     " JOIN hub.task t ON t.id = s.task_id WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0"
 )
-"""Of each main session its organization and owner, and its task with the workgroup and the device the task names."""
+"""Of each main session its organization and owner, its task with the workgroup and the device the task names, and when
+it was created."""
 
 
 class _Pool:
@@ -201,6 +203,15 @@ class _Pool:
         self._platform = platform_state(connection, root_key)
         self._served: dict[tuple[object, ...], dict[str, frozenset[str]]] = {}
         self._own: dict[tuple[UUID, tuple[str, ...]], bool] = {}
+        self._stored: dict[frozenset[str], datetime | None] = {}
+
+    def stored(self, found: frozenset[str]) -> datetime | None:
+        """When the newest of the records `found` that hold a login was stored (`_STORED`), None when none does."""
+        if found not in self._stored:
+            row = self._connection.execute(_STORED, (sorted(found),)).fetchone()
+            assert row is not None  # an aggregate always answers one row
+            self._stored[found] = row[0]
+        return self._stored[found]
 
     def served(
         self, org: UUID, owner: UUID, walk: reach.Walk, devices: Mapping[str, frozenset[str]]
@@ -234,8 +245,8 @@ def pooled(
     connection: Connection, failed: Mapping[UUID, Mapping[str, Any]], *, since_start: bool = False
 ) -> dict[UUID, bool]:
     """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves,
-    and whether a subscription of that organization counts for it: any, with `since_start` one stored after the session
-    was created. A session left out is judged as every other one.
+    and whether a subscription of that organization counts for it: any that holds a login (`records.LOGGED_IN`), with
+    `since_start` one stored after the session was created. A session left out is judged as every other one.
 
     The next attempt may run on another device than the failed one, so every device the task may run on is judged
     (`load.structural_devices`; for a task an operator tied to one device, `load.task_pin`, that one alone), for either
@@ -259,7 +270,7 @@ def pooled(
     by_wg = load.structural_devices(connection, {row[4] for row in rows})
     pool = _Pool(connection, known.root_key)
     found: dict[UUID, bool] = {}
-    for session, org, owner, task, wg, chosen in rows:
+    for session, org, owner, task, wg, chosen, created in rows:
         walk = reach.walked(connection, task, owner, session)
         if not walk.hosted:
             continue
@@ -270,10 +281,11 @@ def pooled(
         for asked in either:
             for device, ids in pool.served(org, owner, asked, devices).items():
                 served[device] = served.get(device, frozenset()) | ids
-        records = sorted({record for ids in served.values() for record in ids})
-        if not records:
+        serving_here = frozenset[str]().union(*served.values())
+        if not serving_here:
             continue
-        if not since_start or connection.execute(STORED_SINCE, (records, session)).fetchone() is not None:
+        stored = pool.stored(serving_here)
+        if stored is not None and (not since_start or stored > created):
             found[session] = True
         elif not pool.own(owner, [device for device, ids in served.items() if not ids]):
             found[session] = False
@@ -291,11 +303,11 @@ class Waiting:
 
 FURTHER = (
     "SELECT k.id, c.id, c.kind FROM unnest(%s::uuid[], %s::uuid[]) k(id, owner) JOIN hub.session s ON s.id = k.id"
-    " JOIN hub.credential c ON c.owner_id = k.owner AND c.kind = ANY(%s)"
+    f" JOIN hub.credential c ON c.owner_id = k.owner AND c.kind = ANY(%s) AND {records.LOGGED_IN}"
     " WHERE NOT %s OR c.updated_at > s.created_at"
 )
-"""Of each session with its task's owner the owner's records of the asked subscription kinds; with the last value true
-only those stored after the session was created."""
+"""Of each session with its task's owner the owner's records of the asked subscription kinds that hold a login; with the
+last value true only those stored after the session was created."""
 
 
 _PLACED = (

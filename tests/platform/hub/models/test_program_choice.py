@@ -1744,16 +1744,19 @@ def _stored(keys: Keys, kind: str, path: str, holder: Any = None) -> str:
     return _further(keys, writer, 10, fetched=keys.hub.clock(), orgs=[] if pool else None, pool=pool, kind=kind)
 
 
-def _told(keys: Keys, kind: str, path: str, record: str) -> None:
-    """The login or the release of `record` was stored now, and the worker did its work after it."""
+def _told(keys: Keys, kind: str, path: str, record: str, *, ended: bool = False) -> None:
+    """The login or the release of `record` was stored now, and the worker did its work after it; with `ended` its owner
+    logged out of it before the worker did."""
     writer = keys.bill.scene.writer.id
     now, effects = keys.hub.clock.advance(1), Effects()
-    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", now, record)
+    keys.execute("UPDATE hub.credential SET updated_at = %s, ended_version = NULL WHERE id = %s", now, record)
     with keys.hub.pool.connection() as connection, connection.transaction():
         if path in {"primary", "further"}:
             model_retry.after_org_credential(connection, UUID(keys.org), kind, now, effects)
         else:
             model_retry.after_own_record(connection, UUID(writer), kind, now, effects)
+    if ended:
+        _logged_out(keys, record)
     scheduler_signals.bind(_desk(keys).hub.app.state.hub)
     effects.flush()
     scheduler_signals.wait()
@@ -1937,6 +1940,118 @@ def test_a_hosted_orchestrator_tied_to_one_device_continues_only_by_what_that_on
         _finds_nothing(keys, first)
         _told(keys, kind, "further", _only_there(keys, monkeypatch, kind, "further"))
     assert len(_mains(keys, task)) == 1 + there
+
+
+# --- a logout is no login ---
+
+
+def _logged_out(keys: Keys, record: str) -> None:
+    """The owner's client stored a version of `record` without a login (`logout`), as the routes keep it."""
+    now = keys.hub.clock.advance(1)
+    keys.execute("UPDATE hub.credential SET ended_version = version, updated_at = %s WHERE id = %s", now, record)
+
+
+WAITS = pytest.mark.parametrize(
+    ("hosted", "path"),
+    [(False, "own"), (False, "released"), (True, "further"), (True, "released"), (True, "pool")],
+    ids=["own", "released", "hosted-further", "hosted-released", "hosted-pool"],
+)
+"""Whether the task is a hosted orchestrator, and the way of the subscription that serves it (`_stored`; `own`: the
+creator's primary record)."""
+ENDED = pytest.mark.parametrize("ended", [False, True], ids=["login", "logout"])
+
+
+def _waits(keys: Keys, hosted: bool) -> tuple[str, str]:
+    """A task created while nobody had an access and its main session, which did not fail yet."""
+    if hosted:
+        return _orchestrator(keys)
+    found = _new(keys)
+    _features(keys, keys.device, *RUNS, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    return found
+
+
+def _serves(keys: Keys, kind: str, path: str) -> str:
+    """The subscription of `WAITS`; its record."""
+    if path == "own":
+        return _own(keys, kind, 10)
+    if path == "pool":
+        _platform(keys, keys.device)
+    return _stored(keys, kind, path)
+
+
+@both
+@ENDED
+@WAITS
+def test_a_logout_before_the_failure_is_no_login(keys: Keys, kind: str, hosted: bool, path: str, ended: bool) -> None:
+    """The session was created before the logout and reports its missing access after it. Red before: the logout stored
+    a newer version of the record than the session, so the hub took it for a login and started a hopeless attempt. A
+    login older than the session still gives the platform's own attempt, and one after the logout continues the task."""
+    task, first = _waits(keys, hosted)
+    record, before = _serves(keys, kind, path), keys.hub.clock() - timedelta(hours=1)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, record)
+    if ended:
+        _logged_out(keys, record)
+    _finds_nothing(keys, first)
+    assert len(_mains(keys, task)) == 1 + (not ended)
+    if ended:
+        _told(keys, kind, path, record)
+        assert len(_mains(keys, task)) == 2
+
+
+@both
+@ENDED
+@WAITS
+def test_a_logout_after_the_failure_uses_up_no_waiting_attempt(
+    keys: Keys, kind: str, hosted: bool, path: str, ended: bool
+) -> None:
+    """A login marked the owner of the task that waits, and the owner logged out before the worker came to it. Red
+    before: the logout moved the time of the record on, so the attempt started without an access."""
+    task, first = _waits(keys, hosted)
+    _finds_nothing(keys, first)
+    record = _serves(keys, kind, path)
+    _told(keys, kind, path, record, ended=ended)
+    assert len(_mains(keys, task)) == 1 + (not ended)
+    assert keys.rows("SELECT count(*) FROM hub.model_retry_due WHERE done_at IS NULL") == [(0,)]
+    if ended:
+        _told(keys, kind, path, record)
+        assert len(_mains(keys, task)) == 2
+
+
+@both
+def test_a_logout_leaves_the_login_of_the_other_program(keys: Keys, kind: str) -> None:
+    """The hub counts each record alone: beside a logged-out subscription one of the other program continues the
+    task."""
+    task, first = _waits(keys, False)
+    _logged_out(keys, _own(keys, kind, 10))
+    before = keys.hub.clock() - timedelta(hours=1)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, _own(keys, OTHER[kind], 10))
+    _finds_nothing(keys, first)
+    assert len(_mains(keys, task)) == 2
+
+
+# --- the next session of one a move released ---
+
+
+@both
+@pytest.mark.parametrize("device_alone", [False, True])
+def test_the_next_session_after_a_released_one_chooses_the_program_again(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, device_alone: bool
+) -> None:
+    """A move asked the device for the session, which failed for want of an access while it was stopping: neither the
+    login nor the platform's own attempt continues it, the carry-over does (`prompts.carry_over`). Red before: on the
+    program the hub had chosen without any access. A refusal of the device alone keeps the program."""
+    task, first = _new(keys)
+    _hub_gave(keys, task, OTHER[kind])
+    before = keys.hub.clock() - timedelta(hours=1)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, _own(keys, kind, 10))
+    _desk(keys).walk(first, "vm_assigning")
+    _desk(keys).transition(first, "stopping", prompts.MOVE_REASON)
+    keys.hub.clock.advance(1)
+    monkeypatch.setattr(health, "device_access", lambda _connection, _session: device_alone)
+    _desk(keys).transition(first, "failed", combinations.UNAVAILABLE)
+    moved = "SELECT moved_from::text, recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
+    assert keys.rows(moved, task) == [(None, None), (first, None)]
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind] if device_alone else kind], "subscription", True)
 
 
 @both

@@ -130,6 +130,58 @@ def test_a_record_counts_on_the_devices_whose_verdict_verifies_it(
 
 
 @WALKS
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+def test_a_view_counts_a_record_only_where_a_device_of_its_kind_opens_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, walk: reach.Walk, there: bool
+) -> None:
+    """Without a device (`reach.subscriptions`, the check before a canary) a record the organization offers and that
+    needs no feature counts as well only where a session could run on it: on a device of the kind it verifies for that
+    opens the credentials of its owner. Red before: it counted for an organization whose devices are all of the other
+    kind, for example one a platform device wrote that the platform log excludes since, with platform devices alone."""
+    writer, devices = desk.scene.writer.id, [desk.scene.device.id, desk.scene.other_device.id]
+    if walk.program is None:
+        record = released(desk, desk.org)
+    else:
+        holds_key(desk, desk.org, *devices)
+        record = program_record(desk, desk.org, "org")
+    both = [False]
+
+    def verified(_connection: Any, records: Any, _walk: Any, state: Any) -> list[Any]:
+        return list(records) if both[0] or (state is not None) is there else []
+
+    monkeypatch.setattr(reach, "_verified", verified)
+
+    def seen(platform: Any) -> list[str]:
+        with desk.hub.pool.connection() as connection:
+            found = reach.subscriptions(connection, desk.org, writer, walk, now=desk.hub.clock(), platform=platform)
+        return [item for item, _owner in found.released]
+
+    def of_kind(platform: bool) -> None:
+        desk.execute(
+            "UPDATE hub.device SET kind = %s, owner_org = %s WHERE id = ANY(%s::uuid[])",
+            "platform" if platform else "org",
+            None if platform else desk.org,
+            devices,
+        )
+
+    state = granting(desk.org)
+    assert seen(state) == [record]  # one device of each kind
+    of_kind(not there)
+    assert seen(state) == []
+    both[0] = True
+    assert seen(state) == [record]
+    both[0] = False
+    of_kind(there)
+    assert seen(state) == [record]
+    assert seen(None) == ([] if there else [record])  # without the platform state every device is judged without it
+    if walk.program is None:
+        desk.execute("UPDATE hub.wg_access SET inherited = true WHERE user_id = %s", writer)
+    else:
+        desk.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s", desk.org)
+    assert seen(state) == []  # no device opens the owner's credentials
+
+
+@WALKS
 def test_the_pool_counts_only_on_a_device_whose_runner_opens_its_records(desk: Desk, walk: reach.Walk) -> None:
     """Every runner opens the first program's; one of the second program is an order an older runner would refuse."""
     writer, platform = desk.scene.writer.id, desk.scene.device.id
