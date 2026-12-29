@@ -1166,8 +1166,8 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         return placed
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
     assert reason is not None  # `admit` names a reason with every verdict but a placement
-    found = _held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)
-    held = kept_figures(found, now)
+    why = _held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)
+    held = kept_figures(why, now)
     if result in (CLOSED, starts.IMPOSSIBLE):
         ended = {"state": CLOSED} if result == CLOSED else starts.impossible(None, disk_need, req.cpus)
         return starts._end(db, seq, reason, ended, now, elsewhere=False, held=held)
@@ -1180,7 +1180,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         f" {starts.HELD_SQL} WHERE seq = %s",
         (now + starts.RETRY, reason, starts.counted(reason, counted_from, now), False, False, held, seq),
     )
-    return {"state": "waiting", **rollout, "held_back": found}
+    return {"state": "waiting", **rollout, "held_back": why}
 
 
 def _held(reason: str, figures: Figures | None, *, cpus: int, memory_mib: int, disk_mib: int) -> dict[str, Any]:

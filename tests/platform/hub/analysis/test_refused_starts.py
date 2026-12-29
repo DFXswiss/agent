@@ -1,9 +1,9 @@
-"""U-HUB-analysis (views of the operations): why the hub gave a VM start of the workgroup no VM and which devices take its
-test VMs (`agent_hub.analysis.starts`, 03-api.md section 6.1), read with `view` from
+"""U-HUB-analysis (views of the operations): why the hub gave a VM start of the workgroup no VM and which devices take
+its test VMs (`agent_hub.analysis.starts`, 03-api.md section 6.1), read with `view` from
 `GET /v1/device/workgroups/{wg}/operations`.
 
-The starts are asked for and judged by the hub's own code (`POST /v1/device/work-start`) in the scene of the placed runs:
-the session's device `short` and the device `room`, both platform devices of the class M6 that take test VMs. Rows a
+The starts are asked for and judged by the hub's own code (`POST /v1/device/work-start`) in the scene of the placed
+runs: the session's device `short` and the device `room`, both platform devices of the class M6 that take test VMs. Rows a
 judgement cannot give at will (another workgroup, another period, a hub from before the figures) are written directly.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -323,8 +324,8 @@ SELECT operation_id, seq, operation_id, session_id, %(task)s, caller, caller, 1,
 def test_every_request_of_the_views_stays_within_100_ms_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """200,000 test runs of one workgroup in 91 days, of which one of 200 got no VM: a page reads its 500 starts and ends
-    there, however few of them it lists."""
+    """200,000 test runs of one workgroup in 91 days, of which one of 200 got no VM: a page reads its 500 starts and
+    ends there, however few of them it lists."""
     reads = Reads.build(world, fleet)
     task = reads.task(reads.ago(days=92))
     session = reads.session(task, reads.ago(days=92))
@@ -344,7 +345,7 @@ def test_every_request_of_the_views_stays_within_100_ms_at_volume(
     with reads.hub.pool.connection() as connection:
         touched = pages_read(
             connection,
-            lambda at: views.refused(at, reads.wg, first, last, before=None, limit=200, now=reads.now()),
+            lambda at: views.refused(at, UUID(reads.wg), first, last, before=None, limit=200, now=reads.now()),
         )
     print(f"\npages: {touched}")
     assert touched <= PAGES

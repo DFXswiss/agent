@@ -3,17 +3,17 @@
 The two views of `GET /v1/device/workgroups/{wg}/operations` (`view`), read by the session tool
 `list_workgroup_operations`. They decide nothing and write nothing.
 
-- **`refused_starts`**: the starts of work VMs and test VMs of the workgroup in the period that have no VM: ended without
-  one (`closed`), given up by their runner (`lapsed`) or waiting now (`waiting`); newest first. Each names the reason of
-  its last judgement (`agent_hub.capacity.starts.REASONS`) and the figures that judgement read of the device that asked
-  (`hub.work_start.held`), only while they belong to that reason; everything the hub did not keep is null, as every
-  figure of a start from before the column. A start on its session's own device (the kind `work`) names no operation: the
-  runner does not send it, so such a row cannot tell a test VM from a work VM. Never listed: a CI check, a start that got
-  a VM or a grant (the hub does not learn whether a granted VM of the caller's own device booted), and a run whose
-  operation another ticket carries.
-- **`devices`**: the devices of the workgroup, whether each may take a test VM of a session on the asking device now, and
-  the sizes its class offers. While the switch `placed_test_runs` is off a test VM starts only on its session's own device
-  (`own_device_only`); while it is on, the devices are judged as a placement judges them, without their room.
+- **`refused_starts`**: the starts of work VMs and test VMs of the workgroup in the period that have no VM: ended
+  without one (`closed`), given up by their runner (`lapsed`) or waiting now (`waiting`); newest first. Each names the
+  reason of its last judgement (`agent_hub.capacity.starts.REASONS`) and the figures that judgement read of the device
+  that asked (`hub.work_start.held`), only while they belong to that reason; everything the hub did not keep is null,
+  as every figure of a start from before the column. A start on its session's own device (the kind `work`) names no
+  operation: the runner does not send it, so such a row cannot tell a test VM from a work VM. Never listed: a CI check,
+  a start that got a VM or a grant (the hub does not learn whether a granted VM of the caller's own device booted), and
+  a run whose operation another ticket carries.
+- **`devices`**: the devices of the workgroup, whether each may take a test VM of a session on the asking device now,
+  and the sizes its class offers. While the switch `placed_test_runs` is off a test VM starts only on its session's own
+  device (`own_device_only`); while it is on, the devices are judged as a placement judges them, without their room.
 
 A device's free figures appear only on a refused start, as its session was told them (`held_back`); the devices carry no
 load, since it would tell of the work of others there.
