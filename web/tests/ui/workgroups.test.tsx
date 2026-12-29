@@ -642,6 +642,69 @@ describe('workgroup screen', () => {
     expect(screen.getAllByTestId('workgroups.vms.menu.more')).toHaveLength(1);
   });
 
+  it('keeps the VMs of the list page when they cannot be read again, and shows none of another workgroup', async () => {
+    const { w, one } = await wgWorld();
+    const since = '2026-11-25T10:00:00.000Z';
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: since,
+      state: 'waiting',
+      holds: [{ reason: 'capacity', since }],
+      sessions: [],
+      status: 'held',
+      without_state: [],
+    };
+    const vms = [
+      { vm_id: 'vm-aaaaaaaa', state: 'running', sessions: 0, upgrade },
+      {
+        vm_id: 'vm-bbbbbbbb',
+        state: 'running',
+        sessions: 0,
+        upgrade: { ...upgrade, holds: [], state: 'switching', status: 'switching' },
+      },
+    ];
+    let failing = false;
+    w.client.on(`GET /v1/workgroups/${one}`, () => {
+      if (failing) throw new HubError('unavailable', 503);
+      return { devices: [{ device_id: w.others.dev1.id, online: true, vms }] };
+    });
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const route = `POST /v1/workgroups/${one}/vms/vm-aaaaaaaa/switch`;
+    w.client.on(route, () => ({ requested: true, requested_at: since, upgrade }));
+    const { router } = mount(w, at, `/o/${w.org}/workgroups/${one}/vms`);
+    const shown = () => screen.queryAllByTestId('workgroups.vms.item').map((item) => item.dataset.vm);
+    await waitFor(() => expect(shown()).toEqual(['vm-aaaaaaaa', 'vm-bbbbbbbb']));
+    // a hold of no session names none; a VM that switches already offers no "Switch now"
+    const [held, switching] = screen.getAllByTestId('workgroups.vms.item');
+    expect(held).toHaveTextContent('The device has no room for the new VM yet (since');
+    expect(within(switching!).queryByTestId('workgroups.vms.menu.more')).toBeNull();
+    const openDialog = () => {
+      fireEvent.click(within(held!).getByTestId('workgroups.vms.menu.more'));
+      fireEvent.click(within(held!).getByTestId('workgroups.vm-switch.open'));
+    };
+    // "Cancel" closes the confirmation and asks for nothing
+    openDialog();
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.cancel'));
+    expect(screen.queryByTestId('workgroups.vm-switch.dialog')).toBeNull();
+    expect(w.client.of(route)).toHaveLength(0);
+    // the read after a switch fails: the VMs stay, the failure stands above them
+    failing = true;
+    openDialog();
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.confirm'));
+    expect(await screen.findByTestId('workgroups.vms.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(w.client.of(route)).toHaveLength(1);
+    expect(shown()).toEqual(['vm-aaaaaaaa', 'vm-bbbbbbbb']);
+    failing = false;
+    fireEvent.click(screen.getByTestId('workgroups.vms.reload'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.vms.failed')).toBeNull());
+    // the page of another workgroup shows its own failure, never the VMs read before
+    await act(() => router.navigate(`/o/${w.org}/workgroups/${w.world.defaultWg}/vms`));
+    expect(await screen.findByTestId('workgroups.vms.failed')).toBeVisible();
+    expect(shown()).toEqual([]);
+  });
+
   it('says that no VM of the workgroup is outdated, or why the list could not be read', async () => {
     const { w, one } = await wgWorld();
     let failing = true;

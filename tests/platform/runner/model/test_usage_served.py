@@ -24,6 +24,7 @@ from agent_runner.credentials import cache
 from agent_runner.model import access, gateways, operator, ordered, orders, served
 from agent_runner.model.operator import Entry, Use
 from agent_runner.subagents import guest_features
+from tests.platform.kind_cases import each_kind
 
 from ..sessions.kit import ORG, desired
 from .fallback_kit import FKit, fallback_kit, listed, on_file, order, session_id, state
@@ -138,7 +139,11 @@ OTHER = "01930050-0000-7000-8000-000000000051"
         (None, None, "subscription", (None, False)),
         # it does not know the field: the only record the session ever held
         ("absent", [RECORD], "subscription", (RECORD, True)),
-        ("absent", [RECORD, served.RELAY], "subscription", (RECORD, True)),
+        # - never in the relay form, whose relay may be ahead of this device (Review 2 of #4317)
+        ("absent", [RECORD, served.RELAY], "subscription", (None, False)),
+        ("absent", [served.NONE, served.RELAY], "api_key", (None, False)),
+        ("absent", [served.RELAY], "subscription", (None, False)),
+        ("absent", [served.NONE, served.RELAY], "platform", (None, True)),
         ("absent", [served.NONE], "subscription", (None, True)),  # a token file of the operator
         ("absent", [served.NONE], "api_key", (None, True)),
         ("absent", [RECORD, OTHER], "subscription", (None, False)),
@@ -346,17 +351,26 @@ def test_a_session_from_before_the_set_was_kept_counts_only_on_its_first_order(
         ("entry:" + SHARED, {"subscription_id": None, "subscription_unknown": True}),
     ],
 )
+@each_kind()
 def test_a_relayed_session_from_before_the_set_was_kept_takes_the_record_the_relay_names(
-    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, holder: str | None, expected: dict[str, Any]
+    store_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    holder: str | None,
+    expected: dict[str, Any],
+    subscription_kind: str,
 ) -> None:
     """Review 1 of #3329: the relay may follow an order before this device sees it, so the set such a session is rebuilt
     with is never whole. Red before: a right record of the relay was refused. A direct credential keeps the check."""
+    [program] = [name for name, kinds in RECORD_KINDS.items() if kinds.get("subscription") == subscription_kind]
+    fields = program_fields(program)
 
     async def body(found: FKit) -> None:
         env, sid, shared = found.kit.session_env, session_id(), shares(found, monkeypatch)
         given = order(1, "subscription", "shared", subscription_id=RECORD)
-        found.set_desired(state(listed(1, given), subscriptions=shared))
-        assert (await found.start(1, access=orders.parse(given))).started
+        found.set_desired(state(listed(1, given, **fields), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(given), **fields)).started
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET held_records = NULL, held_holder = %s", (holder,))
         session = await found.stored(sid)

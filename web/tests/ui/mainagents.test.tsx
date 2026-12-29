@@ -24,6 +24,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { HomeScreen, HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { HomePersonScreen } from '../../src/ui/screens/home/people/PersonAgentsScreen';
+import { SessionTree } from '../../src/ui/screens/home/SessionTree';
 import { TaskAgent } from '../../src/ui/screens/task/TaskAgent';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
@@ -606,6 +607,24 @@ describe('windows', () => {
     expect(screen.getByTestId('home.people.count')).toHaveTextContent('0 entries');
   });
 
+  it('wait on the page of one person for the verified log and for the user', async () => {
+    const t = await world();
+    const log = t.world.log!;
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mountHome(t, `/people/${ANNA}`);
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    act(() => setLog(t.store, t.org, log));
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/main-agents`)).toHaveLength(0);
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    expect(await screen.findByTestId('home.person.title')).toHaveTextContent('Anna');
+    expect(screen.queryByTestId('home.loading')).toBeNull();
+  });
+
   it("show ten of a person's agents and lead to the page of all, which reads on as it is scrolled", async () => {
     const t = await world((w) => [person(w.me.id, { agents: 120 })]);
     const tasks = owners;
@@ -758,6 +777,73 @@ describe('windows', () => {
     fireEvent.click(screen.getByTestId('agents.reload'));
     expect(await screen.findByTestId('agents.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('agents.error')).toBeNull();
+  });
+});
+
+describe('the agents of a task', () => {
+  const answer = (t: TaskWorld) => ({
+    sessions: [
+      { session: sessionRow(t, { session_id: 'child', task_id: T1, parent_session_id: 'main', depth: 1 }) },
+      { session: sessionRow(t, { session_id: 'main', task_id: T1 }) },
+    ],
+    next_before: null,
+    total: 2,
+  });
+
+  /** The tree over a hub whose answers the test gives one by one; `read` renders it with another number of subagents,
+   *  which reads the list again. */
+  async function tree() {
+    const t = await world();
+    const waiting: { resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
+    t.client.on(
+      `GET /v1/tasks/${T1}/sessions`,
+      () => new Promise((resolve, reject) => waiting.push({ resolve, reject })),
+    );
+    const row = taskRow(t, { task_id: T1 }) as TaskRow;
+    const shown = (subagents: number) =>
+      wrap(
+        t,
+        <MemoryRouter>
+          <SessionTree row={row} subagents={subagents} orgName={null} />
+        </MemoryRouter>,
+      );
+    const view = render(shown(0));
+    const settle = (work: () => void) =>
+      act(async () => {
+        work();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    const read = async (subagents: number) => {
+      const reads = waiting.length;
+      view.rerender(shown(subagents));
+      await waitFor(() => expect(waiting).toHaveLength(reads + 1));
+    };
+    return { t, waiting, read, settle };
+  }
+
+  const nodes = () => screen.queryAllByTestId('attention.tree.node');
+
+  it('drop the failure of a read that a newer one replaced, and stay when a later read fails', async () => {
+    const { t, waiting, read, settle } = await tree();
+    await read(1);
+    await settle(() => waiting[0]!.reject(new HubError('unavailable', 503)));
+    expect(screen.queryByTestId('attention.tree.error')).toBeNull();
+    expect(screen.getByTestId('attention.tree')).toHaveTextContent('Loading the agents…');
+    await settle(() => waiting[1]!.resolve(answer(t)));
+    expect(nodes()).toHaveLength(2);
+    await read(2);
+    await settle(() => waiting[2]!.reject(new HubError('unavailable', 503)));
+    expect(screen.queryByTestId('attention.tree.error')).toBeNull();
+    expect(nodes()).toHaveLength(2);
+  });
+
+  it('are gone with the sign-out that empties the store', async () => {
+    const { t, waiting, settle } = await tree();
+    await settle(() => waiting[0]!.resolve(answer(t)));
+    expect(nodes()).toHaveLength(2);
+    act(() => t.store.reset());
+    expect(nodes()).toHaveLength(0);
   });
 });
 

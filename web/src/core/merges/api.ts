@@ -11,9 +11,9 @@
 //   only as a person's approval of a release into `main`.
 // - `newestRequest`: the newest request of one pull request, the only one a view of it shows; `cancelRequest`. The
 //   decision history of a request is `history.ts`.
-// - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`: set by a merge manager, a dedicated right (the
-//   owner's decision of 2026-12-18); the hub says with `can_manage` whether the reader is one. `holdsGrant`: whether
-//   one person holds an open grant the caller looks for.
+// - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`: set by an admin or a merge manager (the
+//   owner's decisions of 2026-12-18 and 2026-12-29); the hub says with `can_manage` whether the reader is one.
+//   `holdsGrant`: whether one person holds an open grant the caller looks for.
 // - `listManagers`, `setManager`, `endManager`: the merge managers of the organization, appointed and ended by an
 //   admin.
 // - The grants and the managers come as pages, newest first, with the hub's total on the first one
@@ -247,7 +247,7 @@ export type GrantState = 'open' | 'revoked';
 
 export interface GrantList extends PageEnd {
   readonly grants: readonly MergeGrant[];
-  /** Whether the reader is a merge manager who sets and revokes grants: the hub's `can_manage`, false without it. */
+  /** Whether the reader sets and revokes grants, an admin or a merge manager: the hub's `can_manage`, else false. */
   readonly canManage: boolean;
 }
 
@@ -323,7 +323,7 @@ export type ManagerState = 'live' | 'ended';
 
 export interface ManagerList extends PageEnd {
   readonly managers: readonly MergeManager[];
-  /** Whether the reader is a live merge manager (the hub's `can_manage`). */
+  /** Whether the reader is an admin or a live merge manager (the hub's `can_manage`). */
   readonly canManage: boolean;
 }
 

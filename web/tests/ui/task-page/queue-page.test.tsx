@@ -3,6 +3,7 @@
 // failed further page said above the list and read again, a failed first read instead of the list.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QUEUE_DEBOUNCE_MS } from '../../../src/core/chat/queue';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { QueueScreen } from '../../../src/ui/screens/task/QueueScreen';
@@ -82,6 +83,63 @@ describe('the full list of the waiting instructions of a task', () => {
     await act(async () => fireEvent.click(within(items()[0]!).getByTestId('chat.queue.withdraw')));
     await waitFor(() => expect(items()).toHaveLength(1));
     expect(items()[0]).toHaveAttribute('data-event', 'e2');
+  });
+
+  it('reads the list again once after changes of the task, and says a failed read beside the rows', async () => {
+    const t = await world();
+    let fail = false;
+    let prompts = [waiting('e1', 'someone', 1), waiting('e2', 'someone', 2)];
+    t.client.on(QUEUE, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { prompts, next_after: null, total: prompts.length, withdrawals: [] };
+    });
+    /** The task changes twice in a row: one read follows. */
+    const changed = (day: number) =>
+      act(() => {
+        for (const hour of [10, 11])
+          putTasks(t.store, [taskRow(t, { number: 7, updated_at: `2027-01-0${day}T${hour}:00:00.000Z` }) as TaskRow]);
+      });
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    const before = t.client.of(QUEUE).length;
+    prompts = prompts.slice(1);
+    changed(1);
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(t.client.of(QUEUE)).toHaveLength(before + 1);
+    fail = true;
+    changed(2);
+    const failed = await screen.findByTestId('task.queue.page.more-failed');
+    expect(items()).toHaveLength(1);
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.queue.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.queue.page.more-failed')).toBeNull());
+    // the failed read was one of the list from its start, and so is the one asked for
+    expect(t.client.of(QUEUE).map((call) => call.target.split('?')[1])).toEqual(
+      Array.from({ length: before + 3 }, () => 'limit=100'),
+    );
+  });
+
+  it('reads nothing more once the page is left, also when a change of the task waits for its read', async () => {
+    const t = await world();
+    t.client.on(QUEUE, () => ({
+      prompts: [waiting('e1', 'someone', 1)],
+      next_after: null,
+      total: 1,
+      withdrawals: [],
+    }));
+    const { view } = show(t);
+    await waitFor(() => expect(items()).toHaveLength(1));
+    const before = t.client.of(QUEUE).length;
+    vi.useFakeTimers();
+    try {
+      act(() => putTasks(t.store, [taskRow(t, { number: 7, updated_at: '2027-01-01T10:00:00.000Z' }) as TaskRow]));
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      view.unmount();
+      await vi.advanceTimersByTimeAsync(2 * QUEUE_DEBOUNCE_MS);
+      expect(t.client.of(QUEUE)).toHaveLength(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says a failed first read instead of the list, then that nothing waits', async () => {

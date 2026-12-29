@@ -94,7 +94,7 @@ def test_the_guest_tests_start_only_through_a_manual_run() -> None:
     assert triggers("platform-guest-linux.yml")["workflow_dispatch"] is None
     job = workflow("platform-runner.yml")["jobs"]["guest-linux"]
     assert job["uses"] == "./.github/workflows/platform-guest-linux.yml"
-    assert job["with"] == {"commit": "${{ inputs.commit }}"}
+    assert job["with"] == {"commit": "${{ inputs.commit }}", "suite": "platform-runner (workflow_dispatch)"}
 
 
 def test_no_other_workflow_starts_a_heavy_suite() -> None:

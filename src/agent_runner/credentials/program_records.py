@@ -176,7 +176,7 @@ async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened 
 
 
 async def _further(context: Any, found: subscriptions.Subscription) -> Opened:
-    async with subscriptions.opened(context, found) as body:
+    async with subscriptions.opened(context, found, serving=True) as body:
         return cast(dict[str, Any], found.record["header"]), dict(body)
 
 
@@ -190,7 +190,7 @@ async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[st
         raise CredentialUnavailable("invalid") from None
     if found is None or found.owner != owner or found.primary:
         raise CredentialUnavailable("missing")
-    async with subscriptions.opened(context, found) as body:
+    async with subscriptions.opened(context, found, serving=True) as body:
         return found.version, dict(body)
 
 

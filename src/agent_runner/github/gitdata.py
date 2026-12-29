@@ -3,10 +3,11 @@ data travels over the Git protocol"): refs, the commit graph and the listings of
 requests against the REST quota, and what one of them brings answers everything it tells, so nothing is asked twice.
 
 - **Refs** (`tip`, `resolve`): `ls-refs` names the commit of a branch, a tag or `HEAD` now.
-- **The commit graph** (`merge_base`, `contains`): the commits alone (`gitwire.COMMITS_ONLY`), with their trees, parents
-  and times, in memory by repository (`quota.ResponseCache.graph`). A question the known commits do not answer fetches
-  the last `DEPTHS` commits of its heads, then more, then all; it is never answered from a graph that is cut where the
-  missing part could change the answer (`_common`).
+- **The commit graph** (`merge_base`, `contains`, `ahead`): the commits alone (`gitwire.COMMITS_ONLY`), with their
+  trees, parents and times, in memory by repository (`quota.ResponseCache.graph`). A question the known commits do not
+  answer fetches the last `DEPTHS` commits of its heads, then more, then all; it is never answered from a graph that is
+  cut where the missing part could change the answer (`_common`), but for `ahead`, where it could only take away a
+  commit the answer names besides the compare's, never add one it misses.
 - **Commits** (`line`): their authors and messages, for the commits a rebase writes again.
 - **Listings** (`listings`, `kept`): the trees of commits (`gitwire.NO_BLOBS`, one commit deep), kept in the form of
   GitHub's recursive listing without the sizes and addresses, which the Git protocol does not name, and under an address
@@ -283,6 +284,25 @@ async def contains(github: GitHubClient, repo: str, head: str, commit: str) -> b
         return False
 
     return await _asked(github, repo, {repo: [head]}, question)
+
+
+async def ahead(github: GitHubClient, repo: str, head: str, base: str) -> dict[str, tuple[str, ...]]:
+    """The commits `head` reaches over all parents that `base` does not, each with its parents - what GitHub's compare
+    `base...head` lists (`push.boundaries`, ADR-695 addendum of 2026-12-29); `Unavailable` when the Git protocol does
+    not tell. Complete or nothing: the answer stands only when both commits and every parent of every commit it names
+    are known, so no commit ahead of `base` is ever missing; while one is not, the graph is fetched deeper. A commit the
+    known graph cannot place below `base` (its way there lies in history not fetched) counts as ahead: the answer may
+    name more than the compare, never fewer."""
+
+    def question(known: Graph) -> dict[str, tuple[str, ...]]:
+        if head not in known or base not in known:
+            raise _Open
+        found = {sha: known[sha].parents for sha in _reached(known, head) - _reached(known, base)}
+        if any(parent not in known for parents in found.values() for parent in parents):
+            raise _Open
+        return found
+
+    return await _asked(github, repo, {repo: [head, base]}, question)
 
 
 @dataclass(frozen=True)

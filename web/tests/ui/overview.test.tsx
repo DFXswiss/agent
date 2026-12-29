@@ -1095,6 +1095,19 @@ describe('"My tasks" of the task overview', () => {
     await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('order=activity'));
   });
 
+  it('removes "Finished today" alone by its own button and keeps the other filters', async () => {
+    const { t } = await ownWorld();
+    mount(t, 'en', '?done_today=1&mine=1');
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('done_today=UTC&mine=1&order=activity'));
+    const active = screen.getByTestId('tasks.filter.active');
+    expect(active).toHaveTextContent('Status: Finished today');
+    expect(active).toHaveAccessibleName('Remove the filter Status: Finished today');
+    fireEvent.click(active);
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=activity'));
+    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
+    expect(mineBox()).toBeChecked();
+  });
+
   it('is "Only my tasks" of the filter card, a native checkbox, and opens calm', async () => {
     const { t } = await ownWorld();
     mount(t);

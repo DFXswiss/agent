@@ -360,9 +360,13 @@ def _exchanging(case: str, calls: list[str]) -> httpx.MockTransport:
 
 def _writer_tokens(lifetime: float, now: list[float], calls: list[str]) -> github_access.InstallationTokens:
     """`InstallationTokens` on an exchange that answers exactly the asked token, expiring `lifetime` seconds after the
-    exchange (by the clock `now`)."""
+    exchange (by the clock `now`); its verification (`verify_due`, not counted in `calls`) grants `WRITE`."""
 
     def github(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert found is not None
+            granted = found.credentials.installation_id
+            return httpx.Response(200, json={"id": granted, "permissions": dict(WRITE), "suspended_at": None})
         calls.append(request.url.path)
         answer = _exchange("exact", json.loads(request.content))
         answer["token"] = f"ghs_{len(calls):04d}" + "t" * 32
@@ -393,17 +397,181 @@ def test_a_writer_token_expiring_within_the_margin_is_never_used() -> None:
 
 def test_a_writer_token_is_exchanged_again_once_less_than_the_margin_remains() -> None:
     """A token valid for 20 minutes is used and kept until `TOKEN_EXPIRY_MARGIN` before its expiry (not
-    `TOKEN_RENEW_SECONDS`, which is later), then exchanged again."""
+    `TOKEN_RENEW_SECONDS`, which is later), then exchanged again; meanwhile the executor's pass confirmed its grant
+    (`verify_due`), without which no kept token is handed out after `CONFIRM_SECONDS`."""
     now, calls = [NOW_EPOCH], list[str]()
     tokens = _writer_tokens(1200.0, now, calls)
     first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
-    now[0] += 1200.0 - github_access.TOKEN_EXPIRY_MARGIN - 1  # just over the margin left: still the kept one
+    now[0] += github_access.CHECK_SECONDS
+    assert tokens.verify_due() == 0  # confirmed, nothing dropped
+    now[0] += 1200.0 - github_access.TOKEN_EXPIRY_MARGIN - 1 - github_access.CHECK_SECONDS  # just over the margin left
     assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
     assert len(calls) == 1
     now[0] += 2  # less than the margin left: exchanged again
     second = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
     assert second != first
     assert len(calls) == 2
+    tokens.close()
+
+
+READ_ONLY = {"metadata": "read", "pull_requests": "read"}
+"""The permissions of the writer's read (`merge.read`)."""
+
+
+class Installed:
+    """The organization's own installation as GitHub answers for it (finding 6 of Review 2 of #4187): its permissions,
+    whether it is suspended or gone, whether GitHub answers its read at all, and what happens during an exchange."""
+
+    def __init__(self, now: list[float]) -> None:
+        self.now = now
+        self.permissions = {"metadata": "read", "contents": "write", "pull_requests": "write"}
+        self.suspended = False
+        self.status = 200
+        self.down = False
+        self.reads = 0
+        self.exchanges = 0
+        self.during_exchange: Any = None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        installation_id = path.split("/")[3]
+        if request.method == "GET":
+            self.reads += 1
+            if self.down:
+                raise httpx.ConnectError("down")
+            if self.status != 200:
+                return httpx.Response(self.status, json={"message": "Not Found" if self.status == 404 else "error"})
+            return httpx.Response(
+                200,
+                json={
+                    "id": int(installation_id),
+                    "suspended_at": "2027-01-01T00:00:00Z" if self.suspended else None,
+                    "permissions": dict(self.permissions),
+                },
+            )
+        self.exchanges += 1
+        body = json.loads(request.content)
+        if self.suspended:
+            return httpx.Response(403, json={"message": "This installation has been suspended"})
+        if any(self.permissions.get(name) not in (level, "write") for name, level in body["permissions"].items()):
+            return httpx.Response(422, json={"message": "The permissions requested are not granted"})
+        answer = _exchange("exact", body)
+        answer["token"] = f"ghs_{self.exchanges:04d}" + "t" * 32
+        answer["expires_at"] = datetime.fromtimestamp(self.now[0] + 3600, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if self.during_exchange is not None:  # GitHub gave the token; its answer is still on its way
+            self.during_exchange()
+        return httpx.Response(201, json=answer)
+
+
+def _verifying(installed: Installed) -> github_access.InstallationTokens:
+    """`InstallationTokens` of the organization's own installation behind `installed`, for `synthetic-org/alpha`."""
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    return github_access.InstallationTokens(
+        found, scope, transport=httpx.MockTransport(installed.handler), clock=lambda: installed.now[0]
+    )
+
+
+def test_a_withdrawn_permission_drops_the_writers_kept_token_at_the_next_verification() -> None:
+    """Finding 6 of Review 2 of #4187 (security): the organization takes `contents: write` back from its own
+    installation. The writer's kept token of it is dropped at the first verification after `CHECK_SECONDS`, the token
+    of the reads (no `contents`) stays, and the next ask exchanges again, which GitHub refuses (`not_granted`). Red on
+    develop: nothing verified the installation and the token stayed kept up to `TOKEN_RENEW_SECONDS` (1,800 s)."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    reads = tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A)
+    installed.permissions["contents"] = "read"
+    installed.now[0] += github_access.CHECK_SECONDS - 1
+    assert tokens.verify_due() is None  # not due yet: nothing is asked
+    assert installed.reads == 0
+    installed.now[0] += 1
+    assert tokens.verify_due() == 1
+    assert installed.reads == 1
+    assert [key[1] for key in tokens._tokens] == [tuple(sorted(READ_ONLY.items()))]
+    assert tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A) == reads  # kept, no exchange
+    exchanges = installed.exchanges
+    with pytest.raises(TokenUnavailable, match="not_granted"):
+        tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    assert installed.exchanges == exchanges + 1
+    assert "ghs_" not in repr(tokens) + repr(list(tokens._tokens.values()))
+    tokens.close()
+
+
+def test_an_unchanged_grant_keeps_the_writers_tokens_and_confirms_them() -> None:
+    """The same permissions drop nothing; the tokens stay and count as confirmed by that verification, so the next one
+    is due only `CHECK_SECONDS` later and the token is handed out up to its renewal without a new exchange."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    installed.now[0] += github_access.CHECK_SECONDS
+    assert tokens.verify_due() == 0
+    installed.now[0] += github_access.CHECK_SECONDS - 1
+    assert tokens.verify_due() is None  # confirmed by the verification before
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
+    assert (installed.reads, installed.exchanges) == (1, 1)
+    tokens.close()
+
+
+@pytest.mark.parametrize("how", ["suspended", "gone"])
+def test_a_suspended_or_removed_installation_drops_every_kept_token(how: str) -> None:
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A)
+    if how == "suspended":
+        installed.suspended = True
+    else:
+        installed.status = 404
+    installed.now[0] += github_access.CHECK_SECONDS
+    assert tokens.verify_due() == 2
+    assert tokens._tokens == {}
+    tokens.close()
+
+
+def test_a_token_github_gave_before_the_withdrawal_is_not_kept_after_the_verification_saw_it() -> None:
+    """The race: the exchange runs outside the lock. GitHub gives the token, the organization takes `contents: write`
+    back, and a verification reads that before the exchange's answer arrives and is kept. That token is neither kept
+    nor handed out (`not_granted`), so it cannot outlive the drop."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    tokens.token("synthetic-org/alpha", READ_ONLY, org=ORG_A)  # a kept token, so the verification is due below
+    installed.now[0] += github_access.CHECK_SECONDS
+    found: list[int | None] = []
+
+    def withdrawn_and_verified() -> None:
+        installed.permissions["contents"] = "read"
+        found.append(tokens.verify_due())
+
+    installed.during_exchange = withdrawn_and_verified
+    with pytest.raises(TokenUnavailable, match="not_granted"):
+        tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    assert found == [0]  # the verification ran while the exchange was on its way and dropped nothing kept then
+    assert all(("contents", "write") not in key[1] for key in tokens._tokens)
+    tokens.close()
+
+
+@pytest.mark.parametrize("failure", [500, "unreachable"])
+def test_a_failed_verification_drops_nothing_and_the_kept_token_ends_at_the_bound(failure: int | str) -> None:
+    """A read GitHub does not answer drops nothing and proves nothing: the kept token is handed out while GitHub
+    confirmed it at most `CONFIRM_SECONDS` ago, then it is exchanged again, so GitHub judges the present grant."""
+    installed = Installed([NOW_EPOCH])
+    tokens = _verifying(installed)
+    first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    if failure == "unreachable":
+        installed.down = True
+    else:
+        installed.status = int(failure)
+    installed.now[0] += github_access.CHECK_SECONDS
+    assert tokens.verify_due() is None
+    assert (len(tokens._tokens), installed.reads) == (1, 1)
+    installed.now[0] = NOW_EPOCH + github_access.CONFIRM_SECONDS
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
+    installed.now[0] += 1
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) != first  # beyond the bound: exchanged again
     tokens.close()
 
 

@@ -2,21 +2,22 @@
 `.github/workflows/` (`executor.scoped`), for a pull request of the core repositories and one outside them alike, in
 three states: yes, no, and not known (facts of another head or base, none at all, a cut or unread file list, or an
 older build without the fact). A merge refused for the missing permission `workflows` ends `refused` with that
-reason at once, never put back without end; a dequeue changes no file and carries no fact."""
+reason at once, never put back without end; a dequeue changes no file and carries no fact. No refusal reads GitHub
+(KONZEPT E-93, Review 2 of #4187 at 515e2272): one that may hide a merge waits for the hub's own synced facts."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy, requests
-from agent_hub.merging.github_writer import WriterError
 from agent_hub.merging.policy import Pinned, Written
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, pull, repo_id
+from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, merged_in_facts, pull, repo_id
 
 
 @dataclass
@@ -216,33 +217,233 @@ def test_a_refusal_for_the_missing_workflows_permission_ends_the_request_by_name
     assert state(checkpoints, ident)[:2] == ("refused", "github_refused")
 
 
-def test_a_refusal_of_a_pull_request_github_merged_meanwhile_ends_merged_on_the_first_attempt(
-    checkpoints: Checkpoints,
-) -> None:
-    """Review 2 of #4187 at 0e71c55e, finding 2: the enqueue answered a queue entry beside a workflow error, GitHub
-    merged the entry before the writer's settling read, which found no entry (`queue_refused`). The executor reads the
-    merge state before it records any refusal, on the first attempt too: `merged`, never `github_refused`. A read that
-    fails records no refusal either: unclear, one attempt, read again before any write. Red at 0e71c55e: the read came
-    only after an earlier attempt."""
+@dataclass
+class Counted(Scoped):
+    """The fake writer, recording every read of GitHub's merge state (`merged_at`)."""
+
+    reads: list[str] = field(default_factory=list)
+
+    def merged_at(self, request: Pinned) -> str | None:
+        self.reads.append(request.id)
+        return super().merged_at(request)
+
+
+def merge_sha(checkpoints: Checkpoints, ident: str) -> str | None:
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident)
+    return None if found is None else str(found)
+
+
+def later(checkpoints: Checkpoints, seconds: float) -> None:
+    """The hub's clock `seconds` later."""
+    checkpoints.outbox.hub.clock.advance(seconds)
+
+
+DUE_AGAIN = executor.FACTS_RECHECK_SECONDS + 1
+"""Seconds after which a request that waits is looked at again (`executor._wait_queued`)."""
+
+
+def read_again(checkpoints: Checkpoints, number: int) -> None:
+    """The reader reads core pull request `number` again now, by the hub's clock (`hub.core_pull.read_at`)."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET read_at = %s WHERE number = %s", checkpoints.outbox.hub.clock(), number
+    )
+
+
+def test_a_refusal_where_no_write_could_have_merged_reads_nothing_at_github(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4187 at 515e2272, finding 1 (KONZEPT E-93 points 3 and 8): the first write's definite refusal - for
+    the missing permission `workflows` or another one - and a refusal before any write ended at once, with no read of
+    GitHub: no write of the request can have merged. Red at 515e2272: every refusal of the first attempt sent a direct
+    read to GitHub and ended `merged` on what it said."""
     engine = Engine()
-    writer = Scoped(written=Written("refused", code="queue_refused"), done="c" * 40)
-    ident = queued(checkpoints, 74, engine)
-    assert run(checkpoints, engine, writer) == 1
-    assert state(checkpoints, ident) == ("merged", None, 0)
-    lacking = Scoped(written=Written("refused", code=policy.WORKFLOWS_REFUSED), done="c" * 40)
-    ident = queued(checkpoints, 75, engine)
-    assert run(checkpoints, engine, lacking) == 1
-    assert state(checkpoints, ident) == ("merged", None, 0)
+    cases = ((74, policy.WORKFLOWS_REFUSED, policy.WORKFLOWS_REFUSED), (75, "http_422", "github_refused"))
+    for number, code, reason in cases:
+        writer = Counted(written=Written("refused", code=code), done="c" * 40)  # what a read would say: never asked
+        ident = queued(checkpoints, number, engine)
+        assert run(checkpoints, engine, writer) == 1
+        assert state(checkpoints, ident) == ("refused", reason, 0)
+        assert writer.reads == [], number
 
-    @dataclass
-    class Unread(Scoped):
-        def merged_at(self, request: Pinned) -> str | None:
-            raise WriterError("http_502")
 
-    unread = Unread(written=Written("refused", code="queue_refused"))
+def test_a_refusal_that_may_hide_a_merge_ends_merged_by_the_hubs_own_facts(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4187 at 515e2272, finding 1: the enqueue's answer was unclear and the writer's settling read found
+    no entry (`queue_refused`) - GitHub may have merged it meanwhile. The executor reads nothing at GitHub: the request
+    waits `queued` with `merge_unconfirmed`, without an attempt and without a write, until the hub's own synced facts
+    (the reader's row and the mirror of GitHub's delivery) show the merge at the pinned head; then it ends `merged` with
+    the commit the mirror names, never refused. Red at 515e2272: the executor asked GitHub directly."""
+    engine = Engine()
+    writer = Counted(written=Written("refused", code="queue_refused"), done="d" * 40)
     ident = queued(checkpoints, 76, engine)
-    assert run(checkpoints, engine, unread) == 1
-    assert state(checkpoints, ident) == ("queued", "unclear", 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    for _ in range(3):  # looked at in every pass, claimed by none while the facts show nothing
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, engine, writer)
+        assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    merged_in_facts(checkpoints, 76, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    assert run(checkpoints, engine, writer) == 1
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (writer.reads, len(writer.calls)) == ([], 1)  # no read of GitHub, one write
+    assert requests.REASON_TEXTS[executor.MERGE_UNCONFIRMED]
+
+
+def test_without_the_facts_of_a_merge_the_request_ends_failed_after_the_wait(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4187 at 515e2272, finding 1, and Review 1 of #4332 at c75779de: a refusal that may hide a merge
+    waits `CONFIRM_SECONDS` for the hub's facts and then ends `failed` with `merge_unconfirmed`, never `refused` - while
+    the facts show the pull request open at its head, also on a read after GitHub's answer; where the reader shows the
+    merge and the mirror never names its commit; and for the refusal for `workflows` after an earlier write, with only
+    the read before that further write. A merge the hub cannot rule out is never recorded as refused."""
+    engine = Engine()
+    writer = Counted(written=Written("refused", code="queue_refused"))
+    ident = queued(checkpoints, 77, engine)
+    run(checkpoints, engine, writer)
+    later(checkpoints, executor.CONFIRM_SECONDS - DUE_AGAIN)
+    read_again(checkpoints, 77)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    later(checkpoints, 2 * DUE_AGAIN)
+    assert run(checkpoints, engine, writer) == 1
+    assert state(checkpoints, ident) == ("failed", executor.MERGE_UNCONFIRMED, 0)
+    # the reader shows the merge, the mirror names no commit of it
+    unseen = queued(checkpoints, 78, engine)
+    run(checkpoints, engine, writer)
+    merged_in_facts(checkpoints, 78, commit=None)
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, unseen) == ("failed", executor.MERGE_UNCONFIRMED, 0)
+    # a refusal for `workflows` after an earlier write of the request
+    lacking = Counted(written=Written("refused", code=policy.WORKFLOWS_REFUSED))
+    third = queued(checkpoints, 79, engine)
+    checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET attempts = 1 WHERE id = %s", third)
+    run(checkpoints, engine, lacking)
+    assert state(checkpoints, third) == ("queued", executor.UNCONFIRMED[policy.WORKFLOWS_REFUSED], 1)
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
+    read_again(checkpoints, 79)
+    run(checkpoints, engine, lacking)
+    assert state(checkpoints, third) == ("failed", executor.MERGE_UNCONFIRMED, 1)
+    assert lacking.reads == [third]  # only the read before the further write (`executor._retried`)
+    assert writer.reads == []
+
+
+def test_a_cancel_ends_a_request_that_waits_for_the_facts(checkpoints: Checkpoints) -> None:
+    """A request that waits after a refusal that may hide a merge is cancelled at the next pass once asked, with no
+    read and no write."""
+    engine = Engine()
+    writer = Counted(written=Written("refused", code="queue_refused"))
+    ident = queued(checkpoints, 81, engine)
+    run(checkpoints, engine, writer)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET cancel_requested = true, looked_at = NULL WHERE id = %s", ident
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("cancelled", "cancelled", 0)
+    assert (writer.reads, len(writer.calls)) == ([], 1)
+
+
+def waiting(checkpoints: Checkpoints, number: int, engine: Engine) -> tuple[str, datetime]:
+    """A request for core pull request `number` that waits after a refusal that may hide a merge (the answer to a sent
+    enqueue was unclear, `queue_refused`), and the hub's time of the writer's answer."""
+    writer = Counted(written=Written("refused", code="queue_refused"))
+    ident = queued(checkpoints, number, engine)
+    answered = checkpoints.outbox.hub.clock()
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    return ident, answered
+
+
+def test_after_a_sent_write_with_an_unclear_answer_a_refusal_is_never_recorded(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4332 at c75779de: the hub keeps the time it wrote a pull request's facts, not the time GitHub was
+    asked, so no read of its facts rules a merge out. After a sent write with an unclear answer the refusal ends
+    `failed` with `merge_unconfirmed` after `CONFIRM_SECONDS` whether the open row was read before or after the answer,
+    inside and outside the core repositories, or no row is kept; a merge the facts show meanwhile ends it `merged`;
+    GitHub's clear refusal with no write sent before is recorded `refused` at once. Red at c75779de: the open row read
+    after the answer ended `refused`."""
+    engine = Engine()
+    desk = checkpoints.outbox.desk
+    clear = queued(checkpoints, 90, engine)
+    assert run(checkpoints, engine, Counted(written=Written("refused", code="http_422"))) == 1
+    assert state(checkpoints, clear) == ("refused", "github_refused", 0)
+    stale, answered = waiting(checkpoints, 91, engine)
+    desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 91", answered - timedelta(seconds=1))
+    fresh, answered = waiting(checkpoints, 92, engine)
+    desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 92", answered + timedelta(seconds=1))
+    gone, _answered = waiting(checkpoints, 93, engine)
+    # the hub keeps no row of pull request 93 any more (the hub's role may not delete it: moved to another number)
+    desk.execute("UPDATE hub.core_pull SET number = 9093 WHERE number = 93")
+    shown, answered = waiting(checkpoints, 97, engine)
+    desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 97", answered + timedelta(seconds=1))
+    # the same open rows outside the core repositories: the request's own row of `hub.pull_record_pull`
+    task, _session = checkpoints.outbox.session()
+    outside: dict[int, str] = {}
+    for number, offset in ((94, -1), (95, 1), (96, None)):
+        ident, answered = waiting(checkpoints, number, engine)
+        desk.execute(  # the hub's own request, as `records.outside_merge` asks for it
+            "UPDATE hub.merge_request SET origin = %s, actor_kind = 'hub', actor_id = NULL, grant_id = NULL"
+            " WHERE id = %s",
+            requests.OUTSIDE,
+            ident,
+        )
+        outside[number] = ident
+        if offset is None:
+            continue
+        desk.execute(
+            "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
+            " created_at, updated_at, state, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open', %s)",
+            uuid7(),
+            desk.org,
+            desk.wg,
+            row_of(checkpoints, ident)[executor.REPO],
+            number,
+            HEAD,
+            task,
+            answered,
+            answered,
+            answered,
+            answered + timedelta(seconds=offset),
+        )
+    # the merge of 97 reaches the hub's facts within the wait, after an open read newer than the answer
+    later(checkpoints, DUE_AGAIN)
+    merged_in_facts(checkpoints, 97, commit="f" * 40)
+    later(checkpoints, executor.CONFIRM_SECONDS)
+    writer = Counted()
+    for _ in range(9):  # one request of the base per pass
+        run(checkpoints, engine, writer)
+        later(checkpoints, DUE_AGAIN)
+    for ident in (stale, fresh, gone, outside[94], outside[95], outside[96]):
+        assert state(checkpoints, ident) == ("failed", executor.MERGE_UNCONFIRMED, 0), ident
+    assert (state(checkpoints, shown), merge_sha(checkpoints, shown)) == (("merged", None, 0), "f" * 40)
+    assert (writer.reads, writer.calls) == ([], [])  # no read and no write at GitHub
+
+
+def test_the_facts_of_a_pull_request_outside_the_core_never_name_a_merge_commit(checkpoints: Checkpoints) -> None:
+    """A request of `requests.OUTSIDE` is decided by the state of the hub's own read of its row (`hub.pull_record_pull`,
+    `executor._OUTSIDE_MERGED_KNOWN`): no facts at all tell nothing (None), so such a request is never recorded
+    refused; a merge they show names no commit, so it ends `failed` after the wait, never `merged` blindly."""
+    engine = Engine()
+    ident = queued(checkpoints, 80, engine)
+    row = list(row_of(checkpoints, ident))
+    row[executor.ORIGIN] = requests.OUTSIDE
+    outside = tuple(row)
+    desk, pool = checkpoints.outbox.desk, checkpoints.outbox.hub.pool
+    with pool.connection() as connection:
+        assert executor._merge_known(connection, outside) == (None, None)
+        assert executor._merge_known(connection, row_of(checkpoints, ident)) == (False, None)  # the core row: open
+    task, _session = checkpoints.outbox.session()
+    desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at, state) VALUES (%s, %s, %s, %s, 80, %s, %s, now(), now(), now(), 'open')",
+        uuid7(),
+        desk.org,
+        desk.wg,
+        outside[executor.REPO],
+        HEAD,
+        task,
+    )
+    with pool.connection() as connection:
+        assert executor._merge_known(connection, outside) == (False, None)
+    desk.execute("UPDATE hub.pull_record_pull SET state = 'merged' WHERE number = 80")
+    with pool.connection() as connection:
+        assert executor._merge_known(connection, outside) == (True, None)
 
 
 def test_the_dequeue_carries_no_fact(checkpoints: Checkpoints) -> None:

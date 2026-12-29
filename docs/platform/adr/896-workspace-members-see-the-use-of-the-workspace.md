@@ -114,6 +114,7 @@ Asked which way to go, the owner decided on
       organization), else by the runner's `access_origin` and the session's `model_access`: `platform`, `own_key`,
       `own_subscription`, `unknown` for an older runner that names nothing.
       Corrected on 2026-12-29: a named record that may not serve the session, for example because its release ended before the usage arrived, counts as `unknown` and no longer by `access_origin`, which says only what the session ran on when the runner handled the usage.
+      Without a record, `own` is told by the cost basis of the item (`list_price`: `own_key`, `subscription_equivalent`: `own_subscription`), because the hub may hear of a change of the session's access after its usage.
       The runner is unchanged: every field was
       already in the item.
       The migration takes the rows of `subscription_usage` over slot by slot; the use on any other

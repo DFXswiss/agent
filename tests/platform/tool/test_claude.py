@@ -1310,18 +1310,20 @@ def test_sync_makes_no_second_record_while_an_own_one_names_no_account(
     tool.claude_keychain(login())
     document = tool.run("claude", "sync")[1]
     assert (document["stored"], document["reason"], document["email"]) == (False, claude.OWN_UNREADABLE, None)
+    assert (document["unknown"], document["waiting"]) == ([held], [])
     assert (account.id, claude.KIND) not in hub.credentials
     # a person asks for it: the login is stored
     assert tool.run("claude", "connect")[1]["stored"] is True
     assert stored_body(hub, account)["token"] == TOKEN
 
 
+@pytest.mark.parametrize("released", [True, False])
 @pytest.mark.parametrize("unknown", ["address", "key"])
 def test_sync_writes_the_record_that_holds_the_login_beside_one_of_an_unknown_account(
-    tool: Tool, hub: HubFake, account: User, unknown: str
+    tool: Tool, hub: HubFake, account: User, unknown: str, released: bool
 ) -> None:
-    """One that serves nobody else; a released one waits (`test_a_released_record_takes_no_login_...`)."""
-    held = _own(hub, account, use=NOBODY)
+    """A released one waits only for a record that does not open: that one may be the login token of this account."""
+    held = _own(hub, account, use=CHOSEN["use"] if released else NOBODY)
     body = {"token": "other-" + "o" * 30, "email": None, "kind": "setup_token"}
     other = add(hub, account.id, sealed(hub, account, body))
     if unknown == "key":
@@ -1329,9 +1331,14 @@ def test_sync_writes_the_record_that_holds_the_login_beside_one_of_an_unknown_ac
         state_of(hub).records[other]["record"] = {**record, "sig": record["sig"][::-1]}
     tool.claude_keychain(login(token=TOKEN + "b"))
     document = tool.run("claude", "sync")[1]
+    assert (account.id, claude.KIND) not in hub.credentials
+    if released and unknown == "key":
+        assert (document["stored"], document["reason"]) == (False, claude.OWN_UNREADABLE), document
+        assert (document["unknown"], document["waiting"]) == ([other], [held])
+        assert stored(hub, account, held)["token"] == TOKEN
+        return
     assert (document["stored"], document["version"]) == (True, 2), document
     assert stored(hub, account, held)["token"] == TOKEN + "b"
-    assert (account.id, claude.KIND) not in hub.credentials
 
 
 def _known_by_the_hub(hub: HubFake, account: User, kind: str) -> str:
@@ -1608,6 +1615,98 @@ def test_a_released_record_takes_no_login_while_an_own_account_is_unknown(
     assert document.get("reason") == (claude.OWN_UNREADABLE if command == "sync" and released else None)
     assert state_of(hub).records[held]["record"]["header"]["version"] == (1 if released else 2)
     assert ((account.id, claude.KIND) in hub.credentials) is (command == "connect" and released)
+
+
+def _without_an_address(hub: HubFake, account: User, kind: str) -> str:
+    """An own record that opens and whose address nothing names."""
+    refresh = {"refresh_token": "kept-refresh"} if kind == "oauth_login" else {}
+    body = {"token": f"{kind}-" + "o" * 30, "email": None, "kind": kind, **refresh}
+    return add(hub, account.id, sealed(hub, account, body))
+
+
+@pytest.mark.parametrize("command", [("watch", "--iterations", "1"), ("connect",)], ids=["watch", "connect"])
+@pytest.mark.parametrize("use", [CHOSEN["use"], POOL], ids=["organization", "pool"])
+@pytest.mark.parametrize("beside", ["setup_token", "oauth_login"])
+def test_the_background_sync_renews_a_released_login_token_beside_another_login_without_an_address(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, command: tuple[str, ...], use: dict[str, Any], beside: str
+) -> None:
+    """Review 1 of #4321: whom the login token serves holds the login of this address already, so the new one goes
+    there. A person who asks with `connect` gets a login of their own, as before."""
+    held = _own(hub, account, use=use)
+    other = _without_an_address(hub, account, beside)
+    before = state_of(hub).records[other]["record"]
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    document = tool.run("claude", *command)[1]
+    asked = command == ("connect",)
+    assert int(document["stored"]) == 1, document
+    body = stored(hub, account, held)
+    assert (body["token"], body["use"]) == (TOKEN if asked else TOKEN + "b", use)
+    assert state_of(hub).records[other]["record"] == before
+    assert ((account.id, claude.KIND) in hub.credentials) is asked
+
+
+@pytest.mark.parametrize("unknown", ["address", "key"])
+@pytest.mark.parametrize("way", ["login", "remove"])
+def test_watch_names_the_released_login_that_waits_and_what_gets_it_renewed(  # noqa: PLR0917
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    unknown: str,
+    way: str,
+) -> None:
+    """Both ways the text names get the released login renewed, and it names no address and no `connect` as a way."""
+    monkeypatch.setattr(claude, "time", SimpleNamespace(time=time.time, sleep=lambda seconds: None))
+    held, other = _own(hub, account), _without_an_address(hub, account, "login_token")
+    if unknown == "key":
+        record = state_of(hub).records[other]["record"]
+        state_of(hub).records[other]["record"] = {**record, "sig": record["sig"][::-1]}
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    capsys.readouterr()
+    assert tool.run("claude", "watch", "--iterations", "3")[1]["stored"] == 0
+    said = capsys.readouterr().err
+    assert said.count("claude sync waits (own_unreadable)") == 1
+    assert f"the login of your released subscription {held} is not renewed until" in said
+    for step in ("login", "remove"):
+        assert f"`agent-platform subscriptions {step} --id {other}`" in said
+    assert ("stores this login as a new one" in said, LOCAL_ADDRESS in said) == (False, False)
+    if way == "remove":
+        assert tool.run("subscriptions", "remove", "--id", other)[1]["status"] == "removed"
+    else:  # as a device stores the login: one that renews itself, with its address
+        body = {"token": "new-" + "n" * 30, "email": LOCAL_ADDRESS, "kind": "oauth_login", "refresh_token": "r"}
+        state_of(hub).records[other]["record"] = sealed(hub, account, body, record_id=other, version=2)
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["subscription_id"]) == (True, held), document
+    assert stored(hub, account, held)["token"] == TOKEN + "b"
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+@pytest.mark.parametrize("argv", [(), ("--replace",)])
+def test_a_released_login_of_another_kind_waits_for_every_unknown_account(
+    tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...]
+) -> None:
+    """Whom it serves holds no login token of this address, so the narrower rule stays, also with `--replace`."""
+    held = _own(hub, account, kind="setup_token", token="held-" + "k" * 30)
+    other = _without_an_address(hub, account, "setup_token")
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync", *argv)[1]
+    assert (document["stored"], document["reason"]) == (False, claude.OWN_UNREADABLE), document
+    assert (document["unknown"], document["waiting"]) == ([other], [])
+    assert (state_of(hub).puts, (account.id, claude.KIND) in hub.credentials) == ([], False)
+    assert stored(hub, account, held)["kind"] == "setup_token"
+
+
+def test_two_released_login_tokens_stay_open_beside_another_login_without_an_address(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Their different uses hold the login back, not the other kind of login."""
+    _two(hub, account, [("login_token", POOL), ("login_token", CHOSEN["use"])], turned=False)
+    _without_an_address(hub, account, "setup_token")
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["reason"]) == (False, claude.OWN_AMBIGUOUS), document
+    assert (state_of(hub).puts, (account.id, claude.KIND) in hub.credentials) == ([], False)
 
 
 @pytest.mark.parametrize("turned", [False, True])

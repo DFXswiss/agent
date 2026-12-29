@@ -29,6 +29,34 @@ def _fail_detail(completed: Completed, fallback: str) -> str:
     return detail or fallback
 
 
+def _may_be_display(item: dict) -> bool:
+    """The entry looks like one of the hub's own, which only show something (ADR-3794): the state of the light checks
+    or a dispatched run. `gh pr checks` does not tell such a check run from a commit status, so `_displays` decides."""
+    from .coordinator_github import _SHOWN_URL
+    from .pr_lifecycle import LIGHT_STATUS
+
+    link = str(item.get("link") or "")
+    return item.get("name") == LIGHT_STATUS or (not item.get("workflow") and _SHOWN_URL.fullmatch(link) is not None)
+
+
+def _displays(runner: Runner, repo: str, number: int) -> frozenset[str]:
+    """The names of the entries on the pull request that are no checks: the light checks' and the shown runs'."""
+    from .coordinator_github import _shown_run
+    from .pr_lifecycle import LIGHT_STATUS
+
+    completed = runner(["gh", "pr", "view", str(number), "--repo", repo, "--json", "statusCheckRollup"])
+    if completed.returncode != 0:
+        raise GitActError(_fail_detail(completed, "gh failed"))
+    try:
+        rollup = json.loads(completed.stdout)["statusCheckRollup"]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise GitActError("gh pr view names no checks") from exc
+    if not isinstance(rollup, list):
+        raise GitActError("gh pr view names no checks")
+    shown = {str(check.get("name")) for check in rollup if isinstance(check, dict) and _shown_run(check)}
+    return frozenset({LIGHT_STATUS, *shown})
+
+
 def push_branch(*, cwd: str, runner: Runner) -> str:
     """Push the current branch if needed. Return HEAD sha (lowercase hex)."""
     completed = runner(_git(cwd, "rev-parse", "--abbrev-ref", "HEAD"))
@@ -182,7 +210,7 @@ def measure_mergeable(
             raise GitActError(f"pr head {oid} does not match {want}")
 
     completed = runner(
-        ["gh", "pr", "checks", str(view_number), "--repo", target_repo, "--json", "name,state"]
+        ["gh", "pr", "checks", str(view_number), "--repo", target_repo, "--json", "name,state,workflow,link"]
     )
     if completed.returncode != 0:
         raise GitActError(_fail_detail(completed, "gh failed"))
@@ -195,6 +223,7 @@ def measure_mergeable(
         raise GitActError("gh returned invalid JSON") from exc
     if not isinstance(checks, list):
         raise GitActError("gh pr checks is not a JSON array")
+    displays: frozenset[str] | None = None
     for item in checks:
         if not isinstance(item, dict):
             raise GitActError("check entry is not an object")
@@ -203,6 +232,11 @@ def measure_mergeable(
             raise GitActError("check missing name")
         check_state = item.get("state")
         if str(check_state or "").upper() != "SUCCESS":
+            if _may_be_display(item):
+                if displays is None:
+                    displays = _displays(runner, target_repo, view_number)
+                if name in displays:
+                    continue
             raise GitActError(f"check {name} is {check_state}")
 
     return f"mergeable number={view_number} checks=ok"

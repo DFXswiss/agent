@@ -64,13 +64,32 @@ def attempt(ident: int, started: str | None = START, **more: Any) -> dict[str, A
 @pytest.fixture
 def owing(monkeypatch: pytest.MonkeyPatch) -> None:
     """The check stands in the workflow the lifecycle of the tests requires, and GitHub's two lists differ as they do:
-    `read.answers["late"]` holds the IDs only the second list has, `read.answers["lost"]` those it lacks."""
+    `read.answers["late"]` holds the IDs only the second list has, `read.answers["lost"]` those it lacks. A run of the
+    light workflow has as many attempts as jobs, and the last one by ID is the job of its latest attempt, unless
+    `read.answers["attempts"]` names the attempt of a suite's run and that attempt's jobs."""
     monkeypatch.setattr(heavyrows, "WORKFLOW", CHECK)
     items = Answers.items
 
     async def listed(self: Answers, path: str, *, params: Any = None, **more: Any) -> Any:
         """GitHub's list of check runs: the newest attempt of each job and workflow run, or with `filter=all` all."""
+        jobs: dict[Any, list[int]] = {}
+        for one in self.answers[LIGHT]["check_runs"] if isinstance(self.answers[LIGHT], dict) else ():
+            if isinstance(one, dict) and one["name"] == JOB:
+                jobs.setdefault((one["check_suite"] or {}).get("id"), []).append(one["id"])
+        latest = {suite: (len(ids), [max(ids)]) for suite, ids in jobs.items()} | self.answers.get("attempts", {})
+        if path.endswith("/jobs"):
+            suite, number = int(path.split("/")[-4]), int(path.split("/")[-2])  # a run has the ID of its suite here
+            kept = latest[suite][1]
+            if isinstance(kept, Exception):
+                raise kept
+            return [one if isinstance(one, str) else {"id": one, "name": JOB, "run_attempt": number} for one in kept]
         found = await items(self, path, params=params, **more)
+        if path == RUNS:
+            asked = (params or {}).get("check_suite_id")
+            hidden = self.answers.get("unlisted", [])
+            if asked is not None:
+                return [run for run in [*found, *hidden] if run["check_suite_id"] == asked]
+            return [{**run, "run_attempt": latest.get(run["check_suite_id"], (1, []))[0]} for run in found]
         if path != LIGHT:
             return found
         if params and params.get("filter") == "all":
@@ -136,6 +155,10 @@ def test_the_job_and_the_title_are_those_of_the_workflow() -> None:
         ([note("warning")], "open"),  # a run has no row yet: no result, neither red nor green
         ([note("failure")], "failure"),  # `::error`: a run failed, or the script could not judge
         ([note("notice"), note("warning")], "open"),
+        ([note(cast(Any, None))], "pending"),  # no documented level is no verdict: neither open nor green
+        ([note("error")], "pending"),
+        ([note("warning"), note("debug")], "pending"),
+        ([{"title": checks.HEAVY_ROWS, "message": "x"}], "pending"),
         ([note("warning"), note("failure")], "failure"),
         ([], "pending"),
         ([note("notice", "another")], "pending"),
@@ -384,6 +407,108 @@ def test_only_a_new_run_ends_an_uncertain_order() -> None:
 
 
 @pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("attempts", "lists", "found"),
+    [
+        ((3, [23]), {"late": {23}}, "failure"),  # the second list names the newer red job, and it is the latest
+        ((2, [22]), {"late": {23}}, "pending"),  # the run list is of the attempt before: the red job is not its last
+        ((1, []), {"late": {23}}, "pending"),  # and here of the first attempt
+        ((3, [23]), {"late": {23}, "lost": {23}}, "pending"),  # no list has the job of the latest attempt
+        ((3, []), {"late": {23}}, "pending"),  # nor does the list of its jobs
+        ((3, ["no job"]), {"late": {23}}, "pending"),
+        ((3, [23, 24]), {"late": {23}}, "pending"),
+        ((3, GitHubAppError("unavailable", 502)), {"late": {23}}, "pending"),
+    ],
+)
+def test_a_copy_never_hides_a_newer_job_of_its_own_run(attempts: Any, lists: Any, found: str) -> None:
+    """Review 2 of #3793, the first probe: 21 judged the rows green, 22 is its copy without annotations and 23 ran anew
+    and judged them red. The green original decided."""
+    read = rerun(attempt(21), attempt(23, LATER), notes=GREEN)
+    read.answers[f"/repos/{REPO}/check-runs/23/annotations"] = RED
+    read.answers.update(lists, attempts={1: attempts})
+    assert rows(read) == found
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("listed", [{}, {"late": {21}}])
+def test_a_job_of_the_first_attempt_never_speaks_for_the_second(listed: Any) -> None:
+    """Review 2 of #3793, the second probe and the regression: the run ended its second attempt, and the lists hold only
+    the green job of the first, in the first list or, where that one had none, in the second alone."""
+    read = rerun(notes=GREEN, newest=attempt(21))
+    read.answers.update(listed, attempts={1: (2, [22])})
+    assert rows(read) == "pending"
+    read.answers["attempts"] = {1: (2, [])}
+    assert rows(read) == "pending"
+    read.answers["attempts"] = {1: (None, [])}  # GitHub does not name the attempt
+    assert rows(read) == "pending"
+    read.answers["attempts"] = {1: (1, [])}
+    assert rows(read) == "success"
+
+
+@pytest.mark.usefixtures("owing")
+def test_an_attempt_that_ended_without_the_job_proves_nothing_and_disputes_what_it_judged() -> None:
+    """The second attempt of the run was cancelled before it had a job: what the first judged is no verdict of the head,
+    and only a green one of another run that started later is."""
+    read = two_runs((attempt(21), GREEN), (attempt(31, LATER, suite=2), GREEN), second="cancelled")
+    read.answers["attempts"] = {2: (2, [])}
+    assert rows(read) == "pending"
+    for notes, found in ((GREEN, "success"), (RED, "failure")):
+        read = two_runs((attempt(31, LATER, suite=2), RED), (attempt(41, LAST), notes), second="cancelled")
+        read.answers["attempts"] = {2: (2, [])}
+        assert rows(read) == found
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("late", [set(), {31}])
+@pytest.mark.parametrize(
+    ("run", "found"),
+    [
+        ({"path": CHECK}, "pending"),  # the list of the runs is behind: this one judged the rows as well
+        ({"path": CHECK, "pull_requests": [{"number": NUMBER}]}, "pending"),
+        ({"path": CHECK, "pull_requests": [{"number": 99}]}, "success"),  # the same head of another pull request
+        ({"path": ".github/workflows/other.yml"}, "success"),
+        (None, "success"),  # another app: GitHub knows no workflow run of its suite
+    ],
+)
+def test_a_job_whose_run_the_list_lacks_is_told_by_its_suite(run: Any, late: set[int], found: str) -> None:
+    """Review 2 of #3793, the third probe: a job of the name in a suite the list of the runs did not name was left out,
+    whatever workflow it was of. In the second list (`late`) it shows only where the hub reads that one."""
+    read = rerun(attempt(21), attempt(31, LATER, suite=77), notes=GREEN)
+    read.answers["late"] = late
+    read.answers[f"/repos/{REPO}/check-runs/31/annotations"] = RED
+    read.pulls = [{**read.pulls[0], "number": NUMBER}]
+    read.answers["unlisted"] = [] if run is None else [{"pull_requests": [], **run, "check_suite_id": 77}]
+    assert rows(read) == found
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_suite_nobody_can_tell_holds_the_verdict() -> None:
+    def beside(*suites: int | None) -> Answers:
+        read = judged(GREEN)
+        more = [run_(JOB, suite=suite, ident=100 + place) for place, suite in enumerate(suites)]
+        read.answers[LIGHT] = {"check_runs": [run_("check"), attempt(22), *more]}
+        return read
+
+    assert rows(beside(77)) == "success"
+    assert rows(beside(None)) == "pending"
+    assert rows(beside(*range(70, 71 + coordinator_checks.READS))) == "pending"  # more than one build reads
+    unread = beside(77)
+    items = unread.items
+
+    async def listed(path: str, *, params: Any = None, **more: Any) -> Any:
+        if path == RUNS and params and "check_suite_id" in params:
+            raise GitHubAppError(code, 403)
+        return await items(path, params=params, **more)
+
+    cast(Any, unread).items = listed
+    code = "unavailable"
+    assert rows(unread) == "pending"
+    code = "rate_limited"
+    with pytest.raises(GitHubAppError):
+        rows(unread)
+
+
+@pytest.mark.usefixtures("owing")
 @pytest.mark.parametrize("entry", ["no object", None, {**attempt(31), "check_suite": "x"}, {**attempt(31), "id": "x"}])
 def test_an_entry_out_of_form_is_an_unread_list(entry: Any) -> None:
     """It ends the build of the facts no more, and proves nothing."""
@@ -534,6 +659,20 @@ def test_rows_nobody_judged_hold_the_head_and_ask_for_no_run(rules: Rules) -> No
         assert ready(found) == (False, False, True)
     read.answers[LIGHT] = GitHubAppError("unavailable", 502)  # not even the lists read
     assert ready(built(read)) == (False, False, True)
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("level", [None, "error", 1])
+def test_a_verdict_of_an_unknown_level_gives_no_job(rules: Rules, level: Any) -> None:
+    """Review 2 of #3793: an annotation without a documented level was `open`, so a job for runs followed that nobody
+    knew to be due."""
+    read = judged([note(level)])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    found = built(read)
+    assert (found[checks.ROWS], store.checks_of(found)) == ("pending", "pending")
+    head = machines.facts(ci=store.checks_of(found), records=True, review1=machines.clean(1))
+    assert machines.step(head, machine.State()).order is None
+    assert ready(found) == (False, False, True)
 
 
 @pytest.mark.usefixtures("owing")

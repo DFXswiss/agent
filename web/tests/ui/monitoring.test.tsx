@@ -1528,6 +1528,96 @@ describe('monitoring tree volume', () => {
     ]);
   });
 
+  /** The page is shown again: it reads what it shows once more. */
+  const showAgain = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+
+  it('reads the unassigned entries again when the page becomes visible again', async () => {
+    let count = 2;
+    await setup({ body: () => many(count), path: unassignedPath });
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(2));
+    count = 3;
+    showAgain();
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(3));
+  });
+
+  it('reads the open device again when the page becomes visible again', async () => {
+    const t = await setup({ path: devicesPath });
+    const body = overview(t.w, t.now) as unknown as Listed;
+    let vms = body.vms;
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) => answerOf({ ...body, vms }, target));
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    expect(vm('vm-00000001')).toBeDefined();
+    expect(vm('vm-0000000a')).toBeUndefined();
+    vms = [...vms, { ...vms[0]!, vm_id: 'vm-0000000a' }];
+    showAgain();
+    await waitFor(() => expect(vm('vm-0000000a')).toBeDefined());
+  });
+
+  it('lists each VM of a device once, also one that moved between two pages of the hub', async () => {
+    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}` });
+    const body = overview(t.w, t.now) as unknown as Listed;
+    const on = (id: string) => ({ ...body.vms[0]!, vm_id: id, sessions_total: 0 });
+    const page = { devices: body.devices!.slice(0, 1), sessions: [], workvms: [], truncated: false, total: 3 };
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) =>
+      new URL(target, 'https://hub.example').searchParams.has('before')
+        ? { ...page, vms: [on('vm-00000002'), on('vm-00000003')], next_before: null }
+        : { ...page, vms: [on('vm-00000001'), on('vm-00000002')], next_before: 'c1' },
+    );
+    act(() => void t.router.navigate(`${devicesPath(t.w)}/${DEV}/vms`));
+    await waitFor(() => expect(screen.getByTestId('devices.vms.rows')).toBeInTheDocument());
+    const listed = () => screen.getAllByTestId('monitoring.vm').map((row) => row.dataset.vm);
+    expect(listed()).toEqual(['vm-00000001', 'vm-00000002']);
+    readOn('devices.vms.rows');
+    await waitFor(() => expect(listed()).toEqual(['vm-00000001', 'vm-00000002', 'vm-00000003']));
+  });
+
+  it('says why the sessions of an opened VM were not read, then shows ten of them and the link to all', async () => {
+    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}` });
+    const body = overview(t.w, t.now) as unknown as Listed;
+    const sessions = Array.from({ length: 12 }, (_, index) => ({
+      ...body.sessions[0]!,
+      session_id: `01930000-0000-7000-8000-${String(index).padStart(12, '0')}`,
+      vm_id: 'vm-00000001',
+    }));
+    let failing = true;
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) => {
+      if (failing && target.includes('part=vm')) throw new HubError('unavailable', 503);
+      return answerOf({ ...body, sessions }, target);
+    });
+    act(() => void t.router.navigate(`${devicesPath(t.w)}/${DEV}/vms`));
+    await waitFor(() => expect(vm('vm-00000001')).toBeDefined());
+    fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
+    expect(await screen.findByTestId('monitoring.error')).toHaveTextContent('unavailable');
+    expect(screen.queryByTestId('monitoring.session')).toBeNull();
+    failing = false;
+    showAgain();
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(10));
+    expect(screen.queryByTestId('monitoring.error')).toBeNull();
+    const link = screen.getByTestId('monitoring.all.link');
+    expect(link).toHaveAttribute('href', `${devicesPath(t.w)}/${DEV}/vms?vm=vm-00000001`);
+    expect(link).toHaveAttribute('data-total', '12');
+  });
+
+  it('leads from the work VMs of a session back to the VMs of the device when the address names no VM', async () => {
+    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}` });
+    const body = overview(t.w, t.now) as unknown as Listed;
+    t.w.client.on('GET /v1/monitoring/overview', () => ({
+      devices: [],
+      vms: [],
+      sessions: [{ ...body.sessions[0]!, workvms_total: 0 }],
+      workvms: [],
+      truncated: false,
+      next_before: null,
+      total: 0,
+    }));
+    act(() => void t.router.navigate(`${devicesPath(t.w)}/${DEV}/vms?session=${S1}`));
+    await waitFor(() => expect(session(S1)).toBeDefined());
+    const back = screen.getByTestId('devices.vms.back');
+    expect(back).toHaveAttribute('href', `${devicesPath(t.w)}/${DEV}/vms`);
+    expect(back).toHaveTextContent(/^VMs on /);
+  });
+
   it('reaches every session of a VM and its work VMs, also those outside the overview of the organization', async () => {
     const sessionId = (index: number) => `01930000-0000-7000-8000-${String(index).padStart(12, '0')}`;
     const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}/vms` });

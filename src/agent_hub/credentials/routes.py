@@ -89,7 +89,9 @@ stored version to keep (`expected_version` 0), is `400 params_invalid`.
 **A write that ends the login** (`logout: true`, ADR-1882 as amended on 2026-12-29). A logout seals the record without a
 token, which the hub cannot see either, and it brings the `address` of its account, because a hub from before takes it
 for a login. With the word no task continues, no used-up mark, block or stored address ends, a renewal the device still
-makes for the former login ends, and the access of the owner's live sessions is decided again. It is refused where
+makes for the former login ends, and the access of the owner's live sessions is decided again. The hub keeps the version
+that ended the login (`records.LOGGED_IN`), also over a new name, note or key, until a login is stored, so a session
+that reports its missing access after the logout does not take it for a login either. It is refused where
 `same_login` is, with it, and with an `account_ref`, which names the account of a login (`400 params_invalid`). A logout
 by ID, `PUT /v1/subscriptions/{id}`, says the same word (`agent_hub.subscriptions.routes`).
 
@@ -427,6 +429,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             bot_id=body.bot_id,
             given=given(body.address, body.addresses, needed=not words_only),
             expected_sig=sig_bytes(body.expected_sig),
+            said="ended" if logout else "kept" if words_only else "login",
         )
         if subscription and change.stored and not logout and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
@@ -684,6 +687,9 @@ async def put_device_credential(
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         renewed = None if body.renewal is None else _org_login(connection, owner_id, kind, owner_kind)
+        # a write without a request that names an address is a login the platform made itself, as at a further record
+        # (`PUT /v1/device/subscriptions/{id}`): the claims on the login before end with it
+        login = body.request_id is not None or body.address is not None
         change = records.put_record(
             connection,
             owner=owner_id,
@@ -697,6 +703,7 @@ async def put_device_credential(
             owner_kind=owner_kind,
             given=given(body.address, body.addresses, needed=body.request_id is not None),
             expected_sig=sig_bytes(body.expected_sig),
+            said="login" if login or body.renewed is True else "kept",
         )
         # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
         # names another one - the former owner's slot read empty after the record moved - is refused, and the
@@ -706,9 +713,6 @@ async def put_device_credential(
             connection, UUID(body.request_id), str(body.record["header"]["id"]), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
-        # a write without a request that names an address is a login the platform made itself, as at a further record
-        # (`PUT /v1/device/subscriptions/{id}`): the claims on the login before end with it
-        login = body.request_id is not None or body.address is not None
         if kind in ADDRESSED and change.stored:
             # ADR-1892 section 6e: a login may name another account, so it ends the stored addresses and brings its
             # own; a renewal is the same account and keeps them, and an idempotent repeat stores no version

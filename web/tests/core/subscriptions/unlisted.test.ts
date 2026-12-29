@@ -116,6 +116,23 @@ describe('the login of a subscription no list holds', () => {
     expect(await unlistedLogin(w.t.context, P1)).toEqual(second(P1, null));
   });
 
+  it('is none for an answer whose record names no kind', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, nameless());
+    for (const record of ['junk', { header: 'junk' }]) {
+      hub.rows.set(A, { ...hub.rows.get(A)!, record });
+      expect(await unlistedLogin(t.context, A)).toBeNull();
+    }
+  });
+
+  it('is asked for by nobody who signed out', async () => {
+    const { t } = await world();
+    const calls = t.client.calls.length;
+    t.store.reset();
+    await expect(unlistedLogin(t.context, A)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(t.client.calls).toHaveLength(calls);
+  });
+
   it('is not guessed when the hub does not answer', async () => {
     const { t } = await world();
     t.client.on('GET /v1/me/credentials/openai_subscription', () => {

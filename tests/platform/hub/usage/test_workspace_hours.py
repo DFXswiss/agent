@@ -150,8 +150,12 @@ def _hours(actor: Actor, org: str, **query: str) -> Any:
         ((False, False, False), "own", "subscription", "list_price", "unknown"),
         (None, "operator", "subscription", "list_price", "pool"),  # a token file, by a runner of before 2026-12-27
         (None, "platform", "api_key", "list_price", "platform"),
-        (None, "own", "subscription", "list_price", "own_subscription"),
+        (None, "own", "subscription", "subscription_equivalent", "own_subscription"),
         (None, "own", "api_key", "list_price", "own_key"),
+        # the hub does not know yet that the session changed its access: the runner's price says which it was
+        (None, "own", "subscription", "list_price", "own_key"),
+        (None, "own", "api_key", "subscription_equivalent", "own_subscription"),
+        (None, "own", "subscription", "provider", "own_subscription"),
         (None, "own", None, "provider", "own_key"),
         (None, None, "api_key", "provider", "own_key"),  # an older runner: the session's access
         (None, None, "subscription", "provider", "own_subscription"),
@@ -200,9 +204,12 @@ def test_every_usage_item_is_recorded_whatever_served_it(meter: Meter) -> None:
     _push(meter, session, None, triggered_by=meter.scene.stranger.id)  # no prompt of the stranger: the owner's
     # ADR-103 section 1: the runner cannot say which subscription served it, so the session's access now says nothing
     _push(meter, session, None, access_origin="own", model="m-3", subscription_unknown=True)
+    # an own key the session took in place, before the hub hears of it (Review 2 of #4317)
+    _push(meter, session, None, access_origin="own", cost_basis="list_price", model="m-5")
     one = (1, 100, 20, 1000, 30, 1500)
     assert _recorded(meter) == {
         (writer.id, "unknown", "m-3"): one,
+        (writer.id, "own_key", "m-5"): one,
         (writer.id, "own_subscription", "m-1"): (2, 200, 40, 2000, 60, 3000),
         (reader.id, "shared", "m-1"): one,
         (writer.id, "pool", "m-1"): one,

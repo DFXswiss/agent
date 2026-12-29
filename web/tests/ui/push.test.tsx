@@ -300,6 +300,18 @@ describe('settings section "Push notifications"', () => {
     expect(await screen.findByTestId('push.devices.empty')).toBeInTheDocument();
   });
 
+  it('says on the page of all devices that they do not load, and loads them again', async () => {
+    const t = world();
+    t.hub.failures.set('GET /v1/me/push-subscriptions', new HubError('unavailable', 503));
+    mount(t.env, t.hub, 'en', <PushDevicesScreen env={t.env} />);
+    expect(await screen.findByTestId('push.devices.failed')).toHaveAttribute('data-code', 'unavailable');
+    // a list that was not read is not called empty
+    expect(screen.queryByTestId('push.devices.empty')).toBeNull();
+    fireEvent.click(screen.getByTestId('push.devices.retry'));
+    expect(await screen.findByTestId('push.devices.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('push.devices.failed')).toBeNull();
+  });
+
   it('drops answers that arrive after the section was closed', async () => {
     const t = world();
     let release = t.hub.hold('GET /v1/me/push-subscriptions');

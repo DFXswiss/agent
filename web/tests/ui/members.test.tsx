@@ -2,12 +2,13 @@
 // after `seq_conflict`) and the focus trap, in jsdom against the org world of tests/core/org/world.ts (verified log, keys, the
 // simulated hub). The Playwright specs run the same screens against the real hub; these tests cover the states that
 // are slow or impossible to produce there (refusals, retries, empty and unnamed rows, inherited access).
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inviteSecrets, openPackage, parseCode } from '../../src/core/crypto/invite';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { createInvite } from '../../src/core/org/invites';
 import type { MemberRow } from '../../src/core/org/members';
 import { setConfig } from '../../src/core/store/slices/config';
 import { WORK_MANAGEMENT } from '../../src/core/work/features';
@@ -412,6 +413,78 @@ describe('the list pages of the members and their invitations', () => {
       `/v1/orgs/${w.org}/invites?kind=user&state=current&limit=100`,
     );
     expect(screen.getByTestId('members.invites-all.back')).toHaveAttribute('href', `/o/${w.org}/members`);
+  });
+
+  it('orders the invitations by who is invited, where each stands and when it expires', async () => {
+    const { w } = await membersWorld();
+    names(w, { [w.others.bob.id]: 'Bob' });
+    w.hub.listAccepted(w.me.id);
+    const invite = (hours: number, fill: number) =>
+      createInvite(w.context, w.org, {
+        request: { kind: 'user', role: 'member', wgs: {}, hours },
+        directory: EMPTY_DIRECTORY,
+        hubKey: { id: 'hub-test', public_key: 'A'.repeat(43) },
+        origin: 'https://hub.example',
+        code: () => new Uint8Array(16).fill(fill),
+      });
+    const day = await invite(24, 3);
+    const week = await invite(168, 4);
+    w.hub.invites.get(day.inviteId)!.status = 'opened';
+    const { router } = mount(w, pages, `/o/${w.org}/members/invites`);
+    const statuses = () =>
+      screen.getAllByTestId(/^members\.invites\.(accepted|item)$/).map((node) => node.dataset.status);
+    const order = (sort: string) =>
+      act(async () => void (await router.navigate(`/o/${w.org}/members/invites?sort=${sort}`)));
+    // the newest first
+    await waitFor(() => expect(statuses()).toEqual(['open', 'opened', 'accepted', 'accepted']));
+    await order('invitation');
+    expect(screen.getAllByTestId('members.invites.for')[0]).toHaveTextContent(/^Invitation for Bob$/);
+    // "Accepted", "Link opened – not joined yet", "Not opened yet"
+    await order('status');
+    expect(statuses()).toEqual(['accepted', 'accepted', 'opened', 'open']);
+    // the last to expire first; an accepted one no longer expires and stands last
+    await order('expires');
+    expect(Date.parse(week.expires)).toBeGreaterThan(Date.parse(day.expires));
+    expect(statuses()).toEqual(['open', 'opened', 'accepted', 'accepted']);
+  });
+
+  it('tells a failed read of the invitations from an empty list', async () => {
+    const { w } = await membersWorld();
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, pages, `/o/${w.org}/members/invites`);
+    expect(await screen.findByTestId('members.invites.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('lists.loading')).toBeNull();
+    expect(screen.queryByTestId('members.invites.empty')).toBeNull();
+  });
+
+  it.each(['all', 'invites'])('waits for the log of the organization on the page "%s"', async (page) => {
+    const { w } = await membersWorld();
+    mount(w, pages, `/o/other/members/${page}`);
+    expect(screen.getByTestId('members.loading')).toBeVisible();
+    expect(screen.queryByTestId('members.not-found')).toBeNull();
+  });
+
+  it('says above every member that the tasks per person are being counted, or that the hub cut its people', async () => {
+    const { w } = await membersWorld();
+    setConfig(w.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: true } });
+    w.client.on(`GET /v1/orgs/${w.org}/tasks/counts`, () => ({ counting: { reason: 'building' } }));
+    mount(w, pages, `/o/${w.org}/members/all`);
+    expect(await screen.findByTestId('tasks.group.person.counting')).toBeVisible();
+    expect(screen.queryByTestId('members.item.open')).toBeNull();
+    cleanup();
+    const { w: cut } = await membersWorld();
+    setConfig(cut.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: true } });
+    cut.client.on(`GET /v1/orgs/${cut.org}/tasks/counts`, () => ({
+      people: { items: [{ person_id: cut.others.bob.id, open: 3, active: 1 }], complete: false },
+    }));
+    mount(cut, pages, `/o/${cut.org}/members/all`);
+    expect(await screen.findByTestId('tasks.group.person.incomplete')).toHaveTextContent(
+      'The figures name the 1 people',
+    );
+    expect(screen.queryByTestId('tasks.group.person.counting')).toBeNull();
+    expect(screen.getAllByTestId('members.item.open').map((cell) => cell.textContent)).toContain('3 open');
   });
 });
 

@@ -449,9 +449,11 @@ ROWS_STEP = (
     " of the list as your rules say, or take the ignored time back. Push rows and entries in one commit that changes"
     " nothing but these CSV files, and go no further below. The new head keeps its reviews and needs only its light"
     " checks again: order no Review 1 for it. When the report names nothing, the hub's verdict is an older one or"
-    " did not read: start the light workflow that judges the rows once anew at this head with"
-    " github.workflow_dispatch, never by a re-run of an earlier run, whose copied jobs leave the order of the runs"
-    " uncertain, then end this job."
+    " did not read, and only a new run of the light workflow that judges the rows ends that. You cannot start one at"
+    " this head, and a re-run of an earlier run does not help, because its copied jobs leave the order of the runs"
+    " uncertain. When the base has moved, bring it in with github.merge_base, commit with merge: true and push: the hub"
+    " starts that workflow at the new head, and a clean merge keeps Review 1. Else say in your report that a person"
+    " with write access has to start it on GitHub (Actions, Run workflow) at this branch. Then end this job."
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
 entry, not for a fix of the code. The hub's verdict starts it and the report says what is due; the commit status, which
@@ -668,8 +670,10 @@ HUB_LABEL = (
 
 LEADS = (
     "Right after a clean Review 1 of a head the hub goes on with exactly that head: push nothing to it. Open to-dos and"
-    " hints never hold a step; do them in a later pull request of this task. Only a merge blocker, a red check or a"
-    " conflict brings a new head, and the hub orders each of them."
+    " hints never hold a step; do them in a later pull request of this task. Only a merge blocker, a red check, a"
+    " conflict or, in a repository that asks for them, missing rows of the heavy test runs bring a new head, and the"
+    " hub orders each of them. The head with the rows changes nothing but their CSV files and keeps Review 1; Review 2"
+    f" and Ready wait until its light checks and its verdict {HEAVY_ROWS} are green."
 )
 """The line a review or closing job adds while the hub leads (`Order.leads`): DFXswiss/agent#2488 stood still for hours
 because its session repaired to-dos of a clean Review 1 instead of going on."""

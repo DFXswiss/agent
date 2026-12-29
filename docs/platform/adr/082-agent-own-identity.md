@@ -497,6 +497,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
       A's history ends at the
       signed `ts` of the earliest entry that replaced A, with the clock margin between two signers (`SKEW`, 300 s, the
       margin `credkey` uses for losses); a record of A signed later is not re-signed.
+      The `ts` of a subscription is not compared (amended 2026-12-29): a new version keeps the `ts` of the one it
+      replaces when that is later than the own time (11-agent-access.md), so after a clock that ran ahead A's honest
+      version names a time after A's end, and the login would be lost.
+      Every other condition holds for it unchanged.
       A signs that `ts` itself, so the
       bound only leaves out what an honest A cannot have written (the hub refuses a revoked agent's key); it is no
       barrier against whoever still holds A's key together with a hub that stores what it writes.
@@ -508,6 +512,7 @@ ADR-071 §3; the recovering agent then holds the identity again.
       exists - for example on the computer whose pairing another computer replaced - its holder can write a record as
       A with a signed `ts` before A's replacement, and a hub that colludes stores it; the successor's tool then re-signs
       it as its own.
+      For a subscription the `ts` may be any, which adds nothing to that risk: the holder chooses it anyway.
       Neither alone suffices (the hub refuses a revoked agent's key; the bound by `ts` and the chain
       rule hold), and sending the replacement's reason to the hub's security audit is a separate follow-up, not part
       of this addition.

@@ -77,7 +77,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -91,6 +91,11 @@ LINKS = 50
 """The open links of one task a statement reads: a bound of its work, whatever a task links."""
 PAGES = 10
 """The statements a refresh of a record sends at most for tasks with more than `LINKS` open links."""
+NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""`lacks_sent` reads without JIT compilation, local to the caller's transaction (as
+`agent_hub.automerge.hubdecide.NO_JIT`): since the probes of `owners.HEAD_OWN` (ADR-695, addendum of 2026-12-29) the
+estimate of a refresh of `jobs.BATCH` tasks passes `jit_above_cost`, and compiling took up to about 200 ms of one call,
+the read of `jobs.PULLED` tasks below 10 ms (the measuring run of #4172)."""
 READY = ("merge", "person")
 """The verdicts of a head whose every condition holds (`agent_hub.mergepolicy.contract.VERDICTS`)."""
 CLEAN, DEFECTS = "no_defect", "defects"
@@ -560,6 +565,7 @@ def lacks_sent(
         after = {"tasks": list(places), "ats": list(ats), "epochs": list(epochs), "tags": list(tags)}
         return connection.execute(query, {**after, **params})
 
+    connection.execute(NO_JIT)
     sent = send(dict.fromkeys(task_ids, _START))
 
     def answer() -> dict[UUID, str]:

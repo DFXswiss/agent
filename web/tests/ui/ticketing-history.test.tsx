@@ -21,7 +21,7 @@ import {
   TOPIC as WORK_TOPIC,
 } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
-import { readOn } from './reach';
+import { readOn, toEnd } from './reach';
 import {
   defs,
   entry,
@@ -433,6 +433,30 @@ describe('the history tab', () => {
       });
     await waitFor(() => expect(what()).toEqual(['Urgency: not recorded → Low']));
     expect(pages()).toEqual([null, '100', '200']);
+  });
+
+  it('says a failed further page above the entries of the full list and reads it again', async () => {
+    const t = await world();
+    const page = answer(urgencies(t, 130));
+    let fail = false;
+    t.client.on(PATH, (body, target) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return page(body, target);
+    });
+    showAll(t);
+    await waitFor(() => expect(screen.getAllByTestId('task.history.entry').length).toBeGreaterThan(10));
+    expect(screen.queryByTestId('task.history.more-failed')).toBeNull();
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('task.history.page.rows'));
+    fail = true;
+    await waitFor(() => readOn('task.history.page.rows'));
+    expect(await screen.findByTestId('task.history.more-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('task.history.entry').length).toBeGreaterThan(10);
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.history.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.history.more-failed')).toBeNull());
+    expect(t.client.of(PATH).at(-1)!.target).toContain('before=100');
+    expect(screen.getByTestId('task.history.page.rows')).toHaveAttribute('data-total', '130');
   });
 
   it('drops a reading that answers after the task moved to another workgroup', async () => {

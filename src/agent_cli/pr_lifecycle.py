@@ -1085,9 +1085,20 @@ def _unstarted_non_allowlisted_hold(
     return _workflow_run_never_started(api, assessment.repo, run)
 
 
+DISPLAY_APP = 6080269
+"""The one App of DFX Agent, whose check runs show dispatched runs on the page of a pull request (ADR-3794)."""
 LIGHT_STATUS = "agent/light-checks"
 """The status in which the hub of agent.dfx.swiss shows the state of the light checks (`agent_hub.pulls.derive`): it
 repeats what the workflow runs above say, up to a minute later, so it is no check and never blocks Ready."""
+
+
+def _display(check: Mapping) -> bool:
+    """A check run of the App that only shows a run or the light checks (ADR-3794): what it shows is judged by the
+    workflow runs, so it is no check. The App's verdicts are named `agent/<name>`."""
+    app = check.get("app")
+    name = str(check.get("name")).strip().lower()
+    own = isinstance(app, Mapping) and app.get("id") == DISPLAY_APP
+    return own and (name == LIGHT_STATUS or not name.startswith("agent/"))
 
 
 def _skipped_run(run: Mapping) -> bool:
@@ -1208,7 +1219,7 @@ def ci_state(
     checks_by_sha: list[list[Mapping]] = []
     seen_check_ids: set[int] = set()
     for sha in check_shas:
-        sha_checks = _checks(api, assessment.repo, sha)
+        sha_checks = [check for check in _checks(api, assessment.repo, sha) if not _display(check)]
         for check in sha_checks:
             ident = check.get("id")
             if type(ident) is not int or ident in seen_check_ids:

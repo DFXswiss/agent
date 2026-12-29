@@ -5,8 +5,10 @@ whether it is readable, since when not, and which windows stand after complete a
 from __future__ import annotations
 
 import json
+import threading
+import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from itertools import permutations
 from typing import Any
@@ -25,8 +27,7 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_central_measurement import joined
-from tests.platform.hub.usage.test_subscription_unfinished import _waits_on_a_lock
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import KINDS, each_kind
 
 Report = tuple[int, bool]
 """The minute a device observed the subscription at and whether the reading worked."""
@@ -122,6 +123,9 @@ SETS: dict[str, tuple[tuple[tuple[int, bool, Windows], ...], Windows, tuple[bool
 }
 """The readings with the use of their windows, the windows that stand after them, and whether the subscription is then
 usable at all and for the one model with a week of its own."""
+PARTIAL = [name for name, (readings, _windows, _usable) in SETS.items() if any(not whole for _, whole, _ in readings)]
+RELAYING = [kind for kind in KINDS if by_owner(kind, True)]
+"""The kinds whose provider names windows in its answers; of any other one every reading is complete."""
 
 
 class Reports:
@@ -323,18 +327,9 @@ def test_a_refusal_of_the_hub_before_the_column_stays_usable(meter: Meter) -> No
     assert (meter.rows(row), subscription.kept()) == ([], (None, [2]))
 
 
-@each_kind()
-@EITHER
-@pytest.mark.parametrize("case", SETS)
-def test_changing_windows_stand_the_same_in_every_order(
-    meter: Meter, subscription_kind: str, named: bool, case: str
-) -> None:
-    """A complete reading ends the windows it leaves out, a partial one none, whichever arrives first."""
+def _stand_in_every_order(meter: Meter, kind: str, named: bool, case: str) -> None:
     readings, windows, usable = SETS[case]
-    family = None if by_owner(subscription_kind, True) else BY_KIND[subscription_kind].family
-    if family is not None and any(whole is PART for _minute, whole, _used in readings):
-        pytest.skip("no answer of this provider names a window, so each of its readings is complete")
-    subscription = Reports(meter, subscription_kind, named)
+    subscription = Reports(meter, kind, named)
     subscription.relayed()
     found = {}
     for arrived in permutations(range(len(readings))):
@@ -345,6 +340,26 @@ def test_changing_windows_stand_the_same_in_every_order(
             assert subscription.quotas() == windows, arrived
         subscription.forget()
     assert found == dict.fromkeys(found, (windows, subscription.usable(*usable)))
+
+
+@each_kind()
+@EITHER
+@pytest.mark.parametrize("case", [name for name in SETS if name not in PARTIAL])
+def test_changing_windows_stand_the_same_in_every_order(
+    meter: Meter, subscription_kind: str, named: bool, case: str
+) -> None:
+    """A complete reading ends the windows it leaves out, whichever arrives first."""
+    _stand_in_every_order(meter, subscription_kind, named, case)
+
+
+@each_kind(kinds=RELAYING)
+@EITHER
+@pytest.mark.parametrize("case", PARTIAL)
+def test_a_partial_reading_ends_no_window_in_any_order(
+    meter: Meter, subscription_kind: str, named: bool, case: str
+) -> None:
+    """A partial reading ends none of the windows it leaves out, whichever arrives first."""
+    _stand_in_every_order(meter, subscription_kind, named, case)
 
 
 @each_kind()
@@ -509,20 +524,32 @@ def test_a_report_of_the_most_windows_ends_none(meter: Meter, named: bool) -> No
     assert subscription.shown() == ({FIVE: 5}, (True, True))
 
 
+def _read_or_waits(meter: Meter, read: threading.Event) -> None:
+    """Wait until the other report has read what is kept, or waits for a lock before that."""
+    waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    deadline = time.monotonic() + 10
+    while not read.is_set():
+        with meter.hub.pool.connection() as watch:
+            if watch.execute(waiting).fetchone() is not None:
+                return
+        assert time.monotonic() < deadline, "the other report neither read nor waited"
+        time.sleep(0.01)
+
+
 @each_kind()
 @EITHER
-@pytest.mark.parametrize("newer_first", [True, False])
 @pytest.mark.parametrize("stored", [True, False], ids=["stored", "first"])
 def test_two_reports_at_once_count_one_after_the_other(
-    meter: Meter, subscription_kind: str, named: bool, newer_first: bool, stored: bool
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, named: bool, stored: bool
 ) -> None:
-    """The measuring goes over to another device while a report of the former one is still being kept: each on its own
-    connection, and the second one waits for the first. Else neither would see the windows of the other, and one the
-    newer reading ended would stay. Also with the first two readings of a record."""
+    """The measuring goes over to another device while a report of the former one is still under way: each on its own
+    connection. The newer one has read what is kept and writes only when the older one has read it too or waits for a
+    lock; the older one writes after the newer one is committed. Without the lock of the first statement
+    (`outcomes.STORED`) both have read the state from before, and the older report brings its ended week back. Only a
+    stored row of `hub.subscription_quota` is a lock of its own (`store._KEPT_RECORD`)."""
     subscription = Reports(meter, subscription_kind, named)
     owner, old, new = UUID(subscription.writer.id), UUID(meter.low.id), UUID(meter.high.id)
     [(record,)] = meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", owner)
-    reports = [(1, old, {FIVE: 10, WEEK: 100}), (2, new, {FIVE: 20})]
 
     def keep(connection: Any, minute: int, device: UUID, used: Windows) -> None:
         """What the handler of a `quota` item does with the reading, in its order (`usage.outbox.handle_quota`)."""
@@ -545,18 +572,31 @@ def test_two_reports_at_once_count_one_after_the_other(
     if stored:
         with storing(meter.hub.pool) as connection:
             keep(connection, 0, old, {FIVE: 5, FABLE: 100})
-    first, second = reversed(reports) if newer_first else reports
+    read, written, after = threading.Event(), threading.Event(), order.after
+    older: list[Future[None]] = []
 
     def later() -> None:
         with meter.hub.pool.connection() as connection, connection.transaction():
-            keep(connection, *second)
+            keep(connection, 1, old, {FIVE: 10, WEEK: 100})
 
+    def overlapping(kept: order.Kept | None, report: order.Report) -> order.Kept:
+        """`order.after`, called when a report has read what is kept and before it writes."""
+        if report.at == subscription.at(1):
+            read.set()
+            assert written.wait(30)
+        else:
+            older.append(pool.submit(later))
+            _read_or_waits(meter, read)
+        return after(kept, report)
+
+    monkeypatch.setattr(order, "after", overlapping)
     with ThreadPoolExecutor(max_workers=1) as pool, meter.hub.pool.connection() as connection:
-        with connection.transaction():
-            keep(connection, *first)
-            waiting = pool.submit(later)
-            _waits_on_a_lock(meter)
-            assert not waiting.done()
+        try:
+            with connection.transaction():
+                keep(connection, 2, new, {FIVE: 20})
+        finally:
+            written.set()
+        [waiting] = older
         waiting.result(timeout=30)
     assert subscription.shown() == ({FIVE: 20}, subscription.usable(whole=True, fable=True))
 

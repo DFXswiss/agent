@@ -130,6 +130,8 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
             "fork": FORK,
             # FIX-03: GitHub's verification, read in the fork the commit was pushed to
             "commits": [{"sha": commit["commit_sha"], "verification": {"verified": True, "reason": "valid"}}],
+            "before": upstream,  # the branch's head before the push (ADR-695, addendum of 2026-12-29)
+            "boundaries": None,  # a head in a fork proves nothing for the merge owner's exemption
         }
         assert refs(github, FORK)["refs/heads/work"] == commit["commit_sha"]
 

@@ -819,7 +819,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.push": (
         "repo branch commit_sha github_identity",
-        "branch sha url fork commits",
+        "branch sha url fork commits before boundaries",
         "repo branch commit_sha",
         86400,
     ),

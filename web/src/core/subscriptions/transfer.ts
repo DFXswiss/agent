@@ -46,7 +46,7 @@ import {
   openSubscription,
   type Program,
 } from '../credentials/subscriptions';
-import { hasWords, isUseOf, soleUse } from '../credentials/use';
+import { hasWords, isUseOf, orgsOf, servesOwn, soleUse } from '../credentials/use';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -214,28 +214,38 @@ const olderRunnersDiffer = (provider: Program): boolean => provider === 'claude'
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
  *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
  *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
- *  the second provider without one. The use that names the user alone, the permission for the own sessions, names the
- *  organization there. Back at the user a use that names this organization alone ends, for both: it is the
- *  organization's own, and a person's record serves others only by the person's choice. One with a name or a note then
- *  holds the permission for the own sessions in its place, without which a runner may refuse it as the user's login -
- *  but not one that stays a further one (`staysFurther`): the next name of it would release it to the own sessions.
- *  `further` marks that one: its item names no use, so the hub keeps it a further one whatever changed there since it
- *  was asked. */
+ *  the second provider without one. The use for the user's own sessions ends there: no session of the organization is
+ *  one. A use that named nothing else names the organization, else the record would serve nobody there. Back at the user
+ *  a use that names this organization alone ends, for both: it is the organization's own, and a person's record serves
+ *  others only by the person's choice. Beside the own sessions, which a client from before left in the use on the way to
+ *  the organization, it ends as well, and they stay. One with a name or a note then holds the permission for the own
+ *  sessions in its place, without which a runner may refuse it as the user's login - but not one that stays a further
+ *  one (`staysFurther`): the next name of it would release it to the own sessions. `further` marks that one: its item
+ *  names no use, so the hub keeps it a further one whatever changed there since it was asked. */
 async function servedBy(
   context: RequestsContext,
   move: Move,
   body: OpenedLogin['body'],
 ): Promise<{ readonly body: OpenedLogin['body']; readonly further: boolean }> {
-  if (move.direction === 'to_org') {
-    const unnamed = olderRunnersDiffer(move.provider) && body.use === undefined;
-    const named = unnamed || isUseOf(body.use, move.userId);
-    return { body: named ? { ...body, use: soleUse(move.org) } : body, further: false };
-  }
   const { use, ...rest } = body;
-  if (use !== undefined && !isUseOf(use, move.org)) return { body, further: false };
+  // of a use that names the own sessions the places beside them
+  const named = isUse(use) && servesOwn(use, move.userId);
+  const others = named ? { pool: use.pool, orgs: orgsOf(use, move.userId) } : null;
+  const org = soleUse(move.org);
+  if (move.direction === 'to_org') {
+    if (others !== null) {
+      const kept = others.pool || others.orgs.length > 0 ? others : org;
+      return { body: { ...body, use: kept }, further: false };
+    }
+    const unnamed = olderRunnersDiffer(move.provider) && use === undefined;
+    return { body: unnamed ? { ...body, use: org } : body, further: false };
+  }
+  if (use !== undefined && !isUseOf(others ?? use, move.org)) return { body, further: false };
+  const own = { ...rest, use: soleUse(move.userId) };
+  if (others !== null) return { body: own, further: false };
   if (!hasWords(rest)) return { body: rest, further: false };
   if (await staysFurther(context, move.provider)) return { body: rest, further: true };
-  return { body: { ...rest, use: soleUse(move.userId) }, further: false };
+  return { body: own, further: false };
 }
 
 /** Whether a record with a name or a note that comes back to the user is a further one there (`orgowned.put_item` of the
