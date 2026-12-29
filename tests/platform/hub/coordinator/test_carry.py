@@ -176,7 +176,7 @@ def test_a_comparison_that_proves_nothing_has_no_patch_id(files: Any) -> None:
 def test_the_same_tree_on_the_same_merge_base_carries_both_runs(
     app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A message-only change (or a head that changes nothing) keeps the tree and the merge base: both runs carry over
+    """A message-only change (or a commit without a change) keeps the tree and the merge base: both runs carry over
     with the evidence `tree`, also when the comparison is too long to prove a patch-id, and each address is read once
     for both runs."""
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
@@ -194,12 +194,15 @@ def test_the_same_tree_on_the_same_merge_base_carries_both_runs(
     assert github.paths().count(f"{PREFIX}/compare/{BASE}...{HEAD}") == 1
 
 
+@pytest.mark.parametrize("link", [None, CUT], ids=["one page", "more commits"])
 @pytest.mark.parametrize("before", [[], [changed_file()]], ids=["empty before", "taken back"])
-def test_a_head_without_a_change_inherits_nothing(app: GitHubApp, github: GitHub, before: list[Any]) -> None:
+def test_a_head_without_a_change_inherits_nothing(
+    app: GitHubApp, github: GitHub, before: list[Any], link: str | None
+) -> None:
     """#4190 and #4195: nothing of what was reviewed is left, also where the earlier head was empty as well and holds
-    the same tree on the same merge base."""
-    compared(github, HEAD, [])
-    compared(github, OLD, before)
+    the same tree on the same merge base, and where the comparison has a next page: that one names further commits."""
+    compared(github, HEAD, [], link=link)
+    compared(github, OLD, before, link=link)
     commit(github, HEAD, TREE)
     commit(github, OLD, TREE)
     [found] = judge(app, due(1), AT) or []
@@ -1144,6 +1147,22 @@ def test_a_merged_head_with_carried_reviews_owes_nothing(ops: Ops) -> None:
         opened = obligations.observe_core(connection, pull, now)
         assert opened is not None
         assert opened.facts == obligations.Facts("ok", "missing")
+
+
+def test_a_carry_kept_for_a_head_without_a_change_counts_for_nothing(ops: Ops) -> None:
+    """A judgement `carried` kept before the hub judged such a head `changed`: the merged head owes both reviews."""
+    task, _session_id, repo, now = _observed(ops)
+    _carried_and_merged(ops, task, repo, now, 1, 2)
+    pull, names = (UUID(repo), NUMBER), ([UUID(ops.desk.org)], [REPO], [NUMBER])
+    [(head,)] = ops.desk.rows("SELECT head_sha FROM hub.core_pull WHERE repo_id = %s", repo)
+    for files, runs in ((1, frozenset({1, 2})), (0, frozenset[int]())):
+        _set(ops, repo, changed_files=files, changed_files_head=head)
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert carry.carried_runs(connection, *pull) == runs
+            assert carry.carried_runs_sent(connection, names)().get(0, frozenset()) == runs
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        stale = obligations.Facts("stale", "stale")
+        assert obligations.carried(connection, pull, stale) == stale
 
 
 def test_a_device_s_facts_of_a_carried_head_open_nothing(ops: Ops) -> None:

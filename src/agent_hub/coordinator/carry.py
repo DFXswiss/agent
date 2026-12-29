@@ -13,7 +13,7 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
 - **Judged** (`judge`): with the hub's read-only App (ADR-1137), never with a device. The comparison of each head with
   the base branch (`GET /repos/{repo}/compare/{base}...{sha}`) names its merge base and its own diff, the diff from the
   merge base to the head. The same tree of both heads (`GET /repos/{repo}/git/commits/{sha}`) on the same merge base -
-  a message-only change, or a head that changes nothing - is `carried` with the evidence `tree`; the same tree on
+  a message-only change, or a commit without a change - is `carried` with the evidence `tree`; the same tree on
   another merge base is no proof (a merge of the base resolved by keeping the own side keeps the tree and changes the
   own diff). Else the same `patch_id` of the own diffs is `carried` with the evidence `patch_id`, another one
   `changed`. So is a head that adds nothing to its base (`NOTHING`), whatever its tree: nothing of what was reviewed
@@ -44,7 +44,8 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
   also a merged one); the machine counts a record only while the switch is on (`machine.Facts.carry_on`), also in a
   kept state, and only a judgement of the source `records_decide` names (`machine.State.judged`): a comment while it
   is on, a record while it is off counts for nothing. Auto-merge and `github.merge` count no carried review (ADR-1468
-  section 6): the closing comment says that a person merges such a head.
+  section 6): the closing comment says that a person merges such a head. No judgement counts for a head that adds
+  nothing to its base (`agent_hub.pulls.unchanged`), also none kept before the hub judged such a head `changed`.
 """
 
 from __future__ import annotations
@@ -71,6 +72,7 @@ from agent_hub.modes import store as modes
 from agent_hub.pulls import review_source
 from agent_hub.pulls.a38_reviews import ReviewError, parse_review_block
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.unchanged import unchanged
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
@@ -161,6 +163,8 @@ def _carried(repo: str, number: str) -> str:
         f" jsonb_each(coalesce(tm.driver_state->'{store.OTHERS}', '{{}}'::jsonb)) o) s"
         f" WHERE p.repo_id = {repo} AND p.number = {number} AND s.state->>'head' = p.head_sha"
         " AND s.state->>'number' = p.number::text AND s.state->>'repo' = r.full_name"
+        # a judgement kept before `NOTHING` was known counts for no head that adds nothing to its base
+        f" AND NOT {unchanged('p')}"
     )
 
 
@@ -328,7 +332,9 @@ class Reads:
             data = answer.data if isinstance(answer.data, dict) else {}
             merge_base = data.get("merge_base_commit")
             found = merge_base.get("sha") if isinstance(merge_base, dict) else None
-            files = None if answer.has_next else data.get("files")
+            files = data.get("files")
+            if answer.has_next and files != []:  # the first page names every file: without one there is none
+                files = None
             self.diffs[sha] = (found if isinstance(found, str) and SHA.fullmatch(found) else None, patch_id(files))
         return self.diffs[sha]
 
