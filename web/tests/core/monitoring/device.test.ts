@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import vmsPage from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/vms-of-a-device.json';
 import sessionsPage from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/sessions-of-a-vm.json';
-import { loadDevice, loadVmSessions, withSessions } from '../../../src/core/monitoring/device';
+import workvmsPage from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/workvms-of-a-session.json';
+import { loadDevice, loadVmSessions, loadWorkvmsOfSession, withSessions } from '../../../src/core/monitoring/device';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestsContext } from '../../../src/core/requests/client';
 
@@ -39,6 +40,22 @@ describe('the reads of the detail of a device', () => {
     const read = new Map([VM, 'vm-ffffffff'].map((vm) => [vm, sessions] as const));
     const joined = withSessions(device, read);
     expect(joined).toEqual({ ...device, sessions: sessions.sessions, workvms: sessions.workvms });
+  });
+
+  it('reads the work VMs of a session page by page, the session beside them', async () => {
+    const t = hub(workvmsPage);
+    const first = await loadWorkvmsOfSession(t.context, 'org-1', SESSION, null);
+    expect(first).toMatchObject({
+      rows: [{ workvm_id: workvmsPage.workvms[0]!.workvm_id }],
+      meta: { session_id: SESSION, workvms_total: 101 },
+      nextBefore: workvmsPage.next_before,
+      total: 101,
+    });
+    await loadWorkvmsOfSession(t.context, 'org-1', SESSION, 'c1');
+    expect(t.request.mock.calls.map(([, target]) => target)).toEqual([
+      `/v1/monitoring/overview?org=org-1&part=session&session=${SESSION}&limit=100`,
+      `/v1/monitoring/overview?org=org-1&part=session&session=${SESSION}&before=c1&limit=100`,
+    ]);
   });
 
   it('leaves out a malformed number and refuses a malformed answer', async () => {

@@ -9,10 +9,15 @@ each executor and device whose orders changed to read its desired state (`reconc
 gives `not_configured`; a read GitHub refused or that did not reach it gives GitHub's code, message and HTTP
 status (`agent_hub.pulls.github_app.GitHubAppError`) with the tightest live window of the
 installation's quotas (`RateGuard.tightest`), a branch that does not exist `not_found` - each recorded for the rule and
-shown, never a silent wait (ADR-1316 section 4). Nothing is read while no rule is in force.
+shown, never a silent wait (ADR-1316 section 4). No head is read while no rule is in force.
 
-While the switch `central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`) a pass does nothing: it reads no rule
-and no head, writes no row and tells nobody.
+A pass without a head - no rule in force, or the switch off - still decides the builds the hub keeps: their losses, the
+end of a waiting or placing build of a removed rule, their retries and placements. It first asks whether there is one
+(`store.unfinished`, the rules and the newest row of each); without one it ends there.
+
+While the switch `central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`) the pass orders no new build: it reads no
+head, makes no build for one and starts no waiting build, which stays `waiting`. A build that runs already
+(`agent_hub.centralbuilds.loop.RUNNING`) is finished by the same decisions as while the switch is on.
 """
 
 from __future__ import annotations
@@ -161,12 +166,9 @@ def head_allowed(connection: Any, org_id: str, app_id: int, verified: tuple[int,
     return frozenset(name.lower() for name in overview.setting(connection, org_id))
 
 
-def run(context: Any) -> int:
-    """One pass (module docstring); the number of rows written, none while the switch `central_builds` is off."""
-    root = context.config.platform_root_key
-    if root is None or not context.config.features.enabled(CENTRAL_BUILDS):
-        return 0
-    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
+def read_heads(context: Any) -> dict[str, store.Read]:
+    """The head of the branch of every rule in force, by rule ID, read outside any transaction (module docstring); empty
+    while no rule is in force."""
     reads = heads_of(context)
     if reads.scope is not None:
         reads.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
@@ -185,11 +187,24 @@ def run(context: Any) -> int:
                     reads.head_app.provider.identity.app_id,
                     reads.head_app.installation(),
                 )
-    if not rules:
+    return reads.read(rules, orgs) if rules else {}
+
+
+def run(context: Any) -> int:
+    """One pass (module docstring); the number of rows written. While the switch `central_builds` is off it orders no
+    new build and only finishes the ones that run."""
+    root = context.config.platform_root_key
+    if root is None:
         return 0
-    heads = reads.read(rules, orgs)
+    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
+    ordering = context.config.features.enabled(CENTRAL_BUILDS)
+    heads = read_heads(context) if ordering else {}
     with transaction(context.pool) as connection:
-        changes = store.decide(connection, root, heads, context.clock(), context.config.device_online_seconds)
+        if not heads and not store.unfinished(connection, ordering=ordering):
+            return 0  # no head to judge and no kept build to decide
+        changes = store.decide(
+            connection, root, heads, context.clock(), context.config.device_online_seconds, ordering=ordering
+        )
     for who in sorted(changes.told):
         hint(UUID(who), "reconcile")
     if changes.rows:

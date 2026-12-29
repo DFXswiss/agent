@@ -7,7 +7,7 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
 
 - `PUT /v1/subscriptions/{id}` and `PUT /v1/device/subscriptions/{id}` with a login of a person's record mark the owner's tasks that failed for want of access, as the write by kind does.
 - `PUT /v1/device/credentials/{owner}/{kind}` with `renewal` and an `address`, a login the platform made itself, continues the owner's waiting tasks like a login by request.
-- `PUT /v1/subscriptions/{id}` is a login when it names the account's `address`; a new name, note or mailbox (`same_login`) and a logout continue no task.
+- `PUT /v1/subscriptions/{id}` is a login unless it says `same_login`; a new name, note or mailbox continues no task.
 - The same request with a `use` that releases the record to the pool, an organization or its person for the first time continues the tasks it then serves, also with `same_login`.
 - A runner announces `subscriptions.own_words`: the owner's primary `claude_subscription` record stays the login of the own sessions with a name or a note, and a `claude.login` without `subscription_id` keeps the stored name, note, use and mailbox.
 - A runner sends that same write for the primary record of the first program too, after its own login, as for the second program's.

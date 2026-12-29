@@ -1,7 +1,8 @@
 """The audit view of an org and the chain verification (03-api.md section 4.11, 06-web.md section 9.2).
 
 **List.** `GET /v1/orgs/{org}/audit` returns the audit rows of the org (`org_id` = the org), newest first (`seq DESC`),
-at most `limit` (default 50, max 200) with the opaque cursor `next_before` (b64u of the canonical `{"seq": n}`). An
+at most `limit` (default 50, max 200) with the opaque cursor `next_before` (b64u of the canonical `{"seq": n}`; the
+search of a member's many workgroups adds where it goes on, `encode_place`). An
 admin sees every row of the org; a member only the rows of workgroups the member reads (`wg_access`) and the member's
 own actions (`actor_id` = the member); a non-member gets `404 not_found`. No list answers the one spread row of a move
 of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
@@ -39,9 +40,10 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 of a merge request, also gets `total`: every row of it the reader may read in the time window, whatever the cursor, and
 bounded: `HISTORY_MAX` + 1 says "more than `HISTORY_MAX`". For an admin it is counted in the statement of the page from
 an index that holds only such rows (`history_count`, `audit_merge_history`), for a member in the page's snapshot from
-the ranges of the target the member may read (`agent_hub.audit.walk.counted`). `action`, `target` and at most
-`wg` filter such a request; every other list of an org names no total, since its filters could throw away any number of
-rows. Here they throw away rows of one merge request alone, and the count reads at most `HISTORY_SCAN` of them.
+the ranges of the target the member may read (`agent_hub.audit.walk.counted`), for one of more than `walk.RANGES`
+workgroups only while the request has time for it. `action`, `target` and at most `wg` filter such a request; every
+other list of an org names no total, since its filters could throw away any number of rows. Here they throw away rows of
+one merge request alone, and the count reads at most `HISTORY_SCAN` of them.
 
 **Total of a task.** `total=true` with `task`, without `target` and `before`, asks for the first page of a task with its
 `total`; no other request counts the rows of a task. The request finds the newest `TARGET_SCAN` rows of the task the
@@ -50,9 +52,10 @@ all of them however many there are (`agent_hub.audit.walk.Entries.newest`), and 
 window only, as a target window does (`task_window_statement`): at most that many random reads on a cold cache, named to
 the system ahead, whatever the length of the task's history and however rare the rows the filters keep. `total` is
 bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is right: not when the window is full and
-holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. Neither the window's size nor
-its oldest `seq` says anything of a row the reader may not read, and a task of which the reader may read no row answers
-like an unknown one.
+holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. A member of more than
+`walk.RANGES` workgroups gets a page without it when the window is not found within the time of a page. Neither the
+window's size nor its oldest `seq` says anything of a row the reader may not read, and a task of which the reader may
+read no row answers like an unknown one.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -89,6 +92,7 @@ audit (only possible before the first org exists) has the head `{seq: 0, hash: "
 from __future__ import annotations
 
 import json
+import math
 import re
 from calendar import monthrange
 from collections.abc import Mapping
@@ -188,6 +192,34 @@ def decode_before(text: str) -> int:
     return seq
 
 
+def encode_place(reached: int, searched: tuple[UUID, int] | None) -> str:
+    """The cursor of a page that ends below no row of its own (`agent_hub.audit.walk.Page`): the place it reached and,
+    when it ended in the search of many workgroups, where that goes on. Each part names the reader's own workgroups and
+    rows alone."""
+    seq = min(reached, SEQ_MAX)
+    if searched is None:
+        return encode_before(seq)
+    return b64u_encode(canonical({"newest": searched[1], "seq": seq, "wg": str(searched[0])}))
+
+
+def decode_place(text: str) -> tuple[int, tuple[UUID, int] | None]:
+    """The parts of a cursor of `encode_place`; anything else is `400 request_invalid` as in `decode_before`. What it
+    says of the search only leaves out rows of whoever sends it."""
+    try:
+        if len(text) > paging.CURSOR_MAX:
+            raise ValueError("cursor too long")
+        found = json.loads(b64u_decode(text))
+        if not isinstance(found, dict) or "wg" not in found:
+            return decode_before(text), None
+        seq, newest, wg = found["seq"], found["newest"], UUID(found["wg"])
+        whole = type(seq) is int and type(newest) is int and 0 <= newest < seq <= SEQ_MAX
+        if not whole or encode_place(seq, (wg, newest)) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    return seq, (wg, newest)
+
+
 def parse_credential(text: str | None) -> UUID | None:
     """The record ID of the filter `credential` of the account audit (`400 request_invalid` for a bad one)."""
     return None if text is None else _uuid(text, "credential")
@@ -285,11 +317,12 @@ def list_audit(
     """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`. `paged`: the
     request names `before` or `limit`, so the page of a merge request's history gets its `total`. `counted_task`: the
     first page of the task `filters` names, with its `total` (`task_window_statement`)."""
+    begun = walk.clock()
     counted = paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS
     role = org_role(connection, org, user)
     if role not in ("admin", "member"):
         raise HubError("not_found")
-    cursor = None if before is None else decode_before(before)
+    cursor, searched = (None, None) if before is None else decode_place(before)
     if window.empty:
         return {"rows": [], "next_before": None, "actors": {}, **({"total": 0} if counted or counted_task else {})}
     clauses, params = ["org_id = %s", HIDDEN], list[Any]([org])
@@ -317,17 +350,19 @@ def list_audit(
         count = history_count(org, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
+        searched = None
     else:
         reader = None if member is None else (member, _workgroups(connection, org, member))
         asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
-        found, full_window_low, total = _plain(connection, asked, cursor, limit, counted_task=counted_task)
+        page, total = _plain(connection, asked, cursor, searched, limit, counted_task=counted_task, begun=begun)
+        found, full_window_low, searched = page.records, page.reached, page.searched
         if counted:
-            total = _member_total(connection, asked)
+            total = _member_total(connection, asked, until=begun + 2 * walk.PAGE_SECONDS)
     rows = [row(record) for record in found[:limit]]
     if len(found) > limit:
         next_before: str | None = encode_before(rows[-1]["seq"])
     else:
-        next_before = None if full_window_low is None else encode_before(full_window_low)
+        next_before = None if full_window_low is None else encode_place(full_window_low, searched)
     return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows), **total}
 
 
@@ -341,15 +376,15 @@ def _readable(org: UUID, member: UUID) -> tuple[str, list[Any]]:
     )
 
 
-def _member_total(connection: Connection, asked: walk.Asked) -> dict[str, int]:
+def _member_total(connection: Connection, asked: walk.Asked, *, until: float) -> dict[str, int]:
     """The `total` of a history for a member who is no admin (module docstring, "Total of a history"), counted from the
-    ranges the member may read; empty when `HISTORY_SCAN` entries of them do not settle it. `HIDDEN` names another
-    action."""
+    ranges the member may read; empty when the newest `HISTORY_SCAN` entries of them do not settle it or those of many
+    workgroups are not counted before `until`. `HIDDEN` names another action."""
     with connection.transaction():
         connection.execute(walk.PINNED)
         run = walk.narrow_run(connection, asked, "target")
         assert run  # a member has one range at least: the readable workgroup asked for, or own actions
-        total = walk.counted(connection, asked, run, HISTORY_SCAN, HISTORY_MAX)
+        total = walk.counted(connection, asked, run, HISTORY_SCAN, HISTORY_MAX, until=until)
         connection.execute(walk.RELEASED)
     return {} if total is None else {"total": total}
 
@@ -398,18 +433,33 @@ def with_total(statement: str, count: str) -> str:
 
 
 def _plain(
-    connection: Connection, asked: walk.Asked, cursor: int | None, limit: int, *, counted_task: bool
-) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:
-    """The records of every list but an admin's with `target`, the `seq` the next page goes on below when the page is
-    not full, None at the end, and the `total` of a `counted_task`: from the window of the task (`_task_records`), else
-    by the steps of `agent_hub.audit.walk`, whose total is named when they reached the end."""
-    records = _task_records(connection, asked, limit) if counted_task else None
+    connection: Connection,
+    asked: walk.Asked,
+    cursor: int | None,
+    searched: tuple[UUID, int] | None,
+    limit: int,
+    *,
+    counted_task: bool,
+    begun: float,
+) -> tuple[walk.Page, dict[str, int]]:
+    """The page of every list but an admin's with `target` and the `total` of a `counted_task`: from the window of the
+    task (`_task_records`), else by the steps of `agent_hub.audit.walk`, whose total is named when they reached the
+    end. `begun`: when the request began (`walk.clock`)."""
+    records = _task_records(connection, asked, limit, until=begun + walk.PAGE_SECONDS) if counted_task else None
     if records is not None:
-        return _task_window(records)
-    at = SEQ_MAX + 1 if cursor is None else cursor
-    page = walk.page(connection, asked, at=at, limit=max(limit, TASK_MAX) if counted_task else limit, columns=COLUMNS)
+        found, reached, total = _task_window(records)
+        return walk.Page(found, reached), total
+    page = walk.page(
+        connection,
+        asked,
+        at=SEQ_MAX + 1 if cursor is None else cursor,
+        limit=max(limit, TASK_MAX) if counted_task else limit,
+        columns=COLUMNS,
+        searched=searched,
+        begun=begun,
+    )
     counted = counted_task and page.reached is None
-    return page.records, page.reached, {"total": min(len(page.records), TASK_MAX + 1)} if counted else {}
+    return page, {"total": min(len(page.records), TASK_MAX + 1)} if counted else {}
 
 
 def _workgroups(connection: Connection, org: UUID, member: UUID) -> frozenset[UUID]:
@@ -534,32 +584,49 @@ def task_window_statement(
     )
 
 
-def _task_records(connection: Connection, asked: walk.Asked, limit: int) -> list[tuple[Any, ...]] | None:
+def _task_records(
+    connection: Connection, asked: walk.Asked, limit: int, *, until: float
+) -> list[tuple[Any, ...]] | None:
     """The records of `task_window_statement` over the newest `TARGET_SCAN` rows of the task the reader may read; None
-    when the task's rows name more workgroups than an admin's run has ranges. The window is found from index entries
-    alone, and only its rows are read from the table, ahead (`ahead`), in the ranges that hold one of them."""
+    when the task's rows name more workgroups than an admin's run has ranges, or when the window of a member's many
+    workgroups is not found before `until`. The window is found from index entries alone, and only its rows are read
+    from the table, ahead (`ahead`), in the ranges that hold one of them."""
     connection.execute(walk.PINNED)
     run = walk.task_run(connection, asked)
     head = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchall()[0][0]
-    seqs = list[int]()
-    if run:
-        entries = walk.Entries(connection, walk.every_entry(asked), run)
-        tail = entries.reaching(head - UNSEEN_ROWS + 1, head)
-        connection.execute(f"{walk.RELEASED}; {ahead.ON}")
-        for part in tail:
-            connection.execute(*task_tail_statement(asked, part, head))
-        connection.execute(f"{ahead.OFF}; {walk.PINNED}")
-        seqs, run = entries.newest(head, TARGET_SCAN)
+    window = _task_newest(connection, asked, run, head, until=until) if run else ([], ()) if run == () else None
     connection.execute(walk.RELEASED)
-    if run is None:
+    if window is None:
         return None
+    seqs, held = window
     if not seqs:
         return [(0, None, 0, *([None] * len(COLUMNS.split(","))))]
     connection.execute(ahead.ON)
-    statement, params = task_window_statement(asked, run, seqs[-1], seqs[0], limit=limit)
+    statement, params = task_window_statement(asked, held, seqs[-1], seqs[0], limit=limit)
     records = connection.execute(statement, params).fetchall()
     connection.execute(ahead.OFF)
     return records
+
+
+def _task_newest(
+    connection: Connection, asked: walk.Asked, run: walk.Run, head: int, *, until: float
+) -> tuple[list[int], walk.Run] | None:
+    """The newest `TARGET_SCAN` entries of the task up to `head`, newest first, and the ranges that hold them. A run one
+    statement opens is always searched to the end; of a wider one None when that is not done before `until`."""
+    entries = walk.Entries(connection, walk.every_entry(asked))
+    places = entries.enter(run, head + 1)
+    if not entries.wide:
+        until = math.inf
+    elif not entries.heads(places, until=until):
+        return None
+    connection.execute(f"{walk.RELEASED}; {ahead.ON}")
+    for part in entries.reaching(head - UNSEEN_ROWS + 1):
+        if walk.clock() >= until:
+            break
+        connection.execute(*task_tail_statement(asked, part, head))
+    connection.execute(f"{ahead.OFF}; {walk.PINNED}")
+    found = entries.newest(TARGET_SCAN, until=until)
+    return None if walk.clock() >= until else found
 
 
 def _task_window(records: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:

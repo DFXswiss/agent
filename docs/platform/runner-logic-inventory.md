@@ -3757,7 +3757,7 @@ covers that.
   - Verdict: stays
   - Kind: measure-decide
   - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve`; `central/archive.py`, `central/external.py`, `central/credsocket.py`
-  - Decides: the image builds' steps run only in a central executor whose archive channel is set up, and only while the hub orders them (its feature switch `central_builds`, ADR-538 section 4c points 9 and 12); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
+  - Decides: the image builds' steps run only in a central executor whose archive channel is set up, and only while the hub orders them (its feature switch `central_builds`, ADR-538 section 4c points 9 and 12); it carries out each step the hub orders once per state, placement and attempt and reports it - what, when and which head come from the hub.
     The archive channel of the builds (`src/agent_runner/central/archive.py`, `TIMEOUT_S`, settings `ARCHIVE_LISTEN`, `ARCHIVE_TLS`) serves only the placements of the executor's own orders, and the checks of an external rule (`src/agent_runner/central/external.py`, `GIT_TIMEOUT_S`) are fixed format checks of the signed rule.
     An external rule's credentials come only from the secrets socket of the executor's own device (`src/agent_runner/central/credsocket.py`, `TIMEOUT_S`, setting `BUILD_CREDENTIALS_SOCKET`); a socket that is unset or fails refuses the step, nothing is chosen.
     The time limits bound one request or one git call, never a choice of the device.

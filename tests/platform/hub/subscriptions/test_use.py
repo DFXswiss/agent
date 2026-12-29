@@ -18,6 +18,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL
 from agent_hub.models import limits
 from agent_hub.requests.store import expire_due
+from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import store
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -63,6 +64,29 @@ def test_the_use_mirror_is_set_kept_and_removed(desk: Desk, kind: str) -> None:
     _put(desk, writer, kind, version=4, record_id=record_id, pool=True, orgs=[])
     assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert _mirror(desk, record_id) == []
+
+
+@both_programs
+def test_a_login_by_the_id_continues_the_owners_waiting_tasks_and_an_edit_does_not(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A new login in the record is told to `model_retry.after_own_record`; neither the repeat of the stored bytes nor
+    a write that says the login stayed is one."""
+    told: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        model_retry, "after_own_record", lambda _c, owner, stored, *_rest: told.append((str(owner), stored))
+    )
+    writer = desk.scene.writer
+    record_id = _put(desk, writer, kind, pool=False, orgs=[])
+    assert told == [(writer.id, kind)]
+    path = f"/v1/subscriptions/{record_id}"
+    login = {"record": desk.record(writer, kind, record_id=record_id, version=2), "expected_version": 1}
+    for _ in range(2):
+        assert writer.browser.put(path, json=login).json() == {"version": 2}
+        assert told == [(writer.id, kind)] * 2
+    edit = {"record": desk.record(writer, kind, record_id=record_id, version=3), "expected_version": 2}
+    assert writer.browser.put(path, json={**edit, "same_login": True}).json() == {"version": 3}
+    assert told == [(writer.id, kind)] * 2
 
 
 def _measured(desk: Desk, owner: Actor, kind: str, record_id: str) -> None:

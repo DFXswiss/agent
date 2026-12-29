@@ -1,14 +1,27 @@
 // Every VM of the user's workgroups on one device, the list page `/o/:org/devices/:device/vms` of the page of the device
 // (06-web.md section 7.3): each opens its first ten sessions and their work VMs (`monitoring/tree.ts`), and "Show all"
-// below them leads to `?vm=`, every session of that VM. Both lists are read from the hub page by page
-// (`core/monitoring/device.ts`): the overview of the organization names its most recently active sessions alone, so an
-// older session and its work VMs would be on no page.
+// below them leads to `?vm=`, every session of that VM, or to `?session=`, every work VM of that session. Each list is
+// read from the hub page by page (`core/monitoring/device.ts`): the overview of the organization names its most
+// recently active sessions alone, so an older session and its work VMs would be on no page.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { loadDeviceVms, loadSessionsOfVm, type VmSession, withSessions } from '../../../core/monitoring/device';
-import type { Entities, MonitoredDevice, MonitoredVm } from '../../../core/monitoring/overview';
+import {
+  loadDeviceVms,
+  loadSessionsOfVm,
+  loadWorkvmsOfSession,
+  type VmSession,
+  withSessions,
+} from '../../../core/monitoring/device';
+import type {
+  Entities,
+  MonitoredDevice,
+  MonitoredSession,
+  MonitoredVm,
+  MonitoredWorkvm,
+} from '../../../core/monitoring/overview';
+import { LIMIT } from '../../../core/org/pages';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -22,7 +35,7 @@ import { type Cut, rowKey, sameRow, treeBuilder, type TreeInput, type TreeRow } 
 import { POLL_MS, type TreeData } from '../monitoring/view';
 import { DeviceGone, type DeviceOrg, DevicesClosed, HubFailure, useDeviceOrg, useOneDevice } from './device-org';
 import { deviceName } from './parts';
-import { devicePath, deviceVmsPath, VM_KEY } from './paths';
+import { devicePath, deviceVmsPath, SESSION_KEY, VM_KEY } from './paths';
 import { openCode, OpenVm, type OpenVmReads, useOpenSessions, useShownTree } from './useDeviceDetail';
 
 /** The rows of the VMs of the page, each with at most ten entries per opened level and the link to all (`cut`). */
@@ -32,17 +45,19 @@ export function vmRows(input: TreeInput, cut: Cut): TreeRow[] {
   return build.rows;
 }
 
-/** The rows of the sessions of one VM, each with its work VMs. */
-export function sessionRows(input: TreeInput): TreeRow[] {
-  const build = treeBuilder(input);
+/** The rows of the sessions of one VM, each with its work VMs: those its page holds, and with `cut` the link to all of
+ *  a session that has more. */
+export function sessionRows(input: TreeInput, cut: Cut | null = null): TreeRow[] {
+  const build = treeBuilder(input, cut);
   for (const item of input.tree.sessions) build.session(item, 1);
   return build.rows;
 }
 
 const vmId = (vm: MonitoredVm): string => vm.vm_id;
 const sessionId = (row: VmSession): string => row.session.session_id;
+const workvmId = (item: MonitoredWorkvm): string => item.workvm_id;
 
-/** What both lists show of their pages. */
+/** What every list shows of its pages. */
 interface Shown {
   readonly title: string;
   readonly back: { readonly to: string; readonly label: string };
@@ -144,7 +159,10 @@ function VmsOfDevice({ org, device, name, deviceFailed }: PageProps) {
   const data = useShownTree(org, entities);
   const { input, openVms } = data;
   const items = useMemo(
-    () => (input === null ? [] : vmRows(input, { most: OVERVIEW_LIMIT, to: (vm) => deviceVmsPath(org, device, vm) })),
+    () =>
+      input === null
+        ? []
+        : vmRows(input, { most: OVERVIEW_LIMIT, to: (vm, session) => deviceVmsPath(org, device, vm, session) }),
     [input, org, device],
   );
   const reads: OpenVmReads = { openVms, turn, onSessions, onFailed };
@@ -189,11 +207,55 @@ function SessionsOfVm({ org, device, vm, name, deviceFailed }: PageProps & { rea
   );
   const data = useShownTree(org, entities);
   const { input } = data;
-  const items = useMemo(() => (input === null ? [] : sessionRows(input)), [input]);
+  const items = useMemo(
+    () =>
+      input === null
+        ? []
+        : sessionRows(input, { most: LIMIT, to: (on, session) => deviceVmsPath(org, device, on, session) }),
+    [input, org, device],
+  );
   return (
     <TreePage
       title={t('devices.vms.sessions', { vm })}
       back={{ to: deviceVmsPath(org, device, null), label: t('devices.vms.title', { name }) }}
+      pages={pages}
+      data={data}
+      items={items}
+      openFailed={null}
+      deviceFailed={deviceFailed}
+      none={t('devices.vms.sessions.none')}
+      reload={again}
+    />
+  );
+}
+
+/** Every work VM of one session below the session itself; `vm` is the VM whose list led here, null without one. */
+function WorkvmsOfSession(props: PageProps & { readonly vm: string | null; readonly session: string }) {
+  const { org, device, name, vm, session, deviceFailed } = props;
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [turn, again] = useTurn();
+  const read = useCallback(
+    (before: string | null) => loadWorkvmsOfSession(app.tasks, org, session, before),
+    [app, org, session],
+  );
+  const pages = usePagedList<MonitoredWorkvm, MonitoredSession>(read, workvmId, turn);
+  const { rows, meta } = pages;
+  const entities = useMemo(
+    (): Entities | null =>
+      rows === null ? null : { devices: [], vms: [], sessions: meta === null ? [] : [meta], workvms: rows },
+    [rows, meta],
+  );
+  const data = useShownTree(org, entities);
+  const { input } = data;
+  const items = useMemo(() => (input === null ? [] : sessionRows(input)), [input]);
+  return (
+    <TreePage
+      title={t('devices.vms.workvms')}
+      back={{
+        to: deviceVmsPath(org, device, vm),
+        label: vm === null ? t('devices.vms.title', { name }) : t('devices.vms.sessions', { vm }),
+      }}
       pages={pages}
       data={data}
       items={items}
@@ -211,8 +273,10 @@ export function DeviceVmsScreen() {
   const { t } = useI18n();
   const { row, code } = useOneDevice(view, device);
   const [vm] = useQueryParam(VM_KEY);
+  const [session] = useQueryParam(SESSION_KEY);
   if (view.state === null || !view.member) return <DevicesClosed view={view} />;
   if (row === null) return <DeviceGone />;
   const page: PageProps = { org, device, name: deviceName(t, row), deviceFailed: code };
+  if (session !== '') return <WorkvmsOfSession key={session} {...page} vm={vm === '' ? null : vm} session={session} />;
   return vm === '' ? <VmsOfDevice key={device} {...page} /> : <SessionsOfVm key={vm} {...page} vm={vm} />;
 }

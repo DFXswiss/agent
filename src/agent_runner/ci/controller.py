@@ -131,6 +131,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    the read of the action fails a new command waits unseen for the next poll. Before a command starts checks, and when a
    command of another head is read the first time, the controller reads the action afresh, at most once per poll
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
+   A member's **rerun** (the runner's list `reruns`, ADR-889, amendment of 2026-12-29) takes the same way with its
+   names marked (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light
+   one that failed or passed, one that never started starts, and an open one goes on. It counts only from the
+   workgroup that bears the head's run (`StartIntent.wg`, `_start_judged`), else the start ends `unknown_check`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -459,6 +463,9 @@ ALL_LIGHT = "+"
 """In `Head.orders`: a start the hub ordered itself (ADR-3419), so every light check of the definition starts and no
 heavy one. No check has this name, and it is resolved only against the definition the head is followed with
 (`orders_check`), also after a restart, so a check the base made heavy meanwhile does not start."""
+AGAIN = "!"
+"""In front of a check name in `Head.orders`: a member's rerun, which runs the check again whatever its end was
+(ADR-889, amendment of 2026-12-29). No check name begins with it."""
 BY_RELEASE, BY_RECORD, BY_COMMENT = "release", "record", "comment"
 """What counts a head's Review 1 now (`Controller._review1`, `Head.reviewed_by`): its release rule, the hub's fresh
 clean Review 1 record while the review records decide (docs/platform/pull-request-records.md, switch `records_decide`),
@@ -766,7 +773,8 @@ class Head:
     """The light checks of this head started from its clean Review 1 record on a draft without the label `ci`
     (`Controller._recorded`); kept for the head until the draft gets the label or leaves draft."""
     orders: set[str] = field(default_factory=set)
-    """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check)."""
+    """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check; `AGAIN` in
+    front of one that runs again whatever its end was)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
     release_heavy: bool = False
@@ -1055,8 +1063,15 @@ the end) and, while that decision waits for the hub's schedule, when the end cam
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
-head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one; none in a handled
-command that named no check)."""
+head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one, `AGAIN` in front of a
+name that runs again; none in a handled command that named no check)."""
+
+
+def _named(name: object) -> bool:
+    """Whether `name` fits as a name of a `Command`."""
+    if not isinstance(name, str):
+        return False
+    return name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(name.removeprefix(AGAIN)) is not None
 
 
 def command_of(value: object) -> Command | None:
@@ -1072,7 +1087,7 @@ def command_of(value: object) -> Command | None:
         or not isinstance(sha, str)
         or SHA.fullmatch(sha) is None
         or not isinstance(names, list)
-        or not all(isinstance(name, str) and (name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(name)) for name in names)
+        or not all(_named(name) for name in names)
     ):
         return None
     return repo.lower(), number, sha, tuple(names)
@@ -1082,8 +1097,13 @@ def orders_check(check: Check, orders: set[str] | frozenset[str]) -> bool:
     """Whether a manual start (`Head.orders`: a command's names, `ALL_HEAVY` for none) orders `check`: a check it
     names, light or heavy, and every heavy check when it named none (ADR-889 section 2 point 5); a start the hub ordered
     itself (`ALL_LIGHT`, ADR-3419) orders every light check and never a heavy one. The one rule of the comment command
-    (`_grow_runs`) and of the hub's starts (`_start_end`)."""
-    return check.name in orders or (ALL_HEAVY if check.heavy else ALL_LIGHT) in orders
+    (`_grow_runs`) and of the hub's starts (`_start_end`). A rerun orders the checks it names (`runs_again`)."""
+    return check.name in orders or (ALL_HEAVY if check.heavy else ALL_LIGHT) in orders or runs_again(check, orders)
+
+
+def runs_again(check: Check, orders: set[str] | frozenset[str]) -> bool:
+    """Whether a member's rerun (`AGAIN`) names `check`: then it runs again whatever its end was."""
+    return AGAIN + check.name in orders
 
 
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -1098,7 +1118,8 @@ class StartIntent:
     of the module docstring): `(repository key, number, head sha, names)` as the hub stored them (`ALL_LIGHT` for a
     start the hub ordered itself), and the end asked of the hub - `taken`, or `unknown_check` - once the head is
     followed under its definition (None until then). `member`: the hub listed the named start as a member's own; a
-    ledger from before the list `automatic` does not say it."""
+    ledger from before the list `automatic` does not say it. `wg`: the workgroup of a member's rerun, whose names all
+    begin with `AGAIN`; None for every other start."""
 
     repo: str
     number: int
@@ -1106,6 +1127,7 @@ class StartIntent:
     names: tuple[str, ...]
     end: str | None = None
     member: bool = False
+    wg: str | None = None
 
     @property
     def unsure(self) -> bool:
@@ -1120,6 +1142,8 @@ class StartIntent:
             found["end"] = self.end
         if self.member:
             found["member"] = True
+        if self.wg is not None:
+            found["wg"] = self.wg
         return found
 
 
@@ -1135,7 +1159,12 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
         return None
     if end is not None and end not in START_ENDS:
         return None
-    intent = StartIntent(*found, end=end, member=value.get("member") is True)
+    wg = value.get("wg")
+    if wg is not None and (not isinstance(wg, str) or START_ID.fullmatch(wg) is None):
+        return None
+    if any(name.startswith(AGAIN) for name in found[3]) != (wg is not None):
+        return None
+    intent = StartIntent(*found, end=end, member=value.get("member") is True, wg=wg)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
     return ident, intent
@@ -2112,7 +2141,7 @@ class Controller:
         self._end_waiting(repository, pull.number, pull.head_sha, NEW_DEFINITION, keep=version)
         return version
 
-    def _new_run(self, head: Head, check: Check, now: float, *, ordered: bool) -> Run:
+    def _new_run(self, head: Head, check: Check, now: float) -> Run:
         """A run of `check` for the head. A restarted controller knows the key of a run of the same head and definition
         that ended under an earlier start (`ended_runs`, Review 1 round 3 of #1061): an unordered run (a light check
         queued again after the restart) whose earlier run ended for good - `passed`, `failed`, `timed_out` or a final
@@ -2124,7 +2153,9 @@ class Controller:
         judged - never started afresh under its first key, never audited twice. A run a person's new command orders
         takes the next key, so it runs anew and never joins the old end: a heavy check whatever its end (the escape
         hatch of #889 after a restart), a light check only after an `error` - as within one run of the controller
-        (`_order_again`)."""
+        (`_order_again`), or whatever its end when a member's rerun names it (`runs_again`), which never
+        starts under the first key."""
+        ordered = orders_check(check, head.orders)
         run = Run(check, now, want=("pending", "queued"), ordered=ordered)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found = self.ended_runs.pop(key, None)
@@ -2134,7 +2165,7 @@ class Controller:
             # #889: its red status otherwise keeps blocking the merge), a light one only after an `error` - whether the
             # command was read before or after the head was accepted again (Review 1 round 11) - under the next key so
             # the runner never joins the old end
-            again = ordered and (check.heavy or state == "error")
+            again = ordered and (check.heavy or state == "error" or runs_again(check, head.orders))
             run.attempt = attempt + 1 if again else attempt
             if again:
                 self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
@@ -2164,6 +2195,10 @@ class Controller:
                 else:
                     run.want = (STATUS_OF[state], describe(state, reason, 0, None))
                     self._name_attempts(run)
+        elif runs_again(check, head.orders):
+            # the ledger names no end of a light check that ended under its first key, but the runner may keep it: the
+            # rerun takes the next key, so it never joins that end
+            run.attempt = 1
         return run
 
     def _save_ledger(self) -> None:
@@ -2548,6 +2583,8 @@ class Controller:
         listed, others = (automatic, False) if isinstance(automatic, list) else ([], None)
         own = [start for start in listed if isinstance(start, Mapping)]
         idents = [start.get("id") for start in own]
+        reruns = answer.get("reruns")  # an older runner relays none
+        again = [start for start in reruns if isinstance(start, Mapping)] if isinstance(reruns, list) else []
         return [
             *(
                 {**start, "automatic": others}
@@ -2555,6 +2592,7 @@ class Controller:
                 if isinstance(start, Mapping) and start.get("id") not in idents
             ),
             *({**start, "automatic": True} for start in own),
+            *({**start, "automatic": False, "rerun": True} for start in again),
         ]
 
     async def _starts(
@@ -2599,19 +2637,33 @@ class Controller:
                 known.member = True
             return
         record = {"repo": start.get("repo"), "number": start.get("number"), "sha": start.get("head_sha")}
-        found = command_of({**record, "names": [ALL_LIGHT] if automatic else start.get("checks")})
-        if found is None or ALL_HEAVY in found[3] or (ALL_LIGHT in found[3]) is not automatic:
+        if start.get("rerun") is True:
+            checks = start.get("checks")
+            names = [f"{AGAIN}{name}" for name in checks] if isinstance(checks, list) else None
+            again = start_intent_of({**record, "id": ident, "names": names, "wg": start.get("wg_id"), "member": True})
+            intent = None if again is None else again[1]
+        else:
+            found = command_of({**record, "names": [ALL_LIGHT] if automatic else start.get("checks")})
+            fits = found is not None and ALL_HEAVY not in found[3] and (ALL_LIGHT in found[3]) is automatic
+            intent = StartIntent(*found, member=bool(found[3]) and listed) if found is not None and fits else None
+        if intent is None:
             return
-        self.start_intents[ident] = StartIntent(*found, member=bool(found[3]) and listed)
+        self.start_intents[ident] = intent
         while len(self.start_intents) > ORDERS_SEEN_MAX:
             del self.start_intents[next(iter(self.start_intents))]
 
     def _start_judged(self, intent: StartIntent) -> str | None:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
-        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself."""
+        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun
+        (`StartIntent.wg`) counts only from the workgroup that bears the head's run - of the repository for a release
+        rule's head, else of the task the head is attributed to: the hub cannot tell whose a release is while it knows
+        no task of it, and may learn the task later than this controller."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
+        bearer = head.attribution
+        if intent.wg is not None and (bearer is None or bearer.owner.wg_id != intent.wg):
+            return UNKNOWN_CHECK
         if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
         return None if intent.unsure else UNKNOWN_CHECK
@@ -2671,7 +2723,8 @@ class Controller:
             return
         self._add_pending((intent.repo, intent.number), intent.sha, intent.names)
         named = "light" if ALL_LIGHT in intent.names else len(intent.names) or "heavy"
-        self.log(f"ci.start number={intent.number} checks={named}")
+        what = "start" if intent.wg is None else "rerun"
+        self.log(f"ci.{what} number={intent.number} checks={named}")
 
     def _start_waits(self, key: tuple[str, int], sha: str) -> bool:
         """A hub's start of exactly this head waits for the head to be followed (`_start_end`): `_pull` follows it then
@@ -2991,14 +3044,29 @@ class Controller:
         except one that ended `error` (a fault of the platform, never `failure` or `success`): a new command that names
         it orders it again (`_order_again`), also one whose retry decision still waits for the hub's schedule
         (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
-        applied again (`_orders`), so a replay does not."""
+        applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
+        was (`runs_again`), and never joins an end the runner kept of the first key. Whether a running check it
+        names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick did not see."""
         for run in head.runs:
+            if run.state == "running" and runs_again(run.check, head.orders):
+                await self._follow(head, run)  # it may have ended since the last tick
             named = orders_check(run.check, head.orders)
-            if named and (run.state == "error" or (run.restored and run.state in FINAL)):
+            again = run.state in FINAL and (run.restored or runs_again(run.check, head.orders))
+            if named and (run.state == "error" or again):
                 # (`Run.restored`: a heavy end of an earlier start, which a new command runs again whatever it was)
                 self._order_again(head, run)
             if named and run.state not in FINAL:
                 run.ordered = True
+                if (
+                    run.state == "queued"
+                    and run.check_id is None
+                    and not run.attempt
+                    and not run.unsure
+                    and runs_again(run.check, head.orders)
+                ):
+                    # queued under its first key, perhaps after a restart: the runner may still keep an end of that key.
+                    # One whose start got no answer (`Run.unsure`) keeps the key: the runner may run it, and joins it
+                    run.attempt = 1
         known = {run.check.name for run in head.runs}
         wanted = [
             check
@@ -3029,7 +3097,7 @@ class Controller:
         now = self.clock()
         if not head.queued_at:
             head.queued_at = format_time(datetime.fromtimestamp(self.wall(), UTC))
-        head.runs.extend(self._new_run(head, check, now, ordered=orders_check(check, head.orders)) for check in wanted)
+        head.runs.extend(self._new_run(head, check, now) for check in wanted)
         head.orders.clear()
         if not await self._accepted(head, len(wanted)):
             heavy = sum(check.heavy for check in wanted)
@@ -3039,7 +3107,8 @@ class Controller:
 
     def _order_again(self, head: Head, run: Run) -> None:
         """A new manual command names a check of the head that ended `error` (ADR-889 manual start, module docstring
-        step 2a), or a heavy check whose end an earlier start left (`Run.restored`, ADR-1929): the ended run is
+        step 2a), a heavy check whose end an earlier start left (`Run.restored`, ADR-1929), or a member's rerun names a
+        check whatever its end was (`runs_again`): the ended run is
         replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status `pending` "queued" until
         it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
         comment like every check; a person's command is what starts it, never the controller by itself."""

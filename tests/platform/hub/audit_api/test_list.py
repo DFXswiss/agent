@@ -14,6 +14,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.audit import query as audit_query
 from agent_hub.audit import walk
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
@@ -27,7 +28,9 @@ from agent_hub.audit.query import (
     account_rows_statement,
     account_statement,
     decode_before,
+    decode_place,
     encode_before,
+    encode_place,
     history_count,
     list_account_audit,
     list_audit,
@@ -35,7 +38,7 @@ from agent_hub.audit.query import (
     task_tail_statement,
     task_window_statement,
 )
-from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.crypto.encoding import b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.events import ahead, paging, tally
 from agent_hub.http.readlog import ReadLog
@@ -158,6 +161,60 @@ def test_a_revoked_grant_hides_the_workgroup_rows(watch: Watch) -> None:
         watch.member.id,
     )
     assert readable not in seqs(rows(watch, watch.member))
+
+
+WRITTEN_MEANWHILE = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, target_id,
+  detail, prev_hash, hash)
+SELECT s.base + n, date_trunc('milliseconds', now()), %(actor)s, 'user', 'operation.accepted', 'ok', %(org)s, %(wg)s,
+  %(task)s, %(session)s, 'operation.accepted', '{}', repeat('a', 64), repeat('b', 64)
+  FROM (SELECT max(seq) AS base FROM hub.audit) s, generate_series(1, 1000) n RETURNING seq
+"""
+
+
+@pytest.mark.parametrize("limit", [{}, {"limit": "2"}])
+@pytest.mark.parametrize("asked", ["", "target", "action", "task", "session", "wg", "from"])
+def test_a_right_withdrawn_during_a_request_shows_in_no_cursor(
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    limit: dict[str, str],
+) -> None:
+    """The right is withdrawn between the request's look at the workgroups and its page, and others write 1,000 rows in
+    the workgroup before it reads on: a request that ends after one step answers as of its beginning, whatever its
+    filter, so neither a row nor the cursor names one written after."""
+    default, found = watch.mine.default_wg, audit_query._workgroups
+    task, session = watch.session(watch.own, default)
+    before = [add(watch, "operation.accepted", watch.admin, wg=default, task=task, session=session) for _ in range(3)]
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    ids = {"actor": watch.admin.id, "org": watch.mine.id, "wg": default, "task": task, "session": session}
+    withdrawn = list[int]()
+
+    def workgroups(connection: Any, org: UUID, member: UUID) -> frozenset[UUID]:
+        readable = found(connection, org, member)
+        if not withdrawn:
+            watch.desk.execute(
+                "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s AND user_id = %s", default, watch.member.id
+            )
+            withdrawn.extend(row[0] for row in owner.execute(WRITTEN_MEANWHILE, ids).fetchall())
+        return readable
+
+    monkeypatch.setattr(audit_query, "_workgroups", workgroups)
+    values = {
+        "target": "operation.accepted",
+        "action": "operation.accepted",
+        "task": task,
+        "session": session,
+        "wg": default,
+        "from": format_time(watch.now() - timedelta(days=1)),
+    }
+    params = {**limit, **({asked: values[asked]} if asked else {})}
+    page = watch.member.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params).json()
+    assert len(withdrawn) == 1000
+    assert max(before) in seqs(page["rows"])
+    assert max(seqs(page["rows"])) < min(withdrawn)
+    assert page["next_before"] is None or decode_before(page["next_before"]) < min(withdrawn)
 
 
 def test_filters(watch: Watch) -> None:
@@ -383,10 +440,9 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
             with watch.hub.pool.connection() as connection:
                 run = walk.narrow_run(connection, asked, "target")
             assert run is not None
-            known = [UUID(watch.mine.default_wg)]
-            member = scans(*walk.count_statement(asked, run, known, 5000, 1000), walk.PINNED)
-            own = ["Index Only Scan using audit_own_target"] * (0 if extra else 2)
-            assert sorted(member) == ["Index Only Scan using audit_org_target_wg"] * 2 + own
+            member = scans(*walk.count_statement(asked, run, 5000, 1000), walk.PINNED)
+            own = ["Index Only Scan using audit_own_target"] * (0 if extra else 1)
+            assert sorted(member) == ["Index Only Scan using audit_org_target_wg", *own]
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
@@ -876,6 +932,27 @@ def test_cursors(text: str) -> None:
     assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX
 
 
+def test_the_cursor_of_a_search_has_one_form() -> None:
+    """The cursor of a search of many workgroups is read by the organization's audit list alone."""
+    searched = (UUID(new_id()), 16)
+    assert decode_place(encode_place(17, searched)) == (17, searched)
+    assert decode_place(encode_before(17)) == (17, None)
+    forged = [
+        {"newest": 17, "seq": 17},
+        {"newest": -1, "seq": 17},
+        {"newest": True, "seq": 17},
+        {"newest": 1, "seq": 0},
+    ]
+    parts = [{**part, "wg": str(searched[0])} for part in forged]
+    parts += [{"newest": 1, "seq": 17, "wg": wg} for wg in ("no workgroup", 7, str(searched[0]).upper())]
+    parts += [{"seq": 17, "wg": str(searched[0])}, {"newest": 1, "seq": 17, "wg": str(searched[0]), "more": 1}]
+    for bad in [encode_place(17, searched) + "A", "x" * 300, *(b64u_encode(canonical(part)) for part in parts)]:
+        with pytest.raises(HubError):
+            decode_place(bad)
+    with pytest.raises(HubError):
+        decode_before(encode_place(17, searched))
+
+
 def test_a_cursor_too_long_or_nested_too_deep_is_refused(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """Both audit lists refuse a cursor longer than the contract admits; JSON nested deeper than the parser reads (a
     `RecursionError`, reached here only without the length bound) is refused as well."""
@@ -1073,7 +1150,11 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
             assert run is not None
             every = walk.every_entry(asked)
             newest = walk.scan_statement(every, [run], head + 1, walk.ENTRIES)
-            seqs, held = walk.Entries(connection, every, run).newest(head, TARGET_SCAN)
+            entries = walk.Entries(connection, every)
+            entries.enter(run, head + 1)
+            found = entries.newest(TARGET_SCAN)
+            assert found is not None
+            seqs, held = found
             assert held == tuple(part for part in run if part[1][-1] is not None or asked is admin)
             readable = [seq for seq in range(1005000, 1000000, -1) if seq % 10 in tens]
             assert seqs == readable[:TARGET_SCAN]

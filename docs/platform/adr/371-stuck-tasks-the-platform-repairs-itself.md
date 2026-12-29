@@ -106,8 +106,9 @@ What existed (and is reused, not duplicated):
   A verdict that holds for one kind of device alone counts only while the organization has a device of that kind.
   For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`, by `agent_hub.models.access.pool_org`).
   A login of an organization's own subscription continues the waiting hosted orchestrators of its members (`model_retry.after_org_credential`), and the task row names that organization (`serving_org_id`), so no client asks the owner for a login that continues nothing.
-  A login of a person's further subscription continues the owner's waiting tasks it serves (`model_retry.after_further_credential`), for both agent programs, whether the owner or the platform itself made it.
-  A use that releases a subscription to someone it did not serve before continues them as well, a person's and an organization's; a new name, note or mailbox and a logout continue none.
+  A login of a person's further subscription continues the owner's waiting tasks it serves (`model_retry.after_own_record`), for both agent programs, whether the owner or the platform itself made it.
+  A use that releases a subscription to someone it did not serve before continues them as well, a person's and an organization's; a new name, note or mailbox (`same_login`) continues none.
+  The hub does not see a logout by ID apart from a login, so it judges the waiting tasks after one as well.
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the

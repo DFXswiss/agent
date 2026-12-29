@@ -13,6 +13,11 @@
 // - `request`: a module with a preview and no list page that asks the hub for more than ten entries, itself or through
 //   a module of `src/core/` it imports. A number that comes from elsewhere is found where the page asks for it: the
 //   volume suite reads the `limit` of every request of every route (`calm.ts`).
+// - `unlimited`: a page with a preview and no list page that uses a read of `src/core/`, itself or through a hook
+//   module (`.ts` of `src/ui/`) it imports, that asks a route with a `limit` for its list and names none. Without one
+//   the hub answers its own number of entries, most often the whole list. Reads that no list shows stand in `UNSHOWN`.
+// - `in-place`: a list paged where it stands (`usePlacePages`) instead of on a page of its own. The lists a person has
+//   to see to the end before an act stand in `IN_PLACE`.
 // - `markup`: a list made by hand whose reason in `list-markup.test.ts` names a bound above ten.
 // - `control`: the use of a text that is that of a "more" control (`e2e/volume/more-controls.ts`).
 // - `text`: a text of such a control that no source names as a whole (its key is put together, or nothing uses it).
@@ -25,7 +30,7 @@ export interface Place {
   /** The source file, from `web/`. */
   readonly file: string;
   /** What is found there (see the head of this file). */
-  readonly kind: 'list' | 'limit' | 'request' | 'markup' | 'control' | 'text';
+  readonly kind: 'list' | 'limit' | 'request' | 'unlimited' | 'in-place' | 'markup' | 'control' | 'text';
   /** The component, the expression, the module or the text key that is found. */
   readonly what: string;
   /** How often it is found. */
@@ -51,6 +56,28 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
     'the list page "All subscriptions", which gives the shell its own body (nothing stands below the rows)',
   'src/ui/subscriptions/UnfiguredList.tsx':
     'the rows of the list page "All subscriptions" while an older hub has not answered their figures',
+};
+
+/** The reads without a limit whose entries no list shows, by module and read, each with what they are for. This is no
+ *  list of places to repair: a read whose entries a page lists never belongs here. */
+export const UNSHOWN: Readonly<Record<string, string>> = {
+  'src/core/pulls/responsible.ts | lookupPull':
+    'the one responsible task of every workgroup of the reader; the list beside it is its own read of ten',
+  'src/core/github/identities.ts | loadIdentities':
+    'the choices of a field and the names of the accounts; the list of the accounts is its own read of ten',
+  'src/core/work/types.ts | loadTypes': 'the names of the task types and the choices of a field',
+};
+
+/** The lists paged where they stand, each with the reason why no page of their own can show them. */
+export const IN_PLACE: Readonly<Record<string, string>> = {
+  'src/ui/personacts/ActDialog.tsx': 'what the person passes over: the button waits until every page was opened',
+  'src/ui/personacts/PersonActs.tsx': 'what the person passes over: the button waits until every page was opened',
+  'src/ui/settings/sections/confirmations/rows.tsx':
+    'what the person passes over: the button waits until every page was opened',
+  'src/ui/release/ReleaseSection.tsx': 'what the person passes over: the button waits until every page was opened',
+  'src/ui/release/ReleaseSign.tsx': 'what the person passes over: the button waits until every page was opened',
+  'src/ui/subscriptions/NotComparedNote.tsx':
+    'only the open flow of this browser knows these records: to leave the page would end it',
 };
 
 /** The lists that show as many rows as there are, and the previews that show at most their `limit`. */
@@ -183,6 +210,77 @@ export function imports(file: string, text: string, sources: Sources): string[] 
   });
 }
 
+/** The source without its whole comment lines. */
+const code = (text: string): string => text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
+
+/** The top-level functions and constants of a module, by name. */
+export function definitions(text: string): ReadonlyMap<string, string> {
+  const plainCode = code(text);
+  const starts = [...plainCode.matchAll(/^(?:export )?(?:default )?(?:async )?(?:function|const|class|let)\s+(\w+)/gm)];
+  return new Map(starts.map((at, n) => [at[1]!, plainCode.slice(at.index, starts[n + 1]?.index)]));
+}
+
+/** The paths of `text` that are a route of `paged` (its parameters written as `#`); what follows such a path in the
+ *  text is no part of another one. */
+function pathsOf(text: string, paged: ReadonlySet<string>): string[] {
+  const value = String.raw`\$\{(?:[^{}]|\{[^{}]*\})*\}`;
+  return [...text.matchAll(new RegExp(`['"\`](/v1/(?:${value}|[^'"\`?$])*)`, 'g'))]
+    .map(([, path]) => path!.replace(new RegExp(`([^/])${value}$`), '$1').replace(new RegExp(value, 'g'), '#'))
+    .filter((path) => paged.has(path));
+}
+
+/** What says that a read carries a limit: its name, or the helper that writes the parameters of a page. */
+const LIMITED = /limit|\b(?:pageQuery|pullParams|listTarget)\(/i;
+const READS = /\brequest(?:<[^(]*>)?\(\s*'GET'/;
+
+/** The names a module imports as values from the modules of the client, with the module of each. */
+function importedNames(file: string, text: string, sources: Sources): (readonly [string, string])[] {
+  return [...text.matchAll(/^import (?!type\b)[^;]*?from '(\.[^']+)';/gms)].flatMap(([statement]) => {
+    const [from] = imports(file, statement, sources);
+    const names = /\{([^}]*)\}/.exec(statement)?.[1]?.split(',') ?? [];
+    const values = names.map((name) => name.trim()).filter((name) => name !== '' && !name.startsWith('type '));
+    return from === undefined ? [] : values.map((name) => [from, name.split(' as ')[0]!] as const);
+  });
+}
+
+/** The reads of `src/core/` that ask one of the routes `paged` for its list and name no limit, themselves or through
+ *  another such read of their module, by module. */
+export function bareReads(sources: Sources, paged: ReadonlySet<string>): ReadonlyMap<string, ReadonlySet<string>> {
+  const found = new Map<string, Set<string>>();
+  const modules = [...sources].filter(([file]) => file.startsWith('src/core/'));
+  const parts = new Map(modules.map(([file, text]) => [file, definitions(text)]));
+  const add = (file: string, name: string) => found.set(file, (found.get(file) ?? new Set()).add(name));
+  for (const [file, defined] of parts) {
+    // the constants and the small functions that only name an address, by their name
+    const addresses = [...defined].filter(([, body]) => !body.includes('request(') && pathsOf(body, paged).length > 0);
+    for (const [name, body] of defined) {
+      if (!READS.test(body) || LIMITED.test(body)) continue;
+      const named = addresses.some(([address]) => new RegExp(`\\b${address}\\b(?!(?:\\([^()]*\\))?\\}?/)`).test(body));
+      if (named || pathsOf(body, paged).length > 0) add(file, name);
+    }
+  }
+  for (const [file, names] of found) {
+    // a read added on the way is looked for as well
+    for (const other of names)
+      for (const [name, body] of parts.get(file)!)
+        if (!LIMITED.test(body) && new RegExp(`\\b${other}\\(`).test(body)) names.add(name);
+  }
+  return found;
+}
+
+/** The bare reads a page with a preview uses, itself or through a hook module it imports, as `module | read`. */
+function unlimited(file: string, sources: Sources, bare: ReadonlyMap<string, ReadonlySet<string>>): string[] {
+  const hooks = imports(file, sources.get(file)!, sources).filter(
+    (at) => at.startsWith('src/ui/') && at.endsWith('.ts'),
+  );
+  const used = [file, ...hooks].flatMap((at) => importedNames(at, sources.get(at)!, sources));
+  return [...new Set(used.filter(([from, name]) => bare.get(from)?.has(name)).map((read) => read.join(' | ')))];
+}
+
+/** The files that page a list where it stands. */
+export const inPlace = (sources: Sources): string[] =>
+  [...sources].filter(([, text]) => /(?<!function )\busePlacePages\(/.test(code(text))).map(([file]) => file);
+
 /** The bound above ten that a reason of the table of list markup names, per file of the table. */
 export function markupBounds(table: string): ReadonlyMap<string, number> {
   const found = new Map<string, number>();
@@ -202,9 +300,17 @@ const catalogOf = (key: string): string => `src/core/i18n (${key.slice(0, key.in
 
 const count = (text: string, part: string): number => text.split(part).length - 1;
 
-/** Every place of the client that does not keep the rule, in a stable order. */
-export function places(sources: Sources, table: string, more: readonly string[]): Place[] {
+/** Every place of the client that does not keep the rule, in a stable order. `paged` are the routes whose request names
+ *  a `limit`; `known` holds what the tables above name. */
+export function places(
+  sources: Sources,
+  table: string,
+  more: readonly string[],
+  paged: ReadonlySet<string> = new Set(),
+  known: ReadonlySet<string> = new Set([...Object.keys(UNSHOWN), ...Object.keys(IN_PLACE)]),
+): Place[] {
   const all = constants(sources.values());
+  const bare = bareReads(sources, paged);
   const found: Place[] = [];
   const add = (file: string, kind: Place['kind'], what: string, times: number) => {
     if (times > 0) found.push({ file, kind, what, count: times });
@@ -216,12 +322,12 @@ export function places(sources: Sources, table: string, more: readonly string[])
           add(file, 'list', name, tags(text, name).length);
           for (const alias of aliases(text, name)) add(file, 'list', alias, 1);
         }
-      const known = seen(text, all);
+      const numbers = seen(text, all);
       const short = file in LIST_PAGES ? [] : SHORT.flatMap((name) => tags(text, name));
       const limits = short
         .map((tag) => attribute(tag, 'limit'))
         .filter((limit) => limit !== null)
-        .filter((limit) => (valueOf(limit, known) ?? Infinity) > MOST);
+        .filter((limit) => (valueOf(limit, numbers) ?? Infinity) > MOST);
       const spreads = short.flatMap((tag) => parts(tag).spreads).filter(mayLimit);
       limits.push(...spreads.map((spread) => `...${spread}`));
       if (!(file in LIST_PAGES)) for (const name of SHORT) limits.push(...aliases(text, name));
@@ -233,10 +339,12 @@ export function places(sources: Sources, table: string, more: readonly string[])
         for (const module of new Set(imports(file, text, sources)))
           if (module.startsWith('src/core/') && asksFor(sources.get(module)!, all) > MOST)
             add(file, 'request', module, 1);
+        for (const read of unlimited(file, sources, bare)) if (!known.has(read)) add(file, 'unlimited', read, 1);
       }
     }
     for (const key of more) add(file, 'control', key, count(text, `'${key}'`) + count(text, `"${key}"`));
   }
+  for (const file of inPlace(sources)) if (!known.has(file)) add(file, 'in-place', 'usePlacePages', 1);
   const named = new Set(found.map((place) => place.what));
   for (const key of more) if (!named.has(key)) add(catalogOf(key), 'text', key, 1);
   for (const file of markupBounds(table).keys()) add(file, 'markup', 'list-markup.test.ts', 1);

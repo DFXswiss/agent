@@ -180,6 +180,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "stale_head": "The pull request's head moved; a review record names exactly the head the hub keeps.",
     "not_reviewer": "This session's task has no link of this pull request, so it does not review it.",
+    "no_change_yet": (
+        "The head changes no file against its base, so there is nothing to review: push the change first, then review"
+        " the new head."
+    ),
     "review_recorded": "A review record of this run exists for this head already; a newer head needs its own.",
     "open_todos_limit": "The task's list of to-dos is full (200 open to-dos).",
     "visual_facts": (

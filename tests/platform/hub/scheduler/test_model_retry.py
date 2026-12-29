@@ -413,6 +413,38 @@ def test_a_login_of_an_organization_continues_the_hosted_orchestrators_of_its_me
     assert desk.rows("SELECT done_at IS NULL, kinds FROM hub.model_retry_due") == [(False, {})]
 
 
+@pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)
+@pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
+def test_a_login_in_a_record_by_its_id_continues_the_tasks_the_record_serves(
+    desk: Desk, case: Case, release: str | None
+) -> None:
+    """`model_retry.after_own_record`: the write marks the owner and creates nothing itself; the worker continues a task
+    only when the record's use serves it. Without a waiting task, and for a kind that is no subscription, it leaves no
+    mark."""
+    owner = desk.scene.writer.id
+
+    def login(kind: str) -> list[tuple[Any, ...]]:
+        """The marks right after the write, then the worker's pass."""
+        now, effects = desk.hub.clock.advance(1), Effects()
+        if kind == case.kind:
+            further(desk, case, owner, now, release)
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            model_retry.after_own_record(connection, UUID(owner), kind, now, effects)
+        found = desk.rows("SELECT owner_id::text, kinds FROM hub.model_retry_due WHERE done_at IS NULL")
+        scheduler_signals.bind(desk.hub.app.state.hub)
+        effects.flush()
+        scheduler_signals.wait()
+        return [(marked, set(kinds)) for marked, kinds in found]
+
+    task, _first = _failed(desk, case)
+    assert login("anthropic_api_key") == []
+    assert login(case.kind) == [(owner, {case.kind})]
+    assert len(mains(desk, task)) == (2 if walked(release) else 1)
+    assert desk.rows("SELECT done_at IS NULL, kinds FROM hub.model_retry_due") == [(False, {})]
+    desk.execute("UPDATE hub.task SET state = 'idle', state_reason = NULL WHERE id = %s", task)
+    assert login(case.kind) == []  # nobody waits
+
+
 @pytest.mark.parametrize("written", ["its own", "the other program's"])
 @both_programs
 def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, case: Case, written: str) -> None:
@@ -454,35 +486,6 @@ def test_a_further_subscription_that_arrived_counts_only_when_it_serves_the_task
     desk.transition(first, "failed", case.reason, device=on)
     expected = [("failed", None), ("requested", REASON)] if walked(release) else [("failed", None)]
     assert [(state, reason) for _, state, _, reason in mains(desk, task)] == expected
-
-
-@pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)
-@pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
-def test_a_login_of_a_further_subscription_continues_only_the_tasks_it_serves(
-    desk: Desk, case: Case, release: str | None
-) -> None:
-    """`model_retry.after_further_credential`: the write only marks its owner, and only while a task waits; the worker
-    continues the task by the release of the record, as the walk takes it (`walked`)."""
-    writer = desk.scene.writer.id
-
-    def login(kind: str) -> list[tuple[Any, ...]]:
-        """The marks right after the write, then the worker's pass."""
-        now, effects = desk.hub.clock.advance(1), Effects()
-        with desk.hub.pool.connection() as connection, connection.transaction():
-            model_retry.after_further_credential(connection, UUID(writer), kind, now, effects)
-        found = desk.rows("SELECT owner_id::text, kinds FROM hub.model_retry_due WHERE done_at IS NULL")
-        scheduler_signals.bind(desk.hub.app.state.hub)
-        effects.flush()
-        scheduler_signals.wait()
-        return [(owner, set(kinds)) for owner, kinds in found]
-
-    assert login(case.kind) == []  # no task waits
-    task, _first = _failed(desk, case)
-    further(desk, case, writer, desk.hub.clock.advance(1), release)
-    assert login("anthropic_api_key") == []
-    assert login(case.kind) == [(writer, {case.kind})]
-    assert len(mains(desk, task)) == (2 if walked(release) else 1)
-    assert desk.rows("SELECT done_at IS NULL, kinds FROM hub.model_retry_due") == [(False, {})]
 
 
 @pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)

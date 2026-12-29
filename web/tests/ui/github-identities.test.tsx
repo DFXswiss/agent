@@ -6,6 +6,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
+import { releaseGithub } from '../../src/core/github/release';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import { loadIdentities } from '../../src/core/github/identities';
@@ -431,7 +432,7 @@ describe('own accounts in the settings', () => {
     expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull();
   });
 
-  it('names the workgroups whose release did not follow ten at a time', async () => {
+  it('names ten workgroups whose release did not follow and leads to all of them until it is given again', async () => {
     const { t, hub } = await setup();
     const wgs = many(12, 'c');
     const primary = await sealed(t, { body: { ...BODY, use: { wgs } } });
@@ -447,16 +448,25 @@ describe('own accounts in the settings', () => {
       return { version: 2 };
     });
     t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
-    settings(t);
+    const { router } = settings(t);
     const items = await screen.findAllByTestId('github.accounts.item');
     fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
     await screen.findByTestId('github.accounts.release-not-moved');
     const named = () => wgs.filter((wg) => screen.queryByTestId(`github.accounts.release-not-moved.${wg}`) !== null);
     expect(named()).toHaveLength(10);
-    const first = named();
-    fireEvent.click(screen.getByTestId('github.accounts.release-not-moved.next'));
-    expect(named()).toHaveLength(2);
-    expect([...first, ...named()].sort()).toEqual([...wgs].sort());
+    const all = screen.getByTestId('github.accounts.release-not-moved.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    fireEvent.click(all);
+    const rows = await screen.findAllByTestId('github.release-again.item');
+    expect(rows.map((row) => row.dataset.wg).sort()).toEqual([...wgs].sort());
+    // back on the settings the notice still stands, until the release is saved
+    await act(() => router.navigate('/settings'));
+    expect(await screen.findByTestId('github.accounts.release-not-moved')).toBeVisible();
+    t.client.on('PUT /v1/me/credentials/github', () => ({ version: 3 }));
+    await act(() => releaseGithub(t.context, []));
+    expect(screen.queryByTestId('github.accounts.release-not-moved')).toBeNull();
+    await act(() => router.navigate('/settings/connections/github?list=release-again'));
+    expect(await screen.findByTestId('github.release-again.empty')).toBeVisible();
   });
 
   it('sets no state of a view that closed before its load ended', async () => {

@@ -1674,8 +1674,8 @@ def test_every_login_of_an_organization_marks_the_members_whose_hosted_orchestra
 def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_task_waits(
     desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """Written by its ID, by the owner or by the platform's own login (`model_retry.after_further_credential`); a new
-    name or note, a logout, a device's renewal and a repeat of the stored bytes mark nobody."""
+    """Written by its ID, by the owner or by the platform's own login (`model_retry.after_own_record`); a new name
+    or note, a device's renewal and a repeat of the stored bytes mark nobody."""
     studio = _studio(desk)
     monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
     writer, device, record_id = studio.scene.writer, studio.scene.device, str(uuid7())
@@ -1707,8 +1707,8 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
     _online(studio, device)
     assert after(by_device(4), 4) == [(writer.id, 0, [kind])]
     assert after(by_device(5, address=own_address()), 5) == [(writer.id, 1, [kind])]
-    # a logout names no account and says nothing of a login that stayed
-    assert after(_put(writer, sealed(writer, 6), 5), 6) == [(writer.id, 1, [kind])]
+    # the tool names no address for the login of the computer it writes into a record; a logout looks the same
+    assert after(_put(writer, sealed(writer, 6), 5), 6) == [(writer.id, 2, [kind])]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
@@ -1717,8 +1717,8 @@ def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(
     desk: Any, monkeypatch: pytest.MonkeyPatch, owner: str, kind: str
 ) -> None:
     """Review 1 of #4174: a subscription that was measured only serves nobody, so its release continues what waits, also
-    while its login stayed (`store.releases_further`). The same use again, a use that takes something away and a logout
-    continue nothing."""
+    while its login stayed (`store.releases_further`). The same use again and a use that takes something away
+    continue nothing while the login stayed."""
     studio = _studio(desk)
     monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
     org, record_id = owner == "organization", str(uuid7())
@@ -1753,13 +1753,13 @@ def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(
     assert used(2, [], same_login=True) == []
     assert used(3, [studio.org], same_login=True) == [(waiting, 0)]  # `writes` counts those after the first
     assert used(4, [studio.org], same_login=True) == [(waiting, 0)]
-    assert used(5, [studio.org]) == [(waiting, 0)]  # a logout names its use again
-    assert used(6, [], same_login=True) == [(waiting, 0)]
+    assert used(5, [studio.org]) == [(waiting, 1)]  # says nothing of a login that stayed
+    assert used(6, [], same_login=True) == [(waiting, 1)]
     if org:
         return
     # the pool and the person's own sessions are releases as well
-    assert used(7, [], pool=True, same_login=True) == [(waiting, 1)]
-    assert used(8, [author.id], addresses=[], same_login=True) == [(waiting, 2)]
+    assert used(7, [], pool=True, same_login=True) == [(waiting, 2)]
+    assert used(8, [author.id], addresses=[], same_login=True) == [(waiting, 3)]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
