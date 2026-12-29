@@ -1397,9 +1397,9 @@ def test_a_new_run_drops_the_held_success_of_its_own_pull_request(tmp_path: Path
 
 @pytest.mark.parametrize("base", ["develop", "other"])
 def test_a_success_between_two_failures_counts_for_neither(tmp_path: Path, base: str) -> None:
-    """Review 2 of #4148 (security): in one outage `unit` failed for 9, passed for 8 and then failed for 7, and 8 closes.
-    GitHub takes the `failure` of 7 in the poll that ends the turn of 9 (`develop`) or in an earlier one (`other`). The
-    `success` is newer than the `failure` of 9 but not the newest result, so it is not posted."""
+    """Review 2 of #4148 (security): in one outage `unit` failed for 9, passed for 8, then failed for 7, and 8 closes.
+    GitHub takes the `failure` of 7 in the poll that ends the turn of 9 (`develop`) or in an earlier one (`other`).
+    The `success` is newer than the `failure` of 9 but not the newest result, so it is not posted."""
     control, link, github, _clock, checks = _beside_a_ninth(tmp_path, base, Pull(8, SHA, "main"))
     github.fail["status"] = ["server_error"] * 100
     for number, state in ((9, "failed"), (8, "passed"), (7, "failed")):
