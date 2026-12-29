@@ -28,6 +28,7 @@ export function lastState(status: PullStatus | null): PullState | null {
 export type {
   LinkList,
   LinkListStatus,
+  OpenFigure,
   PullCounts,
   PullLink,
   PullsState,

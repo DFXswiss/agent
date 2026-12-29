@@ -3,8 +3,8 @@
 // task's number (mono), its workgroup and its pull requests as links to the tab "Pull requests" - those of the task at a
 // glance while the head shows it, else the task's links the store holds once they were read (no request of its own) -
 // or "no pull request" where the glance says there is none. The first three pull requests stand in three fixed places
-// (`SHOWN_PULLS`), the rest is one counted link "+n" to the same tab, so the head stays one line and no list is drawn
-// by map (U-WEB-list-markup). An analysis task (ADR-097 section 6) and a title its session wrote ("Renamed by
+// (`SHOWN_PULLS`), the rest is one link to the same tab, "+n" where the hub names the number of them all and "…" where it
+// stores none, so the head stays one line and no list is drawn by map (U-WEB-list-markup). An analysis task (ADR-097 section 6) and a title its session wrote ("Renamed by
 // session", WEB-09) add one quiet word each, in place of a badge. The state is the hub's state of the task in the five words
 // of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), or what its pull request
 // lacks (`workStateKey`), left out while the hub names none.
@@ -15,7 +15,6 @@ import { formatNumber } from '../../../core/i18n';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/operations';
-import { LINKS_COUNTED } from '../../../core/pulls/links';
 import { queryKey, taskPreview } from '../../../core/pulls/queries';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -104,12 +103,11 @@ export function TaskSubLine({
   // "no pull request" only where the page knows that there is none
   const none = pulls.length === 0 && (glance !== null || list.status === 'ready');
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
-  // three fixed places, the rest counted (module comment)
+  // three fixed places, the rest behind one link (module comment)
   const [first, second, third] = pulls;
-  const total = glance === null ? (list.total ?? pulls.length) : pulls.length;
-  const rest = Math.max(0, Math.min(total, LINKS_COUNTED) - SHOWN_PULLS);
-  // past the bound of the hub's count nobody knows the number: "more than", never the hub's sign for it as a number
-  const over = total > LINKS_COUNTED ? t('calm.list.over', { count: formatNumber(rest, locale) }) : null;
+  const total = glance === null ? list.total : pulls.length;
+  const more = total === undefined ? pulls.length > SHOWN_PULLS || list.nextCursor !== null : total > SHOWN_PULLS;
+  const rest = total === undefined ? null : formatNumber(total - SHOWN_PULLS, locale);
   return (
     <p
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600 [overflow-wrap:anywhere]"
@@ -119,17 +117,17 @@ export function TaskSubLine({
       {row.number !== undefined && <span aria-hidden="true">·</span>}
       <span data-testid="task.subline.workgroup">{workgroup}</span>
       {(pulls.length > 0 || none) && <span aria-hidden="true">·</span>}
-      {first !== undefined && <PullLink pull={first} to={tab} last={second === undefined && rest === 0} />}
-      {second !== undefined && <PullLink pull={second} to={tab} last={third === undefined && rest === 0} />}
-      {third !== undefined && <PullLink pull={third} to={tab} last={rest === 0} />}
-      {rest > 0 && (
+      {first !== undefined && <PullLink pull={first} to={tab} last={second === undefined && !more} />}
+      {second !== undefined && <PullLink pull={second} to={tab} last={third === undefined && !more} />}
+      {third !== undefined && <PullLink pull={third} to={tab} last={!more} />}
+      {more && (
         <Link
           className={LINK}
           to={tab}
-          aria-label={t('task.head.pulls.more', { count: over ?? rest })}
+          aria-label={rest === null ? t('calm.overview.show-all.more') : t('task.head.pulls.more', { count: rest })}
           data-testid="task.subline.more"
         >
-          <span className="font-mono text-xs">{over ?? `+${rest}`}</span>
+          <span className="font-mono text-xs">{rest === null ? '…' : `+${rest}`}</span>
         </Link>
       )}
       {none && <span data-testid="task.subline.none">{t('task.head.pulls.none')}</span>}

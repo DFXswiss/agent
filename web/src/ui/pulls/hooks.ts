@@ -13,7 +13,7 @@ import { type PullRef, pullKey } from '../../core/pulls/address';
 import { type Fixed, selectFixed } from '../../core/pulls/fixed';
 import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';
 import { selectVerdict, type Verdict } from '../../core/pulls/verdict';
-import { displayOf, type Ended, type PullDisplay, readsByItself } from '../../core/pulls/view';
+import { displayOf, type Ended, type PullDisplay, readsByItself, type Stored } from '../../core/pulls/view';
 import { lastState, pullStatus, type PullStatus, unread } from '../../core/pulls/state';
 import type { PullWatch } from '../../core/store/slices/pulls';
 import { selectTitle, type Title } from '../../core/tasks/directory';
@@ -36,12 +36,13 @@ const MISSING: Title = { status: 'missing' };
 /** The status, display and fix of a pull request linked to `target.task` (module comment); null: nothing is read.
  *  `ended`: the hub's outcome of the link - such a pull request is shown with it and not read by itself. `kept`: the
  *  merge state the platform keeps (`watch`) - shown at once, and read by itself only when `readsByItself` says so,
- *  in the background (PR-LIST-OPEN). */
+ *  in the background (PR-LIST-OPEN). `stored`: what the hub holds of the link (`storedOf`). */
 export function usePull(
   target: StatusTarget & { readonly task: string },
   pull: PullRef | null,
   ended: Ended | null = null,
   kept: PullWatch | null = null,
+  stored: Stored | null = null,
 ): PullView {
   const { app } = useAppEnv();
   const { org, wg, task } = target;
@@ -50,8 +51,8 @@ export function usePull(
   // one object per pull request, whatever object the caller passes
   const ref = useMemo(() => (repo === null ? null : { repo, number }), [repo, number]);
   const status = useStore((state) => (ref === null ? null : pullStatus(state.pulls, wg, pullKey(ref))), app.store);
-  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status, ended, kept);
-  const known = !readsByItself(ended, kept);
+  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status, ended, kept, stored);
+  const known = !readsByItself(ended, kept, stored);
   // the head branch of the newest checked state: the fix feedback stays while the state is read again
   const last = lastState(status);
   const headRef = last?.found === true ? last.head_ref : null;

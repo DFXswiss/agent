@@ -16,21 +16,26 @@
 // - The way back leads to the landing page with the chosen person and age, "All" named as `all`: an address of this page
 //   without a filter shows all, the landing page has defaults (`filters.ts`). Each number leads to the pull request on
 //   GitHub, a link the person follows; the page itself reads only the Agent API.
+// - While the feature `pulls_one_page` is on this address leads to `/o/:org/pulls/open?orepo=<owner/name>` with the
+//   chosen person and age (ADR-1516 section 12): one list of open pull requests with one row design, ordered by the hub.
 // - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenList, type OpenList, type OpenPull } from '../../../core/repos/openCounts';
 import type { TasksContext } from '../../../core/tasks/pull';
+import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { SORT_KEY } from '../../../core/calm/query';
 import { useQueryParam } from '../../calm/useQuery';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { openPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
+import { useAppEnv } from '../../shell/context';
+import { openPullsPath, repoPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
 import { AgeFilter } from './age';
 import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 
@@ -129,7 +134,18 @@ function OpenPullRow({ item }: RowProps<Row>) {
 
 const updated = (row: Row): number => (row.updatedAt === null ? 0 : Date.parse(row.updatedAt));
 
+/** The page while the one page is off; with it on the list of every open pull request filtered to this repository, whose
+ *  rows, order and total are the hub's (module comment). */
 export function RepoPullsScreen() {
+  const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
+  const { app } = useAppEnv();
+  const { person, age } = useNamedChoices();
+  if (!useStore(pullsOnePageOn, app.store)) return <RepoPulls />;
+  // the route names an owner, so the repository always has an address
+  return <Navigate to={repoPullsPath(org, `${owner}/${name}`, person, age, true)!} replace />;
+}
+
+function RepoPulls() {
   const { t, locale } = useI18n();
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const repo = `${owner}/${name}`;
