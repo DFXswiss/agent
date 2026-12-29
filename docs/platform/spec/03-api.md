@@ -422,7 +422,7 @@ The hub is operated as exactly one process
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the devices; with `purpose` in the order of that purpose and with `preferred`; without them the answer is the whole list as before.
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
-  - Request → Response: → `quota_snapshot` rows of the user; no rows = "not available" (never polled, or the polling device reported `unavailable`)
+  - Request → Response: → the windows of the newest reading of the user's one `claude_subscription` record a form without an ID means, from `subscription_quota` (ADR-1892 §6g); no rows = "not available" (never polled, or the polling device reported `unavailable`)
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows; without them the answer is the whole list as before.
 - Endpoint: `GET /v1/users/{user}/identity` **(ADR-060)**
   - Right: user
@@ -3725,7 +3725,7 @@ another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,provider
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for a refused reading without a need of the device:
 the usage endpoint refused the reading alone (`403`), or an older device reported it (the hub's own cause, ADR-1892 §6f, no client derives it; a need the device reported goes before it, also while the platform's own login runs or after it stopped at a check for humans), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
 `since` since when – or `null`; kept in `subscription_need` from the measuring device's `quota.need` until a reading without one; SUB-NEED, 05-runner.md §10.6a) (`duplicate`: the primary record's account is already a subscription of one of the caller's organizations, the selection skips it;
-HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest change first) with its newest reading `{fetched_at,device_id,unreadable,windows:[{window,used_percent,resets_at,severity}]}` or `null` (the primary record's from the owner's quota windows of the newest measuring device, a further one's from `subscription_quota`;
+HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest change first) with its newest reading `{fetched_at,device_id,unreadable,windows:[{window,used_percent,resets_at,severity}]}` or `null` (every record's from `subscription_quota`, ADR-1892 §6g;
 KOR-69, ADR-090) and, with a reading, its `state {usable,binding,release}` by the rule of the summary of `GET /v1/orgs/{org}/quotas` over the windows the reading shows (binding window: highest use of `five_hour`/`seven_day`, a passed reset counting 0, the week on a tie; `release` of an exhausted one or `null`; the primary record also by its latest limit, as that summary counts it;
 ADR-081 §6, ADR-091 §3), else `null`; and, with a reading, `fable_state {usable,binding,release}` for using Fable only (ADR-091 §3a): the same rule over the 5 hours, the week and the week of Fable (a `weekly:<model>` window whose model names Fable), the week of Fable binding on a tie, `binding` may be `weekly:<model>`, a used-up window without a known reset blocking too (`release` `null`);
 `null` without a reading.
@@ -7385,7 +7385,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     Nor does any about a record whose ID was removed before and stored again, or about one the hub holds a reading of that worked, whichever of the two is newer.
     A reading that worked ends a kept `login_incomplete` whatever the time of either, for both programs, and the record is listed again.
     The removal needs a report more than 120 s later than the last write, so the device repeats it every 900 s.
-  - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
+  - Effect: `subscription_quota` of the record `subscription_id` names, without it of the owner's primary record of the program (ADR-1892 §6g): the newer fetch wins, an `unavailable` report takes the place of the windows (what it replaces stays in `row_history`, E-66), and a record that is gone or of another owner or program drops it
     A reading, an `unavailable` report or a failure about the record before the stored one changes nothing (ADR-1892 §6d).
     Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
     Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.
@@ -7484,7 +7484,7 @@ runner, `limited` of `quota`, and in `operator_quota` the states `exhausted`, `b
 The limits of an
 access are the hub's own (`hub.access_limit`), made from `access_observation` and the readings.
 
-ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`; only a runner
+ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.subscription_limit` with its record, ADR-1892 §6g; only a runner
 before ADR-818 sends it, above), the optional
 `wait_until` and `dfx_choice` to `session_transition` (not `failed`) with the reason `model_quota_exhausted`, and the
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values

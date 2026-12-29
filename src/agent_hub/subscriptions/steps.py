@@ -86,9 +86,8 @@ Two in different buckets do not: each reads its neighbours in
 READ COMMITTED and would miss the other's uncommitted sample, leaving the steps between them unwritten. The not-older
 rule of the upserts alone does not cover that; it rests on the callers' row locks, taken earlier in the same
 transaction and held until its commit, so the second sample's lookups run after the first committed and see it: the
-items of one device are ordered by its `hub.device_stream` row (`agent_hub.outbox.process`); across devices a further
-or family reading holds the record's `hub.subscription_quota` row (`subscriptions.store.store_reading`,
-`store_family_reading`), and an own reading the owner's `hub.quota_snapshot` rows (`agent_hub.usage.outbox`). A new
+items of one device are ordered by its `hub.device_stream` row (`agent_hub.outbox.process`); across devices a
+reading holds the record's `hub.subscription_quota` row (`subscriptions.store.store_reading`). A new
 caller of `history.store_sample` must take such a lock first. The steps a request leaves to the job keep this: the
 request writes its gap row in the sample's transaction, so the job sees it only with the committed sample, and the job
 writes the rows of a committed sample with the neighbours it reads then. Every request takes the transaction lock of the

@@ -53,7 +53,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
 from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNSHOWN
-from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
+from agent_hub.subscriptions.reported import kind_of
 
 Connection = psycopg.Connection[Any]
 KIND = "subscription.attention"
@@ -92,8 +92,6 @@ REFUSED = (
     " FROM hub.credential c WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
     " WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at > %(fetched)s)"
-    f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
-    " WHERE s.owner_id = c.owner_id AND s.fetched_at > %(fetched)s))"
     " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, record_version = NULL"
     " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"
@@ -106,12 +104,8 @@ REFUSED = (
 SKEW = timedelta(seconds=TIME_WINDOW_SECONDS)
 """The most a device's clock is off while it sends a request (`agent_hub.auth.gate`). It bounds no time a report names:
 the report may have waited while the clock was set right."""
-WORKED = (
-    "(EXISTS (SELECT 1 FROM hub.subscription_quota q WHERE q.credential_id = c.id AND NOT q.unreadable)"
-    f" OR ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s WHERE s.owner_id = c.owner_id)))"
-)
-"""Over a record `c`: the hub holds a reading of it that worked. It goes with its record (`outcomes.forget` for one kept
-by the owner)."""
+WORKED = "EXISTS (SELECT 1 FROM hub.subscription_quota q WHERE q.credential_id = c.id AND NOT q.unreadable)"
+"""Over a record `c`: the hub holds a reading of it that worked. It goes with its record."""
 STALE = (
     "DELETE FROM hub.subscription_need n USING hub.credential c WHERE c.id = n.credential_id"
     f" AND n.cause = '{INCOMPLETE}' AND ({REMOVED} OR {WORKED})"

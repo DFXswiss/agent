@@ -15,8 +15,8 @@ answer of the hub knows a third state.
   later round beside it (`beside`).
 - `ended(connection, ...)`: a reading ends the failures reported before it.
 - `failures(connection, records)`: the failures of the given records, by record; a row shows them by `beside`.
-- `forget(connection, ...)`: a new record of the kind whose readings are kept by its owner (`KEPT_BY_OWNER`) starts
-  without what the owner's record before it left: neither its reading nor its refusal is an outcome of the new one.
+- `forget(connection, ...)`: a new record starts without what a hub from before ADR-1892 section 6g kept by its owner of
+  the record before it. Nothing here reads those rows; that hub would after a rollback.
 - `of_former(connection, ...)`: whether a late report is about the record before the stored one, so that nothing it
   says counts for the new one.
 - `expire(connection, now)`: the job `subscriptions.outcomes`. A record whose measurement no device reported within
@@ -35,7 +35,7 @@ import psycopg
 from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
-from agent_hub.subscriptions.reported import KEPT_BY_OWNER, by_owner
+from agent_hub.subscriptions.reported import kind_of
 
 Connection = psycopg.Connection[Any]
 Cause = Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
@@ -56,13 +56,9 @@ NONE = UUID(int=0)
 
 HAS_OUTCOME = (
     "(EXISTS (SELECT 1 FROM hub.subscription_quota oq WHERE oq.credential_id = c.id)"
-    " OR EXISTS (SELECT 1 FROM hub.subscription_failure ox WHERE ox.credential_id = c.id)"
-    f" OR ({KEPT_BY_OWNER} AND ("
-    "EXISTS (SELECT 1 FROM hub.quota_snapshot os WHERE os.owner_id = c.owner_id)"
-    " OR EXISTS (SELECT 1 FROM hub.quota_unreadable ou WHERE ou.owner_id = c.owner_id))))"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_failure ox WHERE ox.credential_id = c.id))"
 )
-"""Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (some
-readings are kept by owner, `reported.KEPT_BY_OWNER`)."""
+"""Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key."""
 REMOVED = (
     "EXISTS (SELECT 1 FROM hub.row_history h WHERE h.table_name = 'credential' AND h.op = 'delete'"
     " AND h.row_key ->> 'id' = c.id::text)"
@@ -184,9 +180,9 @@ def ended(connection: Connection, *, record: UUID, owner: UUID, kind: str, at: d
 
 
 def forget(connection: Connection, *, owner: UUID, kind: str) -> None:
-    """Remove what an earlier primary record of `kind` left with its owner (module docstring), in the transaction that
-    stores a new one."""
-    if by_owner(kind, True):
+    """Remove what a former hub kept by the owner of an earlier primary record of `kind` (module docstring), in the
+    transaction that stores a new one."""
+    if kind == kind_of(None):  # the only kind it kept anything by the owner of
         connection.execute(FORGET, {"owner": owner})
 
 

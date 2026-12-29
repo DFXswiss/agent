@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["until", "timestamp with time zone"],
+    ["readable", "boolean"],
+    ["device_id", "uuid"],
+    ["fetched_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(owner_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the latest limit a device observed of a subscription, by its record (ADR-1892 section 6g, migration",
+      "20261229001031_subscription_state_by_record)"
+    ]
+  }
+}

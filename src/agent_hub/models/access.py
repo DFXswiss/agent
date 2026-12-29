@@ -267,7 +267,7 @@ from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
-from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
+from agent_hub.subscriptions.store import family_reading, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
@@ -1867,11 +1867,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         return Step(UNUSABLE, until=shut)
     if step == "api_key":
         return Step(FREE)
-    reading = (
-        reading_of(connection, facts.owner, facts.owner, True)
-        if family is None
-        else family_reading(connection, facts.owner, family)
-    )
+    reading = family_reading(connection, facts.owner, family)
     windows = [] if reading is None else reading["windows"]
     week = quotas.model_family(model) if facts.required and model is not None else None
     # the release besides a block: a block has none; the block itself is read above (`own_refusal`)

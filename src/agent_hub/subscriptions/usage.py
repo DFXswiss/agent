@@ -128,7 +128,6 @@ from agent_hub.subscriptions.store import (
     need_of,
     owner_records,
     provider_of,
-    readings_for,
     readings_of,
 )
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
@@ -634,8 +633,8 @@ def answer(
         spans = [fixed] * len(wanted)
     else:
         named = {record.identity.id: record.reading for record in further}
-        read = [(item.record, item.owner, item.kind, item.primary) for item in wanted if item.record not in named]
-        readings: dict[UUID, dict[str, Any] | None] = {**named, **readings_for(connection, read)}
+        read = [item.record for item in wanted if item.record not in named]
+        readings: dict[UUID, dict[str, Any] | None] = {**named, **readings_of(connection, read)}
         spans = [window_span(name, readings.get(item.record), now) for item in wanted]
     # the readings went by the present holder; the entries name the owner at the use
     wanted, spans = _under_holders(connection, wanted, spans, caller)

@@ -152,15 +152,15 @@ def test_no_sample_without_a_record_of_the_owner_or_a_reading(keys: Keys) -> Non
     )
     with meter.hub.pool.connection() as connection:
         history.record_reading(connection, UUID(writer.id), UUID(theirs))
-        # an owner without a primary record: nothing for the primary form
-        history.record_reading(connection, UUID(writer.id), None)
+        history.record_reading(connection, UUID(writer.id), UUID(new_id()))  # nor for a record nobody holds
     # a record that does not exist (the writer is measured for a further one): no reading, no sample
     _further(meter, writer)
     _reading(meter, writer, new_id(), fetched, window("seven_day", 1))
-    # the primary record named as a further one: dropped like its reading
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
+    # the primary record named by its ID keeps its sample like every other one
     primary = _primary(meter, writer)
     _reading(meter, writer, primary, fetched, window("seven_day", 1))
-    assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
+    assert meter.rows("SELECT credential_id::text FROM hub.subscription_sample") == [(primary,)]
 
 
 def test_the_primary_record_keeps_its_samples_with_its_limit(keys: Keys) -> None:

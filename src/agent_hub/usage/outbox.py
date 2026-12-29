@@ -36,25 +36,22 @@ context fill, provider or cost basis, which its own requests alone say.
 Strict `origin_seq` order and the receipts of the outbox make every delta count exactly once (a replay is `replayed`
 and runs no handler).
 
-`quota`: the windows of one owner. Only the device that polls the owner's quota now (`agent_hub.usage.polling`; a
-central executor once one that takes the measurement is eligible for the owner, ADR-538 step P2) may report them; any
+`quota`: the reading of one subscription. Only the device that polls the owner's quota now (`agent_hub.usage.polling`; a
+central executor once one that takes the measurement is eligible for the owner, ADR-538 step P2) may report it; any
 other report - another eligible device, an owner the device may not serve - is `403 forbidden`, which
-the outbox acknowledges as `rejected` and audits as `outbox.rejected`. Each window keeps the newest fetch: an older
-report than the stored one (a late retry, a report of the previous polling device) leaves the row unchanged. A report
-`unavailable: true` (the usage endpoint refused the owner's token) drops the owner's windows fetched at or before it,
-so `GET /v1/me/quotas` answers no rows and the web shows "not available" instead of an old snapshot (KOR-05).
+the outbox acknowledges as `rejected` and audits as `outbox.rejected`.
 
-With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that further subscription of the owner:
-it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
-that is gone or primary drops it silently) and touches neither the owner's windows nor its limit.
+The reading is kept with its record in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; ADR-1892
+section 6g), for both programs, a person's record and an organization's: the one `subscription_id` names (KOR-69,
+ADR-090 section 4), without it the one record an older runner reads (`agent_hub.subscriptions.outcomes.primary`). The
+newer fetch wins, and a report whose record is gone changes nothing. A report `unavailable: true` (the usage endpoint
+refused the token) takes the place of the windows, so `GET /v1/me/quotas` answers no rows and the web shows "not
+available" instead of an old snapshot (KOR-05); since when it is refused stays however often it is read again.
 
 With `family` (a subscription login of the second agent program, owner decision of 2026-12-14; only from a runner told
-`subscriptions.api >= 8`) the reading belongs to the record `subscription_id` names (from a runner told
-`subscriptions.api >= 10`), without it to the one record an older runner reads: it is kept in
-`hub.subscription_quota` with the record (`agent_hub.subscriptions.store.store_family_reading`; the newer fetch wins,
-an owner without such a record drops it silently) - windows, or `unreadable` for `unavailable: true` - and touches
-neither the first program's windows, its limit nor its samples. It keeps its own sample for the course of "My
-subscriptions", under that record (`agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
+`subscriptions.api >= 8`) the record is one of that program (`subscription_id` from a runner told
+`subscriptions.api >= 10`). It keeps its own sample for the course of "My subscriptions", under that record
+(`agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
 The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`,
 `agent_hub.models.access.own_step`). An item with `subscription_id` but without `family` never is a reading of
 such a login: the device that renews it reports its need that way, a person's as an organization's
@@ -67,8 +64,8 @@ While it is on, the item is taken from the owner's polling device alone, as ever
 (`agent_hub.usage.polling.polls_for`, one election for both programs); from any other device it is `403 forbidden` -
 nothing stored, no sample written, no limit ended and no decision left.
 
-Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
-the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
+Any form then keeps the sample of the measured subscription for the course of "net free"
+(`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
 
 A windows report of either program may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured
 token, kept for the named subscription or, without `subscription_id`, for the owner's primary record of the program
@@ -92,10 +89,11 @@ gets the hub's own need `unreadable` (`need.refused`). An item with the need `lo
 stored record (`need.counts`) changes nothing at all: no reading, no failure and no need. A reading that worked ends
 that need whatever its time, for both programs, also one without `subscription_id`.
 
-Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
-the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
-report without it that was fetched after the stored limit was observed releases it: its `until` becomes the fetch time
-unless it lies earlier, and the time of the limit stays visible.
+An item without `family` may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the
+subscription, kept with its record in `hub.subscription_limit` (`agent_hub.subscriptions.store.store_limit`; a newer
+observation replaces an older one, never the reverse). A report without it that was fetched after the stored limit was
+observed releases it: its `until` becomes the fetch time unless it lies earlier, and the time of the limit stays
+visible.
 """
 
 from __future__ import annotations
@@ -115,7 +113,7 @@ from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
 from agent_hub.subscriptions import accounts, history, need, outcomes
 from agent_hub.subscriptions.outcomes import INCOMPLETE
 from agent_hub.subscriptions.reported import kind_of
-from agent_hub.subscriptions.store import store_family_reading, store_reading
+from agent_hub.subscriptions.store import Observed, store_limit, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.polling import eligible, opened_failed, polls_for, subscription_kinds
@@ -155,28 +153,6 @@ UPSERT_DAILY = (
     "INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_usd) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (org_id, day, device_id) DO UPDATE"
     " SET cost_micro_usd = hub.usage_daily.cost_micro_usd + EXCLUDED.cost_micro_usd"
-)
-UPSERT_QUOTA = (
-    'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-    ' VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, "window") DO UPDATE SET'
-    " used_percent = EXCLUDED.used_percent, resets_at = EXCLUDED.resets_at, severity = EXCLUDED.severity,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
-    " WHERE hub.quota_snapshot.fetched_at <= EXCLUDED.fetched_at"
-)
-DROP_QUOTA = "DELETE FROM hub.quota_snapshot WHERE owner_id = %s AND fetched_at <= %s"
-MARK_UNREADABLE = (
-    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %s, %s, %s"
-    " WHERE NOT EXISTS (SELECT 1 FROM hub.quota_snapshot WHERE owner_id = %s AND fetched_at > %s)"
-    " ON CONFLICT (owner_id) DO NOTHING"
-)
-CLEAR_UNREADABLE = "DELETE FROM hub.quota_unreadable WHERE owner_id = %s AND since <= %s"
-UPSERT_LIMIT = (
-    "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at) VALUES (%s, %s, %s, %s, %s, %s)"
-    " ON CONFLICT (owner_id) DO UPDATE SET at = EXCLUDED.at, until = EXCLUDED.until, readable = EXCLUDED.readable,"
-    " device_id = EXCLUDED.device_id, fetched_at = EXCLUDED.fetched_at WHERE hub.quota_limit.at <= EXCLUDED.at"
-)
-RELEASE_LIMIT = (
-    "UPDATE hub.quota_limit SET until = %s WHERE owner_id = %s AND at < %s AND (until IS NULL OR until > %s)"
 )
 PLATFORM = "platform"
 PROVIDER_COST = "provider"
@@ -377,28 +353,50 @@ def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscripti
     """Store the second program's reading and its sample for the course of "My subscriptions", under the record the
     reading belongs to."""
     owner, fetched = UUID(body.owner_id), moment(body.fetched_at)
-    windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
-    store_family_reading(
-        item.connection,
-        owner=owner,
-        family=family,
-        windows=windows,
-        fetched_at=fetched,
-        device=item.device,
-        record=subscription,
-    )
+    record = subscription or outcomes.primary(item.connection, owner, kind_of(family))
+    if record is None:
+        return  # its record may have been deleted meanwhile
+    _keep(item, body, record, fetched)
     if subscription is None:
         history.record_family_reading(item.connection, owner, family)
-        read = None if body.unavailable else outcomes.primary(item.connection, owner, kind_of(family))
-        if read is not None:
-            need.read(item.connection, owner=owner, record=read, fetched_at=fetched)
+        if not body.unavailable:
+            need.read(item.connection, owner=owner, record=record, fetched_at=fetched)
         return
-    _program_need(item, body, subscription, fetched)
-    history.record_program_reading(item.connection, owner, family, subscription)
+    _program_need(item, body, record, fetched)
+    history.record_program_reading(item.connection, owner, family, record)
+
+
+def _keep(item: ItemContext, body: QuotaBody, record: UUID, fetched: datetime) -> None:
+    """Keep the reading or the refusal with the record it is about."""
+    store_reading(
+        item.connection,
+        subscription=record,
+        owner=UUID(body.owner_id),
+        windows=None if body.unavailable else [entry.model_dump() for entry in body.windows],
+        fetched_at=fetched,
+        device=item.device,
+        family=body.family,
+    )
+
+
+def _limit(item: ItemContext, body: QuotaBody, record: UUID, fetched: datetime) -> None:
+    """Keep the observed limit of the record, or release the stored one (module docstring)."""
+    observed = None
+    if body.limited is not None:
+        until = None if body.limited.until is None else moment(body.limited.until)
+        observed = Observed(moment(body.limited.at), until, body.limited.readable)
+    store_limit(
+        item.connection,
+        observed,
+        subscription=record,
+        owner=UUID(body.owner_id),
+        fetched_at=fetched,
+        device=item.device,
+    )
 
 
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
-    """Store the windows of the owner when this device polls them (module docstring)."""
+    """Store the reading of a subscription of the owner when this device polls it (module docstring)."""
     if binding.family_ignored(body.family):
         return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
     kinds, window = subscription_kinds(binding.features()), binding.online_window()
@@ -434,49 +432,14 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         _program_reading(item, body, body.family, subscription)
         return
     if body.account_ref is not None:
-        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
+        accounts.measured(item.connection, owner, subscription, body.account_ref, fetched)
     _need(item, body, subscription, fetched)
-    if body.subscription_id is not None:
-        windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
-        store_reading(
-            item.connection,
-            subscription=UUID(body.subscription_id),
-            owner=UUID(body.owner_id),
-            windows=windows,
-            fetched_at=fetched,
-            device=item.device,
-        )
-        history.record_reading(item.connection, UUID(body.owner_id), UUID(body.subscription_id))
-        return
-    limited = body.limited
-    if limited is None:
-        item.connection.execute(RELEASE_LIMIT, (fetched, body.owner_id, fetched, fetched))
-    else:
-        until = None if limited.until is None else moment(limited.until)
-        observed = (body.owner_id, moment(limited.at), until, limited.readable, item.device, fetched)
-        item.connection.execute(UPSERT_LIMIT, observed)
-    if body.unavailable:
-        item.connection.execute(DROP_QUOTA, (body.owner_id, fetched))
-        # a late report after a newer successful read leaves no marker (review L5)
-        item.connection.execute(MARK_UNREADABLE, (body.owner_id, fetched, item.device, body.owner_id, fetched))
-        history.record_reading(item.connection, UUID(body.owner_id), None)
-        return
-    item.connection.execute(CLEAR_UNREADABLE, (body.owner_id, fetched))
-    values = [
-        (
-            body.owner_id,
-            entry.window,
-            entry.used_percent,
-            None if entry.resets_at is None else moment(entry.resets_at),
-            entry.severity,
-            fetched,
-            item.device,
-        )
-        for entry in body.windows
-    ]
-    with item.connection.cursor() as cursor:
-        cursor.executemany(UPSERT_QUOTA, values)
-    history.record_reading(item.connection, UUID(body.owner_id), None)
+    record = subscription or outcomes.primary(item.connection, owner, kind)
+    if record is None:
+        return  # its record may have been deleted meanwhile
+    _limit(item, body, record, fetched)
+    _keep(item, body, record, fetched)
+    history.record_reading(item.connection, owner, record)
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": handle_usage, "run_usage": handle_run_usage, "quota": handle_quota}

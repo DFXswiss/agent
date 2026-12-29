@@ -223,18 +223,18 @@ def test_the_latest_limit_is_kept_and_released(keys: Keys) -> None:
     older = meter.quota_body(writer.id, window("five_hour", 100, format_time(until)))
     older["limited"] = {"at": format_time(limit_at - timedelta(minutes=1)), "until": None, "readable": False}
     assert meter.status("quota", older, meter.low) == ("ok", None)
-    assert keys.rows("SELECT at, until, readable FROM hub.quota_limit") == [(limit_at, until, True)]
+    assert keys.rows("SELECT at, until, readable FROM hub.subscription_limit") == [(limit_at, until, True)]
     # a later report without a limit releases it at its fetch time; the time of the limit stays
     fetched = parse_time(format_time(keys.hub.clock()))
     assert meter.quota(writer.id, window("five_hour", 3), fetched=format_time(fetched)) == ("ok", None)
-    assert keys.rows("SELECT at, until FROM hub.quota_limit") == [(limit_at, fetched)]
+    assert keys.rows("SELECT at, until FROM hub.subscription_limit") == [(limit_at, fetched)]
     # an unreadable subscription reports its limit as well
     unreadable = {"owner_id": writer.id, "unavailable": True, "fetched_at": meter.time()}
     unreadable["limited"] = {"at": meter.time(), "until": None, "readable": False}
     assert meter.status("quota", unreadable, meter.low) == ("ok", None)
-    assert keys.rows("SELECT until, readable FROM hub.quota_limit") == [(None, False)]
+    assert keys.rows("SELECT until, readable FROM hub.subscription_limit") == [(None, False)]
     # rule E-66: each replaced limit is kept in row_history (by its owner): the release, then the unreadable one
-    kept = history(keys.hub.pool, "quota_limit")
+    kept = history(keys.hub.pool, "subscription_limit")
     assert [row[0] for row in kept] == ["update", "update"]
     assert {(row[3], row[4]) for row in kept} == {("user", writer.id)}
     assert set(kept[0][2]) == {"until"}
@@ -256,6 +256,7 @@ def test_the_quotas_of_an_org_with_own_subscriptions_and_the_operators_pool(keys
     now = keys.hub.clock()
     soon, later = now + timedelta(hours=1), now + timedelta(hours=3)
     writer = keys.bill.scene.writer
+    keys.bill.meter.subscribe(writer)
     keys.execute(
         'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
         " VALUES (%s, 'five_hour', 100, %s, 'critical', %s, %s), (%s, 'weekly:opus', 100, %s, NULL, %s, %s),"
@@ -315,24 +316,27 @@ def test_the_quotas_of_an_org_with_own_subscriptions_and_the_operators_pool(keys
 def test_the_own_limit_and_the_unreadable_mark_are_shown(keys: Keys) -> None:
     now = keys.hub.clock()
     writer = keys.bill.scene.writer
+    keys.bill.meter.subscribe(writer)
     keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, false, %s, %s)",
-        writer.id,
+        "INSERT INTO hub.subscription_limit (credential_id, owner_id, at, until, readable, device_id, fetched_at)"
+        " SELECT id, owner_id, %s, NULL, false, %s, %s FROM hub.credential WHERE owner_id = %s",
         now,
         keys.device.id,
         now,
+        writer.id,
     )
     found = _quotas(keys)
     assert found["own"]["limited"] == {"at": format_time(now), "until": None, "readable": False}
-    keys.execute("UPDATE hub.quota_limit SET until = %s", now - timedelta(seconds=1))
+    keys.execute("UPDATE hub.subscription_limit SET until = %s", now - timedelta(seconds=1))
     assert _quotas(keys)["own"]["limited"]["until"] == format_time(now - timedelta(seconds=1))
-    keys.execute("DELETE FROM hub.quota_limit")
+    keys.execute("DELETE FROM hub.subscription_limit")
     keys.execute(
-        "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) VALUES (%s, %s, %s)",
-        writer.id,
-        now,
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id,"
+        " unreadable_since) SELECT id, owner_id, NULL, true, %s, %s, %s FROM hub.credential WHERE owner_id = %s",
+        now + timedelta(minutes=15),
         keys.device.id,
+        now,
+        writer.id,
     )
     found = _quotas(keys)
     assert found["own"]["unreadable"] == {"since": format_time(now)}

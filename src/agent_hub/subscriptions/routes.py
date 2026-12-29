@@ -999,7 +999,8 @@ def _released(
 ) -> records.Change:
     """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
     the owner's own sessions there among them - and is measured, limited and renewed under its ID like
-    every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
+    every other subscription. Its reading is its own already, and the marks of a used-up quota that hold go with it
+    (`store.carry`). Called
     under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
     stays as it is, so the repeat of a write that ended the mark is answered like any repeat. A renewal of the login
     never holds this write back: the device that made it finds no primary record any more and writes it to this one by

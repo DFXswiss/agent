@@ -101,7 +101,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
 from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.accounts import own_duplicate
-from agent_hub.subscriptions.store import readings_for, readings_of
+from agent_hub.subscriptions.store import readings_of
 from agent_hub.subscriptions.verdict import VERIFIED, of_records
 from agent_hub.usage import binding
 
@@ -722,8 +722,7 @@ def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], *, opens
         for program, record in own.items()
         if not own_duplicate(connection, asked.user, KEY_FAMILY[program], opens=opens)
     }
-    asks = [(record, asked.user, SUBSCRIPTIONS[program], True) for program, record in held.items()]
-    readings = readings_for(connection, asks)
+    readings = readings_of(connection, list(held.values()))
     keys = {program: limits.own_key(asked.user, KEY_FAMILY[program]) for program in held}
     return [
         Access(program, keys[program], asked.user, record, readings.get(record), own=True)

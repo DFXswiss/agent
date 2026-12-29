@@ -5,7 +5,8 @@
     ["windows", "jsonb"],
     ["unreadable", "boolean"],
     ["fetched_at", "timestamp with time zone"],
-    ["device_id", "uuid"]
+    ["device_id", "uuid"],
+    ["unreadable_since", "timestamp with time zone"]
   ],
   "indexes": [
     "(owner_id)"
@@ -13,7 +14,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)"
+      "the newest reading of every subscription (KOR-69, migration 0033, ADR-090), also of a primary one and",
+      "since when it is refused (ADR-1892 section 6g, migration 20261229001031_subscription_state_by_record)"
     ]
   }
 }

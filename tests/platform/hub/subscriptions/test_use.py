@@ -64,21 +64,14 @@ def test_the_use_mirror_is_set_kept_and_removed(desk: Desk, kind: str) -> None:
 
 
 def _measured(desk: Desk, owner: Actor, kind: str, record_id: str) -> None:
-    """The owner's primary record was read and is used up, as the hub keeps both for its program."""
+    """The owner's primary record was read and is used up."""
     now, device = desk.hub.clock(), desk.scene.device.id
     until, windows = now + timedelta(hours=2), json.dumps([{"window": "five_hour", "used_percent": 100, **RESET}])
-    if kind == KIND:
-        desk.world.rows(
-            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at,'
-            " device_id) VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s) RETURNING owner_id",
-            *(owner.id, until, now, device),
-        )
-    else:
-        desk.world.rows(
-            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
-            " VALUES (%s, %s, %s::jsonb, false, %s, %s) RETURNING owner_id",
-            *(record_id, owner.id, windows, now, device),
-        )
+    desk.world.rows(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, %s::jsonb, false, %s, %s) RETURNING owner_id",
+        *(record_id, owner.id, windows, now, device),
+    )
     key = limits.own_key(owner.id, None if kind == KIND else "openai")
     for ends, ended in ((until, None), (now, None), (until, now)):  # one that holds, one that is over, one that ended
         desk.world.rows(
