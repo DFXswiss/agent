@@ -3710,6 +3710,8 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
+  A subscription record of either program whose body holds a `use` serves the owner's own sessions only when that use names the owner, on the direct path and at the relay.
+  Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a name, a note and a mailbox change nothing.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with

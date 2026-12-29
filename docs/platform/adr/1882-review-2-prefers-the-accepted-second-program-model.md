@@ -1309,7 +1309,10 @@ The owner ordered that no difference between the kinds remains.
 This replaces the exceptions for that record in point 1 of "No login of the platform changes a record's account", in its point 5 and in point 4 of "A write replaces exactly the record it read".
 
 1. **Its body does not decide what it is.**
-   A primary record with a name, a note, a use or a mailbox is the owner's own login for the own sessions, for either program: the hub marks which record is the primary one, so the runner no longer guesses it from the fields.
+   A primary record with a name, a note or a mailbox is the owner's own login for the own sessions, for either program: the hub marks which record is the primary one, so the runner no longer guesses it from the fields.
+   Its sealed use still holds, by one check for both programs (`operator.serves_owner`): a record with a use gives its token to the own sessions only when that use names the owner, on the direct path and at the relay (`access_refused` with `sealed_use`).
+   Without it the hub could give the own sessions a subscription its owner only measures or released to an organization.
+   Such a record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
 2. **The agent tool changes it by its ID**: `mailbox`, `rename`, `note`, `logout` and `login` take the primary record of either program.
    The write goes to the endpoint of its kind, and an edit that leaves the login alone says so (`same_login`).
 3. **A login without an ID takes the record's own mailbox and address**, for both programs by one rule, and keeps its name, note, use and mailbox.
@@ -1342,6 +1345,7 @@ The owner ordered that no difference between the kinds remains.
    At an organization a record of the first program is a further one, because an organization holds a primary record of the second program alone (`records.ORG_PRIMARY_KINDS`, the constraint `credential_org_check`).
    Back at the person a record of either program is the login of the own sessions again while the person holds none of its kind, else a further one.
    The first program's came back as a further one before, so a move there and back took the login away from the own sessions.
+   A record set to measure only stays a further one as well: its item names no use, because its sealed use would refuse the own sessions.
    A record whose use names the pool, an organization or the person stays a further one all the same: a chosen use ends the mark, and with the mark it would be taken from those it serves (`orgowned._returns_further`).
    In doubt it is a further one too: when the item names no use, as an older client's, and while a device of the person has not announced `subscriptions.own_words`, because the hub cannot read whether the sealed body holds a name or a note, with which an older runner takes a primary record for a further one.
    Both programs follow this one rule.
@@ -1351,6 +1355,9 @@ The owner ordered that no difference between the kinds remains.
    A login that is still running could write after the move and give the former owner a second record of the account.
    For the second program the trigger `subscription_transfer_item_login_open` refuses the item; for the first one the hub asks the same question under the same locks (`orgowned._login_open`), so no migration is needed.
    A set-back hub does not ask it, and it moves no primary record of the first program either.
+   A claimed renewal holds the move up in the same way, for either program and in both directions, while its device may still write (`claims.outstanding`, [ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
+   A renewal after a refused token comes hours before the expiry, so point 4 does not see it; its device would hold the one refresh token the provider still takes and could store it nowhere after the move.
+   The item asks it under the owners' locks, which a claim takes as well; the start does not, since it moves nothing.
 4. **The wait for a renewal follows the login, not the program.**
    A login with a refresh token whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved, by the agent tool and the web; before, a full login of the first program moved right before its renewal and could end with a used refresh token.
 5. **A check of a record holds only where it was made for.**

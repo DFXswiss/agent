@@ -892,7 +892,11 @@ def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> 
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
     """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
     one the empty use, since a person's record without a use serves nobody; none for an organization's record of the
-    second program without one, which serves that organization."""
+    second program without one, which serves that organization. A record that comes back with the use that names nobody
+    (`use --measure`) names none either: with the empty use the hub would make it the login of the own sessions, which
+    its sealed use refuses, and without one it stays a further record that serves nobody."""
+    if target is not None and body.get("use") == {"pool": False, "orgs": []}:
+        return {}
     if "use" in body:
         return {"use": dict(body["use"])}
     return {} if target is None else {"use": {"pool": False, "orgs": []}}

@@ -50,6 +50,8 @@ CREDENTIAL = "guest/session-credential.request.json"
 Body = Callable[[Env], Awaitable[None]]
 OWN = Order(1, "subscription", "own")
 API = Order(1, "api_key", "own")
+OWNER = desired().owner_id
+ANOTHER = "01a269d0-0000-7000-8000-0000000000ff"
 
 
 def run(dsn: str, body: Body, **kwargs: Any) -> None:
@@ -196,14 +198,59 @@ def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> No
 @each_kind()
 def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(store_dsn: str, subscription_kind: str) -> None:
     async def body(env: Env) -> None:
-        words = {"name": "Mine", "note": "for reviews", "use": {"pool": False, "orgs": []}}
-        login = {**body_of(subscription_kind), **words}
+        login = {name: value for name, value in body_of(subscription_kind).items() if name != "use"}
+        login.update(name="Mine", note="for reviews")
         store_record(env, subscription_kind, login)
         found = await model_kit(env)
         opened = await access.owner_opened(found.session_env, desired().owner_id, subscription_kind)
         assert isinstance(opened, access.Opened)
         assert opened.secret == login["token"]
         assert "credential_unusable" not in "\n".join(found.lines)
+
+    run(store_dsn, body)
+
+
+@each_kind()
+@pytest.mark.parametrize(
+    ("use", "served"),
+    [
+        ({"pool": False, "orgs": []}, False),
+        ({"pool": False, "orgs": [ANOTHER]}, False),
+        ({"pool": True, "orgs": []}, False),
+        ({"pool": False, "orgs": "everybody"}, False),
+        ({"pool": False, "orgs": [ANOTHER, OWNER]}, True),
+    ],
+)
+def test_the_sealed_use_of_a_primary_record_holds_for_the_own_sessions(
+    store_dsn: str, subscription_kind: str, use: dict[str, Any], served: bool
+) -> None:
+    """The hub names the primary record, so a record its owner only measures or released to others would give the own
+    sessions its token: the runner refuses it for either kind unless the sealed use names the owner."""
+
+    async def body(env: Env) -> None:
+        login = {**body_of(subscription_kind), "use": use}
+        store_record(env, subscription_kind, login)
+        found = await model_kit(env)
+        opened = await access.owner_opened(found.session_env, desired().owner_id, subscription_kind)
+        if served:
+            assert isinstance(opened, access.Opened)
+            assert opened.secret == login["token"]
+            return
+        assert opened == access.SEALED_USE
+        assert f"kind={subscription_kind} reason=sealed_use" in "\n".join(found.lines)
+
+    run(store_dsn, body)
+
+
+def test_a_start_on_a_record_sealed_for_others_is_refused_with_its_reason(store_dsn: str) -> None:
+    async def body(env: Env) -> None:
+        login = {**body_of("claude_subscription"), "use": {"pool": False, "orgs": []}}
+        store_record(env, "claude_subscription", login)
+        found = await model_kit(env)
+        report = await start(found, access=OWN)
+        assert (report.started, report.reason) == (False, "model_access_unavailable")
+        assert credentials(found) == []
+        assert await found.of_kind("access_refused") == [{"session_id": session_id(), "seq": 1, "reason": "sealed_use"}]
 
     run(store_dsn, body)
 

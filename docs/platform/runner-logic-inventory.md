@@ -1002,7 +1002,7 @@ covers that.
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `owner_secret`; `src/agent_runner/model/limits.py` `Limits.recheck` (111)
-  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s.
+  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; one whose sealed use does not name its owner is refused.
   - Package: WP-21
 - ID: MQ-24
   - Risk: high

@@ -3012,6 +3012,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
+    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer).
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
     The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer

@@ -4024,6 +4024,8 @@ Without `use` a record of the second program that comes to an organization witho
 A done item answers its version again; a record that changed owner since, one that is gone and an item a start released `409 conflict` with reason `transfer_item_moved`.
 For an `openai_subscription` record a former owner with an active `program.login`, bound or not, is `409 conflict` with reason `in_use` (the previous hub code may still serve its write).
 A `claude_subscription` record is refused in the same way while its former owner has a `claude.login` that did not end, the person's own or one an active admin sent for the organization.
+A record of either kind is refused in the same way, in both directions, while a device may still write a renewal it claimed for the stored version (`renewal_claim`, at most 7 days): it may hold the only new refresh token.
+The claim ends with its device's write or return and with a login of the person.
 What that record becomes is judged here again by what the new owner holds now, with the refusals `exists` and `second_program_full` of the start.
 A renewal stored since is `409 version_conflict` (the client seals the renewed version); audit `subscription.transfer_item` |
 | `POST /v1/orgs/{org}/credentials/rotate` **(ADR-1892)** | org:admin | `{epoch,wraps,records}` → `{epoch,records}`: the next epoch of the organization's credential key with a wrap for every reader (assigned devices, active admins, their agents) and every record of the organization sealed again under it.

@@ -295,6 +295,16 @@ def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> b
     return use is not None and sealed_allows(platform_of(context)(), use, org_id)
 
 
+def serves_owner(owner: str, body: Mapping[str, Any]) -> bool:
+    """The opened record `body` of `owner` may serve the owner's own sessions, one rule for the records of either
+    program on every path that gives its token to them (`model.access.owner_opened`, `relay.resolver`): it has no use,
+    or its sealed use names the owner. The hub alone says which record is the primary one, so without this check it
+    could give the own sessions a subscription its owner only measures or released to others; a use out of form and the
+    pool, which serves organizations, name no owner."""
+    use = _use(owner, 0, body.get("use"))
+    return use is not None and owner in use.orgs
+
+
 def pool_for(context: Any) -> Pool | None:
     """The pool of a daemon context (`ensure` makes it), None without one."""
     found = getattr(context, ATTRIBUTE, None)

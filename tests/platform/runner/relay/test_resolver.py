@@ -118,8 +118,8 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     assert found.record == SEALED
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
-    # the owner's words and the use beside the login change nothing; a body without its secret does not open
-    opened(monkeypatch, {"token": "T", "name": "Mine", "note": "n", "use": {"pool": False, "orgs": []}})
+    # the owner's words beside the login change nothing; a body without its secret does not open
+    opened(monkeypatch, {"token": "T", "name": "Mine", "note": "n", "mailbox": {}})
     assert run(make(context), own, SUBSCRIPTION).value == "T"
     opened(monkeypatch, {"other": 1})
     assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
@@ -127,6 +127,19 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
     opened(monkeypatch, cache.CredentialUnavailable("key_missing"))
     assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
+
+
+@both_programs
+def test_the_owners_own_record_with_a_sealed_use_for_others_gives_no_token(
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
+) -> None:
+    """The hub orders the record as the owner's own; its sealed use decides, for either program."""
+    own = listed({"seq": 1, "kind": "subscription", "source": "own"})
+    for use in ({"pool": False, "orgs": []}, {"pool": False, "orgs": [ORG]}, {"pool": True, "orgs": []}, "all"):
+        opened(monkeypatch, {"token": "T", "use": use, **account})
+        assert run(make(context), own, injection) == orders.SEALED_USE
+    opened(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG, OWNER]}, **account})
+    assert run(make(context), own, injection).value == "T"
 
 
 def shared_record(

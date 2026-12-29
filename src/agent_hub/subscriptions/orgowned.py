@@ -27,7 +27,10 @@ another user's record.
   person holds none and nothing speaks against it (`_returns_further`), whichever it was: a record whose use names the
   pool, an organization or the person stays a further one, because a chosen use ends the mark (ADR-1882). The record
   is updated in place, so there is never a second live copy of the login, and a renewal stored meanwhile is a newer
-  version the item's write refuses (`version_conflict`) until the client sealed it.
+  version the item's write refuses (`version_conflict`) until the client sealed it. While a device may still write a
+  renewal it claimed (`claims.outstanding`), the item waits as for an open login (`409 conflict`, `in_use`), for either
+  program and in both directions: the provider ended the former refresh token, and the device could store the new one
+  nowhere after the move.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
   (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
@@ -706,6 +709,8 @@ def put_item(
     if target_kind == records.USER and not further:
         further = _returns_further(connection, target, use)
     _login_open(connection, kind, source, now)
+    if claims.outstanding(connection, record_id, version=stored.version, now=now):
+        raise HubError("conflict", detail={"reason": "in_use"})  # its device could write nothing after the move
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client

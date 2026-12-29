@@ -240,8 +240,11 @@ async function store(
   const record = await sealCredential(key, header, bodyJson(body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
   const item = { record, expected_version: login.version, expected_sig: login.sig, ...address };
-  // the mirror of the sealed use, as every write of a record sends it
-  const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
+  // the mirror of the sealed use, as every write of a record sends it; one that comes back set to measure only names
+  // none, so it stays a further one: with the empty use the hub would make it the login of the own sessions, which its
+  // sealed use refuses
+  const measured = !toOrg && isUse(body.use) && !body.use.pool && body.use.orgs.length === 0;
+  const use = measured ? {} : mirrorOfUse(body, toOrg ? move.org : undefined);
   let stored: 'stored' | 'stored-without-use' = 'stored';
   try {
     // a hub from before 2026-12-28 knows no `expected_sig` here, one from before 2026-12-27 no `use` either

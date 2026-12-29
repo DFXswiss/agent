@@ -10,6 +10,7 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
 - `PUT /v1/subscriptions/{id}` is a login unless it says `same_login`; a new name, note or mailbox continues no task.
 - The same request with a `use` that releases the record to the pool, an organization or its person for the first time continues the tasks it then serves, also with `same_login`.
 - A runner announces `subscriptions.own_words`: the owner's primary `claude_subscription` record stays the login of the own sessions with a name or a note, and a `claude.login` without `subscription_id` keeps the stored name, note, use and mailbox.
+- A runner refuses an order `own` for a record of either kind whose sealed `use` does not name the owner, with the reason `sealed_use`, which `access_refused` already has.
 - A runner sends that same write for the primary record of the first program too, after its own login, as for the second program's.
   Its `quota.need` of such a record names the blockers of every other record (`mailbox_missing`, `human_check`, `login_failed`) instead of always `manual`.
 - `POST /v1/orgs/{org}/subscription-transfers` and its item take the caller's primary `claude_subscription` record as they take the `openai_subscription` one.
@@ -17,6 +18,8 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
   It stays a further one when the item's `use` names the pool or anybody in `orgs`, when the item names no `use`, and while a device of the person has not announced `subscriptions.own_words`.
   The marks of a used-up quota and the reading of a primary record go with it both ways.
 - The item of a `claude_subscription` record is `409 conflict` with the reason `in_use` while the former owner has an open `claude.login`, as that of an `openai_subscription` record with an open `program.login`.
+- The item of a record of either kind is `409 conflict` with the reason `in_use` as well while a device may still write a renewal it claimed for the stored version, in both directions.
+- The clients name no `use` for a record that comes back with the use that names nobody, so it stays a further one.
 - A device's return of a renewal claim (`returned`) with a `claim_id` counts only for the claim that was made with that ID, also after a set-back to a hub that knows no ID.
 
 ## Compatibility
@@ -26,4 +29,6 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
 - An older hub answers the move of the primary `claude_subscription` record with `400 request_invalid` at `/subscriptions`; nothing moves, and the clients say so.
 - The clients give that primary record its first name or note only while every active device of the owner announced `subscriptions.own_words`, and `claude login` goes only to a device that did: an older runner takes a named record for a further one, and stores a login without the kept fields.
 - An older client offers no such move; for it only `in_use` is new, which it knows from the other kind.
+- An older client names that empty use, and the record can become the primary one; the runner then refuses it for the own sessions until its owner chooses its use again and logs in.
+- An older runner claims no renewal, so its renewal holds no move up.
 - Requests and answers keep their fields.

@@ -202,8 +202,9 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
 
 
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
-    """The secret of a decrypted owner credential, or None when the body does not carry a usable one. The name, the
-    note, the use and the mailbox a subscription's record holds beside its login change nothing, for either kind."""
+    """The secret of a decrypted owner credential, or None when the body does not carry a usable one, by one rule for
+    either kind: the name, the note and the mailbox beside a login change nothing. Whom the token may serve is the
+    caller's check: the own sessions `operator.serves_owner`, an organization `operator.sealed_use_allows`."""
     value = body.get(SECRET_FIELDS[credential_kind])
     if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
         return None

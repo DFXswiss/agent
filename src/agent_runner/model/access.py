@@ -14,8 +14,8 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
 - `owner_opened(env, owner, credential_kind)`: the owner's `claude_subscription` / `anthropic_api_key` credential as
   it opens on this device (`credentials.cache.opened_header`: cached record, else fetched on demand; verified,
   decrypted for this call only) - `MISSING` without such a record, `UNUSABLE` for a record this device cannot open (no
-  `CK`), a malformed body or a hub/transport failure while fetching. An own `claude_subscription` record with the body
-  of a further subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
+  `CK`), a malformed body or a hub/transport failure while fetching, `SEALED_USE` for one whose sealed use does not
+  name its owner (`operator.serves_owner`), of either program;
 - `on_entry(env, desired, base, name, held)`: the provisioning of a subscription of the organization - a further
   subscription (`model.operator`, ADR-090 section 3). It is reported as `subscription`
   like the owner's own; the session is bound to the entry (`operator.bind`) and the stamp carries the entry's name
@@ -56,7 +56,7 @@ from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTR
 from agent_runner.credentials import cache, program_records
 from agent_runner.errors import RunnerError
 from agent_runner.loki import reads as log_reads
-from agent_runner.model import limits, operator, policy, provision, selection, uncounted
+from agent_runner.model import limits, operator, orders, policy, provision, selection, uncounted
 from agent_runner.model.selection import Choice
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records
@@ -308,6 +308,7 @@ def _line(env: Any, text: str) -> None:
 
 MISSING = "missing"
 UNUSABLE = "unusable"
+SEALED_USE = orders.SEALED_USE
 
 
 def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str | None = None) -> dict[str, Any]:
@@ -348,9 +349,10 @@ class Opened:
 async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     """The owner's credential when it opens on this device (`Opened`), `MISSING` when the owner has no such record or
     when there is no daemon context to ask, else `UNUSABLE` (no `CK`, a malformed body, the hub or the transport failed
-    while fetching). The version of a first-program record is the cached one before and after opening; when they
-    differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
-    does not hold."""
+    while fetching) and `SEALED_USE` when its sealed use does not allow the owner's own sessions
+    (`operator.serves_owner`), whatever the hub says of the record. The version of a first-program record is the cached
+    one before and after opening; when they differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the
+    stamp never claims a version the gateway does not hold."""
     if env.context is None:
         return MISSING
     return await _opened(env, owner, credential_kind)
@@ -371,7 +373,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
             # the header of the very record the body was opened from (`cache.opened_header`, as
             # `ordered._program_org`): a fetch that replaces the cached record meanwhile never lends its ID or version
             async with cache.opened_header(context, owner, credential_kind) as (header, body):
-                secret = provision.owner_secret(credential_kind, body)
+                served = operator.serves_owner(owner, body)
+                secret = provision.owner_secret(credential_kind, body) if served else None
                 account = provision.owner_account(credential_kind, body)
                 record, version = str(header["id"]), int(header["version"])
                 source = record
@@ -380,7 +383,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
                 before = await cache.cached(conn, owner, credential_kind)
             # the ID of the very record the body was opened from (`cache.opened_header`), kept apart from the version
             async with cache.opened_header(context, owner, credential_kind) as (header, body):
-                secret = provision.owner_secret(credential_kind, body)
+                served = operator.serves_owner(owner, body)
+                secret = provision.owner_secret(credential_kind, body) if served else None
                 account = provision.owner_account(credential_kind, body)
                 source = str(header["id"])
             async with store_session(context.pool) as conn:
@@ -397,6 +401,9 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
         # hub refusal or transport error while fetching on demand: unavailable for this start
         _line(env, f"credential_fetch_failed owner={owner} kind={credential_kind} error={type(exc).__name__}")
         return UNUSABLE
+    if not served:
+        _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason={SEALED_USE}")
+        return SEALED_USE
     if secret is None:
         _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return UNUSABLE

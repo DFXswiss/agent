@@ -339,10 +339,10 @@ program, so the hub lists releases of the second one only to a device that annou
 (`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
 only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
 OWN_WORDS = "subscriptions.own_words"
-"""The runner takes a person's primary record of the first agent program for the login of the own sessions whatever else
-its body holds (ADR-1882 as amended on 2026-12-29). An older one takes a record with a name, a note or a use for a
-further one, so a record that comes back from an organization becomes no primary one while a device of the person lacks
-this (`agent_hub.subscriptions.orgowned.put_item`)."""
+"""The runner takes a person's primary record of the first agent program for the login of the own sessions with a name,
+a note or a mailbox too (ADR-1882 as amended on 2026-12-29). An older one takes a record with a name, a note or a use
+for a further one, so a record that comes back from an organization becomes no primary one while a device of the person
+lacks this (`agent_hub.subscriptions.orgowned.put_item`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

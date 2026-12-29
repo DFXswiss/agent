@@ -28,7 +28,9 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
   from before names none, and its return ends the claim it holds. After `UNANSWERED` the elected device takes over, so
   a device that never comes back leaves no login dead; a person can log in at any time.
 
-A claim holds back devices alone, never a person: a login, a logout and every edit are stored at once, also the use that
+A claim holds back devices, and of a person only the move of the record to another owner: a renewal its device could
+still write would be lost with the move, and with it the one refresh token the provider still takes (`outstanding`,
+`agent_hub.subscriptions.orgowned.put_item`). A login, a logout and every edit are stored at once, also the use that
 takes the mark of a primary record (`agent_hub.subscriptions.routes._released`). A renewal that waited on the device
 follows that record by its ID (`agent_runner.quota.renewal`, step 8).
 
@@ -75,6 +77,7 @@ _CARRY = (
 _FINISH = (
     "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND version = %s AND claimed_at > %s"
 )
+_OUTSTANDING = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND version = %s AND claimed_at > %s LIMIT 1"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _BELOW_THE_TIME = 80
 """The bits of a UUIDv7 below its 48 bits of milliseconds."""
@@ -110,3 +113,9 @@ def may_finish(connection: Any, record: UUID, device: UUID, *, version: int, now
     """The device claimed a renewal of the login the record holds at `version`, the stored one, and may still write
     it."""
     return connection.execute(_FINISH, (record, device, version, now - FINISH)).fetchone() is not None
+
+
+def outstanding(connection: Any, record: UUID, *, version: int, now: datetime) -> bool:
+    """A device may still write a renewal of the login the record holds at `version`, the stored one (`may_finish` of
+    any device): it asks the provider now, or holds new tokens it could not write yet."""
+    return connection.execute(_OUTSTANDING, (record, version, now - FINISH)).fetchone() is not None

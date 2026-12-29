@@ -1828,18 +1828,20 @@ def test_a_stopped_transfer_of_several_jobs_goes_on(account: Account, monkeypatc
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 def test_a_subscription_set_to_measure_only_serves_nobody_at_the_organization(account: Account, kind: str) -> None:
     """`use --measure` seals the empty use, which a move to the organization and back keeps, for both providers: only
-    a record without any use serves the organization it moves to."""
+    a record without any use serves the organization it moves to. Back at a person without a login of the own sessions
+    it does not become that login, which its sealed use would refuse: the item names no use, so it stays a further
+    one."""
     if account.hub.older and kind == PROGRAM:
         return
     _with_key(account)
     nobody = {"pool": False, "orgs": []}
-    account.hub.own_program = _own_program(account, _login())
     rid = account.own("seat@example.com", kind, use=nobody)
     orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
     assert (_open_org(account, held)["use"], account.hub.uses) == (nobody, {rid: nobody})
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
-    assert (_opened(account, rid, account.ck[1])["use"], account.hub.uses) == (nobody, {rid: nobody})
+    assert (_opened(account, rid, account.ck[1])["use"], account.hub.uses) == (nobody, {rid: None})
+    assert (_own_ids(account), account.hub.own_program) == ({rid}, None)
 
 
 def _started(account: Account, body: Json | None = None) -> tuple[str, str]:

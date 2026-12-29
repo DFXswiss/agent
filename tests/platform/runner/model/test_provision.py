@@ -144,7 +144,8 @@ def test_owner_secrets_are_taken_from_the_credential_bodies(subscription_kind: s
     assert owner_secret("anthropic_api_key", {"key": KEY}) == KEY
     primary = {name: value for name, value in body_of(subscription_kind).items() if name not in {"name", "use"}}
     assert owner_secret(subscription_kind, {**primary, "token": KEY}) == KEY
-    # the owner's words and the use beside the login make it no other login, for either kind
+    # the owner's words and the use beside the login make it no other login, for either kind; whom the token may serve
+    # is the caller's check (`operator.serves_owner`)
     words = {"name": "Mine", "note": "for reviews", "use": {"pool": False, "orgs": []}}
     for name, value in words.items():
         assert owner_secret(subscription_kind, {**primary, "token": KEY, name: value}) == KEY

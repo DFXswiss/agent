@@ -118,10 +118,13 @@ describe('a move to an organization', () => {
     expect(w.hub.puts.map((put) => put.body.use)).toEqual([nobody]);
     await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', nobody]);
+    // the user holds no login of the own sessions, which the one that comes back could become
+    w.hub.rows.delete(MINE);
     await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', nobody]);
-    // both moves send it as the mirror
-    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, nobody]);
+    // the way back names none: the hub would make it the login of the own sessions, which its sealed use refuses
+    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, undefined]);
+    expect(w.hub.rows.get(FURTHER)!.primary).toBe(false);
   });
 
   it.each([

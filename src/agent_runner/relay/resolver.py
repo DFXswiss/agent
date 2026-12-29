@@ -1,13 +1,14 @@
 """How the central executor opens the credential of a session's access order for the relay (ADR-538 section 3a,
 "Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
 
-- `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
-  cache (`credentials.cache.opened_copy`, the platform key of ADR-470 section 3), whatever name,
-  note or use the owner gave it. The same for the second agent program's family `openai` (owner decision of 2026-12-14,
-  ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
-  and open on this path exactly as the first program's, the subscription with the login's account
-  (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
-  its organization's subscription comes as `shared` (below).
+- `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential cache
+  (`credentials.cache.opened_copy`, the platform key of ADR-470 section 3), whatever name or note the owner gave it, and
+  only when its sealed use, if it has one, names the owner (`operator.serves_owner`, the check of the direct path too;
+  else `sealed_use`). The same for the second agent program's family `openai` (owner decision of 2026-12-14, ADR-538
+  section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK` and open
+  on this path exactly as the first program's, the subscription with the login's account (`provision.owner_account`,
+  which its injection sends as `chatgpt-account-id`; a login without it does not open); its organization's subscription
+  comes as `shared` (below).
 - `shared` (`subscription`) of the second program's family (ADR-1882 as amended on 2026-12-21, like the organization's
   first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, its primary or a
   further one, opened by that ID through the executor's credential cache with the organization's credential key
@@ -51,7 +52,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.credentials import cache, program_records, subscriptions
-from agent_runner.model import orders, provision
+from agent_runner.model import operator, orders, provision
 from agent_runner.model.access import upstream_anthropic, upstream_of
 from agent_runner.orgs.db import session as store_session
 from agent_runner.relay import book as books
@@ -137,10 +138,12 @@ class ExecutorResolver:
 
     async def _own(self, owner: str, kind: str) -> families.Secret | str:
         """The owner's own record of `kind` under `CK` - the first program's and the second program's (module
-        docstring): the same opening, the same refusals."""
+        docstring): the same opening, the same check of the sealed use, the same refusals."""
         try:
             # the very record the body was opened from: the relay names it with the answers it serves
             async with cache.opened_copy(self.context, owner, kind) as (record, body):
+                if not operator.serves_owner(owner, body):
+                    return orders.SEALED_USE
                 secret = provision.owner_secret(kind, body)
                 account = provision.owner_account(kind, body)
                 fields = {"owner_id": owner, "record_id": str(record["header"]["id"])}

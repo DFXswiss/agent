@@ -15,7 +15,8 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`); for a session of the second
+  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`) and its sealed use, if it has
+    one, names the owner (else `sealed_use`, `operator.serves_owner`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
     organization's or a person's released subscription, `shared`, opened on this device like the first program's,
@@ -129,11 +130,15 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
     return _served(env, desired, order)
 
 
+_OWN_REFUSED = {access.MISSING: orders.ABSENT, access.SEALED_USE: orders.SEALED_USE}
+"""The reason of a refused order `own` for what `access.owner_opened` answered; every other one is `unreadable`."""
+
+
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
     found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
     if isinstance(found, str):
-        raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
+        raise Refused(_OWN_REFUSED.get(found, orders.UNREADABLE))
     body = provision.owner_credential(
         kind=kind, secret=found.secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
     )
@@ -166,7 +171,7 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
         return await _program_org(env, desired, order, choice, family)
     found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
     if isinstance(found, str):
-        raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
+        raise Refused(_OWN_REFUSED.get(found, orders.UNREADABLE))
     body = access.own_body(env, desired, kind, found)
     # the record it opened from: another record of the owner at the same version is a new provisioning
     stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.record)
