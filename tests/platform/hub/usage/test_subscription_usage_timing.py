@@ -316,6 +316,7 @@ def test_whether_a_report_is_about_the_login_before_is_answered_among_the_kept_r
             "a version never held": bytes(64),
         }
         for name, sig in copies.items():
+            meter.desk.online(meter.low)  # each push moves the clock, all of them past its heartbeat
             body = meter.quota_body(writer.id, window("seven_day", 12), fetched=before)
             body |= {} if family is None else {"family": family}
             body |= {} if sig is None else {"read_copy": {"id": str(record), "sig": b64u_encode(sig)}}
