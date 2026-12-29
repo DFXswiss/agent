@@ -145,6 +145,9 @@ class FurtherPoller(OwnLogins):
     """Record ID -> (version, the need last reported for it without a token, when)."""
     polled: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version of its last measurement (a newer version is measured at once)."""
+    states: dict[str, subscriptions.State] = field(default_factory=dict)
+    """Record ID -> version and signature of the record of the last round: another signature at the same version is a
+    login stored again (`met`)."""
     limited: dict[str, float] = field(default_factory=dict)
     """Record ID -> the end of the wait after its last `429` (a newer version waits for it as well)."""
     unopened: dict[str, tuple[int, bool]] = field(default_factory=dict)
@@ -225,6 +228,7 @@ class FurtherPoller(OwnLogins):
                 found = [item for item in await subscriptions.cached_of(conn, owner) if not item.primary]
             for item in found:
                 seen.add(item.id)
+                self.met(item)
                 read_of.begin(self.context)
                 if now >= self.reseal_after.get(item.id, float("-inf")):
                     if await subscriptions.reseal(self.context, item):
@@ -263,6 +267,7 @@ class FurtherPoller(OwnLogins):
             self.restored,
             self.sent,
             self.polled,
+            self.states,
             self.unopened,
             self.early,
             self.spent,
@@ -274,15 +279,27 @@ class FurtherPoller(OwnLogins):
         if per_record is self.logins and known is not None:
             known[1].cancel()
 
-    def stored_again(self, item: subscriptions.Subscription, found: need.Facts) -> subscriptions.Subscription:
-        """The hub holds another login under the ID and the version of the record judged here: nothing known of the
-        former one holds for it, and it is measured at once, or once the wait after a `429` ended."""
+    def anew(self, item: subscriptions.Subscription) -> None:
+        """Another login is stored under the ID and the version of the one known here: nothing known of the former one
+        holds for it, and it is measured at once, or once the wait after a `429` ended."""
         for per_record in self.per_record():
             self.drop(item.id, per_record)
         until = self.limited.get(item.id, 0.0)
         self.records[item.id] = OwnerState(next_at=until, limited_until=until)
-        self.facts[item.id] = (item.version, found)
+        self.states[item.id] = item.state
         self.line(f"stored_again id={item.id}")
+
+    def met(self, item: subscriptions.Subscription) -> None:
+        """The cached record of this round: one of the known version with another signature was stored again (`anew`)."""
+        known = self.states.get(item.id)
+        if known is not None and known[0] == item.version and known != item.state:
+            self.anew(item)
+        self.states[item.id] = item.state
+
+    def stored_again(self, item: subscriptions.Subscription, found: need.Facts) -> subscriptions.Subscription:
+        """The hub holds another login under the ID and the version of the record judged here (`anew`)."""
+        self.anew(item)
+        self.facts[item.id] = (item.version, found)
         return item
 
     async def facts_of(self, item: subscriptions.Subscription) -> need.Facts | None:

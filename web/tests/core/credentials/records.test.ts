@@ -3,6 +3,7 @@
 // rules, put with expected_version and the stored ID, delete and the list in the `credentials` slice.
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { uuid7 } from '../../../src/core/encoding/ids';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
 import type { Sealed } from '../../../src/core/crypto/signed';
@@ -45,6 +46,12 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
   }
   return 'none';
 };
+
+/** A login of each kind, with the address of its account. */
+const NEW_LOGIN = {
+  claude_subscription: SUBSCRIPTION,
+  openai_subscription: { token: 'program-token', email: 'program@example.com' },
+} as const;
 
 describe('sealRecord', () => {
   it('builds the record of the vector byte for byte', async () => {
@@ -460,6 +467,44 @@ describe('putCredential', () => {
     expect(await putCredential(t.context, kind, body)).toBe(3);
     expect(sigs().slice(2)).toEqual([sig, undefined]);
   });
+
+  it.each(SUBSCRIPTION_KINDS)(
+    'keeps the words and the mailbox of the login a new token replaces (%s)',
+    async (kind) => {
+      const t = await credWorld();
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+      const words = { name: 'Seat', note: 'team', mailbox: MAILBOX };
+      await seed(t, kind, { ...NEW_LOGIN[kind], ...words });
+      const next = { ...NEW_LOGIN[kind], token: 'another-token', email: 'new@example.com' };
+      expect(await putCredential(t.context, kind, next)).toBe(2);
+      const stored = await openCredential(t.credKey, t.hub.records.get(kind)!.record, t.me.identity.sigPublic());
+      expect(parseJson(stored)).toEqual({ ...next, ...words });
+    },
+  );
+
+  it.each(SUBSCRIPTION_KINDS.flatMap((kind) => [[kind, false] as const, [kind, true] as const]))(
+    'never replaces another login that took the place of the one it read (%s, older hub: %s)',
+    async (kind, older) => {
+      const t = await credWorld();
+      const put = `PUT /v1/me/credentials/${kind}`;
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      const first = await seed(t, kind, NEW_LOGIN[kind]);
+      let another = first;
+      t.client.on(put, async () => {
+        // deleted, and another one stored, since it was read
+        t.hub.records.delete(kind);
+        another = await seed(t, kind, NEW_LOGIN[kind], { id: uuid7(Date.now()) });
+        throw older
+          ? new HubError('version_conflict', 409)
+          : new HubError('request_invalid', 400, { pointers: ['/record/header/id'] });
+      });
+      expect(await codeOf(() => putCredential(t.context, kind, NEW_LOGIN[kind]))).toBe('version_conflict');
+      expect(another.header.id).not.toBe(first.header.id);
+      expect(t.hub.records.get(kind)!.record).toEqual(another);
+      expect(t.client.of(put)).toHaveLength(1);
+    },
+  );
 
   it('retries once after a version conflict or a stale epoch', async () => {
     const t = await credWorld();

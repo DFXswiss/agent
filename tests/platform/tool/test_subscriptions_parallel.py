@@ -16,8 +16,11 @@ import pytest
 
 from agent_platform import devicereq, subscriptions
 from agent_platform.account import Account
+from agent_platform.credentials import put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
+from agent_runner.crypto.credential import open_credential
+from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -189,11 +192,15 @@ def test_a_login_the_device_did_not_store_names_the_own_account_only_for_a_store
     tool: Tool, hub: HubFake, account: User, program: Program
 ) -> None:
     parallel_device(tool, hub, account)
-    relay(hub).script[program.request] = [[({"step": "failed", "code": "token_invalid"}, True)]] * 2
-    held = add(hub, account.id, sealed(hub, account, login_of(program.kind), kind=program.kind))
-    again = tool.run("subscriptions", "login", "--id", held, "--wait", "5")[1]
+    relay(hub).script[program.request] = [[({"step": "failed", "code": "token_invalid"}, True)]] * 3
+    login = {**login_of(program.kind), "mailbox": BOX}
+    held = add(hub, account.id, sealed(hub, account, login, kind=program.kind))
+    again = tool.run("subscriptions", "login", "--id", held, "--automatic", "--wait", "5")[1]
+    # the device compares only an automatic login with the account the record had
+    manual = tool.run("subscriptions", "login", "--id", held, "--wait", "5")[1]
     new = tool.run("subscriptions", "add", *program.flag, "--name", "x", "--wait", "5")[1]
-    assert [found["reason"] for found in (again, new)] == ["login_not_stored", "login_not_usable"]
+    reasons = [found["reason"] for found in (again, manual, new)]
+    assert reasons == ["login_not_stored", "login_not_usable", "login_not_usable"]
 
 
 @pytest.mark.parametrize(("refusal", "code"), [("not_found", "not_found"), ("forbidden", "hub_refused")])
@@ -679,3 +686,58 @@ def test_the_relayed_picture_is_shown_only_when_it_verifies(
     assert devicereq.picture(account_, pictured, {"frame": 1, "envelope": {}}) is None  # only a login has one
     for item in (None, "junk", {"frame": 1}, {"frame": 1, "envelope": {"header": {}}}):
         assert devicereq.picture(account_, prepared, item) is None, item
+
+
+def _open_account(tool: Tool) -> Account:
+    return Account.open(Home.from_env(tool.env))
+
+
+@BOTH
+def test_a_new_token_keeps_the_words_and_the_mailbox_of_the_login_it_replaces(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    kind = program.kind
+    old = {**login_of(kind), "name": "Seat", "note": "team", "mailbox": BOX}
+    hub.credentials[(account.id, kind)] = {"record": sealed(hub, account, old, kind=kind), "version": 1}
+    new = {**login_of(kind), "token": "another-token", "email": "new@example.com"}
+    user = _open_account(tool)
+    try:
+        assert put_record(user, kind, dict(new))["version"] == 2
+    finally:
+        user.close()
+    record = hub.credentials[(account.id, kind)]["record"]
+    assert parse_json(open_credential(account.cred_keys[1], record, account.identity.sig_public())) == {
+        **new,
+        "name": "Seat",
+        "note": "team",
+        "mailbox": BOX,
+    }
+
+
+@BOTH
+@pytest.mark.parametrize("older", [False, True])
+def test_a_new_token_never_replaces_another_login_that_took_the_place(
+    tool: Tool, hub: HubFake, account: User, program: Program, older: bool
+) -> None:
+    """The login that was read is deleted and another one stored before the write. The hub refuses it at the ID and the
+    tool does not ask again; a hub that compares the version first is asked once more, and the tool finds another ID."""
+    kind = program.kind
+    slot = (account.id, kind)
+    hub.credentials[slot] = {"record": sealed(hub, account, login_of(kind), kind=kind), "version": 1}
+    another = {"record": sealed(hub, account, {**login_of(kind), "name": "another"}, kind=kind), "version": 1}
+    puts: list[int] = []
+
+    def replaced(_body: Any, _request: Any) -> tuple[int, Any] | None:
+        puts.append(1)
+        hub.credentials[slot] = another
+        return (409, {"error": "version_conflict", "detail": {"expected": 1}}) if older else None
+
+    hub.hooks[("PUT", f"/v1/me/credentials/{kind}")] = replaced
+    user = _open_account(tool)
+    try:
+        with pytest.raises(PlatformError) as refused:
+            put_record(user, kind, {**login_of(kind), "token": "another-token", "email": "new@example.com"})
+    finally:
+        user.close()
+    assert refused.value.fields["hub_error"] == ("version_conflict" if older else "request_invalid")
+    assert (len(puts), hub.credentials[slot]) == (1, another)

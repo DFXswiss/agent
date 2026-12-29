@@ -150,13 +150,11 @@ def test_replace_repeat_and_conflicts(desk: Desk) -> None:
     record_id = first["header"]["id"]
     second = record(desk, owner, [central], version=2, record_id=record_id)
     assert error(put(owner, second, 0))[1] == "request_invalid"  # version must be expected + 1
-    stale = record(desk, owner, [central], version=1)
+    stale = record(desk, owner, [central], version=1, record_id=record_id)
     assert error(put(owner, stale, 0)) == (409, "version_conflict", {"expected": 1})
-    assert error(put(owner, record(desk, owner, [central], version=2), 1)) == (
-        400,
-        "request_invalid",
-        {"pointers": ["/record/header/id"]},
-    )
+    for expected in (0, 1):  # another record is refused at its ID whatever version it expects
+        another = record(desk, owner, [central], version=expected + 1)
+        assert error(put(owner, another, expected)) == (400, "request_invalid", {"pointers": ["/record/header/id"]})
     assert put(owner, second, 1).json() == {"version": 2}
     assert [(row[1], row[2]) for row in rows(desk, owner)] == [(KIND, 2)]
     # the replaced version stays in the row history, without its ciphertext (E-66)

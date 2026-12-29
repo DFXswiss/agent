@@ -164,7 +164,7 @@ def test_a_write_on_an_older_version_names_the_present_one(desk: Desk) -> None:
     late = desk.put(hosted, desk.record(writer, STATE, version=2, record_id=record_id), 1)
     assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 2}})
     fresh = desk.put(hosted, desk.record(writer, STATE), 0)
-    assert (fresh.status_code, fresh.json()["detail"]) == (409, {"expected": 2})
+    assert (fresh.status_code, fresh.json()["detail"]) == (400, {"pointers": ["/record/header/id"]})
     assert writer.browser.get(f"/v1/me/credentials/{STATE}").json() == {"record": stored}
 
 

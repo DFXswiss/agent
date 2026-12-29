@@ -263,12 +263,7 @@ export async function listModelCredentials(context: RequestsContext): Promise<Mo
   return { credentials, executors: body.executors as ListedExecutor[] };
 }
 
-async function putOnce(
-  context: RequestsContext,
-  kind: ModelKind,
-  body: unknown,
-  read: ReadFirst,
-): Promise<number> {
+async function putOnce(context: RequestsContext, kind: ModelKind, body: unknown, read: ReadFirst): Promise<number> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const listed = await listModelCredentials(context);

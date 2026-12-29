@@ -39,9 +39,9 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 
 The cache never goes back to an older version of a record (the upsert keeps a newer row); the exceptions are
 `replace`, where another record - another ID, also at a lower version - takes the place of the cached one, and only
-under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind a
-transfer moves between owners (`ORG_KINDS`), a fetched or written record of another ID than the cached one, which takes
-its place under the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
+under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a
+subscription of either kind, a fetched or written record of another ID than the cached one, which takes its place under
+the cached row's lock (`fetch`, `_written`; ADR-1882 amendment): another record of the owner's kind, not
 an older version of the same one. A fetch whose caller names the cached record as `gone` replaces it by the same step.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
@@ -79,6 +79,7 @@ from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key, newest_held
 from agent_runner.sessions.records import time_text
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
@@ -313,11 +314,11 @@ async def send_expecting(
 
 
 async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
-    """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `ORG_KINDS` a cached
-    record under another ID (one this device missed the move or deletion of) gives way to it in the same transaction,
+    """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a subscription of either kind
+    a cached record under another ID (one this device missed the move or deletion of) gives way to it in the same transaction,
     as a fetched one does (`fetch`); else the upsert's guard by version."""
     async with session(context.pool) as conn, conn.transaction():
-        if kind in ORG_KINDS:
+        if kind in SUBSCRIPTION_KINDS:
             await conn.execute(
                 "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
                 " AND record->'header'->>'id' IS DISTINCT FROM %s",
@@ -419,8 +420,8 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
     The version guard holds for one record: a fetched record of the cached record's ID that is older is refused
-    (`version_conflict`, no rollback). For a kind a transfer moves between owners (`ORG_KINDS`, the subscription login
-    of the second program), a verified record under **another ID** is another record of the owner's kind - the cached
+    (`version_conflict`, no rollback). For a subscription of either kind, which its owner deletes and creates anew and
+    a transfer moves between owners, a verified record under **another ID** is another record of the owner's kind - the cached
     one was moved away or deleted and this device missed its `404` (a move of the organization's login back and another
     login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
     under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
@@ -465,7 +466,11 @@ async def _fetched(
                 (owner, kind),
             )
             current = await cur.fetchone()
-            if current is not None and current[1] != header["id"] and (kind in ORG_KINDS or current[1] == gone):
+            if (
+                current is not None
+                and current[1] != header["id"]
+                and (kind in SUBSCRIPTION_KINDS or current[1] == gone)
+            ):
                 await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
                 _line(context, f"record_changed owner={owner} kind={kind} version={version}")
             elif current is not None and int(current[0]) > version:

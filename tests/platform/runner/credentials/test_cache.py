@@ -16,7 +16,7 @@ from agent_runner.credentials.reconcile import STEPS
 from agent_runner.orgs import audit
 from agent_runner.reconcile.wire import ResponseInvalid
 from agent_runner.sync.http import HubRefusal
-from tests.platform.kind_cases import KINDS
+from tests.platform.kind_cases import KINDS, body_of, each_kind
 
 from .kit import ALICE, BOB, Env, github_body, kit_env, make_record, pid, seal_request
 
@@ -382,5 +382,40 @@ def test_the_cache_never_goes_back_to_an_older_version(store_dsn: str) -> None:
             await cache._store(conn, ALICE, "github", 3, newer)
             await cache._store(conn, ALICE, "github", 2, older)  # a concurrent, slower fetch
         assert [row[2] for row in await env.cache_rows()] == [3]
+
+    run(store_dsn, body)
+
+
+@each_kind()
+@pytest.mark.parametrize("older", [False, True])
+def test_put_never_replaces_another_record_that_took_the_place_of_the_one_it_read(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, older: bool
+) -> None:
+    """The login was made for the record read first. The owner deletes it and stores another one before the write: the
+    hub refuses at the ID and the device does not ask again. A hub from before that comparison answers with the version
+    first; the device reads the slot again, finds another ID and writes nothing."""
+
+    async def body(env: Env) -> None:
+        request_id = env.hub.add_request(seal_request("claude.login", {}))
+        await env.add_ck()
+        slot = (ALICE, subscription_kind)
+        fields = {**body_of(subscription_kind), "email": "seat@example.com"}
+        env.hub.records[slot] = make_record(fields, kind=subscription_kind)
+        another = make_record({**fields, "name": "another"}, kind=subscription_kind)
+        read = cache.current_slot
+
+        async def replaced(*args: Any) -> Any:
+            found = await read(*args)
+            env.hub.records[slot] = another
+            return found
+
+        monkeypatch.setattr(cache, "current_slot", replaced)
+        if older:
+            env.hub.put_refusals.append((409, {"error": "version_conflict", "detail": {"expected": 1}}))
+        with pytest.raises(CredentialUnavailable) as refused:
+            await cache.put(env.context, ALICE, subscription_kind, fields, request_id)
+        assert (refused.value.reason, refused.value.code) == ("refused", cache.ANOTHER_RECORD)
+        assert env.hub.records[slot] == another
+        assert len([r for r in env.hub.requests if r.method == "PUT"]) == 1
 
     run(store_dsn, body)

@@ -29,7 +29,7 @@ from agent_runner.sessions.records import time_text
 
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
-from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses
+from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses, seal_request
 from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
@@ -868,5 +868,36 @@ def test_the_relay_opens_a_persons_released_record_by_its_sealed_use(store_dsn: 
             assert await given(other) == orders.SEALED_USE
             assert isinstance(await given(primary), str)
             assert isinstance(await given(uuid7()), str)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_a_manual_login_over_an_unreadable_primary_record_keeps_the_words_of_the_one_in_its_place(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, opens: bool
+) -> None:
+    """The primary record does not verify, so the login replaces it as it is. The owner stored a new one with a mailbox
+    under the same ID and version meanwhile: the record the write names is the one whose words it carries. One that
+    does not open keeps none."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary = hub.add(login("broken"), owner=ALICE, kind=PROGRAM_KIND, primary=True, author="bob")
+        read = cache.fetch
+
+        async def fetch(context: Any, owner: str, kind: str) -> Any:
+            try:
+                return await read(context, owner, kind)
+            finally:
+                if opens:
+                    words = login("new", name="Seat", mailbox=MAILBOX)
+                    hub.add(words, owner=ALICE, kind=PROGRAM_KIND, primary=True, record_id=primary)
+
+        monkeypatch.setattr(cache, "fetch", fetch)
+        request_id = env.hub.add_request(seal_request("program.login", {}))
+        assert await program_records.store_login(env.context, ALICE, None, login("again"), request_id) == 2
+        hub.served[primary].record = env.hub.records[(ALICE, PROGRAM_KIND)]
+        stored = hub.opened(primary)
+        assert (stored["token"], stored.get("name")) == ("again", "Seat" if opens else None)
+        assert stored.get("mailbox") == (MAILBOX if opens else None)
 
     run(store_dsn, body)

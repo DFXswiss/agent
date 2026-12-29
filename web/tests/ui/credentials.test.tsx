@@ -1091,21 +1091,36 @@ describe('the second agent program’s login on a device', () => {
     else expect(automatic).toBeDisabled();
   });
 
-  it.each([
-    [true, 'own account'],
-    [false, 'the account you want to add'],
-  ])('names the way after a login the device did not store (stored: %s)', async (held, words) => {
-    const t = await programWorld();
-    const d = device(t);
-    if (held) await seed(t, 'openai_subscription', PROGRAM_LOGIN);
-    credentialsPage(t);
-    if (held) await screen.findByTestId('credentials.item.openai_subscription');
-    fireEvent.click(await screen.findByTestId('openai-login.connect'));
-    fireEvent.click(await screen.findByTestId('openai-login.start'));
-    await screen.findByTestId('openai-login.waiting');
-    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
-    expect(await screen.findByTestId('openai-login.failed')).toHaveTextContent(words);
-  });
+  // only an automatic login of a stored record is compared with the account it had
+  it.each(
+    [
+      ['openai_subscription', 'openai-login', PROGRAM_LOGIN] as const,
+      ['claude_subscription', 'claude', SUBSCRIPTION] as const,
+    ].flatMap(([kind, id, login]) => [
+      [kind, true, 'automatic', 'own account', id, login] as const,
+      [kind, true, 'manual', 'the account you want to add', id, login] as const,
+      [kind, false, 'automatic', 'the account you want to add', id, login] as const,
+    ]),
+  )(
+    'names the way after a login the device did not store (%s, stored: %s, %s)',
+    async (kind, held, mode, words, id, login) => {
+      const t = await programWorld();
+      const d = device(t);
+      await seed(t, 'mailbox', MAILBOX);
+      if (held) await seed(t, kind, login);
+      credentialsPage(t);
+      await screen.findByTestId('credentials.item.mailbox');
+      if (held) await screen.findByTestId(`credentials.item.${kind}`);
+      fireEvent.click(await screen.findByTestId(`${id}.connect`));
+      fireEvent.click(await screen.findByTestId(`${id}.mode.${mode}`));
+      const email = screen.queryByTestId(`${id}.email`);
+      if (email !== null) fireEvent.change(email, { target: { value: 'seat@example.com' } });
+      fireEvent.click(await screen.findByTestId(`${id}.start`));
+      await screen.findByTestId(`${id}.waiting`);
+      await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+      expect(await screen.findByTestId(`${id}.failed`)).toHaveTextContent(words);
+    },
+  );
 
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {
     const t = await programWorld();

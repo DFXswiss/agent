@@ -76,8 +76,9 @@ FAILURE_CODES = frozenset(
     }
 )
 NOT_STORED, NOT_USABLE = "login_not_stored", "login_not_usable"
-"""The reasons of a login that ended with `token_invalid`: of the automatic one of a stored subscription (`stored` of the
-prepared request), whose own account alone is taken, and of any other login, also one followed by its request alone."""
+"""The reasons of a login that ended with `token_invalid`: of the automatic one of a stored subscription (`stored` of
+the prepared request), whose own account alone is taken, and of any other login, also one followed by its request
+alone."""
 REQUEST_FAILED = "request_failed"
 REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
