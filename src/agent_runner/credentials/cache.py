@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -720,11 +720,12 @@ async def _passed_by(context: Any, conn: AsyncConnection[Any], record: Mapping[s
     when it was signed later, by a clock that is ahead of the one that withdrew a release, and also when a cache still
     holds the login of the answer. So it takes the place of none and begins no generation, and the record is read again
     with the next reconcile, both ways (`unread`, `owed`). The same for any answer of a fetch that began before this
-    device learnt that the record is gone (`dropped`)."""
+    device learnt that the record is gone (`dropped`, `unlisted`)."""
     record_id, header = _generation_id(record), record["header"]
     if record_id is None:
         return False
-    if _dropped(context).get((record_id, str(header["kind"])), 0) <= asked.order:
+    gone = _dropped(context).get((record_id, str(header["kind"])), 0) > asked.order
+    if not gone and not unlisted(context, record, asked):
         if not settled_after(context, record_id, str(header["kind"]), asked):
             return False
         known = await _known(conn, record_id, str(header["kind"]))
@@ -987,6 +988,11 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
         return None
+    if unlisted(context, record, asked):  # the list came while the transaction ended, so its reader saw no copy
+        unread(context).add(owner)
+        await purge(context, owner, kind, record_id=str(record["header"]["id"]))
+        _line(context, f"record_refused owner={owner} kind={kind} code=version_conflict")
+        raise RecordRefused("version_conflict")
     await _stored(context, owner, kind)
     return record
 
@@ -1143,6 +1149,35 @@ def dropped(context: Any, record_id: str, kind: str) -> None:
     (`_passed_by`). Before its copies are deleted, or in that very transaction: both take the record's lock, so an
     answer is either cached by then and deleted, or it is judged with this in mind."""
     _dropped(context)[record_id, kind] = asking(context).order
+
+
+LISTED = "credentials_listed"
+
+
+def _lists(context: Any) -> dict[tuple[str, str], tuple[int, frozenset[str]]]:
+    """`(owner, kind)` -> the last list of the owner's records the hub answered: its place among the fetches
+    (`Asked.order`), taken when the answer came, and the IDs it names."""
+    found = getattr(context, LISTED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, LISTED, found)
+    return cast(dict[tuple[str, str], tuple[int, frozenset[str]]], found)
+
+
+def listed(context: Any, owner: str, kind: str, ids: Iterable[str]) -> None:
+    """The hub answered now that the owner's records of `kind` are exactly `ids`. Before the caches are looked at for
+    what the list no longer names: a record that is being read is in none of them yet (`unlisted`)."""
+    _lists(context)[owner, kind] = asking(context).order, frozenset(ids)
+
+
+def unlisted(context: Any, record: Mapping[str, Any], asked: Asked) -> bool:
+    """A list of the owner that came after the fetch `asked` began does not name the subscription `record`: the answer
+    may be from before its deletion. One stored after the list was made is refused as well and costs one more read.
+    Asked before the answer is cached (`_passed_by`) and once more when it is, outside the lock of the fetch: whoever
+    judged a list that came in between did not see the copy, so the fetch purges it, with the listeners of a purge."""
+    header = record["header"]
+    order, ids = _lists(context).get((str(header["owner"]), str(header["kind"])), (0, frozenset[str]()))
+    return order > asked.order and str(header["id"]) not in ids
 
 
 def _verified(context: Any) -> dict[tuple[str, str], int]:

@@ -757,7 +757,8 @@ def subscriptions(
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when one
     device of `org` could open it: the same device serves the organization that offers it, announced the feature it
     needs, is a platform device where the operator's pool alone releases it, is of the kind the record verifies for and
-    opens its owner's credentials (`_opened`). `private` is then the switch
+    opens its owner's credentials (`_opened`); for a pinned walk only while it holds a login, as the decision leaves out
+    one its owner logged out of (`agent_hub.credentials.records.with_login`). `private` is then the switch
     of the view's configuration alone: the rule itself reads whether `org` is private, and serves the organizations some
     device of it acts in (`shared.serving`)."""
     wanted = None if devices is None else [str(device) for device in devices]
@@ -851,6 +852,7 @@ def _ordinary(
     """`subscriptions` by the walk of every session, for `devices` (None: a view that knows no device). `alone`: there
     are no other candidates to judge these by; beside devices where an organization serves a hosted orchestrator, an own
     subscription that serves no session counts for nothing."""
+    from agent_hub.credentials.records import with_login  # noqa: PLC0415 - its imports reach the scheduler
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     kinds = {str(row[0]) for row in connection.execute(_OWN, (asked.owner, [walk.own_kind, OWN_API_KEY])).fetchall()}
@@ -880,6 +882,9 @@ def _ordinary(
     records = judged.records
     if devices is None:
         records = _opened(connection, asked, judged, union)
+        if walk.pinned is not None:  # it has no paid access behind them (`agent_hub.models.access.Scope.unpaid`)
+            logins = with_login(connection, {UUID(record.id) for record in records})
+            records = [record for record in records if UUID(record.id) in logins]
     if not serves and (not alone or devices is None or records or held):
         own = None
     by_device = None if devices is None else _by_device(connection, asked.org, judged, devices, served)

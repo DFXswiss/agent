@@ -131,26 +131,9 @@ class Scene:
 
         self.hub.hooks[("GET", f"/v1/workgroups/{self.wg}/merge-requests")] = moved
 
-    def managers(self, people: list[str] | None, *, can_manage: bool = False, ended: list[str] | None = None) -> None:
-        """The organization's merge managers as the hub lists them (`GET /v1/orgs/{org}/merge-managers`): the live
-        `people` and the `ended` ones (the hub lists both); None: the list cannot be read."""
-        path = ("GET", f"/v1/orgs/{self.org}/merge-managers")
-        if people is None:
-            self.hub.hooks[path] = lambda body, req: (403, {"error": "forbidden"})
-            return
-        rows = [manager(person) for person in people] + [manager(person, ended=True) for person in ended or []]
-        listed = {"managers": rows, "cut": False, "can_manage": can_manage}
-        self.hub.hooks[path] = lambda body, req: (200, listed)
-
     def no_grant(self, number: int = 42) -> None:
         """The hub refuses the request of `number` for a missing merge grant (ADR-1660 section 2)."""
         self.refusals[number] = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
-
-
-def manager(person: str, *, ended: bool = False) -> dict[str, Any]:
-    """A merge manager as the hub lists it; an ended one names who ended it and when (never deleted)."""
-    end = {"ended_by": uuid7(), "ended_at": TIME} if ended else {"ended_by": None, "ended_at": None}
-    return {"id": uuid7(), "person_id": person, "set_by": uuid7(), "set_at": TIME, **end}
 
 
 @pytest.fixture
@@ -482,78 +465,55 @@ def codes(found: dict[str, Any]) -> list[str]:
 
 
 def test_the_incident_the_hubs_no_grant_comes_with_its_supported_provisioning(tool: Tool, scene: Scene) -> None:
-    """The hub's state of the incident: it refuses `no_grant` and lists no live merge manager, the caller manages
-    none. The tool asked once, judged nothing itself, and names both supported steps, an admin's appointment first,
-    with the exact organization, workgroup, person, repository and base; it writes nothing else."""
+    """The hub refuses `no_grant`: the tool asked once, judged nothing itself, and names the one supported step with the
+    exact workgroup, person, repository and base; it reads no merge manager and writes nothing else. Red on the old
+    state: it named an admin's appointment of a merge manager first (ADR-1660, amendment of 2026-12-29)."""
     scene.keep(row())
     scene.no_grant()
-    scene.managers([], can_manage=False)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], codes(found)) == ("blocked", ["no_grant"])
     assert len(scene.posted()) == 1  # the hub decided the refusal
     [remedy] = found["remediation"]
-    assert (remedy["missing"], remedy["can_manage"], remedy["managers"]) == ("merge_grant", False, [])
-    assert [step["command"] for step in remedy["steps"]] == [
-        f"agent-platform merge manager-set --org {scene.org} --person <user_id>",
-        f"agent-platform merge grant-set --wg {scene.wg} --person {scene.me} --repo dfxswiss/agent --base develop",
-    ]
+    who = "an admin or a merge manager of the organization grants it (never a session)"
+    command = f"agent-platform merge grant-set --wg {scene.wg} --person {scene.me} --repo dfxswiss/agent --base develop"
+    assert remedy == {
+        "missing": "merge_grant",
+        "org_id": scene.org,
+        "wg_id": scene.wg,
+        "person_id": scene.me,
+        "repo": "dfxswiss/agent",
+        "base": "develop",
+        "steps": [{"who": who, "command": command}],
+    }
     assert found["lines"][1] == "  - no_grant: No merge grant covers you, this repository and this base."
-    assert found["lines"][2].startswith("  > an admin of the organization appoints a merge manager (never a session):")
+    assert found["lines"][2] == f"  > {who}: {command}"
+    assert not any("merge-managers" in r.path for r in scene.hub.requests)
     writes = [r.path for r in scene.hub.requests if r.method != "GET" and "merge" in r.path]
     assert writes == [f"/v1/workgroups/{scene.wg}/merge-requests"]  # no grant, no manager: only the request
     assert all(r.path.startswith("/v1/") for r in scene.hub.requests)  # never GitHub
 
 
-def test_with_a_merge_manager_only_the_grant_step_is_shown(tool: Tool, scene: Scene) -> None:
+@pytest.mark.parametrize(("code", "named"), [("not_mergeable", True), ("conflict", False)])
+def test_the_persons_own_way_is_named_where_github_holds_the_merge(
+    tool: Tool, scene: Scene, code: str, named: bool
+) -> None:
+    """GitHub holds a pull request for a missing approval as well (`not_mergeable`), which the person may pass over
+    where GitHub lets them (ADR-3726); a conflict nobody passes over. Red on the old state: neither named it."""
     scene.keep(row())
-    scene.no_grant()
-    boss = uuid7()
-    scene.managers([boss])
+    blockers = [{"code": code, "text": "x"}]
+    scene.answers[42] = [{"state": "refused", "reason": "assessment_failed", "blockers": blockers}]
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
-    [remedy] = found["remediation"]
-    assert remedy["managers"] == [boss]
-    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
+    assert (found["outcome"], codes(found)) == ("blocked", [code])
+    way = found.get("own_way")
+    assert (None if way is None else way["command"]) == (
+        f"agent-platform pr merge {REPO}#42 --own-account" if named else None
+    )
 
 
-def test_an_ended_manager_is_no_manager(tool: Tool, scene: Scene) -> None:
-    """The hub lists ended managers as well: an organization whose only manager was ended needs an admin's
-    appointment first, and only a live manager makes the grant step the only one."""
+def test_no_other_refusal_and_no_ask_without_a_refusal_names_a_step(tool: Tool, scene: Scene) -> None:
+    """The step follows only the hub's own `no_grant`: another refusal carries none, and a request the hub took reads
+    nothing for it - the tool keeps no authorization check of its own."""
     scene.keep(row())
-    scene.no_grant()
-    scene.managers([], ended=[uuid7()])
-    [remedy] = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]["remediation"]
-    assert remedy["managers"] == []
-    assert remedy["steps"][0]["who"] == "an admin of the organization appoints a merge manager (never a session)"
-    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == [
-        "agent-platform merge manager-set",
-        "agent-platform merge grant-set",
-    ]
-    live = uuid7()
-    scene.managers([live], ended=[uuid7()])
-    [remedy] = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]["remediation"]
-    assert remedy["managers"] == [live]
-    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
-
-
-def test_an_unreadable_managers_list_shows_both_steps_conditionally(tool: Tool, scene: Scene) -> None:
-    scene.keep(row())
-    scene.no_grant()
-    scene.managers(None)
-    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
-    [remedy] = found["remediation"]
-    assert (remedy["managers"], remedy["can_manage"]) == (None, None)
-    assert remedy["steps"][0]["who"].endswith(", if the organization has none")
-    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == [
-        "agent-platform merge manager-set",
-        "agent-platform merge grant-set",
-    ]
-
-
-def test_no_other_refusal_and_no_ask_without_a_refusal_reads_the_managers(tool: Tool, scene: Scene) -> None:
-    """The steps follow only the hub's own `no_grant`: another refusal carries none, and a request the hub took reads
-    nothing for them - the tool keeps no authorization check of its own."""
-    scene.keep(row())
-    scene.managers([])
     scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "frozen"}})
     frozen = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (codes(frozen), frozen.get("remediation")) == (["frozen"], None)
@@ -594,19 +554,16 @@ def test_a_merge_whose_hub_row_cannot_be_read_is_not_verified(tool: Tool, scene:
     assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
 
 
-def test_two_refusals_of_one_command_read_the_managers_once(tool: Tool, scene: Scene) -> None:
+def test_every_refusal_of_one_command_names_its_step(tool: Tool, scene: Scene) -> None:
     for number in (1, 2):
         scene.keep(row(number))
         scene.no_grant(number)
-    scene.managers([])
     found = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
     assert [(r["pull"], codes(r)) for r in found["blocked"]] == [
         ("dfxswiss/agent#1", ["no_grant"]),
         ("dfxswiss/agent#2", ["no_grant"]),
     ]
-    assert all(len(r["remediation"][0]["steps"]) == 2 for r in found["blocked"])
-    reads = [r.path for r in scene.hub.requests if r.method == "GET" and r.path.endswith("/merge-managers")]
-    assert reads == [f"/v1/orgs/{scene.org}/merge-managers"]
+    assert all(len(r["remediation"][0]["steps"]) == 1 for r in found["blocked"])
 
 
 def test_a_row_merged_at_another_head_is_never_verified(tool: Tool, scene: Scene) -> None:

@@ -84,6 +84,9 @@ export const REASONS = [
   'github_refused',
   // ADR-1759 section 3: GitHub refused a merge that changes a workflow file for the missing `workflows` permission
   'workflows_permission_missing',
+  // KONZEPT E-93: a refusal that may hide a merge waits for the hub's own facts, then ends refused or failed
+  'merge_unconfirmed',
+  'merge_unconfirmed_workflows',
   'not_found',
   'attempts_exhausted',
   'cancelled',
@@ -240,8 +243,8 @@ export function isMergeGrant(value: unknown): value is MergeGrant {
 }
 
 /** The merge freeze of an organization (ADR-1660 section 6): on or off, who set it and when; it holds no text.
- *  `can_manage`: whether the reader is a merge manager who may set it (the hub's answer; absent on a hub before the
- *  merge-manager right). */
+ *  `can_manage`: whether the reader may set it, an admin or a merge manager (the hub's answer; absent on a hub
+ *  before the merge-manager right). */
 export interface MergeFreeze {
   readonly frozen: boolean;
   readonly set_by: string | null;
@@ -257,8 +260,8 @@ export function isMergeFreeze(value: unknown): value is MergeFreeze {
   return orNull(value.set_by ?? null, isId) && orNull(value.set_at ?? null, isTime) && isCanManage(value.can_manage);
 }
 
-/** A merge manager of an organization: a person who sets merge grants and the freeze, a dedicated right an admin
- *  gives and ends (the owner's decision of 2026-12-18, amending ADR-1660); ended, never deleted. */
+/** A merge manager of an organization: a person who sets merge grants and the freeze beside its admins, a right
+ *  an admin gives and ends (the owner's decision of 2026-12-18, amending ADR-1660); ended, never deleted. */
 export interface MergeManager {
   readonly id: string;
   readonly person_id: string;

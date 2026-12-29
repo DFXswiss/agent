@@ -702,6 +702,8 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    `checks` is `success` only when every check run and status of the head and of GitHub's merge commit ran and concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
    Skipped, neutral, cancelled and every other conclusion fail, except the documented skips, which are left out (`documented_skip`).
    Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957, plus the placeholder of a matrix job that never expanded.
+   Since 2026-12-29 such a run is left out also when GitHub links it only to another pull request, for example one stacked on this branch, because its check run stands at the same head.
+   A required workflow still needs a run that GitHub does not link only to others.
    A head with nothing but such runs and the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
    Workflow runs that do not read keep `checks` `failure`.
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.

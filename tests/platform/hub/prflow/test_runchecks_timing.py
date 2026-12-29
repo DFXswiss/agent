@@ -2,7 +2,8 @@
 each single call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes: `PULLS` open pull requests and
 `CLOSED` closed ones with `RUNS` dispatched runs on every head. Beside it `hub.core_run_check` holds the check run of
 one run of every head, of which `FOLLOWED` still say that their run goes, and the mirror two check runs of the App on
-each with their stored deliveries, of which those of the newest twice `FOLLOWED` heads have not ended.
+each with their stored deliveries, of which those of the newest twice `FOLLOWED` heads have not ended, and `WAITING`
+entries of the light checks that wait for good.
 
 Measured, each call and never an average: a page of the open pull requests (`_PAGE`), the runs without a check run of a
 page (`_NEW`), the core repositories (`_REPOS`), the check runs to follow (`_OPEN`, by `core_run_check_open`), the late
@@ -27,6 +28,9 @@ from tests.platform.hub.quiet import quiet
 
 FOLLOWED = 500
 """Check runs that say their run goes: more than run at once in all core repositories together."""
+WAITING = 50_000
+"""Entries of the light checks that stay `queued` for good, those of heads pushed over: the read of all of them took
+over 100 ms from 15,000 on (review of #3794)."""
 
 
 def _shown(owner: psycopg.Connection[Any], repo: Any, clock: FixedClock) -> None:
@@ -58,6 +62,30 @@ def _shown(owner: psycopg.Connection[Any], repo: Any, clock: FixedClock) -> None
         """ convert_to('{"check_run": {"output": "' || repeat(md5(c.id::text), 300) || '", "external_id": "' ||"""
         """ (c.id / 10 * 10 + 1) || ':1"}}', 'UTF8') AS body) b""",
         (now,),
+    )
+    # the entries of heads pushed over, which wait for good, each with its stored delivery
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " posted_at, form, check_run_id) SELECT %s, " + SHA + ", %s, n, '{ci.yml}', 'pending', 'the start is due',"
+        " 'https://hub.invented.example/p', %s, 'check_run', n"
+        " FROM generate_series(1000001, 1000000 + %s::integer) AS n",
+        (repo, ORG, now, WAITING),
+    )
+    owner.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+        " received_at) SELECT 20000000 + n, 'invented-w' || n, gen_random_uuid(), 'check_run', '{}', b.body,"
+        " octet_length(b.body), sha256(b.body), %s FROM generate_series(1000001, 1000000 + %s::integer) AS n"
+        " CROSS JOIN LATERAL (SELECT"
+        """ convert_to('{"check_run": {"output": "' || repeat(md5(n::text), 300) || '"}}', 'UTF8') AS body) b""",
+        (now, WAITING),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+        " conclusion, owner, fact_digest, seq, as_of, written_at, source) SELECT n, 70, " + SHA + ", %s, n, %s,"
+        " 'dfx-agent', 'queued', NULL, 'invented-org', sha256(n::text::bytea), 20000000 + n,"
+        " %s + (n - 1000000) * interval '1 second', %s, 'delivery'"
+        " FROM generate_series(1000001, 1000000 + %s::integer) AS n",
+        (cistatus.CONTEXT, display.app()[0], now, now, WAITING),
     )
 
 
@@ -99,18 +127,18 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     owner.execute(
         "UPDATE hub.core_run_check SET failure = 'no_end', conclusion = 'cancelled' WHERE state = 'completed'"
         " AND run_id <= %s",
-        (runchecks.SCAN * 10 + 1,),
+        (runchecks.LATE_SCAN * 10 + 1,),
     )
     owner.execute("ANALYZE hub.core_run_check")
     for label, run in (("first", 10), ("middle", (PULLS + CLOSED) * 5)):  # the first check run is of the run 11
-        window = {"repo": repo, "run": run, "limit": runchecks.SCAN, "now": now}
-        assert fetched(runchecks._WINDOW, window) == [(repo, run + (runchecks.SCAN - 1) * 10 + 1)]
+        window = {"repo": repo, "run": run, "limit": runchecks.LATE_SCAN, "now": now}
+        assert fetched(runchecks._WINDOW, window) == [(repo, run + (runchecks.LATE_SCAN - 1) * 10 + 1)]
         for statement in (runchecks._WINDOW, runchecks._LATE):
             plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + statement, window).fetchall())
             assert "core_run_check_pkey" in plan
         _each_call(f"end of the {label} window", lambda window=window: fetched(runchecks._WINDOW, window))  # type: ignore[misc]
         # every check run of the first window waits for its late end, the worst there is
-        assert len(fetched(runchecks._LATE, window)) == (runchecks.SCAN if label == "first" else 0)
+        assert len(fetched(runchecks._LATE, window)) == (runchecks.LATE_SCAN if label == "first" else 0)
         _each_call(f"late ends of the {label} window", lambda window=window: fetched(runchecks._LATE, window))  # type: ignore[misc]
 
     orphan = {"repository": 70, "owner": "invented-org", "sha": f"{7:040x}", "name": "ci", "repo": repo}
@@ -118,10 +146,19 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     assert fetched(checkrun.ORPHAN, orphan) == [(72, True)]
     _each_call("the check run of an unclear creation", lambda: fetched(checkrun.ORPHAN, orphan))
 
-    stray = {"app": display.app()[0], "light": cistatus.CONTEXT, "own": display.OWN_PREFIX, "limit": runchecks.PAGE}
-    stray |= {"settled": now, "tried": []}
-    assert len(fetched(runchecks._STRAY, stray)) == runchecks.PAGE
-    _each_call("the entries no row names", lambda: fetched(runchecks._STRAY, stray))
+    stray: dict[str, Any] = {"app": display.app()[0], "light": cistatus.CONTEXT, "own": display.OWN_PREFIX}
+    stray |= {"settled": now, "tried": [], "scan": runchecks.SCAN}
+    first_page = dict(zip(("at", "after"), runchecks._START, strict=True))
+    assert len([row for row in fetched(runchecks._STRAY, stray | first_page) if row[4] is not None]) >= FOLLOWED
+    _each_call("the entries no row names", lambda: fetched(runchecks._STRAY, stray | first_page))
+    # nothing to end among the entries that wait for good: from their first and from the middle of them
+    for label, offset in (("first", 0), ("middle", WAITING // 2)):
+        at = {"at": now + timedelta(seconds=1 + offset), "after": 0}
+        rows = fetched(runchecks._STRAY, stray | at)
+        assert [(row[2], row[4]) for row in rows] == [(runchecks.SCAN, None)]
+        _each_call(f"waiting entries, {label}", lambda at=at: fetched(runchecks._STRAY, stray | at))  # type: ignore[misc]
+    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + runchecks._STRAY, stray | at).fetchall())
+    assert "gh_check_run_app_open" in plan
 
     counter = iter(range(1, 10_000))
 

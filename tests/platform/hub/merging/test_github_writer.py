@@ -351,13 +351,29 @@ PULL = "/repos/dfxswiss/agent/pulls/7"
         ({"merged": True, "head": {"sha": "d" * 40}, "merge_commit_sha": MERGED}, None),
         ({"merged": False, "head": {"sha": HEAD}, "merge_commit_sha": None}, None),
         ({"merged": True, "head": "x", "merge_commit_sha": MERGED}, None),
-        ({"merged": True, "head": {"sha": HEAD}, "merge_commit_sha": "not-a-sha"}, None),
+        ({"merged": 1, "head": {"sha": HEAD}, "merge_commit_sha": MERGED}, None),
     ],
 )
 def test_merged_at_names_only_a_merge_of_the_pinned_head(body: dict[str, Any], found: str | None) -> None:
     github = GitHub()
     github.on("GET", PULL, httpx.Response(200, json=body))
     assert writer(github).merged_at(REQUEST) == found
+
+
+@pytest.mark.parametrize(
+    "sha", ["not-a-sha", None, "missing", 7, MERGED.upper()], ids=["invalid", "null", "missing", "number", "upper"]
+)
+def test_a_merge_of_the_pinned_head_without_a_valid_commit_tells_nothing(sha: Any) -> None:
+    """Review 2 of #4187 at 515e2272: GitHub says merged at exactly the pinned head, but names no valid merge commit.
+    That is no "not merged": the read raises `invalid_answer`, so no caller records a refusal of a pull request
+    GitHub merged (the executor leaves the request to its lease or reads again). Red at 515e2272: it answered None."""
+    body: dict[str, Any] = {"merged": True, "head": {"sha": HEAD}}
+    if sha != "missing":
+        body["merge_commit_sha"] = sha
+    github = GitHub()
+    github.on("GET", PULL, httpx.Response(200, json=body))
+    with pytest.raises(WriterError, match="invalid_answer"):
+        writer(github).merged_at(REQUEST)
 
 
 @pytest.mark.parametrize(

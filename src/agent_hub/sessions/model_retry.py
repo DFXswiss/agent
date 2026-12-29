@@ -72,7 +72,7 @@ import psycopg
 from agent_hub.db.pool import transaction
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler.core import RETRY_SIGNAL
-from agent_hub.sessions import model_kinds, prompts, retry
+from agent_hub.sessions import model_kinds, prompts, rechoice, retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
@@ -158,12 +158,15 @@ def planned(
     locked task failed with `reason` for want of an access, None when no credential that serves the session
     (`model_kinds.serving`; the owner's own access or a subscription released to the task's organization, for a hosted
     orchestrator one of the organization that serves it, `model_kinds.pooled`, or an own access of a program that a
-    device without such an organization runs, `model_kinds.own_kinds`) arrived after it was created or the capacity
-    rules give none."""
+    device without such an organization runs, `model_kinds.own_kinds`; never an own API key the choice leaves out,
+    `rechoice.takes`) arrived after it was created or the capacity rules give none."""
     facts = model_kinds.facts_of(connection, session_id, reason)
     pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
     arrived = pool is not None and pool.counts
-    arrived = arrived or _arrived(connection, task, session_id, model_kinds.own_kinds(facts, pool))
+    if not arrived:
+        own = model_kinds.own_kinds(facts, pool)
+        kinds = rechoice.takes(connection, {session_id: (task, facts, own)}, now)[session_id]
+        arrived = _arrived(connection, task, session_id, kinds)
     return retry.planned(connection, task, session_id, now) if arrived else None
 
 
@@ -328,15 +331,23 @@ def _takes(facts: dict[str, Any], kinds: frozenset[str], pool: model_kinds.Serve
 
 
 def _served(
-    connection: Connection, task: TaskRow, *, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]
+    connection: Connection,
+    task: TaskRow,
+    now: datetime,
+    *,
+    session_id: UUID,
+    facts: dict[str, Any],
+    kinds: frozenset[str],
 ) -> bool:
     """A login of `kinds` (of `_due`) serves the one session still, judged after the write's answer: as `_takes`, with
     its own read of `model_kinds.pooled`, and an own login only while a credential of those kinds is stored (`_arrived`)
-    - its owner may have removed the login since the mark."""
+    - its owner may have removed the login since the mark - and the next attempt takes it (`rechoice.takes`)."""
     pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
     if pool is not None and pool.counts:
         return True
-    return _arrived(connection, task, session_id, model_kinds.own_kinds(facts, pool) & kinds)
+    own = model_kinds.own_kinds(facts, pool) & kinds
+    taken = rechoice.takes(connection, {session_id: (task, facts, own)}, now)[session_id]
+    return _arrived(connection, task, session_id, taken)
 
 
 def _continue(
@@ -426,7 +437,7 @@ def after_own_record(connection: Connection, owner: UUID, kind: str, now: dateti
 
 
 def _attempt(
-    context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection, TaskRow], bool]
+    context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection, TaskRow, datetime], bool]
 ) -> int | None:
     """The attempt after `session_id` of the task in a transaction of its own under the owner's lock, then the task's
     lock, when a marked login serves the session (`serves`: `_served`) and by the rules of `retry.planned` (still the
@@ -439,7 +450,9 @@ def _attempt(
         with transaction(context.pool) as connection:
             lock_owner(connection, owner)
             task = cast(TaskRow, lock_task(connection, task_id))
-            due = retry.planned(connection, task, session_id, context.clock()) if serves(connection, task) else None
+            # after the locks: which devices are online decides what serves, and a heartbeat may expire during the batch
+            now = context.clock()
+            due = retry.planned(connection, task, session_id, now) if serves(connection, task, now) else None
             if due is not None:
                 retry.start(connection, task, due, effects, REASON, later=True)
         effects.flush()

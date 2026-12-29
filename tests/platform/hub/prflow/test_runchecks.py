@@ -151,7 +151,8 @@ def _kept(owner: Connection) -> list[tuple[Any, ...]]:
 @pytest.fixture(autouse=True)
 def _nothing_tried(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runchecks, "_TRIED", {})
-    monkeypatch.setattr(runchecks, "_SCANNED", [store.FIRST])
+    monkeypatch.setattr(runchecks, "_LATE_AFTER", [store.FIRST])
+    monkeypatch.setattr(runchecks, "_SCANNED", [runchecks._START])
 
 
 @pytest.fixture
@@ -434,15 +435,15 @@ def test_a_late_end_whose_write_failed_is_sent_again(
 def test_every_late_end_is_found_by_windows_of_the_check_runs(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A pass looks through `SCAN` check runs and the next one goes on behind them, whatever stands there."""
+    """A pass looks through `LATE_SCAN` check runs and the next one goes on behind them, whatever stands there."""
     begun, writer = clock(), Writing()
     for run in range(901, 906):
         _run(owner, run, "in_progress", begun)
     _pass(hub_pool, begun, writer)
     now = begun + runchecks.NO_END
     _pass(hub_pool, now, writer)
-    monkeypatch.setattr(runchecks, "SCAN", 2)
-    monkeypatch.setattr(runchecks, "_SCANNED", [store.FIRST])
+    monkeypatch.setattr(runchecks, "LATE_SCAN", 2)
+    monkeypatch.setattr(runchecks, "_LATE_AFTER", [store.FIRST])
     _run(owner, 905, "completed", begun, conclusion="success")
     assert [_pass(hub_pool, now, writer) for _ in range(3)] == [{}, {}, {"done": 1}]
     _run(owner, 901, "completed", begun, conclusion="failure")
@@ -807,6 +808,31 @@ def test_the_strays_take_only_what_is_left_of_the_budget(
     assert _pass(hub_pool, now, Writing(RATE_LIMITED), pace) == {RATE_LIMITED: 1}
     assert not pace.room(now)
     assert _pass(hub_pool, now, writer) == {"done": 2}
+
+
+def test_the_look_for_strays_goes_on_in_the_next_pass_and_begins_again_behind_the_last_one(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One pass looks through `SCAN` check runs at most: entries that wait for good never keep a stray from its turn."""
+    monkeypatch.setattr(runchecks, "SCAN", 2)
+    now, writer = clock(), Writing()
+    _run(owner, 901, "completed", now, conclusion="success")
+    _pass(hub_pool, now, writer)
+    for ident in (41, 42, 43, 44):
+        _delivered(owner, ident, "agent/light-checks", status="queued", sent_for=None)
+    for ident in (45, 46):
+        _delivered(owner, ident, TESTS)
+    now += runchecks.SETTLED
+    assert [_pass(hub_pool, now, writer) for _ in range(2)] == [{}, {}]
+    # a pass without room for all it found stays where it is
+    pace = live.Pace()
+    assert pace.room(now)
+    pace.spend(live.PACE_BURST - live.ENTRY_KEEP - 1)
+    assert _pass(hub_pool, now, writer, pace) == {"done": 1}
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert [ident for ident, _ in writer.sent[1:]] == [45, 46]
+    assert _pass(hub_pool, now, writer) == {}  # behind the last one
+    assert runchecks._SCANNED == [runchecks._START]
 
 
 def test_a_run_of_another_branch_on_the_same_commit_is_not_shown(

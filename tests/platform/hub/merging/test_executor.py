@@ -33,6 +33,7 @@ from tests.platform.hub.merging.support import (
     freeze_path,
     grant,
     grants_path,
+    merged_in_facts,
     open_order,
     pull,
     requests_path,
@@ -533,17 +534,24 @@ def test_the_job_runs_a_pass_with_the_configured_seams(checkpoints: Checkpoints)
 
 def test_a_refusal_after_an_unclear_write_that_went_through_ends_merged(checkpoints: Checkpoints) -> None:
     """The first write timed out but GitHub merged late; the retry's read did not see it yet, the second write is
-    refused as already merged - the read after the refusal finds the merge, so the request ends `merged`."""
+    refused as already merged. Nothing is read after the refusal (KONZEPT E-93, Review 2 of #4187 at 515e2272): the
+    request waits `merge_unconfirmed` until the hub's own synced facts show the merge, then ends `merged` with the
+    commit they name - never `refused`."""
     engine, writer = Engine(), Writer(answer="unclear")
     ident = queued(checkpoints, 68, engine)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", "unclear", 1)
-    reads: list[str | None] = [None, "c" * 40]  # before the second write: not yet; after its refusal: merged
+    reads: list[str | None] = [None]  # before the second write: not yet; no read after its refusal
     writer.answer = "refused"
     writer.merged_at = lambda request: reads.pop(0)  # type: ignore[method-assign]
     run(checkpoints, engine, writer)
-    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
     assert reads == []
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
+    merged_in_facts(checkpoints, 68)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
+    assert len(writer.calls) == 2
 
 
 def test_a_cancel_during_a_failing_assessment_ends_cancelled(checkpoints: Checkpoints) -> None:

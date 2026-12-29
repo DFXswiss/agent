@@ -11,8 +11,9 @@ when the hub's own records (ADR-1137, no GitHub read) show:
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
-- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`), and the organization is not frozen
-  (`409 conflict`, reason `frozen`).
+- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`) - an active admin of the organization
+  needs none into a base that is no release branch, and the request then names no grant (`grants.admin_merges`,
+  ADR-1660, amendment of 2026-12-29) -, and the organization is not frozen (`409 conflict`, reason `frozen`).
 
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
@@ -29,7 +30,7 @@ acts for (KONZEPT E-72), and admits only what an authorized integration-branch m
   alone (`OWN`) -, never another task's of the workgroup (`not_found`);
 - its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
-  a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
+  set for that person, never a role or a membership, also for an admin), and the person's write rights (H2 of the
   registration); the session's rights profile allows `github.merge` (H2b);
 - the person's opt-outs hold: no link of the pull request is set `off` (`opt_out`, `hub.pr_link_auto_merge`: the link
   the registration names by its tag, and every link of every session and task the hub keeps for the pull request,
@@ -95,7 +96,7 @@ BLOCKERS_MAX = 20
 """The most codes `blockers` holds (migration `20261219171500_merge_request_blockers`)."""
 REASON_TEXTS: dict[str, str] = {
     "no_grant": "No merge grant covers you, this repository and this base.",
-    "rights_lost": "The person who asked no longer has write rights in the workgroup.",
+    "rights_lost": "The person who asked no longer has the rights the merge needs.",
     "grant_revoked": "The merge grant that covered the request was revoked or ended.",
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
@@ -140,6 +141,15 @@ REASON_TEXTS: dict[str, str] = {
     "github_refused": "GitHub refused the merge.",
     "workflows_permission_missing": (
         "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
+    ),
+    "merge_unconfirmed": (
+        "GitHub refused a merge that may have gone through; the hub waited up to 10 minutes for its own facts to show"
+        " the merge and leaves this request unconfirmed, never refused, and auto-merge may ask again with a new"
+        " request."
+    ),
+    "merge_unconfirmed_workflows": (
+        "GitHub refused a merge for the workflows permission that may have gone through; the hub waits up to 10 minutes"
+        " for its own facts to show it."
     ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
@@ -539,10 +549,11 @@ def create(
     now: datetime,
     session: bool = False,
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when the
-    person's local agent or hosted orchestrator sends it; an agent acting as a session asks through `github.merge`
-    instead (`for_task`) and is refused here (`mode_needs_instruction`)."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write` or an active admin of the organization, `grants.may_ask`;
+    module docstring): the person's request, also when the person's local agent or hosted orchestrator sends it; an
+    agent acting as a session asks through `github.merge` instead (`for_task`) and is refused here
+    (`mode_needs_instruction`)."""
+    grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
     return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
@@ -828,6 +839,7 @@ def _for_task(
                 head_sha=target.head_sha,
                 key=key,
                 now=now,
+                granted=True,
             )
     except HubError as refused:
         return _task_refusal(refused)
@@ -878,9 +890,10 @@ def _request(
     head_sha: str,
     key: str,
     now: datetime,
+    granted: bool = False,
 ) -> dict[str, Any]:
     """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
-    rights."""
+    rights. `granted`: only a grant covers it, also for an admin (a session's request)."""
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
@@ -895,9 +908,11 @@ def _request(
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         unchanged()
         return view(again)
-    grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
-    if grant is None:
-        raise HubError("forbidden", detail={"reason": "no_grant"})
+    grant = None
+    if granted or not grants.admin_merges(connection, org, user, base):
+        grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
+        if grant is None:
+            raise HubError("forbidden", detail={"reason": "no_grant"})
     _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
@@ -1015,16 +1030,17 @@ def _settled(row: tuple[Any, ...]) -> bool:
 def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
-    organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
-    merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
-    it out of the merge queue first; an ended one stays as it is.
+    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write` or an active admin of the
+    organization, `grants.may_ask`): the requesting person or an admin of the organization. A queued request ends
+    `cancelled` at once; a running one, and a queued one that waits in its base's merge queue (`enqueued_at`), is marked
+    `cancel_requested`, which the executor honours before its write or by taking it out of the merge queue first; an
+    ended one stays as it is.
 
     A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
     changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
     was marked between the two reads stays as it is."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
     row = connection.execute(_ONE, (request, wg)).fetchone()

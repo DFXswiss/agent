@@ -70,6 +70,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 limit=limit,
                 refused=refused,
                 before=before,
+                clock=context.clock,
             )
 
     def part(before: Outcome | None) -> Outcome:
