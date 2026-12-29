@@ -10,29 +10,32 @@ the user, the actor or another active agent of the user (ADR-432) - for the kind
 entitled to the user's `CK`, which writes the record's next version when it links a Telegram account (ADR-706 section
 3; ADR-082 section 9.14 admits no device here for any other kind) - and its signature verifies under that key; its
 body is opened with the `CK` epoch of its header. A `guard` may decide from the stored record not to write; a `409
-version_conflict` is retried once on a re-read record, whichever record is stored then: also one created again after a
-deletion, when its version is another one. At the same version the hub names the other record instead, and only a caller
-whose guard judges the record tries again (`put_record`, `judges_record`).
+version_conflict` is retried once on the re-read record, only while it is the record that was read first
+(`ReadFirst`) - a subscription only while it is that one's state or a later version of it, else
+`subscription_replaced`. For another one the hub names its ID instead, whatever its version, and only a caller whose
+guard judges the record tries again (`put_record`, `judges_record`).
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
 A subscription (`subaddresses.KINDS`) is written only with the address of its account, sealed for the user and for the
 organizations the user is a member of (`subaddresses.address_fields`, ADR-1892 section 6e); a body that names none is
-refused before anything is sent (`email_required`).
+refused before anything is sent (`email_required`). A new login keeps the name, the note, the use and the mailbox of
+the record it replaces (`KEPT`), and is signed no earlier than that one (`sublist.signed_at`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime
+from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
-from agent_platform import subaddresses
+from agent_platform import subaddresses, sublist
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
-from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
+from agent_runner.crypto.encoding import body_json, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
@@ -83,7 +86,6 @@ MAX_PURPOSE = 500
 MAX_RELEASES = 50
 SEED_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 SSH_PUBLIC_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}( [!-~]{1,64})?")
-ORIGINS = ("setup_token", "login_token")
 SOURCES = ("device_flow", "token", "operator")
 """How a GitHub connection was made: the GitHub App's device flow, an existing token (KOR-25) or the operator's token
 stored as an organization's account (KOR-47); records written before carry no `source` and came from the device
@@ -377,14 +379,12 @@ def valid_cloudflare_pages(body: dict[str, Any]) -> bool:
 
 
 def _subscription(body: dict[str, Any]) -> bool:
-    keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
-    return (
-        set(body) == keys
-        and ("expires_at" not in body or _time(body["expires_at"]))
-        and _text(body["token"], PRINTABLE_RE)
-        and (body["email"] is None or is_email(body["email"]))
-        and body["kind"] in ORIGINS
-    )
+    """A body of `contracts/credentials/claude_subscription.json`, the primary record's like a further one's: a full
+    login, the owner's words for it and its own mailbox are as valid there as in the second program's record, so none
+    of them keeps `credentials list` or the rotation of `CK` from opening it."""
+    from agent_platform.subscriptions import contract_body  # noqa: PLC0415 - subscriptions imports this module
+
+    return contract_body(body)
 
 
 def valid_rules(value: object) -> bool:
@@ -585,10 +585,14 @@ def closed_code(account: Account, kind: str, record: Mapping[str, Any], body: ob
     return "record_unreadable" if author in (account.user_id, account.actor) else "author_not_writer"
 
 
-def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def read_record(
+    account: Account, kind: str, *, devices: bool = False
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """`(stored record, its body)`: the body only when the user, this agent (the actor) or another active agent of the
     user authored it - for `telegram_bot` also a device entitled to the user's `CK`, the device that linked a Telegram
-    account (`_reader_key`, ADR-706 section 3) - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
+    account (`_reader_key`, ADR-706 section 3), and with `devices` for every kind (`author_key`, the rule of
+    `credentials list`), for a caller that only shows or judges the record: a login of a subscription is stored by the
+    device that ran it - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
     agent wrote is
     opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before.
     The signed header must name the user and `kind`: several kinds have the same body, so a hub could else answer with
@@ -602,20 +606,105 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     record = answer.get("record")
     if not isinstance(record, dict):
         raise unverified("response_invalid")
+
+    def key_of(writer: object) -> bytes | None:
+        return author_key(account, writer) if devices else _reader_key(account, writer, kind)
+
+    return record, _opened(account, kind, record, key_of)
+
+
+def _opened(
+    account: Account, kind: str, record: dict[str, Any], key_of: Callable[[object], bytes | None]
+) -> dict[str, Any] | None:
+    """The body of the user's record of `kind` when `key_of` names its author's key and a verified `CK` opens it."""
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
     try:
-        author = _reader_key(account, writer, kind)
+        author = key_of(writer)
         if author is None:
-            return record, None
+            return None
         header = verify_credential(record, author)
         if (header["owner"], header["kind"]) != (account.user_id, kind):
-            return record, None
+            return None
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
     except (CryptoError, KeyError, ValueError):
-        return record, None
-    return record, body if isinstance(body, dict) else None
+        return None
+    return body if isinstance(body, dict) else None
+
+
+KEPT = ("name", "note", "use", "mailbox")
+"""What a new login of a subscription keeps of the record it replaces, of either kind: its owner's words and its own
+mailbox, as on a device (`agent_runner.credentials.subscriptions.KEPT`) and in the web client."""
+
+
+def _replaced(account: Account, kind: str, record: dict[str, Any], current: dict[str, Any] | None) -> dict[str, Any]:
+    """The body of the stored subscription a new login replaces, which keeps its `KEPT`; `current` when `read_record`
+    opened it. A login made on a device is the device's record, so it is opened by the rule of `credentials list`
+    (`author_key`). A record that does not open is replaced, as a device does it (an empty body), unless only a log that
+    cannot be read keeps its author unknown: that failure is raised and nothing is stored, so neither the words nor the
+    mailbox are lost."""
+    if current is not None:
+        return current
+    header = record.get("header")
+    author = author_key(account, header.get("author") if isinstance(header, dict) else None)
+    if author is None:
+        for org in account.me().get("orgs", []):
+            account.org_log(str(org["org_id"]))
+    return _opened(account, kind, record, lambda _writer: author) or {}
+
+
+def _replaced_ts(account: Account, kind: str, record: dict[str, Any] | None) -> object:
+    """The `ts` the stored subscription a new login replaces was signed with (`sublist.signed_at`), also of one that
+    does not open here; None without one, for another kind and when its signature does not verify: the hub alone could
+    have named that time."""
+    if record is None or kind not in subaddresses.KINDS:
+        return None
+    author = author_key(account, record["header"].get("author"))
+    try:
+        return None if author is None else verify_credential(record, author)["ts"]
+    except CryptoError:
+        return None
+
+
+@dataclass
+class ReadFirst:
+    """The record a write read first, over all its attempts: a later attempt that finds another record in its place is
+    refused (`version_conflict`) and writes nothing, since this write was never meant for that one. Of a subscription
+    the ID alone does not tell that, because a record deleted and created again may have it, and its signature with it:
+    a later attempt goes on only over the state read first or a later version of it (`subscriptions.continues`), else
+    it is refused with `subscriptions.REPLACED`. One that did not open has no later version. An attempt that finds none
+    creates a record."""
+
+    read: bool = False
+    id: object = None
+    opened: Any = None
+    """The `subscriptions.ReadRecord` of a subscription that was read, None of anything else."""
+
+    def pin(self, record: Mapping[str, Any] | None) -> bool:
+        """Keep the record the first attempt read; whether this attempt may write over `record`."""
+        header = None if record is None else record.get("header")
+        found = header.get("id") if isinstance(header, dict) else None
+        if not self.read:
+            self.read, self.id = True, found
+        return record is None or found == self.id
+
+    def hold(self, record: Mapping[str, Any] | None, opened: Any = None) -> None:
+        from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+        if not self.pin(record):
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        if self.opened is None:
+            self.opened = opened
+        elif opened is not None and not subscriptions.continues(self.opened, opened):
+            raise PlatformError("hub_refused", hub_error="version_conflict", reason=subscriptions.REPLACED)
+
+
+def _read_state(kind: str, record: dict[str, Any], body: dict[str, Any]) -> Any:
+    """The `subscriptions.ReadRecord` of the stored subscription `record` with the opened `body` (`ReadFirst`)."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    return subscriptions.read_record(kind, (int(record["header"]["version"]), str(record.get("sig"))), body)
 
 
 def _put(
@@ -626,6 +715,7 @@ def _put(
     plain: Fields | None,
     *,
     new_id: str | None,
+    first: ReadFirst | None,
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
     if record is not None and not _names_kind(record, kind):
@@ -635,9 +725,14 @@ def _put(
         # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
         # (section 9.5), so it is never written over and no field the guard keeps is lost
         raise unverified("author_not_writer")
+    if first is not None:
+        first.pin(record)  # before the guard, which may end this attempt for the caller's next one
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
-        return skipped
+        return skipped  # nothing is written, so it is no conflict whichever record is there
+    replaced = _replaced(account, kind, record, current) if record is not None and kind in subaddresses.KINDS else None
+    if first is not None:
+        first.hold(record, None if record is None or replaced is None else _read_state(kind, record, replaced))
     extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
@@ -650,27 +745,34 @@ def _put(
         version=version + 1,
         epoch=epoch,
         author=account.actor,
-        ts=format_time(datetime.now(UTC)),
+        ts=sublist.signed_at(kind, _replaced_ts(account, kind, record)),
     )
+    further: list[str] = []
+    email: str | None = None
     if kind in subaddresses.KINDS:
         # no subscription is stored without its address (ADR-1892 section 6e): refused here before anything is sent
-        named = subaddresses.SealedFor(record_id, account.user_id, epoch, key)
+        named, further = subaddresses.SealedFor(record_id, account.user_id, epoch, key), subaddresses.own_orgs(account)
         email = subaddresses.body_address(kind, body)
-        extra.update(subaddresses.address_fields(account, named, email, further=subaddresses.own_orgs(account)))
+        extra.update(subaddresses.address_fields(account, named, email, further=further))
+        if record is not None and replaced is not None:
+            body = {**{name: replaced[name] for name in KEPT if name in replaced}, **body}
+            if isinstance(record.get("sig"), str):
+                extra["expected_sig"] = record["sig"]  # only over the record the kept fields come from
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
+    put = {"record": sealed, "expected_version": version, **extra}
     try:
-        answer = account.call(
-            "PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version, **extra}
-        )
+        answer = sublist.put_over(account, f"/v1/me/credentials/{kind}", put)
     except PlatformError as error:
         subaddresses.explain_required(error)
         raise
-    return {"stored": True, "version": answer.get("version")}
+    result, opened = {"stored": True, "version": answer.get("version")}, (version + 1, str(sealed["sig"]))
+    # a subscription's: the organizations this write did not name
+    return subaddresses.store_beyond(account, record_id, opened, email, orgs=further, named=extra, result=result)
 
 
 def _another_record(error: PlatformError) -> bool:
-    """Whether the hub refused a write because another record of the same version is stored: the one the write was
-    based on was deleted and the document created again, which counts from 1 again."""
+    """Whether the hub refused a write because another record is stored: the one the write was based on was deleted and
+    the document created again, which counts from 1 again."""
     pointers = error.detail.get("pointers")
     return error.fields.get("hub_error") == "request_invalid" and pointers == ["/record/header/id"]
 
@@ -684,18 +786,21 @@ def put_record(
     *,
     new_id: str | None = None,
     judges_record: bool = False,
+    first: ReadFirst | None = None,
 ) -> dict[str, Any]:
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
     only when it is written; `new_id` the ID of the record when none is stored); one retry on a `409
-    version_conflict`, for which `guard` judges the record stored then. A record created after a deletion meanwhile
-    causes that conflict when its version is another one, so the retry writes over it unless `guard` stops it. At the
-    same version the hub names the other record (`_another_record`), and the write is refused without a retry, except
-    with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds `body` from
-    that record's content (`agent_platform.mission`)."""
+    version_conflict`, for which `guard` judges the record stored then. The retry writes only over the record that was
+    read first, of a subscription over that state or a later version of it (`ReadFirst`; `first` when the caller's own
+    attempts share it): another one that took its place, also one the hub names (`_another_record`), refuses the write.
+    Except with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds
+    `body` from that record's content (`agent_platform.mission`). A stored subscription whose address did not reach
+    every organization is `addresses_incomplete` with the fields of the result (`subaddresses.store_beyond`)."""
+    held = None if judges_record else first or ReadFirst()
     try:
-        return _put(account, kind, body, guard, plain, new_id=new_id)
+        return _put(account, kind, body, guard, plain, new_id=new_id, first=held)
     except PlatformError as error:
         conflict = error.fields.get("hub_error") == "version_conflict"
         if not conflict and not (judges_record and _another_record(error)):
             raise
-    return _put(account, kind, body, guard, plain, new_id=new_id)
+    return _put(account, kind, body, guard, plain, new_id=new_id, first=held)

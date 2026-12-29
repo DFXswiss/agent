@@ -1,0 +1,23 @@
+{
+  "assertion": {
+    "ceremony_id": "0193d5c4-8f00-7000-8000-000000000001",
+    "credential_id": "Y3JlZA",
+    "authenticator_data": "YXV0aA",
+    "client_data_json": "Y2xpZW50",
+    "signature": "c2ln"
+  },
+  "request": {
+    "header": {
+      "v": 1,
+      "id": "0193003c-0000-7000-8000-00000000003c",
+      "user": "0193000a-0000-7000-8000-00000000000a",
+      "device": "01930014-0000-7000-8000-000000000014",
+      "kind": "github.person_act",
+      "follows": "",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "enc_alg": "HPKE-X25519-A256GCM"
+    },
+    "ct": "GRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZ",
+    "sig": "GhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg"
+  }
+}

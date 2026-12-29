@@ -5,10 +5,11 @@
 // - `readPull`: the pull request's tag under every epoch the browser holds of every workgroup of the organization
 //   the user reads (the verified log), named in `GET /v1/me/pr-involvement?at=…` (ADR-930), `PLACES_MAX` per request
 //   (as `involvement._one_read` of the tool), so no place is left out. A workgroup the user does not read is never
-//   named, so no task of it can be answered. `lookupPull` serves "Who worked on a pull request?" from that one read:
-//   the responsible task and person first, then who worked on it in the view's workgroup (`readInvolvement` with the
-//   answers read already). Every link and row of an answer
+//   named, so no task of it can be answered. It names no page: the responsible task may stand anywhere among those that
+//   took part, so the read decides over all of them and is no list on the page. Every link and row of an answer
 //   is opened and bound to its place (`openLink`, `openEntry`); one that does not verify is counted and left out.
+// - `lookupPull` serves "Who worked on a pull request?": the responsible task and person of that read, and beside it
+//   the ten tasks that worked on it last in the view's workgroup, a page of their own list (`readInvolvement`).
 // - The responsible task: the one whose session created (or adopted) the pull request, else the task of a device's
 //   link, else of a person's link; every other task that took part follows. A pull request without such a task says so
 //   (`linked` false).
@@ -30,11 +31,17 @@ import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { prLinkKey, prLinkTag } from '../crypto/context';
 import { type PullRef, pullKey } from './address';
-import { type Entry, type Involvement, openEntry, type Place, placeKey, readInvolvement } from './involvement';
+import {
+  type Entry,
+  type Involvement,
+  openEntry,
+  type Place,
+  placeAt,
+  placeKey,
+  PLACES_MAX,
+  readInvolvement,
+} from './involvement';
 import { heldEpochs, isLinkRow, openLink } from './links';
-
-/** The tags one request names at most (`PLACES_MAX` of `agent_hub.contexts.who`). */
-export const PLACES_MAX = 200;
 
 export type PersonError = 'older_hub' | 'assignee_unresolved' | 'opener_unresolved' | 'task_unread';
 
@@ -196,7 +203,7 @@ export async function readPull(
   const answers = new Map<string, Record<string, unknown>>();
   const rows = new Map<string, Record<string, unknown>>();
   for (let start = 0; start < places.length; start += batch) {
-    const named = places.slice(start, start + batch).map((place) => ['at', `${place.wg}.${place.epoch}.${place.tag}`]);
+    const named = places.slice(start, start + batch).map(placeAt);
     let body: unknown;
     try {
       body = await context.client.request('GET', `/v1/me/pr-involvement?${new URLSearchParams(named).toString()}`);
@@ -231,9 +238,8 @@ export interface PullLookup {
 }
 
 /**
- * The lookup of "Who worked on a pull request?" (`ui/pulls/Involved.tsx`): one read (`readPull`) answers both the
- * responsible task and person over every readable workgroup and who worked on it in `wg`; a hub without the one read
- * gives the workgroup's answers tag by tag and no responsible part.
+ * The lookup of "Who worked on a pull request?" (`ui/pulls/Involved.tsx`, module comment): two reads at once, the
+ * responsible task and person over every readable workgroup, and the first page of who worked on it in `wg`.
  */
 export async function lookupPull(
   context: TasksContext,
@@ -242,12 +248,11 @@ export async function lookupPull(
   ref: PullRef,
   batch: number = PLACES_MAX,
 ): Promise<PullLookup> {
-  const read = await readPull(context, org, ref, batch);
-  if (read === null) return { responsible: null, involvement: await readInvolvement(context, org, wg, { ref }) };
-  return {
-    responsible: await responsibleOf(context, org, ref, read),
-    involvement: await readInvolvement(context, org, wg, { ref }, read.answers),
-  };
+  const [read, involvement] = await Promise.all([
+    readPull(context, org, ref, batch),
+    readInvolvement(context, org, wg, { ref }),
+  ]);
+  return { responsible: read === null ? null : await responsibleOf(context, org, ref, read), involvement };
 }
 
 /** The responsible task and person of the read (module comment). */

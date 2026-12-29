@@ -9,10 +9,14 @@ A whole lap of rounds runs, from the start of both tables until each comes round
 hub's own figures (`agent_hub.http.timing`), each single one against the bound - no average, no percentile. The lap
 deletes every expired lease and every frame without a valid lease except the held ones. The plans read both tables by
 their primary keys (no sequential scan of either). The seed is the test's own (`seeding`), then `quiet`. Synthetic
-data."""
+data.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) reads the same plans and runs the same lap
+over the same rows, below which the planner reads the tables whole, and judges no time."""
 
 from __future__ import annotations
 
+import sys
 import time
 import uuid
 from datetime import timedelta
@@ -81,6 +85,20 @@ def _plans(pool: ConnectionPool[psycopg.Connection[Any]]) -> list[str]:
     return found
 
 
+def _by_their_keys(plans: list[str]) -> None:
+    """Each statement takes its page after its position, and every other scan of a primary key looks up a session: the
+    line below each scan is its `Index Cond`, so a walk of a whole key that only names it fails."""
+    pages = ("browser_watch_pkey", "(ROW(session_id, instance) > "), ("browser_live_pkey", "(session_id > ")
+    for plan, (index, position) in zip(plans, pages, strict=True):
+        lines = plan.splitlines()
+        scans = [(line, lines[number + 1].strip()) for number, line in enumerate(lines[:-1]) if "_pkey on " in line]
+        assert [index in line for line, key in scans if key.startswith(f"Index Cond: {position}")] == [True], plan
+        by_session = "Index Cond: (session_id = ", "Index Cond: ((session_id = "
+        assert all(key.startswith((f"Index Cond: {position}", *by_session)) for _line, key in scans), plan
+        assert "Seq Scan on browser_watch" not in plan, plan
+        assert "Seq Scan on browser_live" not in plan, plan
+
+
 def _counts(pool: ConnectionPool[psycopg.Connection[Any]]) -> tuple[int, int]:
     """The expired leases, and the frames without a valid lease."""
     with seeding(pool) as connection:
@@ -93,20 +111,17 @@ def _counts(pool: ConnectionPool[psycopg.Connection[Any]]) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
+def _lap(
     hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[list[timing.StatementFigures], list[str]]:
+    """The plans, then a whole lap beside the held rows, which it leaves; the statements of the sweep and the lines
+    that tell them."""
     posted, renewed = uuid.uuid4(), uuid.uuid4()
     _seed(hub_pool, posted, renewed)
     quiet(migrated_db, "hub.browser_watch", "hub.browser_live")
     plans = _plans(hub_pool)
     print("\n\n".join(plans))
-    for plan, table in zip(plans, ("browser_watch", "browser_live"), strict=True):
-        assert f"{table}_pkey" in plan, plan
-        assert "Seq Scan on browser_watch" not in plan, plan
-        assert "Seq Scan on browser_live" not in plan, plan
+    _by_their_keys(plans)
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
     rounds: list[browser.Swept] = []
@@ -143,7 +158,31 @@ def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
     )
     print("\n".join(lines))
     assert sum(item.count for item in statements) >= 2 * len(rounds), lines
-    assert sum(item.over for item in statements) == 0, lines
-    assert max(item.largest for item in statements) <= BOUND, lines
     assert left == (2, 1), lines  # the two held leases and the held frame, for the next lap
     assert _counts(hub_pool) == (2, 1)
+    return statements, lines
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_a_lap_of_the_sweep_reads_both_tables_by_their_keys_and_leaves_the_held_rows(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    _lap(hub_pool, migrated_db, monkeypatch)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statements, lines = _lap(hub_pool, migrated_db, monkeypatch)
+    assert sum(item.over for item in statements) == 0, lines
+    assert max(item.largest for item in statements) <= BOUND, lines

@@ -40,8 +40,9 @@ export interface LoadUse {
   readonly fresh: boolean;
 }
 
-/** The hub's `free` (FLEET-FREE-CAPACITY): the free capacity of the whole platform in percent, the newest computed point
- *  of the platform's series (`fleet-series.ts`), so the head figure and the end of the chart are one value. */
+/** The hub's `free` (FLEET-FREE-CAPACITY): the free capacity of the whole platform in percent, the newest computed
+ *  300-s step of the platform's series (`fleet-series.ts`), so the head figure and the end of the chart are one value in
+ *  the ranges of such steps (1h, 5h, 24h); a longer range averages longer steps. */
 export interface PlatformFree {
   /** Null while no device was measured in that step: no figure, never 0 % and never 100 %. */
   readonly pct: number | null;

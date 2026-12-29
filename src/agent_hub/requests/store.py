@@ -151,9 +151,9 @@ SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
 which the hub names (`bound_record`)."""
 RELEASE_REVIEW = "github.release_review"
-"""The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
-section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
-peer_outdated` otherwise)."""
+"""The GitHub approval of a release of DFXswiss/agent through the platform's GitHub App in the approving person's name
+(ADR-1821 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review`
+(`409 peer_outdated` otherwise)."""
 PERSON_ACT = "github.person_act"
 """An act of a person on GitHub through their own connected account (ADR-3726). Stored only for a valid central executor
 (`CENTRAL_ONLY`) that announced `github.person_act` (`409 peer_outdated` otherwise)."""
@@ -561,8 +561,8 @@ def bind_record(
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
-    of another kind than `kinds` binds nothing (True): a `program.login` always binds, a `claude.login` with the write
-    of a subscription named by its ID, so the client that followed it can compare its account
+    of another kind than `kinds` binds nothing (True): a `program.login` always binds, a `claude.login` with every
+    write of a subscription as well (`SUBSCRIPTION_LOGINS`), so the client that followed it can compare its account
     (`agent_platform.orgsubs.refuse_same_account`).
 
     The binding lives outside the request's row (`hub.request_binding`, the migration
@@ -594,10 +594,11 @@ def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def login_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the owner's primary one; read
-    without a lock by the request's primary key, as `authorizes_write` reads it."""
+    """The subscription a login of either program names (`slot`), None for the owner's primary one; read without a lock
+    by the request's primary key, as `authorizes_write` reads it."""
     row = connection.execute(
-        "SELECT slot FROM hub.device_request WHERE id = %s AND kind = %s", (request_id, PROGRAM_LOGIN)
+        "SELECT slot FROM hub.device_request WHERE id = %s AND kind = ANY(%s)",
+        (request_id, sorted(SUBSCRIPTION_LOGINS)),
     ).fetchone()
     return None if row is None else cast(UUID | None, row[0])
 
@@ -674,13 +675,14 @@ def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: U
     organization only while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid`
     (pointer `/slot`), also the one of a further one that was removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
-    device must keep the program's subscriptions by their ID (`model.program_records`), a person's further one too
-    (`model.program_personal`): an older runner would write the login into the primary record or refuse it, so it is
-    `409 peer_outdated` with that device."""
+    device must take a login by an ID: an organization's with `model.program_records`, a person's with
+    `model.program_personal`, also of the primary record. An older runner would write the login into the primary record,
+    or refuse every login of a person that names a record (`upstream_error`), so it is `409 peer_outdated` with that
+    device; the login without a slot still goes to it."""
     found = load_subscription(connection, slot)
     named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner == owner
-    person = owner.kind == USER and not (found is not None and named and found.primary)
-    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_PERSONAL if person else PROGRAM_RECORDS)
+    feature = PROGRAM_PERSONAL if owner.kind == USER else PROGRAM_RECORDS
+    outdated = outdated_devices(connection, [str(device_id)], feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
     if not named and (found is not None or (owner.kind == ORG and not create)):
@@ -1008,12 +1010,19 @@ def post_picture(
 
 
 def asked_write(
-    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, kind: str, root_key: bytes = b""
+    connection: Connection,
+    device_id: UUID,
+    request_id: UUID,
+    now: datetime,
+    *,
+    kinds: Collection[str],
+    root_key: bytes = b"",
 ) -> RequestRow:
-    """The active request of `kind` the central executor asks about before it writes, locked, so no answer of the
-    request and no second question runs beside it (`agent_hub.release.review.ask`, `agent_hub.personacts.store.ask`)."""
+    """The active request of one of `kinds` the central executor asks about before it writes, locked, so no answer of
+    the request and no second question runs beside it (`agent_hub.release.review.ask`,
+    `agent_hub.personacts.store.ask`)."""
     row = _addressed(connection, device_id, request_id, root_key)
-    if row.kind != kind or not row.active(now):
+    if row.kind not in kinds or not row.active(now):
         raise HubError("forbidden")
     return row
 

@@ -100,6 +100,56 @@ def test_the_newest_starts_and_a_stored_body_outside_the_contract(tool: Tool, hu
     assert (shown["org_source"]["status"], shown["used"]["status"]) == ("invalid", "invalid")
 
 
+def test_the_newest_starts_are_read_over_short_and_empty_pages(tool: Tool, hub: HubFake, account: User) -> None:
+    """A page that ends early names the next one: `show` reads on until it has the newest starts or the hub names no
+    further page, shows no more than `RECENT`, and refuses a cursor that repeats or is no text."""
+    org = private_org(hub, account)
+    row: dict[str, Any] = {
+        "at": "2026-12-02T12:00:00.000Z",
+        "actor_id": None,
+        "actor_kind": "device",
+        "action": "session.skills",
+        "result": "ok",
+        "org_id": org,
+        "wg_id": None,
+        "task_id": None,
+        "session_id": uuid7(),
+        "device_id": None,
+        "target_kind": "session",
+        "target_id": "s",
+        "event_id": None,
+    }
+
+    def starts(*numbers: int) -> list[dict[str, Any]]:
+        return [{**row, "seq": 100 - n, "detail": {"outcome": "loaded", "skills": n}} for n in numbers]
+
+    pages: dict[str | None, dict[str, Any]] = {}
+    asked: list[str | None] = []
+
+    def audit(body: Any, request: Any) -> tuple[int, Any]:
+        asked.append(request.query.get("before"))
+        return 200, pages[asked[-1]]
+
+    def shown() -> tuple[int, dict[str, Any]]:
+        asked.clear()
+        code, answer = tool.run("org", "skills", "show", "--org", org)
+        return code, answer
+
+    hub.hooks[("GET", f"/v1/orgs/{org}/audit")] = audit
+    pages.update({None: {"rows": [], "next_before": "a"}, "a": {"rows": starts(1), "next_before": "b"}})
+    pages["b"] = {"rows": starts(2), "next_before": None}
+    assert [r["skills"] for r in shown()[1]["recent"]] == [1, 2]
+    assert asked == [None, "a", "b"]
+    pages["a"] = {"rows": starts(*range(15)), "next_before": "b"}
+    pages["b"] = {"rows": starts(*range(15, 30)), "next_before": "c"}
+    assert [r["skills"] for r in shown()[1]["recent"]] == list(range(orgskills.RECENT))
+    assert asked == [None, "a", "b"]
+    for cursor in ("a", 7):
+        pages["a"] = {"rows": [], "next_before": cursor}
+        code, answer = shown()
+        assert (code != 0, answer["reason"]) == (True, "response_invalid"), cursor
+
+
 def test_the_arguments_and_the_admin_right(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     org = private_org(hub, account)
     for argv, reason in (

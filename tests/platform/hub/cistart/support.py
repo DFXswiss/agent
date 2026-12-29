@@ -5,9 +5,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import psycopg
+
+from tests.platform.hub.cistart.test_routes_timing import VOLUME
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 
 REPO = "DFXswiss/agent"
 """The scene's kept repository, in another case: the hub stores it in lower case."""
@@ -61,13 +65,20 @@ def reviewed(checkpoints: Checkpoints, number: int, *, head: str = HEAD) -> str:
 
 
 def release(
-    checkpoints: Checkpoints, number: int, head: str, base: str, *, fork: bool | None, branch: str | None
+    checkpoints: Checkpoints,
+    number: int,
+    head: str,
+    base: str,
+    *,
+    fork: bool | None,
+    branch: str | None,
+    task: str | None = None,
 ) -> None:
     """Pull request `number` from the branch `head` into `base` at `HEAD`, without a review, as the reader keeps it;
     with what proves whose branch it is: `fork` of its facts (None: no facts) and the commit the repository's own
-    branch `head` stands at (None: no such branch)."""
+    branch `head` stands at (None: no such branch); linked to `task` (None: a new one of the scene)."""
     desk = checkpoints.outbox.desk
-    pull(checkpoints, number, base=base)
+    pull(checkpoints, number, task=task, base=base)
     set_pull(checkpoints, number, head=head, release=head in ("develop", "staging"))
     repo = repo_id(checkpoints)
     if branch is not None:
@@ -89,6 +100,20 @@ def release(
             repo,
             number,
         )
+
+
+def unled(checkpoints: Checkpoints, number: int, *, like: int) -> None:
+    """Pull request `number` as the reader keeps `like`, linked to no task."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, %s, title, author, draft, state, base, head, head_sha, created_at, updated_at, class, counted,"
+        " merge_ready, release, read_at, written_by FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        new_id(),
+        number,
+        repo_id(checkpoints),
+        like,
+    )
 
 
 def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tuple[int, Any]:
@@ -154,3 +179,53 @@ def copies(checkpoints: Checkpoints, start: str, count: int) -> list[str]:
         )
         made.append(str(row[0][0]))
     return made
+
+
+MANY = "dfxswiss/repo-25"
+"""The repository of `estate`."""
+OPEN_PULLS = 300
+EXPIRED, SUPERSEDED, CURRENT = 100, 50, 150
+"""The open starts of `estate` no controller took for an hour, whose head was pushed over, and of current heads."""
+
+
+def estate(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> dict[str, Any]:
+    """`OPEN_PULLS` open pull requests of `MANY` at `HEAD` beside the starts of the timing test (`VOLUME`) in small
+    numbers: more open ones than a pass of a job takes, and a history whose tables the planner reads by their indexes.
+    Its parameters."""
+    scene, now = checkpoints.scene, checkpoints.outbox.hub.clock()
+    task, _session = checkpoints.outbox.session()
+    repo_id(checkpoints, name=MANY)
+    values = {
+        "org": str(scene.org),
+        "wg": str(scene.wg),
+        "repo": MANY,
+        "number": 1,
+        "user": scene.writer.id,
+        "now": now,
+        "task": task,
+        "pulls": OPEN_PULLS,
+        "history": 5_000,
+        "mine": 20,
+        "expired": EXPIRED,
+        "superseded": SUPERSEDED,
+        "open": CURRENT,
+        "others": 5_000,
+    }
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head,"
+        " head_sha, created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release,"
+        f" read_at, written_by) SELECT {V7}, org_id, id, n, 'Pull ' || n, 'dev-one', false, ARRAY['label'], 'open',"
+        " 'develop', 'feature-' || n, repeat('b', 40), %(now)s, %(now)s, 'clean', repeat('b', 40), 'success',"
+        " 'waiting', true, false, false, %(now)s, 'reconcile' FROM hub.core_repo, generate_series(1, %(pulls)s) n"
+        " WHERE org_id = %(org)s AND full_name = %(repo)s",
+        values,
+    )
+    for statement in VOLUME.split(";"):
+        owner.execute(statement, values)
+    return values
+
+
+def plan(owner: psycopg.Connection[Any], statement: str, values: Any) -> str:
+    """The plan of the statement after `ANALYZE` of the tables of `estate`, in lower case."""
+    owner.execute("ANALYZE hub.core_repo, hub.core_pull, hub.core_check, hub.core_review, hub.ci_start, hub.task")
+    return "\n".join(str(line) for (line,) in owner.execute("EXPLAIN " + statement, values).fetchall()).lower()

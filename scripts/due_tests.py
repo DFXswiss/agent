@@ -25,9 +25,9 @@ comes, but one for an overrun only for the run it was given for and while the ro
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit, `base_of`): it fails while a
 touched run is not renewed or did not pass. It starts nothing and does not see whether the branch changed its files
-again after the run. On a pull request the check `heavy test rows` says the same (`scripts/list_checks.py --rows`,
-ADR-3478), which is no light check; the light checks run `check` on develop, staging and main alone
-(`scripts/light_consistency.py`).
+again after the run. On a pull request the check `heavy test rows` asks for the same (`scripts/list_checks.py --rows`,
+ADR-3478), which is no light check and has no result until every run has its row; the light checks run `check` on
+develop, staging and main alone (`scripts/light_consistency.py`).
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
 run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has
@@ -79,7 +79,7 @@ BUNDLE_BASE = "origin/base"
 SCHEMA = "heavy-run/v1"
 FIELDS = ("schema", "test", "last_run", "duration_seconds", "cpu_cores", "result", "sources")
 NO_TESTS = 5
-"""The exit code of pytest when a command selects no test, such as a run without a `timing` test."""
+"""The exit code of pytest when a command selects no test."""
 NOT_STARTED = (126, 127)
 """The exit codes of a shell, and of npm, for a program that is not there."""
 
@@ -249,6 +249,10 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
     return own
 
 
+FAILED = "fail"
+"""The result of a run that failed, as its row and `state_of` say it."""
+
+
 def state_of(row: Any, own: Any | None) -> str:
     """What the row of a touched run says, `own` being the newest one the branch entered. A run of the branch that did
     not pass stays its result, also when a newer row of develop or an older one took its place."""
@@ -259,9 +263,20 @@ def state_of(row: Any, own: Any | None) -> str:
     return "older than the run of the branch" if row.last_run < own.last_run else row.result or "no result"
 
 
-def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], dict[str, str]]:
-    """What the change since `base` touches, the touched runs that are not renewed or did not pass and are not ignored
-    at the time `now`, and each row whose `ignored_until` may not stand there (`unrepaired`) with the reason."""
+class Touched(NamedTuple):
+    """What the change since a base says of the runs it touches."""
+
+    text: str
+    lacking: list[str]
+    """The touched runs that are not renewed or did not pass and are not ignored."""
+    failed: list[str]
+    """Those of `lacking` whose row says that the run failed; every other one is only due or still runs."""
+    wrong: dict[str, str]
+    """Each row whose `ignored_until` may not stand there (`unrepaired`), with the reason."""
+
+
+def touched_text(root: Path, base: str, now: datetime) -> Touched:
+    """What the change since `base` touches at the time `now`, as a text and as the names that hold it."""
     definition = heavy.load(root)
     start, files = changed(root, base)
     touched = heavy.touched(definition, files)
@@ -283,11 +298,11 @@ def touched_text(root: Path, base: str, now: datetime) -> tuple[str, list[str], 
         lines += ["", f"{len(touched.central)} central files touch no run by themselves"]
         lines += [f"- {file}" for file in touched.central]
     lacking = [name for name, state in states.items() if state != "pass" and name not in ignored]
-    return "\n".join(lines), lacking, wrong
+    return Touched("\n".join(lines), lacking, [name for name in lacking if states[name] == FAILED], wrong)
 
 
 def touched_check(root: Path, base: str, now: datetime) -> int:
-    text, lacking, wrong = touched_text(root, base, now)
+    text, lacking, _failed, wrong = touched_text(root, base, now)
     print(text)
     if lacking:
         print("\nStart each one alone, enter the line it prints, commit the row (a red run needs its repair first):")
@@ -498,7 +513,7 @@ def main(
             if args.part == "select":
                 print(selected(root, base_of(root, args.base), args.runs))
             else:
-                print(touched_text(root, args.base, now)[0] if args.base else due_text(root, now))
+                print(touched_text(root, args.base, now).text if args.base else due_text(root, now))
             return 0
         if args.part == "check":
             return touched_check(root, base_of(root, args.base), now or datetime.now(UTC))

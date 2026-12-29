@@ -14,33 +14,49 @@ A chosen span is ordered and fetched (SUB-USAGE-ORDER, ADR-103 section 9): 30 da
 five-minute rows alone, as a span from before the sums per hour. Its figures take longer than 100 ms to make; every
 request - the one that leaves the order, those that find it in work and the one that fetches the answer - and every
 statement of the work stay within them. So do those of a client that names no order and repeats its request (an agent
-tool from before SUB-USAGE-ORDER)."""
+tool from before SUB-USAGE-ORDER).
+
+The question whether a report is about the record before the stored one (`outcomes.of_former`, ADR-1892 section 6d) is
+measured by itself, as the row `WORK outcomes.of_former` of the response times: each of its statements, and `POST
+/v1/device/outbox` with the reports that ask them, among the kept rows of `_seed_former`.
+
+The tests marked `timing` hold the bound. The test of every run (ADR-3753) reads both shapes with as many subscriptions
+and few rows (`WEEK_ROWS`, `MANY_SLOTS`) and judges the answers and the number of statements, no time."""
 
 from __future__ import annotations
 
+import hashlib
 import secrets
+import sys
 import time
 from datetime import timedelta
 from functools import partial
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.http import timing
+from agent_hub.subscriptions import outcomes
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.credentials.login_timing import BOUND
+from tests.platform.hub.credentials.login_timing import BOUND, TRIES
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions.outcome_support import FAILED
 from tests.platform.hub.subscriptions.test_org_owned_timing import AtHub
-from tests.platform.hub.usage.support import Meter
+from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 
 ROUTE = "/v1/me/subscriptions/usage"
 KINDS = ("claude_subscription", "openai_subscription")
 CALLS = 40
+WEEK_ROWS = 75_073
+"""The five-minute rows of the shape `week`."""
+MANY_SLOTS = 24
+"""The slots of each person of the shape `many`."""
 OF_TASK = 200
 """The sessions of one task, on as many subscriptions."""
 DAY = 24 * 12
@@ -61,6 +77,39 @@ _USAGE = (
     " 1, 7, 70, 700, 7000 FROM unnest(%(records)s::uuid[], %(people)s::uuid[], %(sessions)s::uuid[], %(backs)s::int[])"
     " AS x(record, person, session, back) JOIN hub.credential c ON c.id = x.record"
     " CROSS JOIN generate_series(0, %(slots)s - 1) k"
+)
+FORMER = {"rows": 1_000_000, "others": 20_000, "versions": 125, "own_versions": 10_000, "ended": 1_000}
+"""The kept rows of `_seed_former`. The repository names no figure of production for them, so each lies far above what
+its use can have left: a login renewed every eight hours keeps about 1,100 versions a year. Among so many versions the
+database once preferred the index by time to the one by signature (`outcomes.KEPT_COPY`)."""
+_FORMER = (
+    # what the other tables keep, every tenth row of the measured owner
+    "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
+    " SELECT (ARRAY['session', 'device', 'usage_counter', 'device_presence'])[1 + n %% 4], 'update',"
+    " jsonb_build_object('id', gen_random_uuid()), jsonb_build_object('state', 'working', 'updated_at', now()),"
+    " 'user', CASE WHEN n %% 10 = 0 THEN %(owner)s::uuid ELSE gen_random_uuid() END"
+    " FROM generate_series(1, %(rows)s) n",
+    # the logins of other owners
+    "INSERT INTO hub.credential SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(),"
+    " 'owner_id', gen_random_uuid()))).* FROM hub.credential c, generate_series(1, %(others)s / 2)"
+    " WHERE c.owner_id = %(owner)s",
+    # a row per renewal of every login, its signature made of the record ID and the version (`_sig`)
+    "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
+    " SELECT 'credential', 'update', jsonb_build_object('id', c.id), jsonb_build_object('version', n, 'updated_at',"
+    " now(), 'sig', '\\x' || repeat(md5(c.id::text || n), 4)), 'user', c.owner_id FROM hub.credential c,"
+    " LATERAL generate_series(1, CASE WHEN c.owner_id = %(owner)s THEN %(own_versions)s ELSE %(versions)s END) n",
+    # further records of each program that the measured owner moved away, and as many removed ones: each is in the index
+    # `row_history_credential_former` and none was the primary one, so the question for one reads them all
+    "WITH moved AS (INSERT INTO hub.credential SELECT (jsonb_populate_record(c, jsonb_build_object('id',"
+    " gen_random_uuid(), 'owner_id', gen_random_uuid(), 'is_primary', false))).* FROM hub.credential c,"
+    " generate_series(1, %(ended)s) WHERE c.owner_id = %(owner)s RETURNING id)"
+    " INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
+    " SELECT 'credential', 'update', jsonb_build_object('id', id), jsonb_build_object('owner_id', %(owner)s::text),"
+    " 'user', %(owner)s::uuid FROM moved",
+    "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
+    " SELECT 'credential', 'delete', jsonb_build_object('id', gen_random_uuid()), jsonb_build_object('kind', c.kind,"
+    " 'owner_id', c.owner_id, 'is_primary', false, 'sig', '\\x' || repeat(md5(c.kind || n), 4)), 'user', c.owner_id"
+    " FROM hub.credential c, generate_series(1, %(ended)s) n WHERE c.owner_id = %(owner)s",
 )
 
 
@@ -120,14 +169,14 @@ def seed(meter: Meter, database: HubDatabase, shape: str) -> tuple[int, int]:
         if shape == "week":
             records = _records(meter, connection, reader, 82, shared=True)
             people = [writer.id, reader.id, *(new_id() for _ in range(38))]
-            count = 75_073 // 9 + 1
+            count = WEEK_ROWS // 9 + 1
             uses = [(records[at % 82], people[(at // 82) % 40], 1 + (at * 37) % (WEEK - 12)) for at in range(count)]
             return len(records), _use(meter, connection, uses, 9)
         records = _records(meter, connection, writer, 100)
         records += _records(meter, connection, reader, 200, shared=True)
         records += _records(meter, connection, reader, 100)
         uses = [(record, person.id, 1) for record in records for person in (writer, reader)]
-        return len(records), _use(meter, connection, uses, 24)
+        return len(records), _use(meter, connection, uses, MANY_SLOTS)
 
 
 def seed_days(meter: Meter, database: HubDatabase, days: int) -> tuple[list[str], int]:
@@ -198,12 +247,96 @@ def test_a_long_span_is_ordered_and_every_request_and_statement_stays_within_100
     assert over == []
 
 
+def _sig(record: UUID, version: int) -> str:
+    """The kept signature of a version of `_seed_former`, in hex."""
+    return hashlib.md5(f"{record}{version}".encode(), usedforsecurity=False).hexdigest() * 4
+
+
+def _seed_former(meter: Meter, database: HubDatabase) -> dict[str, UUID]:
+    """The writer's primary login of each program among the kept rows of `FORMER`: the record of each kind."""
+    writer = meter.scene.writer
+    for kind, _family in PROGRAMS:
+        meter.kind = kind
+        meter.subscribe(writer)
+    stored = {
+        str(kind): UUID(str(record))
+        for kind, record in meter.rows("SELECT kind, id FROM hub.credential WHERE owner_id = %s", writer.id)
+    }
+    with database.connect(database.owner_role, autocommit=True) as connection:
+        for statement in _FORMER:
+            connection.execute(statement, {**FORMER, "owner": writer.id})
+    quiet(database, "hub.row_history", "hub.credential")
+    return stored
+
+
 @pytest.mark.timing
-@pytest.mark.timeout(900)
-@pytest.mark.parametrize("shape", ["week", "many"])
-def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_within_100_ms(
-    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
+@pytest.mark.timeout(1800)
+def test_whether_a_report_is_about_the_login_before_is_answered_among_the_kept_rows_of_years(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The row `WORK outcomes.of_former` of the response times judges the figures; the plans are printed beside them."""
+    writer = meter.scene.writer
+    stored = _seed_former(meter, migrated_db)
+    owner = UUID(str(writer.id))
+    for kind, record in stored.items():
+        by_id = {"id": str(record)}
+        asked: dict[str, tuple[str, dict[str, Any], bool]] = {
+            "the record of an ID": (outcomes.STORED, {"owner": owner, "id": record}, True),
+            "the primary record": (outcomes.STORED_PRIMARY, {"owner": owner, "kind": kind}, True),
+            "an earlier version": (outcomes.KEPT_COPY, {**by_id, "sig": f"\\x{_sig(record, 1)}"}, True),
+            "a version never held": (outcomes.KEPT_COPY, {**by_id, "sig": "\\x00"}, False),
+            "the account": (outcomes.NAMED, {"account": "a" * 64, "stored": str(record)}, False),
+            "a removed record of the ID": (outcomes.FORMER, {"id": record}, False),
+            "a former primary record": (
+                outcomes.FORMER_PRIMARY,
+                {"owner": owner, "kind": kind, "stored": str(record)},
+                False,
+            ),
+        }
+        for name, (query, values, found) in asked.items():
+            slowest = 0.0
+            with meter.hub.pool.connection() as connection, connection.transaction():
+                for _ in range(TRIES):
+                    started = time.perf_counter()
+                    row = connection.execute(query, values).fetchone()
+                    slowest = max(slowest, time.perf_counter() - started)
+                    assert (row is not None) is found, name
+                plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {query}", values).fetchall()
+            measured("outcomes.of_former", slowest, f"{kind}, {name}: the slowest of {TRIES}")
+            print("\n".join(f"  {line}" for (line,) in plan))
+
+    [(created,)] = meter.rows("SELECT min(created_at) FROM hub.credential WHERE owner_id = %s", owner)
+    before = format_time(created - timedelta(seconds=1))
+    at_hub = AtHub(meter, monkeypatch)
+    for kind, family in PROGRAMS:
+        record = stored[kind]
+        copies: dict[str, bytes | None] = {
+            "no copy": None,
+            "an earlier version": bytes.fromhex(_sig(record, 1)),
+            "a version never held": bytes(64),
+        }
+        for name, sig in copies.items():
+            meter.desk.online(meter.low)  # each push moves the clock, all of them past its heartbeat
+            body = meter.quota_body(writer.id, window("seven_day", 12), fetched=before)
+            body |= {} if family is None else {"family": family}
+            body |= {} if sig is None else {"read_copy": {"id": str(record), "sig": b64u_encode(sig)}}
+            held = timing.Timings()
+            monkeypatch.setattr(timing, "TIMINGS", held)
+            answers: list[Any] = []
+            push = partial(meter.status, "quota", body, meter.low)
+            times = [at_hub.once(lambda push=push, answers=answers: answers.append(push())) for _ in range(TRIES)]
+            assert answers == [("ok", None)] * TRIES
+            statement = max(item.largest for item in held.snapshot().statements)
+            what = f"POST outbox, {kind}, a reading with {name}"
+            measured("outcomes.of_former", max(times), f"{what}: the slowest request of {TRIES}")
+            measured("outcomes.of_former", statement, f"{what}: its longest statement")
+
+
+def _reads(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> list[tuple[float, str]]:
+    """`CALLS` reads of each kind on a seeded shape, judged by their answers and by fewer statements than
+    subscriptions; the slowest request or statement of each kind in seconds, with its figures."""
     subscriptions, rows = seed(meter, migrated_db, shape)
     tables = ("credential", "subscription_usage", "subscription_usage_hour", "subscription_use", "session")
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
@@ -215,7 +348,7 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
         " ORDER BY count(DISTINCT session_id) DESC, 1 LIMIT 1"
     )
     [(task,)] = meter.rows("SELECT task_id::text FROM hub.session GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1")
-    over = []
+    found_slowest = []
     asks = {"all": "", "people": "&people=10", "one": f"&subscription={busiest}", "task": f"&task={task}"}
     for asked, query in asks.items():
         times, longest, statements, listed, size = [], 0.0, 0, 0, 0
@@ -242,6 +375,34 @@ def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_
             f" longest statement {longest * 1000:.1f} ms, {statements} statements"
         )
         print("\n" + figures)
-        if statements >= subscriptions or longest >= BOUND or max(times) >= BOUND:
-            over.append(figures)
-    assert over == []
+        assert statements < subscriptions, figures
+        found_slowest.append((max(longest, *times), figures))
+    return found_slowest
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+@pytest.mark.parametrize("shape", ["week", "many"])
+def test_the_use_of_many_subscriptions_is_read_in_fewer_statements_than_subscriptions(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    for name, few in {"CALLS": 1, "WEEK_ROWS": 3_000, "MANY_SLOTS": 2}.items():
+        monkeypatch.setattr(sys.modules[__name__], name, few)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    _reads(meter, migrated_db, monkeypatch, shape)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@pytest.mark.parametrize("shape", ["week", "many"])
+def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_within_100_ms(
+    meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    slowest = _reads(meter, migrated_db, monkeypatch, shape)
+    assert [figures for seconds, figures in slowest if seconds >= BOUND] == []

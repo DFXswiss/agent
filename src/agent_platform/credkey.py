@@ -43,9 +43,10 @@ that lost eligibility is deleted first (re-signing it would launder what that de
 an epoch only a former agent wrapped above that bound (it opens for no reader; the result names it under `dropped`,
 the person enters that credential again, ADR-082 section 9.15; while the log of one of the user's orgs is missing or
 does not verify, every epoch above the bound is unjudged and the rotation waits, `cred_epoch_unjudged`); any other
-record that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation
-and nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
-these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
+record that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows, for a subscription
+but for a field a later version added) blocks the rotation and nothing is deleted. A `409 version_conflict` is retried
+once from the start. The primary `github` record is one of these records; the
+user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
 (`identities.rewrap_own`, same ID, `version + 1`; the result names `github_resealed` when it re-sealed some and
 `github_rewrap_error` with the hub's code when it failed, which `github rewrap` or the next rotation repeats). The
 further subscriptions (ADR-090) and mailboxes (ADR-099) that a replaced agent of the user wrote last follow the same
@@ -74,7 +75,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from agent_platform import identities, mailboxes, subscriptions, vault
+from agent_platform import identities, mailboxes, sublist, subscriptions, vault
 from agent_platform.account import Account, CredEpochs, LogUnverifiable, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -88,6 +89,7 @@ from agent_runner.crypto.log.platform import VerifiedPlatformLog
 from agent_runner.crypto.log.state import DEVICE, OrgState
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
+from agent_runner.subscription_kinds import BY_KIND
 
 HANDLED_MAX = 256
 FURTHER: tuple[tuple[str, Callable[[Account, Resigner], int]], ...] = (
@@ -272,7 +274,8 @@ def device_key(
 def open_record(
     account: Account, kind: str, record: dict[str, Any], keys: Sequence[OwnKey], sig_key: bytes
 ) -> tuple[dict[str, Any], object]:
-    """The checked header and body of a record of `kind` (`openRecord`)."""
+    """The checked header and body of a record of `kind` (`openRecord`). A subscription's is read by the rule of the
+    commands that show it (`subscriptions.readable`): a field a later version added is sealed again with the rest."""
     header = record.get("header")
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         fail("header_invalid")
@@ -281,7 +284,9 @@ def open_record(
     if key is None:
         fail("epoch_stale")
     body = parse_json(open_credential(key, record, sig_key))
-    if not valid_body(kind, body):
+    if not isinstance(body, dict) or not (
+        subscriptions.readable(kind, body) if kind in BY_KIND else valid_body(kind, body)
+    ):
         raise BodyInvalid(kind)
     return checked, body
 
@@ -381,7 +386,6 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     excluded = _excluded(view.platform, view.states)
     recipients = sorted(cred_readers(view.states, user, excluded))
     wraps = [make_wrap(account.signer, WrapSlot(CRED, user, epoch, r), _kem(view, account, r), key) for r in recipients]
-    ts = format_time(now)
     records = []
     for header, body in opened:
         fields = new_header(
@@ -391,7 +395,7 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
             version=cast(int, header["version"]) + 1,
             epoch=epoch,
             author=account.actor,
-            ts=ts,
+            ts=sublist.signed_at(str(header["kind"]), header["ts"]),
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
     account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})

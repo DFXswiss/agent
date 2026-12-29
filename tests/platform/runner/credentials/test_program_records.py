@@ -29,8 +29,8 @@ from agent_runner.sessions.records import time_text
 
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
-from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses
-from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
+from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses, seal_request
+from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 DESIRED = {"subscriptions": {"api": program_records.API}}
@@ -546,6 +546,10 @@ def test_the_platforms_own_login_is_written_without_a_request(store_dsn: str, ow
         assert await program_records.store_login(env.context, owner, record, fresh, None) == 2
         assert hub.opened(record) == {**fresh, **kept}
         assert hub.served[record].primary is primary
+        # the hub tells this login from a renewal by the account's address
+        written = env.hub.writes[-1] if primary else hub.puts[-1]
+        assert {"address", "addresses"} <= set(written)
+        assert "request_id" not in written
 
     run(store_dsn, body)
 
@@ -579,27 +583,35 @@ def test_a_login_bound_to_a_version_is_written_over_that_version_alone(
         env.hub.renewers.add(owner)
         same = login("fresh", account_id="account-one", email="one@example.com")
 
-        async def store(started: int) -> int:
+        async def store(started: subscriptions.State) -> int:
             return await program_records.store_login(
                 env.context, owner, record, same, None, same_account=True, started=started
             )
 
+        def state() -> subscriptions.State:
+            found = hub.served[record].record if not primary else env.hub.records[(owner, PROGRAM_KIND)]
+            return subscriptions.state_of(found["header"]["version"], found)
+
         record = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary, version=2)
-        with pytest.raises(CredentialUnavailable) as caught:
-            await store(1)
-        assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
-        assert await store(2) == 3
+        former = state()
+        hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary, version=2, record_id=record)
+        for other in (former, (1, former[1])):  # one created again under the ID at the same version, and an older one
+            with pytest.raises(CredentialUnavailable) as caught:
+                await store(other)
+            assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
+        assert await store(state()) == 3
+        written = state()
         del hub.served[record]
         env.hub.records.pop((owner, PROGRAM_KIND), None)
         with pytest.raises(CredentialUnavailable) as caught:
-            await store(3)
+            await store(written)
         assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
         if primary:  # another record at the same version
-            other = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=True, version=3)
+            beside = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=True, version=3)
             with pytest.raises(CredentialUnavailable) as caught:
-                await store(3)
+                await store(written)
             assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
-            assert hub.served[other].record["header"]["version"] == 3
+            assert hub.served[beside].record["header"]["version"] == 3
         assert record not in hub.served
 
     run(store_dsn, body)
@@ -618,6 +630,150 @@ def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: st
         assert caught.value.reason == "invalid"
         assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 2
         assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("held", [True, False])
+def test_a_login_over_a_former_version_never_signs_its_words_anew(store_dsn: str, kind: str, held: bool) -> None:
+    """The hub serves a version from before a reset, which releases the record to an organization. The login a person
+    asks for goes over it, but keeps the words of the login this device holds, or none without one, and of its use only
+    what the refused version names too: that one may be a withdrawal a slower clock signed."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        released = login("former", name="Former", use={"pool": False, "orgs": [ORG_A, ALICE]})
+        present = login("present", name="Present", use={"pool": True, "orgs": [ALICE, BOB]})
+        record = hub.add(released, owner=ALICE, kind=kind, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(present, owner=ALICE, kind=kind, primary=True, record_id=record, ts=WALL + 10)
+        await cache.fetch(env.context, ALICE, kind)
+        if not held:
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.credential_cache")
+        hub.add(released, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
+        words = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}} if held else {}
+        assert hub.opened(record) == {**fresh, **words}
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["copy-seen", "copy-missed"])
+def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(store_dsn: str, seen: bool) -> None:
+    """The first program keeps its primary record under its owner and by its ID, and only the copy by ID saw the reset.
+    The owner's copy is of the ended generation, so its words, a release among them, are not signed anew: the login
+    keeps those of the copy by ID, and none once that one is gone."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        released = login("former", name="Former", use={"pool": True, "orgs": [ORG_A, ALICE]})
+        present = login("present", name="Present", use={"pool": False, "orgs": [ALICE]})
+        record = hub.add(released, owner=ALICE, kind=KIND, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, KIND)
+        hub.add(present, owner=ALICE, kind=KIND, primary=True, record_id=record, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, KIND) is not None
+        if not seen:
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.subscription_cache")
+        hub.add(released, owner=ALICE, kind=KIND, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=KIND) == 5
+        words = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}} if seen else {}
+        assert hub.opened(record) == {**fresh, **words}
+
+    run(store_dsn, body)
+
+
+def test_a_login_keeps_no_words_of_one_whose_successor_left_the_cache(store_dsn: str) -> None:
+    """The owner withdrew the release with version 6, which only the copy by ID saw before it was removed. The hub
+    serves version 4: neither that one nor the owner's copy, version 5, still says what the owner wants."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        released = login("former", name="Former", use={"pool": True, "orgs": [ORG_A, ALICE]})
+        record = hub.add(released, owner=ALICE, kind=KIND, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, KIND)
+        withdrawn = login("present", use={"pool": False, "orgs": []})
+        hub.add(withdrawn, owner=ALICE, kind=KIND, primary=True, record_id=record, version=6, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, KIND) is not None
+        assert await subscriptions.purge(env.context, record, KIND)
+        hub.add(released, owner=ALICE, kind=KIND, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=KIND) == 5
+        assert hub.opened(record) == fresh
+
+    run(store_dsn, body)
+
+
+NO_USE: dict[str, Any] = {}
+IN_FORM = {"use": {"pool": True, "orgs": [ALICE]}}
+NOTHING = {"use": {"pool": False, "orgs": []}}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize(
+    ("refused", "held", "kept"),
+    [
+        (IN_FORM, IN_FORM, IN_FORM),
+        (NO_USE, IN_FORM, NOTHING),
+        (IN_FORM, NO_USE, NOTHING),
+        ({"use": {"pool": True, "orgs": [ALICE], "more": 1}}, IN_FORM, NOTHING),
+        (IN_FORM, {"use": {"pool": True, "orgs": [ALICE, ALICE]}}, NOTHING),
+        (NO_USE, NO_USE, NO_USE),
+    ],
+    ids=["both", "refused-missing", "held-missing", "refused-malformed", "held-malformed", "neither"],
+)
+def test_a_login_over_a_former_version_releases_nothing_unless_both_uses_are_in_form(
+    store_dsn: str, kind: str, refused: dict[str, Any], held: dict[str, Any], kept: dict[str, Any]
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("present", **held), owner=ALICE, kind=kind, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, kind)
+        former = login("former", **refused)
+        hub.add(former, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
+        assert hub.opened(record) == {**fresh, **kept}
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_login_stored_right_after_a_refused_version_keeps_its_words(store_dsn: str, kind: str) -> None:
+    """The hub answers with a former version, and another device stores a login before this one writes: at the version
+    of the refused one, so only the signature tells them apart. The hub refuses the write over the refused version, and
+    the login keeps every word of the one stored since."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("present", name="Present"), owner=ALICE, kind=kind, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(login("reset", name="Reset"), owner=ALICE, kind=kind, primary=True, record_id=record, ts=WALL + 10)
+        await cache.fetch(env.context, ALICE, kind)
+        former = login("former", name="Former")
+        hub.add(former, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
+        words = {"name": "Later", "use": {"pool": False, "orgs": [BOB]}}
+        route = env.hub.route
+        reads: list[str] = []
+
+        def stored_since(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            answer: tuple[int, dict[str, Any]] = route(method, target, body)
+            if method == "GET" and target.endswith(f"/{kind}"):
+                reads.append(answer[1]["record"]["header"]["ts"])
+                if len(reads) == 1:
+                    later = login("later", **words)
+                    hub.add(later, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL + 20)
+            return answer
+
+        env.hub.route = stored_since  # type: ignore[method-assign]
+        fresh = login("fresh")
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
+        assert reads == [time_text(WALL - 10), time_text(WALL + 20)]
+        assert hub.opened(record) == {**fresh, **words}
 
     run(store_dsn, body)
 
@@ -666,6 +822,36 @@ def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(stor
         fresh = login("fresh")
         assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 4
         assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("word", ["name", "note"])
+@pytest.mark.parametrize(
+    ("former", "use"),
+    [
+        ({}, {"pool": False, "orgs": [ALICE]}),
+        ({"name": "Former"}, None),
+        ({"note": "Former"}, None),
+        ({"use": {"pool": False, "orgs": []}}, {"pool": False, "orgs": []}),
+    ],
+    ids=["unnamed", "name", "note", "measured"],
+)
+def test_the_first_words_of_a_primary_record_seal_its_owners_permission(
+    store_dsn: str, former: dict[str, Any], use: dict[str, Any] | None, word: str, kind: str
+) -> None:
+    """A runner refuses the own sessions a named record of the first program without a use, so the login that brings the
+    first name or note seals the use that names the owner, for either kind. One that had them without a use, or with
+    another one, keeps what it says: no login lets a record that is measured only serve them."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("one", **former), owner=ALICE, kind=kind, primary=True)
+        fresh = login("fresh", **{word: "Seat"})
+        assert await program_records.store_login(env.context, ALICE, record, fresh, None, kind=kind) == 2
+        assert (hub.opened(record).get("use"), hub.served[record].primary) == (use, True)
+        assert "use" not in env.hub.writes[-1]  # it would end the mark of the primary record
 
     run(store_dsn, body)
 
@@ -856,5 +1042,36 @@ def test_the_relay_opens_a_persons_released_record_by_its_sealed_use(store_dsn: 
             assert await given(other) == orders.SEALED_USE
             assert isinstance(await given(primary), str)
             assert isinstance(await given(uuid7()), str)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_a_manual_login_over_an_unreadable_primary_record_keeps_the_words_of_the_one_in_its_place(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, opens: bool
+) -> None:
+    """The primary record does not verify, so the login replaces it as it is. The owner stored a new one with a mailbox
+    under the same ID and version meanwhile: the record the write names is the one whose words it carries. One that
+    does not open keeps none."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary = hub.add(login("broken"), owner=ALICE, kind=PROGRAM_KIND, primary=True, author="bob")
+        read = cache.fetch
+
+        async def fetch(context: Any, owner: str, kind: str) -> Any:
+            try:
+                return await read(context, owner, kind)
+            finally:
+                if opens:
+                    words = login("new", name="Seat", mailbox=MAILBOX)
+                    hub.add(words, owner=ALICE, kind=PROGRAM_KIND, primary=True, record_id=primary)
+
+        monkeypatch.setattr(cache, "fetch", fetch)
+        request_id = env.hub.add_request(seal_request("program.login", {}))
+        assert await program_records.store_login(env.context, ALICE, None, login("again"), request_id) == 2
+        hub.served[primary].record = env.hub.records[(ALICE, PROGRAM_KIND)]
+        stored = hub.opened(primary)
+        assert (stored["token"], stored.get("name")) == ("again", "Seat" if opens else None)
+        assert stored.get("mailbox") == (MAILBOX if opens else None)
 
     run(store_dsn, body)

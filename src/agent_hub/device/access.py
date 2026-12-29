@@ -37,6 +37,9 @@ class OrgView:
     wgs: tuple[str, ...]
     """The workgroups the device is assigned to, sorted."""
     reads_org: bool
+    excluded: frozenset[str]
+    """The platform devices of the org the platform log excludes (`PlatformState.excluded`): their rows in the hub's
+    tables may still stand, but no verifier counts them as devices of the org."""
 
     @property
     def org_id(self) -> str:
@@ -112,6 +115,7 @@ def _view(connection: Connection, device: str, platform: Any, orgs: list[logs.Or
                 log=log,
                 wgs=tuple(log.state.device_wgs(device)),
                 reads_org=log.state.can_read(device, ORG, str(org.id)),
+                excluded=excluded,
             )
         )
     return DeviceView(device_id=device, orgs=tuple(found))

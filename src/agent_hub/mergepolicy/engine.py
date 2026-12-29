@@ -80,8 +80,9 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "6"
-"""The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
+ENGINE = "8"
+"""The revision of the assessment's rules: raise it in the change that changes what a verdict means (8: a head that adds
+nothing to its base is never merged, `agent_hub.automerge.holds`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
@@ -187,6 +188,11 @@ def failing(found: contract.Assessment) -> tuple[str, ...]:
     return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
 
 
+AUTHORS = ("from_admin", "from_owner")
+"""The words of the provenance that say the hub may merge the pull request by itself whatever its author's role
+(`assess._provenance`): an admin's, or a person's whose pull requests the hub merges at once."""
+
+
 def withheld(verdict: str, from_admin: bool) -> str:
     """The reason of a request without a failing rule that does not pass: `not_admin` for the hub's own merge of a pull
     request of no admin (`agent_hub.automerge.admins`), else the verdict."""
@@ -229,7 +235,8 @@ def inputs_of(
     reads = (pull_head, built_head, facts, *row[7:14])
     # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
     # and so do facts whose merge state GitHub had not computed: they say neither that the head may be merged nor not
-    fresh = hubfacts.decidable(reads, now, records=records)
+    # and so do facts of a repository whose evidence the build judges without its current version (`hubfacts.evidenced`)
+    fresh = hubfacts.decidable(reads, now, records=records, repo=request.repo)
     conditions = Conditions(
         merge_order=origin == ORDER,
         self_merge=selfmerge.on(),
@@ -382,7 +389,7 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
-        own = found.stage != "feature" or found.provenance.get("from_admin") is True
+        own = found.stage != "feature" or any(found.provenance.get(name) is True for name in AUTHORS)
         reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 

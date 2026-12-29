@@ -249,8 +249,10 @@ async def get_merge_freeze(context: Context, principal: CurrentPrincipal, org: s
 
 
 def _put_freeze(context: HubContext, principal: Principal, org: UUID, body: FreezeRequest) -> dict[str, Any]:
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge imports the merging modules it uses
+
     with context.pool.connection() as connection, connection.transaction():
-        return freeze.put(
+        answer = freeze.put(
             connection,
             cast(UUID, principal.principal_id),
             org,
@@ -258,6 +260,9 @@ def _put_freeze(context: HubContext, principal: Principal, org: UUID, body: Free
             now=context.clock(),
             session=session_agent(connection, principal),
         )
+    if not body.frozen:
+        hubdecide.again(every=True)  # after the commit: the links the freeze held are decided again at once
+    return answer
 
 
 @router.put(FREEZE, auth="browser", right="org:member", feature=MERGE_REQUESTS)

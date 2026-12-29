@@ -31,16 +31,23 @@ is `404 not_found`.
 
 **Free.** What the pages show is the free share (contracts/changes/FLEET-FREE-CAPACITY.md): beside each figure of the
 use its free counterpart, `free_pct` beside `load_pct` in both series and `free_cpu_pct`, `free_memory_pct` and
-`free_disk_pct` in a device's, each 100 less the figure as served and null with it. `free_pct` (the function) is the one
-definition. The platform's free capacity now is the newest computed 300-s step of that same series (`newest_free`): the
-background build of `GET /v1/platform/fleet` reads it (`agent_hub.platform.fleet.overview`), so the figure of the page
-and the last point of its chart are one value, and no request reads or computes it.
+`free_disk_pct` in a device's, each 100 less the figure of the use. They lie in the stored steps as the pages show them
+and a request only reads them (KONZEPT E-101): the database writes them with every row (the triggers of migration
+`20261228174450_fleet_step_free`, their one definition). They are null where the figure of the use is null, and in a
+step no range shows, stored before that migration, until the redo of the pass reached it (`fleet_steps`, "Redo"): the
+migration itself filled every step the ranges can show. `pct` rounds the
+figures of the use, which no page shows any more, as the database rounds the free ones, so the two add up to 100.
+The platform's free capacity now is the newest computed 300-s step of that same series (`newest_free`): the
+background build of `GET /v1/platform/fleet` reads it (`agent_hub.platform.fleet.overview`), and no request reads
+or computes it. The figure of the page and the last computed point of its chart are therefore one value in the ranges
+with 300-s steps (`1h`, `5h` and the page's default `24h`); the last point of `7d`, `30d` and `90d` averages a longer
+step and may differ.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
 from uuid import UUID
 
@@ -59,7 +66,7 @@ FREE_CURRENT = 3 * NEWEST_STEP
 them old while it runs; one more covers a restart of the hub. After that the figure is not known, never an old one."""
 CURSOR_SQL = "SELECT computed_through, backfill_before FROM hub.fleet_step_cursor WHERE id = 1"
 PLATFORM_SQL = (
-    "SELECT ts, devices, measured, cores, use_core_milli, core_seconds FROM hub.fleet_platform_step"
+    "SELECT ts, devices, measured, cores, use_core_milli, core_seconds, free_pct FROM hub.fleet_platform_step"
     " WHERE step = %s AND ts >= %s AND ts < %s ORDER BY ts"
 )
 DEVICE_SQL = (
@@ -70,22 +77,19 @@ DEVICE_SQL = (
 """Whether the device is a runner device of the fleet: not removed and no central executor's host (the rule of
 `agent_hub.platform.fleet.CENTRAL_HOSTS_SQL` for one device, by its primary key)."""
 DEVICE_STEPS_SQL = (
-    "SELECT ts, measurements, figures, cpu_use_sum, memory_use_sum, disk_use_milli_sum, use_milli_sum"
-    " FROM hub.fleet_device_step WHERE device_id = %s AND step = %s AND ts >= %s AND ts < %s ORDER BY ts"
+    "SELECT ts, measurements, figures, cpu_use_sum, memory_use_sum, disk_use_milli_sum, use_milli_sum,"
+    " free_pct, free_cpu_pct, free_memory_pct, free_disk_pct FROM hub.fleet_device_step"
+    " WHERE device_id = %s AND step = %s AND ts >= %s AND ts < %s ORDER BY ts"
 )
 
 
 def pct(total: int | Decimal, count: int, scale: int = 1) -> float | None:
-    """`total / count / scale` in percent with one decimal place; None without a count."""
+    """`total / count / scale` in percent with one decimal place, a half rounded up as the database rounds the free
+    figures (module docstring, "Free"); None without a count."""
     if count <= 0:
         return None
-    return round(min(float(total) / count / scale, 100.0), 1)
-
-
-def free_pct(used: float | None) -> float | None:
-    """The free share in percent of a figure of the use in percent: 100 less it, with one decimal place; None without a
-    figure. The one definition of every free percentage of the series and of `newest_free` (module docstring)."""
-    return None if used is None else round(100 - used, 1)
+    exact = min(Decimal(total) / count / scale, Decimal(100))
+    return float(exact.quantize(Decimal("0.1"), ROUND_HALF_UP))
 
 
 def computed(ts: datetime, through: datetime | None, backfilled: datetime | None) -> bool:
@@ -125,13 +129,12 @@ def platform_point(ts: datetime, done: bool, row: tuple[Any, ...] | None) -> dic
             "cores": 0,
             "core_hours": None,
         }
-    _, devices, measured, cores, use_core_milli, core_seconds = row
-    load = pct(use_core_milli, cores, 10)
+    _, devices, measured, cores, use_core_milli, core_seconds, free = row
     return {
         "ts": format_time(ts),
         "computed": True,
-        "load_pct": load,
-        "free_pct": free_pct(load),
+        "load_pct": pct(use_core_milli, cores, 10),
+        "free_pct": free,
         "devices": devices,
         "measured": measured,
         "cores": cores,
@@ -152,9 +155,9 @@ def platform_series(connection: Connection[Any], range_id: str, window: Window) 
 def newest_free(connection: Connection[Any], now: datetime) -> dict[str, Any] | None:
     """`free` of `GET /v1/platform/fleet`: the platform's free capacity now, the point of the newest computed 300-s step
     of the platform's series (`platform_point`) as `pct` (its `free_pct`), `ts`, `devices`, `measured` and `cores`.
-    `pct` is None while no device was measured in that step; the whole is None while no step is computed or the newest
-    one ended more than `FREE_CURRENT` ago (the pass stands still). Two statements, the cursor's row and one step by its
-    primary key, run by the background build of the answer alone."""
+    `pct` is None while no device was measured in that step; the whole is None
+    while no step is computed or the newest one ended more than `FREE_CURRENT` ago (the pass stands still). Two
+    statements, the cursor's row and one step by its primary key, run by the background build of the answer alone."""
     through, backfilled = _cursor(connection)
     if through is None or now - through > FREE_CURRENT:
         return None
@@ -181,22 +184,17 @@ def device_point(ts: datetime, done: bool, row: tuple[Any, ...] | None) -> dict[
             "free_memory_pct": None,
             "free_disk_pct": None,
         }
-    _, measurements, figures, cpu_use, memory_use, disk_use_milli, use_milli = row
-    cpu, memory = pct(cpu_use, measurements), pct(memory_use, measurements)
-    disk, load = pct(disk_use_milli, figures, 10), pct(use_milli, figures, 10)
+    _, measurements, figures, cpu_use, memory_use, disk_use_milli, use_milli, *free = row
     return {
         "ts": format_time(ts),
         "computed": True,
         "measurements": measurements,
         "figures": figures,
-        "cpu_pct": cpu,
-        "memory_pct": memory,
-        "disk_pct": disk,
-        "load_pct": load,
-        "free_pct": free_pct(load),
-        "free_cpu_pct": free_pct(cpu),
-        "free_memory_pct": free_pct(memory),
-        "free_disk_pct": free_pct(disk),
+        "cpu_pct": pct(cpu_use, measurements),
+        "memory_pct": pct(memory_use, measurements),
+        "disk_pct": pct(disk_use_milli, figures, 10),
+        "load_pct": pct(use_milli, figures, 10),
+        **dict(zip(("free_pct", "free_cpu_pct", "free_memory_pct", "free_disk_pct"), free, strict=True)),
     }
 
 

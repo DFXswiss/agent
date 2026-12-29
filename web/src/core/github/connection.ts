@@ -224,6 +224,8 @@ export interface DeviceChoice {
   readonly defaultWg: boolean;
   /** What the device can serve, as the hub computes it (`can`, module comment). */
   readonly can: readonly Capability[];
+  /** What the device announced (`EligibleDevice.features`), for what no purpose of the hub names. */
+  readonly features?: readonly string[] | undefined;
 }
 
 /** Whether any eligible device runs a GitHub sign-in (the hub's `can`); null while no device is known (module
@@ -266,6 +268,7 @@ export async function connectDevices(
       online: item.online,
       defaultWg: item.in_wg === true,
       can: item.can,
+      features: item.features,
     });
   }
   const preselected = devices.some((item) => item.device === listed.preferred) ? listed.preferred : null;

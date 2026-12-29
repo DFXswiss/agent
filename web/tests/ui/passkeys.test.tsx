@@ -145,6 +145,18 @@ describe('passkeys section', () => {
     expect(hub.users.get(userId)!.credentials.size).toBe(2);
   });
 
+  it('keeps the passkeys when a later read fails, says why and reads them again', async () => {
+    const { app, hub } = await settingsPage();
+    hub.override.set('GET /v1/me/passkeys', UNAVAILABLE);
+    await act(async () => void (await app.loadMe()));
+    expect(await screen.findByTestId('passkeys.failed')).toHaveTextContent('Service unavailable');
+    expect(screen.getAllByTestId('passkeys.item')).toHaveLength(1);
+    hub.override.delete('GET /v1/me/passkeys');
+    fireEvent.click(screen.getByTestId('passkeys.failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('passkeys.failed')).toBeNull());
+    expect(screen.getAllByTestId('passkeys.item')).toHaveLength(1);
+  });
+
   it('names when a passkey was last used for a sign-in', async () => {
     const { app, hub, userId } = await settingsPage();
     const [credential] = [...hub.users.get(userId)!.credentials.keys()];

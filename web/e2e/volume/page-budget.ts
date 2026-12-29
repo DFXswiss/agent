@@ -85,8 +85,10 @@ export function overruns(ms: number | null, waited: readonly Waited[], bound: nu
 
 /** The line of a visit for the list of the page times (`scripts/page_times.py`, ADR-3753): the moment of the visit, the
  *  project, the page, the visit's time and the slowest hub time of its requests, both in ms as measured, never scaled
- *  by the slowdown of the test device; `-` where the visit gives none (the content did not show, or a request names no
- *  hub time or there is none). The list judges them at the bounds of 06-web.md section 12.2a. */
+ *  by the slowdown of the test device; `-` where the visit gives none (the content did not show, or no request names a
+ *  hub time). When another request of the visit names no hub time, the slowest known one carries `+` (`hub=61+`): the
+ *  true value is at least that, so the list enters it over its bound and takes it for no proof within it. The list
+ *  judges them at the bounds of 06-web.md section 12.2a. */
 export function pageTimeLine(
   at: Date,
   project: string,
@@ -94,11 +96,42 @@ export function pageTimeLine(
   ms: number | null,
   waited: readonly Waited[],
 ): string {
-  const times = waited.map((request) => request.hubMs);
-  const known = times.length > 0 && times.every((hubMs) => hubMs !== null);
-  const hub = known ? Math.max(...(times as number[])) : '-';
+  const known = waited.flatMap((request) => (request.hubMs === null ? [] : [request.hubMs]));
+  const hub = known.length === 0 ? '-' : `${Math.max(...known)}${known.length < waited.length ? '+' : ''}`;
   return `PAGE-TIME ${at.toISOString()} ${project} ${id} visit=${ms ?? '-'} hub=${hub}`;
 }
+
+/** A resource timing of the page as the tab hands it over: its address, its start and end on the page's clock, and
+ *  the entries of its `Server-Timing`. */
+export interface ResourceEntry {
+  readonly name: string;
+  readonly startTime: number;
+  readonly responseEnd: number;
+  readonly serverTiming: readonly { readonly name: string; readonly duration: number }[];
+}
+
+/** The API requests of a visit among the resource timings: those of `/v1/` but the stream that started at `from` or
+ *  later and ended by `to`, each with the hub's time as the hub sends it (one decimal, `Server-Timing` of
+ *  `agent_hub/http/headers.py`), not rounded further: 50.4 ms at the hub is over 50 ms (the list judges the value as
+ *  it arrives); null when the answer names none. */
+export function waitedOf(entries: readonly ResourceEntry[], from: number, to: number): Waited[] {
+  return entries
+    .filter(
+      (entry) =>
+        entry.name.includes('/v1/') &&
+        !entry.name.includes('/v1/stream') &&
+        entry.startTime >= from &&
+        entry.responseEnd <= to,
+    )
+    .map((entry) => {
+      const hub = entry.serverTiming.find((timing) => timing.name === 'hub');
+      return { name: new URL(entry.name).pathname, hubMs: hub === undefined ? null : hub.duration };
+    });
+}
+
+/** The time of a visit in ms from `since` until the content showed at `shown` (null: it did not), unrounded as well:
+ *  a visit of 100.4 ms is over 100 ms. */
+export const visitMs = (since: number, shown: number | null): number | null => (shown === null ? null : shown - since);
 
 /** Opens `to` through the app's router (the history and its `popstate`, as back and forward do); the page's clock at
  *  that moment. */
@@ -138,28 +171,20 @@ export async function inAppVisit(
     )
     .then((handle) => handle.jsonValue() as Promise<number>)
     .catch(() => null);
-  const until = shown ?? Infinity;
-  const waited = await page.evaluate(
-    ({ from, to }) =>
-      performance
-        .getEntriesByType('resource')
-        .filter(
-          (entry) =>
-            entry.name.includes('/v1/') &&
-            !entry.name.includes('/v1/stream') &&
-            entry.startTime >= from &&
-            (entry as PerformanceResourceTiming).responseEnd <= to,
-        )
-        .map((entry) => {
-          const hub = (entry as PerformanceResourceTiming).serverTiming.find((timing) => timing.name === 'hub');
-          // as the hub sends it (one decimal, `Server-Timing` of `agent_hub/http/headers.py`), not rounded further:
-          // 50.4 ms at the hub is over 50 ms (the list judges the value as it arrives)
-          return { name: new URL(entry.name).pathname, hubMs: hub === undefined ? null : hub.duration };
-        }),
-    { from: since, to: until },
+  // the tab hands the timings over as they are; which of them the visit waited for, and their hub times, says
+  // `waitedOf` (Infinity does not survive the hand-over, so the end applies here)
+  const entries = await page.evaluate(() =>
+    performance.getEntriesByType('resource').map((entry) => {
+      const timing = entry as PerformanceResourceTiming;
+      return {
+        name: timing.name,
+        startTime: timing.startTime,
+        responseEnd: timing.responseEnd,
+        serverTiming: timing.serverTiming.map((server) => ({ name: server.name, duration: server.duration })),
+      };
+    }),
   );
-  // unrounded as well: a visit of 100.4 ms is over 100 ms
-  return { ms: shown === null ? null : shown - since, waited };
+  return { ms: visitMs(since, shown), waited: waitedOf(entries, since, shown ?? Infinity) };
 }
 
 /** Measures the page `id` at `path` against the budget when it is held (`HELD`); prints the visit and reports its times

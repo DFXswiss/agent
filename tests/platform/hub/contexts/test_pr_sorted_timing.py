@@ -22,7 +22,7 @@ one workgroup, 200 of them open, whose list and total never read the ended ones 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
 the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
 measured. The hub's own recording of every statement (`agent_hub.http.timing`) must hold the bound as well, and the test
-prints the figures the pull request names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
+prints the figures the pull request names. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests
 marked `timing`")."""
 
 from __future__ import annotations
@@ -313,8 +313,8 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`?state=obligation&limit=10&total=true`, alone, with the person responsible for all of them and with an age some
-    of them pass, and every page of the list with pages of 10 and of `LIMIT` rows, on 200 open obligations beside
-    20,000 of other workgroups, then beside `ENDED` further ended ones of the workgroup as well."""
+    of them pass, and every page of the list in both orders with pages of 10 and of `LIMIT` rows, on 200 open
+    obligations beside 20,000 of other workgroups, then beside `ENDED` further ended ones of the workgroup as well."""
     scene = checkpoints.scene
     obligations_seed(checkpoints, owner, [])
     # the seed's links are all of the last two hours: about half of them become two days older than the hub's time
@@ -345,9 +345,10 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
             assert of_writer["total"] == owed
             measured["of a person"].append(ms)
         for limit in (10, LIMIT):
-            count, took = pages(read, {"state": "obligation"}, limit)
-            assert count == owed
-            measured["pages"] += took
+            for query in ({"state": "obligation"}, {"state": "obligation", "sort": "oldest"}):
+                count, took = pages(read, query, limit)
+                assert count == owed
+                measured["pages"] += took
 
     lists()
     ended_obligations(owner, checkpoints)

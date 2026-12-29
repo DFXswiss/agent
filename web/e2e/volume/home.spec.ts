@@ -32,7 +32,7 @@ test('route:/o/:org', async ({ volume }, info) => {
     id: 'route:/o/:org',
     path: orgPath(volume.data),
     // the organization card with the hub's numbers of its task states (a tile shows "–" until they are read)
-    ready: (page) => page.getByTestId('home.org-card.tiles').locator('button:not([data-count=""])').first(),
+    ready: (page) => page.getByTestId('home.org-card.tiles').locator('a:not([data-count=""])').first(),
     // "New task with agent": the one control that opens the composer
     primary: (page) => page.getByTestId('home.new.toggle'),
   });

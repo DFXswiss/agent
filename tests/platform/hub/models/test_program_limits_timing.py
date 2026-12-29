@@ -20,7 +20,11 @@ change that measures: a worktree of that base with this file and the timing file
 in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume,
 `TRIES`, client and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only the cases of the
 change's own calls, which the base does not have, are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the
-variable."""
+variable.
+
+The bound is judged only by a measuring run (ADR-3753). Everything else these calls have to hold (`_measured`: the
+plans, the answers, the limits that end and how often an order changes) is judged in every test run as well, over the
+same scene at the sizes of `SMALL`."""
 
 from __future__ import annotations
 
@@ -81,6 +85,19 @@ CREDENTIALS = 100_000
 OBSERVATIONS = 2_000_000
 """What the runners observed of the accesses (`hub.access_observation`, never deleted, E-66): streaks of `429`, their
 successes and the providers' refusals of the sessions of many owners; 2 000 more under the writer's keys."""
+SMALL = {
+    "TRIES": 4,
+    "SESSIONS": 20_000,
+    "LIVE": 200,
+    "OWNERS": 1_000,
+    "PINNED": 1_000,
+    "DECISIONS": 20_000,
+    "LIMITS": 10_000,
+    "CREDENTIALS": 1_000,
+    "OBSERVATIONS": 10_000,
+}
+"""The constants above for the run that judges no time: enough rows that the planner prefers an index of the live
+sessions to the whole table, and enough calls that the third `429` of a streak is among them."""
 VOLUME_TABLES = (
     "hub.task, hub.task_combination, hub.session, hub.session_access, hub.access_decision, hub.access_limit,"
     " hub.access_observation, hub.device"
@@ -610,12 +627,9 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
     return codex
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, pinned_estate: str
-) -> None:
-    codex = pinned_estate
+def _measured(keys: Keys, codex: str) -> dict[str, list[float]]:
+    """The calls of the module docstring over the volume around the pinned session `codex`: their figures, and every
+    assertion about what they read, answer and change. No time is judged here."""
     writer = keys.bill.scene.writer.id
     own, api = _own(writer)
     session = UUID(codex)
@@ -679,6 +693,31 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     figures.update(_after_only(keys, codex, own, now))
     if not BEFORE:  # the case of this change's own call (module docstring)
         figures.update(_new_login(keys, first, now))
+    # the first program reacts as on the base: its streak's third `429` changes its order once, a success none, and
+    # each runner's refusal of its order one
+    assert first_changed == {"access_observation": 1, "usage success": 0, "access_refused": TRIES}, first_changed
+    return figures
+
+
+def test_the_second_programs_limit_statements_read_the_live_sessions_by_index(
+    keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_measured` in every test run, over the same scene at the sizes of `SMALL`: the reads of the live sessions'
+    orders start from the live sessions, and each push changes the order as often as it should."""
+    for name, size in SMALL.items():
+        monkeypatch.setitem(globals(), name, size)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    _estate(keys, owner, codex)
+    _measured(keys, codex)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
+    keys: Keys, pinned_estate: str
+) -> None:
+    figures = _measured(keys, pinned_estate)
     # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
     # call (the figure held to the bound), then every call in milliseconds
     print(
@@ -688,6 +727,3 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         )
     )
     assert all(max(found) < BOUND for found in figures.values()), figures
-    # the first program reacts as on the base: its streak's third `429` changes its order once, a success none, and
-    # each runner's refusal of its order one
-    assert first_changed == {"access_observation": 1, "usage success": 0, "access_refused": TRIES}, first_changed

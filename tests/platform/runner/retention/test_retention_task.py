@@ -12,6 +12,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.contexts import gittree
+from agent_runner.credentials import cache
 from agent_runner.github import merge_prep
 from agent_runner.prompts import retention as prompt_retention
 from agent_runner.retention import tasks
@@ -26,6 +27,7 @@ def test_the_task_and_its_pruners_are_registered() -> None:
         ("prompt_event", prompt_retention.prune, prompt_retention.PRUNE_BATCH),
         ("merge_prep", merge_prep.prune, merge_prep.PRUNE_BATCH),
         ("git_tree", gittree.prune, gittree.PRUNE_BATCH),
+        ("subscription_generation", cache.prune_generations, cache.GENERATION_BATCH),
     ) == tasks.PRUNERS
 
 
@@ -88,4 +90,4 @@ def test_a_real_round_on_an_empty_store(store_dsn: str) -> None:
         finally:
             await pool.close()
 
-    assert asyncio.run(main()) == {"outbox": 0, "prompt_event": 0, "merge_prep": 0, "git_tree": 0}
+    assert asyncio.run(main()) == {name: 0 for name, _prune, _batch in tasks.PRUNERS}

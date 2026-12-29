@@ -2,6 +2,6 @@
   "source": "web/src/core/requests/bodies.ts",
   "why": "The body of a request is checked by a list of its own for each kind.",
   "found": {
-    "kind": 2
+    "kind": 1
   }
 }

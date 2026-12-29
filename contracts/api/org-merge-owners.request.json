@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-owners.request.json",
+  "title": "GET /v1/orgs/{org}/merge-owners request",
+  "description": "query parameters of GET /v1/orgs/{org}/merge-owners (03-api.md section 4.5): limit (optional, 1 to 100) answers only the first persons, the current ones first; total counts them all",
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-9][0-9]|100)$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

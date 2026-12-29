@@ -440,25 +440,33 @@ async def get_task(context: Context, principal: ActiveDevice, task: str) -> dict
 
 @router.get("/v1/device/tasks/{task}/ci", auth="device", right="device:wg", read_resource="device.task.ci")
 async def get_task_ci(
-    context: Context, principal: ActiveDevice, task: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: ActiveDevice,
+    task: str,
+    *,
+    before: str | None = None,
+    ref: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     task_id = _path_id(task)
     below = _text("before", before, SEQ_RE)
+    run = _uuid("ref", ref)
     size = _number("limit", limit, LIST_LIMIT_RE, ci.PAGE_DEFAULT)
     device = device_id(principal)
     root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
         view = device_view(connection, device, root)
-        return ci.task_checks(connection, view, task_id, before=None if below is None else int(below), limit=size)
+        older = None if below is None else int(below)
+        return ci.task_checks(connection, view, task_id, before=older, limit=size, run=run)
 
     return await _read(context, work)
 
 
 @router.post("/v1/device/work-start", auth="device", right="device")
 async def work_start(context: Context, principal: ActiveDevice, body: starts.Request) -> dict[str, Any]:
-    """Collect, relinquish or cancel a work VM start reservation. A start that met a held placement lock waits, and its
-    judgement follows right after this answer (`agent_hub.capacity.later`)."""
+    """Collect, relinquish or cancel a work VM start reservation. A start that is to be judged waits: its judgement
+    follows right after this answer (`agent_hub.capacity.later`)."""
     effects = Effects()
     device = device_id(principal)
     result = await _write(

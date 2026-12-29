@@ -34,6 +34,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     facts,
+    fingerprint_of,
     github_facts,
     path,
     pull_facts,
@@ -41,6 +42,7 @@ from tests.platform.hub.release.support import (
     release_text,
     scene_release,
 )
+from tests.platform.hub.tasks.support import audit_rows
 
 KIND = "github.release_review"
 
@@ -340,6 +342,28 @@ def test_the_outcome_goes_only_with_the_final_answer_of_the_kind(checkpoints: Ch
     shown = release.shown()
     assert (shown["state"], shown["reason"]) == ("given", None)
     assert shown["at"] is not None
+
+
+@pytest.mark.parametrize(("outcome", "wrote"), [("given", True), ("given", False), ("review_refused", True)])
+def test_the_audit_names_the_person_their_passkey_and_who_writes(
+    checkpoints: Checkpoints, required: int, outcome: str, wrote: bool
+) -> None:
+    """`ordered` names the writer; `reviewed` says only that the approval stands, since an approval the App gave before
+    may stand for this one, with or without a write the hub let happen."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    if wrote:
+        assert release.ask(envelope) == says("write")
+    assert release.answer(envelope, outcome) == (200, {})
+    rows = [(str(actor), detail) for _kind, actor, _target, detail in audit_rows(release.desk, approvals.AUDIT)]
+    events = ["approved"] * required + ["ordered"] + ["reviewed"] * (outcome == "given")
+    assert [detail["event"] for _actor, detail in rows] == events
+    assert {actor for actor, _detail in rows} == {release.writer.id}
+    [ordered] = [detail for _actor, detail in rows if detail["event"] == "ordered"]
+    assert (ordered["fingerprint"], ordered["written_by"]) == (fingerprint_of(release.keys[-1]), "app")
+    if outcome == "given":
+        wanted = {"event": "reviewed", "pull": NUMBER, "state": "ordered", "reason": None, "count": required}
+        assert rows[-1][1] == wanted
 
 
 def test_the_executor_waits_for_the_review_and_merges_once_it_counts(

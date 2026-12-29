@@ -12,8 +12,8 @@ the busy one and of 5 others, each with its total, the first pages of 10 of ever
 (`heads=earlier`), and the findings of 40 records of the busy one, whole and the first 10 by class - every single
 request through the hub app as a member's signed request, from the client's call to its answer. Every request and every
 statement of the routes the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second
-round (ADR-1191 section 2). The test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
-coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+round (ADR-1191 section 2). The test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
+measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

@@ -177,17 +177,16 @@ def test_a_broken_table_stops_the_run(tmp_path: Path, content: str) -> None:
         shard.load_seconds(table)
 
 
-def test_the_committed_tables_are_directories_of_one_file_per_test_file() -> None:
-    """The shard table and the timing table hold one file per test file (`SUFFIX` for `.py`), so two pull requests that
+def test_the_committed_table_is_a_directory_of_one_file_per_test_file() -> None:
+    """The shard table holds one file per test file (`SUFFIX` for `.py`), so two pull requests that
     each add a test file never change the same line."""
-    for table in (shard.SECONDS_FILE, shard.SECONDS_FILE.with_name("timing_seconds")):
-        assert table.is_dir(), table
-        files = sorted(path.relative_to(table).as_posix() for path in table.rglob("*") if path.is_file())
-        assert files
-        assert all(name.endswith(shard.SUFFIX) for name in files)
-        assert sorted(shard.load_seconds(table)) == sorted(name.removesuffix(shard.SUFFIX) + ".py" for name in files)
+    table = shard.SECONDS_FILE
+    assert table.is_dir(), table
+    files = sorted(path.relative_to(table).as_posix() for path in table.rglob("*") if path.is_file())
+    assert files
+    assert all(name.endswith(shard.SUFFIX) for name in files)
+    assert sorted(shard.load_seconds(table)) == sorted(name.removesuffix(shard.SUFFIX) + ".py" for name in files)
     assert not (shard.SECONDS_FILE.parent / "shard_seconds.json").exists()
-    assert not (shard.SECONDS_FILE.parent / "timing_seconds.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -307,10 +306,10 @@ def _renew(tmp_path: Path, *reports: Mapping[str, object]) -> int:
 @pytest.mark.parametrize(
     "reports",
     [
-        # a report without a shard (the jobs `timing` and `realhub`) and a shard's report of one file, in either order
+        # a report without a shard (the job `realhub`) and a shard's report of one file, in either order
         ({"shard": "", "files": {"test_a.py": 5.0}}, {"shard": "1/2", "files": {"test_a.py": 7.0}}),
         ({"shard": "1/2", "files": {"test_a.py": 7.0}}, {"shard": "", "files": {"test_a.py": 5.0}}),
-        # also when the shard holds a piece of it (tool/hostchrome/test_hostchrome_actions.py: split, and timing)
+        # also when the shard holds a piece of it (a split file)
         (
             {"shard": "", "files": {"test_a.py": 5.0}},
             piece("1/2", {"test_a.py": 7.0}, {"test_a.py": [1, 2]}),
@@ -868,7 +867,7 @@ def test_ignore_collect_of_a_split_file(suite: Path) -> None:
 
 def test_the_shards_split_as_the_plan_counts() -> None:
     """The job `runner` sets `SPLIT_VARIABLE` to the plan's `SHARD_SECONDS`, so a shard splits exactly the files the
-    plan counted in pieces; the jobs `realhub` and `timing` run no shard and set none."""
+    plan counted in pieces; the job `realhub` runs no shard and sets none."""
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "platform-runner.yml").read_text(encoding="utf-8"))
     spec = importlib.util.spec_from_file_location("affected_tests_for_split", ROOT / "scripts" / "affected_tests.py")
     assert spec is not None
@@ -877,9 +876,8 @@ def test_the_shards_split_as_the_plan_counts() -> None:
     sys.modules[spec.name] = affected
     spec.loader.exec_module(affected)
     assert float(workflow["jobs"]["runner"]["env"][shard.SPLIT_VARIABLE]) == affected.SHARD_SECONDS
-    for job in ("realhub", "timing"):
-        assert shard.SPLIT_VARIABLE not in workflow["jobs"][job]["env"]
-        assert shard.VARIABLE not in workflow["jobs"][job]["env"]
+    assert shard.SPLIT_VARIABLE not in workflow["jobs"]["realhub"]["env"]
+    assert shard.VARIABLE not in workflow["jobs"]["realhub"]["env"]
 
 
 def test_a_missing_table_stops_the_run(tmp_path: Path) -> None:

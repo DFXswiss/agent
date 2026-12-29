@@ -21,7 +21,7 @@ import type { ReactNode } from 'react';
 import { logTime } from '../../../core/calm/time';
 import { localTimeZone } from '../../../core/i18n';
 import { freshness } from '../../../core/monitoring/overview';
-import { formatPercent } from '../../../core/monitoring/units';
+import { formatPercent, formatPercentFixed } from '../../../core/monitoring/units';
 import type { DeviceStartFailures } from '../../../core/org/start-failures';
 import type { FleetDevice } from '../../../core/platform/fleet';
 import type { DeviceState, DeviceStatus, LoadUse, StateReason } from '../../../core/platform/fleet-status';
@@ -32,6 +32,10 @@ import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import { useCapacityText } from '../devices/CapacityBadge';
 import { useSecond } from '../monitoring/clock';
+
+/** The look of an old value: grey text, the fill of a Meter grey, and its figure too where it is red (nothing free). */
+const OLD_VALUE =
+  'text-gray-600 [&_[role=img]>span>span]:!bg-gray-400 [&_[role=img][data-tone=full]>span]:!text-gray-600';
 
 /** The tone of each state: online calm, restricted and paused a warning, offline bad. */
 export const STATE_TONE: Readonly<Record<DeviceState, Tone>> = {
@@ -237,8 +241,9 @@ export function HostValue(props: {
   return (
     <span
       // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
-      // words keep their contrast (06-web.md section 12.3); the fill of a UsageBar (role meter) and of a Meter (role img)
-      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400 [&_[role=img]>span>span]:!bg-gray-400' : current}`}
+      // words keep their contrast (06-web.md section 12.3); the fill of a UsageBar (role meter) and of a Meter (role
+      // img), whose red figure at 0 % free is grey then as well
+      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? `${OLD_VALUE} [&_[role=meter]>span]:!bg-gray-400` : current}`}
       data-testid="platform-fleet.host-value"
       data-stale={String(old)}
     >
@@ -259,7 +264,7 @@ export function LastReport({ old, children }: { readonly old: boolean; readonly 
   const { t } = useI18n();
   return (
     <span
-      className={`flex min-w-0 flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=img]>span>span]:!bg-gray-400' : ''}`}
+      className={`flex min-w-0 flex-wrap items-center gap-x-2 ${old ? OLD_VALUE : ''}`}
       data-testid="platform-fleet.load.value"
       data-stale={String(old)}
     >
@@ -285,10 +290,12 @@ export function useLoadHint(): (load: LoadUse) => string {
     });
 }
 
-/** The words of a free share in percent (0-100): "38% free". */
-export function useFreeText(): (percent: number) => string {
+/** The words of a free share in percent (0-100): "38% free", as the hub sends a device's whole percent; the figure of
+ *  the whole platform always with its one decimal place (`fixed`: "38.0% free"). */
+export function useFreeText(fixed = false): (percent: number) => string {
   const { t, locale } = useI18n();
-  return (percent) => t('platform-fleet.free', { percent: formatPercent(percent / 100, locale) });
+  const format = fixed ? formatPercentFixed : formatPercent;
+  return (percent) => t('platform-fleet.free', { percent: format(percent / 100, locale) });
 }
 
 /** The free capacity of a device in a row: one percentage with one bar, what binds in its hint; a dash without a

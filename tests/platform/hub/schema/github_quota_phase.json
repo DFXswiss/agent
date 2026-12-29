@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["state", "text"],
+    ["ends_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["resource", "state"],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "what the kept figures of the GitHub quota are from a pass of the job on, and until when (ADR-1914, 20261228173500_github_quota_rows)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ]
+  }
+}

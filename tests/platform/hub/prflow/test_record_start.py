@@ -86,7 +86,7 @@ def _facts(owner: psycopg.Connection[Any], scene: Scene, state: str = "current",
         " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
         {
             "head": OTHER if state == "moved" else HEAD,
-            "facts": json.dumps(facts),
+            "facts": json.dumps({"heavy_rows": "success", **facts}),
             "failure": "moved" if state == "failed" else None,
             "age": "20 minutes" if state == "aged" else "0",
             "behind": "1 day" if state == "changed" else "0",
@@ -209,21 +209,23 @@ def test_nothing_starts_and_nothing_is_an_error_where_no_start_belongs(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Out-of-date facts start nothing the fresh ones would not: a fork's head, a person's hold, light checks that ran
-    already on the head, a merge blocker, and a repository whose light checks the platform runs itself."""
+    already on the head, a merge blocker, a head without a change, and a repository whose light checks the platform
+    runs itself."""
     now = datetime.now(UTC)
-    fork, held, ran, blocked = (_scene(writer, owner, AGENT) for _ in range(4))
+    fork, held, ran, blocked, empty = (_scene(writer, owner, AGENT) for _ in range(5))
     platform = _scene(writer, owner, "dfxswiss/backend")
     owner.execute("UPDATE hub.core_repo SET alias = 'api' WHERE id = %s", (platform.repo,))  # its chain is by alias
     _facts(owner, fork, "aged", fork=True)
     _facts(owner, held, "aged", draft_hold="held")
     _facts(owner, ran, "aged", light_missing=False)
     _facts(owner, blocked, "aged")
+    _facts(owner, empty, "aged", no_change_yet=True)
     _facts(owner, platform, "aged")
-    for scene in (fork, held, ran, platform):
+    for scene in (fork, held, ran, empty, platform):
         decide(writer, review(scene, at=now), FLOW, now=now)
     decide(writer, review(blocked, Finding("merge_blocker", "security"), at=now), FLOW, now=now)
     assert _passes(hub_pool, now, monkeypatch, Dispatching(listed=LISTED), first=0, last=240) == {}
-    assert [_asked(owner, scene) for scene in (fork, held, ran, blocked, platform)] == [[], [], [], [], []]
+    assert [_asked(owner, scene) for scene in (fork, held, ran, blocked, empty, platform)] == [[]] * 6
 
 
 UNREAD: dict[str, tuple[str, str]] = {
@@ -412,7 +414,15 @@ def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
     released = start.kept(owner, pull)
     assert released is not None
     assert (released.holds, released.review1) == ((), "clean")
-    assert (released.ready_allowed, released.merge_allowed) == (False, False)
+    assert (released.ready_allowed, released.merge_allowed, released.unchanged) == (False, False, False)
+    _facts(owner, scene, "aged", no_change_yet=True)
+    empty = start.kept(owner, pull)
+    assert empty is not None
+    assert empty.unchanged is True
+    _facts(owner, scene, "moved", no_change_yet=True)  # of an earlier head: it says nothing of this one
+    moved = start.kept(owner, pull)
+    assert moved is not None
+    assert moved.unchanged is False
 
 
 @pytest.mark.parametrize(
@@ -469,7 +479,7 @@ def test_a_missing_start_is_an_error_only_where_a_start_belongs(
     assert start.overdue(owner, pull, chain, found, late) is None  # the conflict and the others above were just seen
     start.BLOCKED.clear()
     assert start.overdue(owner, pull, chain, found, late) is not None
-    for changes in ({"review1": "missing"}, {"light": "passed"}, {"holds": ("draft_hold:held",)}):
+    for changes in ({"review1": "missing"}, {"light": "passed"}, {"holds": ("draft_hold:held",)}, {"unchanged": True}):
         other: Any = replace(found, **changes)
         assert start.overdue(owner, pull, chain, other, late) is None, changes
 
@@ -585,7 +595,7 @@ def test_starts_that_ended_stale_use_up_nothing(
     assert "ci_lost" not in _asked(owner, scene)
 
 
-@pytest.mark.parametrize("case", ["ran", "missing", "unknown", "ran and not required"])
+@pytest.mark.parametrize("case", ["ran", "missing", "unknown", "ran and not required", "running in older facts"])
 def test_a_start_leaves_out_the_workflow_that_already_ran(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
@@ -596,7 +606,8 @@ def test_a_start_leaves_out_the_workflow_that_already_ran(
     """Review 2 of #3780: one of two light workflows has its run, the other one none, and a row is refused. Red before:
     the start sent both, so one ran twice, and after #3801 still when the lifecycle does not require it. `unknown`: the
     facts name the workflow neither missing nor run, because GitHub only skipped it or a label required it after they
-    were built. Red before: the start left it out, so it never ran."""
+    were built. Red before: the start left it out, so it never ran. `running in older facts` (Review 2 of #3852): facts
+    built before they named every run (`ran`) name it running. Red before: it was started a second time."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, WALLET)
     _facts(owner, scene)
@@ -606,7 +617,7 @@ def test_a_start_leaves_out_the_workflow_that_already_ran(
     required = LIGHT if case == "ran and not required" else names
     both = {"enabled": True, "auto_ready": True, "required_workflows": required, "light_workflows": names}
     missing = names if case == "missing" else LIGHT
-    ran = case.startswith("ran")
+    ran, running = case.startswith("ran"), case.startswith("running")
     _refused(owner, scene, *missing)
     details = {"not_started": [], "helpers": [], "time_limit": [], "ignores": [["web", "ignore_own_task"]]}
     more = {
@@ -614,7 +625,7 @@ def test_a_start_leaves_out_the_workflow_that_already_ran(
         "check_details": {**details, "light": {"red": False, "checks": "pending"}},
         checks.LIFECYCLE_OPEN: {
             "missing": [*missing, "check"],
-            "running": [],
+            "running": [other] if running else [],
             "read": True,
             **({"ran": [other]} if ran else {}),
         },
@@ -624,7 +635,7 @@ def test_a_start_leaves_out_the_workflow_that_already_ran(
     )
     dispatcher = Dispatching(listed=LISTED)
     assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=120)) == [scene.org]
-    assert [write.begun for write in dispatcher.writes] == [("other.yml",) if ran else ()]
+    assert [write.begun for write in dispatcher.writes] == [("other.yml",) if ran or running else ()]
 
 
 def test_a_head_that_moved_shortly_before_its_record_gets_its_own_start(

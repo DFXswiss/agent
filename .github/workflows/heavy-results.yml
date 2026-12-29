@@ -190,15 +190,20 @@ jobs:
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
       - run: npm ci --prefix web
       # The names of all cases of every test: a test with cases counts only when the reports hold each of them
-      # (scripts/last_test_results.py). No test runs here.
+      # (scripts/last_test_results.py). No job runs the tests marked `timing` (ADR-3753), so pytest writes the report of
+      # their skips here: without it they would be missing, and no run that holds one could pass. No body of a test and no
+      # fixture runs here. Exit code 5: no such test is left.
       - name: The lists of the tests
         run: |
           set -euo pipefail
           mkdir -p "$LISTS" "$REPORTS"
-          platform=(-c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib --collect-only -q)
+          platform=(-c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib)
           python -m pytest --collect-only -q > "$LISTS/legacy.txt"
-          python -m pytest "${platform[@]}" tests/platform > "$LISTS/platform.txt"
-          python -m pytest "${platform[@]}" -m volume tests/platform/hub/volume > "$LISTS/volume.txt"
+          python -m pytest "${platform[@]}" --collect-only -q tests/platform > "$LISTS/platform.txt"
+          python -m pytest "${platform[@]}" --collect-only -q -m volume tests/platform/hub/volume > "$LISTS/volume.txt"
+          python -m pytest -q -m timing --junitxml="$REPORTS/skipped-timing/legacy.xml" || [ "$?" -eq 5 ]
+          python -m pytest "${platform[@]}" -q -m "timing and not linux and not live" \
+            --junitxml="$REPORTS/skipped-timing/platform.xml" tests/platform || [ "$?" -eq 5 ]
           cd web
           npx vitest list --json="$LISTS/vitest.json"
           PLAYWRIGHT_JSON_OUTPUT_FILE="$LISTS/playwright.json" npx playwright test --list --reporter=json > /dev/null

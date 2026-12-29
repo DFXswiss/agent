@@ -4,7 +4,7 @@
 // order until they are there, and the page shows its loading state meanwhile. A passing failure on the way (no answer,
 // or a status of 500 and above, as while the hub restarts) is asked again a few times over the whole read before the
 // read fails with it.
-import { HubError } from '../net/signedFetch';
+import { HubError, unverified } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 
@@ -33,9 +33,11 @@ const unavailable = (): never => {
 };
 
 /** Whether a failure may pass: no answer (status 0) or a status of 500 and above. A refusal (4xx, `rate_limited`
- *  included, but see `throttled`), a malformed or unverified answer and an aborted request are final. */
+ *  included, but see `throttled`), a malformed answer and an aborted request are final, and so is an answer whose
+ *  signature or time does not verify (`unverified`), looked at before its status: it keeps its status, also a 5xx one,
+ *  and a later answer must not hide the failed check. */
 const passing = (failure: unknown): failure is HubError =>
-  failure instanceof HubError && (failure.status === 0 || failure.status >= 500);
+  failure instanceof HubError && !unverified(failure) && (failure.status === 0 || failure.status >= 500);
 
 /** Whether a failure is the hub's limit of requests with the time to wait (429 `Retry-After`): it passes on a request
  *  that names an order, which the hub keeps making meanwhile, and is final on the first one, which leaves no order. */
@@ -91,6 +93,8 @@ export async function ordered(
     try {
       body = await context.client.request('GET', asked);
     } catch (failure) {
+      // a failed check of the answer ends the read with its code, before its status is looked at
+      if (unverified(failure)) throw failure;
       const limited = naming && throttled(failure);
       if (!(failure instanceof HubError) || !(limited || passing(failure))) throw failure;
       const spent = failures === FAILURE_PAUSES.length || (!limited && retries === FAILURE_PAUSES.length);

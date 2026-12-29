@@ -7,6 +7,8 @@ It also amends [ADR-097](097-process-analysis.md) §6 ("Optimize processes" on t
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (§1 and §7): while the feature `start_device_capacity` is on, the page also shows the device capacity between the chart and the overview of the tasks, and the parts stand under headings.
 Amended 2026-12-26 (section 11; §1, §2, §3, §7 and §10): the start page also shows the chart "Token use per hour", directly below the chart "Net free over time" in the full width.
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md) §13 (§2, §3, §5 and §11): the single subscriptions stand on `/subscriptions/all`, so "My subscriptions" (`/subscriptions`) reads no list and shares only the charts with the start page.
+Amended 2026-12-28 by [ADR-3861](3861-start-page-overview-only.md) (§1 and §11): the start page is an overview only, its first tile counts the deploys that wait for the reader, and one period under the head holds for every chart in place of a range switch of the charts.
+The numbers of the situations (the summary, §5, §7 and §9) no longer stand on the start page either: their one place is the sub-page `/o/:org/situation`, which its link "Situations" opens ([06-web.md](../spec/06-web.md) §4.0).
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -224,6 +226,7 @@ Since 2026-12-28 [ADR-3757](3757-every-chart-fills-the-full-width.md) makes this
   They are `NetFreeChart` in its compact form (section 10) from the reads of section 2 (`useSubscriptionsRead`) and the hours (`useTokenUse`): no second implementation and no second computation.
   `NetFreeChart` renders both charts itself, so no page can order them otherwise.
 - **One range switch and one switch "Preview" for both**, first the last 24 hours.
+  Amended 2026-12-28: on the start page the range is the one period of the page (ADR-3861), so the charts there have no range switch, also the token use per hour alone.
 - **One time axis.**
   Both plots begin and end at the same x: the value axis of each is as wide as the wider one of the two (`web/src/ui/charts/gutter.ts`).
   Both charts share the axis with the switch "Preview" on and off, in the drawings below 861 px too: without the preview it ends where the last step of the course ends, one step after its last point.
@@ -241,7 +244,8 @@ Since 2026-12-28 [ADR-3757](3757-every-chart-fills-the-full-width.md) makes this
   Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
 - **A third chart, "GitHub quota"** (the owner's order of 2026-12-27).
   Below the two charts a platform admin also sees the share of the hourly GitHub quota left (`GitHubQuotaChart.tsx`), open, in the full width, on the same range switch and time axis and drawn across its card below 861 px like them; nobody else sees it or asks for it.
-  Everything this section says about both charts of the card holds for it, the exceptions from C2 and C6 included.
+  Since the owner's order of 2026-12-28 the free share of all GitHub identities together stands above it as a large figure, and between the two one row per identity, at most ten, with the way to the full list.
+  Everything this section says about both charts of the card holds for it, the exceptions from C2 and C6 included, and the figure and the rows are part of what the page may be higher for.
   It stands on the start page alone, so it needs no exception from E-61.
 
 ## Consequences

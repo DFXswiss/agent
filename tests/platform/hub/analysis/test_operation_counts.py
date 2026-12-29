@@ -13,13 +13,17 @@ import psycopg
 import pytest
 
 from agent_hub.analysis import counts, jobs
+from agent_hub.analysis.reads import OPERATION_STATES, operations_statement
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.migrate import default_directory
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
-from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.support import Reads, pages_read
+from tests.platform.hub.analysis.test_operations_timing import _SEED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.quiet import quiet
 
 _FIRST = datetime(1, 1, 1, tzinfo=UTC)
 _LAST = datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
@@ -236,3 +240,43 @@ def test_a_type_or_a_state_pages_by_time_and_id(reads: Reads) -> None:
                 break
             page = reads.ok("operations", limit="2", before=page["next_before"], **query)
         assert found == expected != [], query
+
+
+OPERATIONS = 20_000
+PAGES = 200
+"""At most this many pages of tables and indexes a read of 92 days visits; the operations themselves are on about 490
+(ADR-1191)."""
+
+
+def test_the_reads_of_92_days_visit_few_pages(reads: Reads, migrated_db: HubDatabase) -> None:
+    """20,000 operations of 30 types: the counts of the whole period, a page of 20 operations of one type, and the pages
+    of a type and of a state that occur only at the far end."""
+    first, last = reads.ago(days=92), reads.now()
+    session = reads.session(reads.task(first), first)
+    oldest = reads.operation(session, reads.ago(days=91, hours=12), op_type="mail.find", state="denied")
+    seed = {"now": last, "step": timedelta(days=91) / OPERATIONS, "rows": OPERATIONS, "session": session}
+    with migrated_db.admin() as admin:
+        admin.execute(_SEED, seed)
+    _fold(reads)
+    quiet(migrated_db, "hub.operation", "hub.operation_count", "hub.operation_count_delta")
+    page = {"wg": reads.wg, "since": first, "until": last, "limit": 21, "states": sorted(OPERATION_STATES)}
+
+    def read(connection: Any, op_type: str | None, state: str | None) -> int:
+        statement = operations_statement(op_type=op_type, state=state, cursor="")
+        return pages_read(connection, lambda at: at.execute(statement, {**page, "type": op_type, "state": state}))
+
+    with reads.hub.pool.connection() as connection:
+        touched = {
+            "counts": pages_read(
+                connection, lambda at: counts.grouped(at, reads.wg, first, last, op_type=None, state=None, limit=201)
+            ),
+            "type": read(connection, "kind_d.run", None),
+            "type at the far end": read(connection, "mail.find", None),
+            "state at the far end": read(connection, None, "denied"),
+        }
+    assert {label: count for label, count in touched.items() if count > PAGES} == {}, touched
+    since = format_time(first)
+    for query in ({"type": "mail.find"}, {"state": "denied"}):
+        assert [row["operation_id"] for row in reads.ok("operations", since=since, **query)["operations"]] == [oldest]
+    groups = reads.ok("operations", since=since, group_by="type")["groups"]
+    assert sum(group["count"] for group in groups) == OPERATIONS + 1

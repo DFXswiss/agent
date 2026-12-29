@@ -4,8 +4,8 @@ organization") answer within 100 ms for every single call with 201 records - the
 the most an organization holds (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`) -, each with a limit that ended, a
 limit that holds and a reading, so every read of the choice finds rows for every record; all but one are used up.
 
-The records are the fixtures of five more files, each of its own so every file stays within one part of the job
-`timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`): an admin's private organization that is served for the
+The records are the fixtures of five more files, each of its own so every file fits a run of its own:
+an admin's private organization that is served for the
 organization, at the most candidates the volume bound lets through (`shared.ADMIN_PRIVATE_LIMIT`) and above it
 (`test_org_program_records_private_timing.py`, the fixture `alone`); `DEVICES` devices assigned to `WORKGROUPS`
 workgroups of the organization each, of which none - every deployment before the runner's part - or every one opens
@@ -19,7 +19,7 @@ waiting attempts (`test_org_program_records_retry_timing.py`).
 The volume behind them is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of
 decisions, limits and observations). Both devices announce `model.program_records` and hold the organization's key.
 Every statement the hub runs over the bound fails the test by itself (`tests/platform/hub/statement_budget.py`).
-Marked `timing`: CI runs it without coverage tracing."""
+Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

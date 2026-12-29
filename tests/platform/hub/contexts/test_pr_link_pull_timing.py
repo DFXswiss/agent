@@ -21,8 +21,8 @@ task's link). Each case prints its median, p95, slowest call and slowest stateme
   (`contexts.pr_watch_untold`: its scan, and one link's transaction once its reason is audited).
 
 Every call must stay within the bound, the warm-up calls too; there is one round and no repetition. Last, every writer
-that takes the names lock waits behind its longest holder (`Writers`). Marked `timing`: CI runs it without coverage
-tracing (CONTRIBUTING, "Tests marked `timing`")."""
+that takes the names lock waits behind its longest holder (`Writers`). Marked `timing`: it runs only in a measuring
+run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

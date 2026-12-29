@@ -291,3 +291,23 @@ def test_a_failed_resume_falls_back_to_suspended(desk: Desk) -> None:
     desk.walk(session, "prompt_delivering", "working", "idle", "suspended", "resuming", "suspended")
     assert desk.session(session)["state"] == "suspended"
     assert desk.task(task)["state"] == "idle"
+
+
+def test_a_report_without_a_model_keeps_it_and_one_that_names_none_clears_it(desk: Desk) -> None:
+    """A field left out is unchanged, a reset clears it (`resets`), and a later value is stored again; the model the
+    session was bound to stays."""
+    _task, session = desk.started()
+
+    def reported() -> tuple[Any, ...]:
+        row = "SELECT agent_version, model_id, model_access, bound_model_id FROM hub.session WHERE id = %s"
+        return tuple(desk.rows(row, session)[0])
+
+    desk.walk(session, "vm_assigning", "vm_ready")
+    desk.transition(session, "working", agent_version="2.1.330", model_access="subscription", model_id="model-a")
+    assert reported() == ("2.1.330", "model-a", "subscription", "model-a")
+    desk.transition(session, "idle")
+    assert reported() == ("2.1.330", "model-a", "subscription", "model-a")
+    desk.transition(session, "working", resets={"model_id"})
+    assert reported() == ("2.1.330", None, "subscription", "model-a")
+    desk.transition(session, "idle", resets={"agent_version"}, model_id="model-b")
+    assert reported() == (None, "model-b", "subscription", "model-a")

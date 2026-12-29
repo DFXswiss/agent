@@ -51,8 +51,8 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const secondRow = rows.filter({ hasText: 'Second question' });
   await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Running');
-  // the rows carry the prototype's cells (title, workgroup, state, last activity): the person is a column of Home's
-  // lists only (`owner` of `TaskCardTable`)
+  // the rows carry the prototype's cells (title, workgroup, state, last activity) and no person
+  // (`TaskCardTable`)
   await expect(rows.getByTestId('tasks.row.owner')).toHaveCount(0);
   // the last activity is a relative time without milliseconds; a press on it – it is a button beside the row's link,
   // reachable by keyboard and by touch – shows the exact local time (C7)

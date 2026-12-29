@@ -7,11 +7,12 @@ observer) reads them from the guest. At the start the guest holds a backlog of `
 sessions with `READS` reads spread over it, as on 2026-12-01 when the runner was minutes behind the journals - and
 nine more journals of the HOT-40 load and the outbox push run beside it.
 
-Measured is each read from the start of the loop to the answer at the guest. Without the priority lane a read waits
-until the loop has handled every record before it, so the last read waits for nearly the whole backlog (asserted: at
-least 80 % of it); with the lane (`lookahead=True`, the production wiring) every read is answered within `READ_MAX_S`
-and within half the backlog's time, while the loop still handles the same backlog. On a work VM with 4 cores (HOT-46):
-without the lane up to 13.0 s (median 10.7 s, backlog 13.0 s), with it up to 1.05 s (median 0.15 s).
+Counted is how many records of the backlog the loop had acknowledged at the guest when each read was answered. Without
+the priority lane a read waits until the loop has handled every record before it, so the last read is answered behind
+nearly the whole backlog (at least 80 % of it); with the lane (`lookahead=True`, the production wiring) every read is
+answered before half of the backlog, while the loop still handles the same backlog. The waits are printed and judged by
+nothing (ADR-3753). On a work VM with 4 cores (HOT-46): without the lane up to 13.0 s (median 10.7 s, backlog 13.0 s),
+with it up to 1.05 s (median 0.15 s).
 """
 
 from __future__ import annotations
@@ -36,18 +37,18 @@ from .test_load import AT, JOURNALS, Load, LoadGuest, prepared
 
 BACKLOG = 2000
 READS = 20
-READ_MAX_S = 2.0
-"""The longest a read of the backlog may wait with the lane (the guest gives up after 10 s)."""
 
 
 @dataclass
 class TimedGuest(LoadGuest):
-    """Notes when each pending call was answered."""
+    """Notes when each pending call was answered, and up to which record the journal was acknowledged then."""
 
     answered_at: dict[str, float] = field(default_factory=dict)
+    acked_at: dict[str, int] = field(default_factory=dict)
 
     async def answer_pending(self, pending_id: str, answer: Any) -> None:
         self.answered_at.setdefault(pending_id, time.monotonic())
+        self.acked_at.setdefault(pending_id, self.acked)
         await super().answer_pending(pending_id, answer)
 
 
@@ -74,8 +75,11 @@ def backlog(rng: random.Random, sids: list[str], start: int) -> tuple[list[Journ
     return records, reads
 
 
-async def measured(load: Load, guest: TimedGuest, *, lookahead: bool, seed: int) -> tuple[list[float], float]:
-    """Run the VM's journal loop over a fresh backlog; the wait of every read and the time of the whole backlog."""
+async def measured(
+    load: Load, guest: TimedGuest, *, lookahead: bool, seed: int
+) -> tuple[list[int], list[float], float]:
+    """Run the VM's journal loop over a fresh backlog; how many of its records were acknowledged at the answer of every
+    read, the wait of every read and the time of the whole backlog."""
     vm = await load.pk.vm()
     async with load.pool.connection() as conn:
         await conn.execute("DELETE FROM runner.guest_cursor WHERE vm_id = %s", (vm.id,))
@@ -99,7 +103,8 @@ async def measured(load: Load, guest: TimedGuest, *, lookahead: bool, seed: int)
     load.stop.set()
     await asyncio.gather(loop, pusher)
     load.stop.clear()
-    return [guest.answered_at[pending] - began for pending in reads], done
+    behind = [guest.acked_at[pending] - start for pending in reads]
+    return behind, [guest.answered_at[pending] - began for pending in reads], done
 
 
 def test_reads_are_answered_while_the_journal_loop_works_through_a_backlog(rig: Rig) -> None:
@@ -107,8 +112,8 @@ def test_reads_are_answered_while_the_journal_loop_works_through_a_backlog(rig: 
         guest = TimedGuest()
         load, _hub = await prepared(env, rig.dsn, guest=guest)
         install(env.context, load.controller)
-        ordered, ordered_backlog = await measured(load, guest, lookahead=False, seed=1)
-        lane, lane_backlog = await measured(load, guest, lookahead=True, seed=2)
+        ordered_behind, ordered, ordered_backlog = await measured(load, guest, lookahead=False, seed=1)
+        lane_behind, lane, lane_backlog = await measured(load, guest, lookahead=True, seed=2)
         print(
             f"\nHOT-46 reads behind {BACKLOG} journal records: without the lane max {max(ordered):.2f} s"
             f" median {sorted(ordered)[READS // 2]:.2f} s (backlog {ordered_backlog:.2f} s); with the lane max"
@@ -116,9 +121,9 @@ def test_reads_are_answered_while_the_journal_loop_works_through_a_backlog(rig: 
         )
         assert load.errors == {}
         # the case of 2026-12-01: without the lane the last read waits for (nearly) the whole backlog
-        assert max(ordered) >= 0.8 * ordered_backlog, (ordered, ordered_backlog)
+        assert max(ordered_behind) >= 0.8 * BACKLOG, ordered_behind
         # with it no read waits for the backlog
-        assert max(lane) < min(READ_MAX_S, 0.5 * lane_backlog), (lane, lane_backlog)
+        assert max(lane_behind) < 0.5 * BACKLOG, lane_behind
         assert not [line for line in load.pk.lines if "query_unanswered" in line or "lookahead_" in line]
         answered = [pending for pending, _ in guest.answers()]
         assert len(answered) == len(set(answered)) == 2 * READS  # every read answered once

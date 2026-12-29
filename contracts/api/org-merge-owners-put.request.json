@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-owners-put.request.json",
+  "title": "PUT /v1/orgs/{org}/merge-owners request",
+  "description": "Name one person or end the setting for one (org:admin, never a session: 403 mode_needs_instruction). 400 params_invalid at /person_id for merges true and a person who is no active admin of the organization, with an empty pointer once 100 persons are named; ending is always possible; an unchanged setting writes nothing.",
+  "type": "object",
+  "properties": {
+    "person_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "merges": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "person_id",
+    "merges"
+  ],
+  "additionalProperties": false
+}

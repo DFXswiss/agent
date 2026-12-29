@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.workvm.manager import NOT_ENABLED, for_operation
+from agent_runner.workvm.manager import NOT_ENABLED, for_operation, telling
 from agent_runner.workvm.service import browsers_for, testruns_for, workvms_for
 
 
@@ -36,7 +36,8 @@ async def run_tests(ctx: OperationContext) -> dict[str, Any]:
     runs = testruns_for(ctx.context)
     if runs is None:
         raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
-    return await runs.execute(ctx)
+    with telling(ctx.operation.id):  # its session reads at once why the test VM waits for room
+        return await runs.execute(ctx)
 
 
 async def open_browser(ctx: OperationContext) -> dict[str, Any]:

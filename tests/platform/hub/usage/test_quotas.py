@@ -15,10 +15,13 @@ from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.device.access import DeviceView
 from agent_hub.device.state import StateRequest
 from agent_hub.stream.presence import online_devices
+from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_hub.subscriptions import device_state as subscriptions_state
+from agent_hub.subscriptions.reported import by_owner
 from agent_hub.usage import binding, polling
 from agent_hub.usage import device_state as usage_state
 from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry
+from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -258,7 +261,13 @@ def test_me_quotas_shows_only_own_rows_newest_first(meter: Meter, subscription_k
     assert body["quotas"][2]["resets_at"] is not None
     assert body["quotas"][0]["resets_at"] is None
     assert body["quotas"][1]["severity"] == "warning"
-    assert scene.admin.browser.get("/v1/me/quotas").json() == {"quotas": [], "unreadable": None}
+    assert scene.admin.browser.get("/v1/me/quotas").json() == {
+        "quotas": [],
+        "unreadable": None,
+        "providers": [
+            {"provider": entry.family, "windows": [], "unreadable": None, "limited": None} for entry in SUBSCRIPTIONS
+        ],
+    }
     meter.hub.flush_read_log()
     reads = meter.rows("SELECT actor_id::text, result FROM hub.audit WHERE action = 'read.me.quotas' ORDER BY seq")
     assert reads == [(scene.writer.id, "ok"), (scene.admin.id, "ok")]
@@ -344,8 +353,42 @@ def test_the_own_quotas_are_read_by_pages(meter: Meter) -> None:
     windows = [window("five_hour", 5), window("seven_day", 50), window("weekly:opus", 90)]
     assert meter.quota(writer.id, *windows) == ("ok", None)
     whole = writer.browser.get("/v1/me/quotas").json()
-    assert (len(whole["quotas"]), sorted(whole)) == (3, ["quotas", "unreadable"])
+    assert (len(whole["quotas"]), sorted(whole)) == (3, ["providers", "quotas", "unreadable"])
     for limit in (1, 2, 3):
         assert walk(writer.browser, "/v1/me/quotas", "quotas", limit=limit) == (whole["quotas"], {3})
     assert walk(meter.scene.admin.browser, "/v1/me/quotas", "quotas", limit=1) == ([], {0})
     assert refused(writer.browser, "/v1/me/quotas", before="x") == ["/before"]
+
+
+@each_kind()
+def test_the_quotas_of_every_provider_have_the_same_fields(meter: Meter, subscription_kind: str) -> None:
+    """`providers` of `GET /v1/me/quotas`: the reading of the kind the user has is at its provider, with every field,
+    and every other provider has none. A refused reading keeps the last windows out or in as the hub stores them, and
+    names since when; the fields of older clients name the one kind they know."""
+    writer, entry = meter.scene.writer, BY_KIND[subscription_kind]
+    older = by_owner(subscription_kind, True)
+    family = None if older else entry.family
+    meter.kind = subscription_kind
+    meter.subscribe(writer)
+    fetched = meter.time(-5)
+    resets = meter.time(600)
+    windows = [window("five_hour", 5, resets), window("seven_day", 50)]
+    assert meter.quota(writer.id, *windows, fetched=fetched, family=family) == ("ok", None)
+    body = writer.browser.get("/v1/me/quotas").json()
+    contracts_registry().validate("api/me-quotas.response.json", body)
+    found = {row.pop("provider"): row for row in body["providers"]}
+    assert list(found) == [item.family for item in SUBSCRIPTIONS]
+    nothing: Json = {"windows": [], "unreadable": None, "limited": None}
+    at = {"fetched_at": fetched, "device_id": meter.low.id}
+    mine = found.pop(entry.family)
+    assert mine == {**nothing, "windows": [{**item, **at} for item in windows]}
+    assert all(row == nothing for row in found.values())
+    assert body["quotas"] == (mine["windows"] if older else [])
+    refused_body = {"owner_id": writer.id, "unavailable": True, "fetched_at": meter.time()}
+    if family is not None:
+        refused_body["family"] = family
+    assert meter.status("quota", refused_body, meter.low) == ("ok", None)
+    [row] = [
+        item for item in writer.browser.get("/v1/me/quotas").json()["providers"] if item["provider"] == entry.family
+    ]
+    assert row["unreadable"] is not None

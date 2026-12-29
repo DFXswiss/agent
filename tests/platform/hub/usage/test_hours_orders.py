@@ -35,6 +35,7 @@ from tests.platform.hub.usage.test_workspace_hours import _row
 
 ME = "/v1/me/subscriptions/usage/hours"
 SUMMARY = "/v1/me/subscriptions/summary"
+USAGE = "/v1/me/subscriptions/usage"
 
 
 @pytest.fixture
@@ -501,17 +502,25 @@ SCOPES = {
     ME: (orders.Scope("me.subscriptions.usage.hours"), "read.me.subscriptions.usage.hours"),
     "org": (None, "read.org.usage.hours"),
     SUMMARY: (orders.SUMMARY, "read.me.subscriptions.summary"),
+    USAGE: (orders.USAGE, "read.me.subscriptions.usage"),
 }
 """The ordered reads: their scope (the workspace's names its organization) and the action of their audit row."""
 
 
 def _path_scope(meter: Meter, path: str) -> tuple[str, orders.Scope, dict[str, str]]:
-    """The route, the scope of its orders and the parameters of a first request of `path` (`SCOPES`)."""
+    """The route, the scope of its orders and the parameters of every request of `path` but the order (`SCOPES`)."""
     if path == "org":
         return _org(meter), orders.Scope("org.usage.hours", UUID(meter.desk.org)), _since(meter)
     scope, _action = SCOPES[path]
     assert scope is not None
+    if path == USAGE:
+        return path, scope, {"period": "range", **_since(meter, 24 * 60)}
     return path, scope, {} if path == SUMMARY else _since(meter)
+
+
+def _start(path: str, asked: dict[str, str]) -> dict[str, str]:
+    """The parameters of the first request of an order: `GET /v1/me/subscriptions/usage` orders a span with `new`."""
+    return {**asked, "order": "new"} if path == USAGE else asked
 
 
 def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
@@ -520,14 +529,15 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
     """ADR-063 section 3, amendment of 2026-12-28: the first request of an order commits its audit row without waiting
     for the disk, and the made answer is handed out only once the flushing thread found that row and committed with a
     commit that waits for the disk. While it has not, the answer is that of an order being made, also for the summary
-    and for a page that names no order, and the fetch runs no statement for it."""
+    and for a page or an agent tool that names no order (PR-3672, Review 1 run 3: the agent tool's made answer stays
+    kept until it may leave), and the fetch runs no statement for it."""
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
     placed = {}
     for name in SCOPES:
         path, scope, asked = _path_scope(meter, name)
-        order = _first(writer, path, **asked).json()["order"]["id"]
+        order = _first(writer, path, **_start(path, asked)).json()["order"]["id"]
         made = orders.find(hub, UUID(writer.id), order, scope=scope)
         assert made is not None
         made.answer.result(WAIT)
@@ -539,12 +549,23 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
     assert timing.shape_of(readlog.PRESENT).digest not in shapes
     told = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
     assert _first(writer, ME, **told).status_code == 429
+    tool = {"period": "range", **_since(meter, 48)}
+    assert _first(writer, USAGE, **tool).status_code == 429
+    [left] = [
+        order
+        for order in orders._ORDERS.values()
+        if order.context is hub and isinstance(order.asked, tuple) and order.asked[0] == orders.UNNAMED
+    ]
+    left.answer.result(WAIT)
+    assert _first(writer, USAGE, **tool).status_code == 429
+    assert orders.find(hub, UUID(writer.id), left.id, scope=orders.USAGE) is left
     flusher.set()
     for path, (asked, order) in placed.items():
         answer = _fetched(writer, path, order, **asked)
         assert answer.status_code == 200, path
         assert "order" not in answer.json(), path
     assert _repeated(writer, ME, **told).status_code == 200
+    assert _figures(_repeated(writer, USAGE, **tool), ("subscriptions", "people"))["period"] == "range"
 
 
 def test_the_read_rows_are_confirmed_on_the_disk_outside_the_requests(meter: Meter) -> None:
@@ -617,7 +638,7 @@ def test_no_figure_leaves_when_a_crash_of_the_database_lost_the_read_row(
     looked; the next request leaves a new order with a read of its own and gets them."""
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
     path, scope, asked = _path_scope(meter, name)
-    order = _first(writer, path, **asked).json()["order"]["id"]
+    order = _first(writer, path, **_start(path, asked)).json()["order"]["id"]
     made = orders.find(hub, UUID(writer.id), order, scope=scope)
     assert made is not None
     made.answer.result(WAIT)
@@ -661,7 +682,7 @@ def test_a_lost_row_of_a_read_that_leaves_no_order_is_forgotten(
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
     path, scope, asked = _path_scope(meter, name)
     action = SCOPES[name][1]
-    order = _first(writer, path, **asked).json()["order"]["id"]
+    order = _first(writer, path, **_start(path, asked)).json()["order"]["id"]
     made = orders.find(hub, UUID(writer.id), order, scope=scope)
     assert made is not None
     made.answer.result(WAIT)
@@ -681,6 +702,90 @@ def test_a_lost_row_of_a_read_that_leaves_no_order_is_forgotten(
     before = _rows(migrated_db, action, writer.id)
     assert _first(writer, path, **asked, order=order).status_code == 200
     assert _rows(migrated_db, action, writer.id) == before + 1
+
+
+def _results(database: HubDatabase, action: str, actor: str) -> list[str]:
+    """The results of the rows of `action` by `actor`, in the chain or waiting for their place."""
+    with database.admin() as admin:
+        found = admin.execute(
+            "SELECT result FROM hub.audit WHERE action = %s AND actor_id = %s"
+            " UNION ALL SELECT result FROM hub.audit_read_wait WHERE action = %s AND actor_id = %s"
+            " AND chained_seq IS NULL",
+            (action, actor, action, actor),
+        ).fetchall()
+    return sorted(result for (result,) in found)
+
+
+@pytest.mark.parametrize("name", [ME, USAGE])
+def test_the_read_of_a_client_told_to_repeat_is_recorded_as_accepted(
+    meter: Meter, migrated_db: HubDatabase, flusher: threading.Event, name: str
+) -> None:
+    """PR-3797 finding A: a page of the hours and an agent tool of `GET /v1/me/subscriptions/usage` name no order; the
+    request that leaves the order is answered `429` to repeat it, and that row is the one the flushing thread makes
+    durable. It records the accepted read (`ok`), never `rejected`, so the figures handed out later stand on a durable
+    `ok` row. The database loses that row in a crash: no figure leaves for its order, and the repetition that gets them
+    stands on an `ok` row of its own, also when nothing after it reaches the disk."""
+    writer, action = meter.scene.writer, SCOPES[name][1]
+    path, _scope, asked = _path_scope(meter, name)
+    if name == ME:
+        asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+    told = _first(writer, path, **asked)
+    assert (told.status_code, told.json()) == (429, {"error": "rate_limited"})
+    assert _results(migrated_db, action, writer.id) == ["ok"]
+    _crash(meter, migrated_db, action)
+    until = time.monotonic() + 0.5
+    while time.monotonic() < until:  # nothing confirmed the lost row: no figure leaves
+        assert _first(writer, path, **asked).status_code == 429
+        time.sleep(0.05)
+    flusher.set()
+    answer = _repeated(writer, path, **asked)
+    assert answer.status_code == 200, answer.text
+    assert "order" not in answer.json()
+    results = _results(migrated_db, action, writer.id)
+    assert results, results
+    assert set(results) == {"ok"}, results
+
+
+@pytest.mark.parametrize("name", list(SCOPES))
+def test_a_failure_of_the_work_is_handed_out_once_and_its_read_waits_for_no_disk(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """PR-3672, Review 1 run 3: the request that takes the failure of an order's work gets it with its own status, and
+    its read commits without waiting for the disk (the pipeline records it so: `lazy`); it holds no figure. The next
+    request that names the order leaves a new one."""
+    writer, hub = meter.scene.writer, meter.hub.app.state.hub
+    path, scope, asked = _path_scope(meter, name)
+    real = orders.place
+
+    def failing(context: Any, user: UUID, asked: Any, _work: Any, **kwargs: Any) -> orders.Order:
+        def failed() -> bytes:
+            raise HubError("unavailable")
+
+        return real(context, user, asked, failed, **kwargs)
+
+    monkeypatch.setattr(orders, "place", failing)
+    order = _first(writer, path, **_start(path, asked)).json()["order"]["id"]
+    made = orders.find(hub, UUID(writer.id), order, scope=scope)
+    assert made is not None
+    with pytest.raises(HubError):
+        made.answer.result(WAIT)
+    recorded: list[tuple[str, bool]] = []
+
+    def spying(real_: Any) -> Any:
+        def spy(row: AuditRow, query: str = "", *, lazy: bool = False) -> Any:
+            recorded.append((row.result, lazy))
+            return real_(row, query, lazy=lazy)
+
+        return spy
+
+    for method in ("admit", "repeated"):  # the pipeline's record of the read (`_admit_read`)
+        monkeypatch.setattr(hub.read_log, method, spying(getattr(hub.read_log, method)))
+    taken = _first(writer, path, **asked, order=order)
+    assert (taken.status_code, taken.json()) == (503, {"error": "unavailable"})
+    assert ("failed", True) in recorded, recorded
+    assert ("failed", False) not in recorded, recorded
+    again = _first(writer, path, **asked, order=order).json()
+    assert again["order"]["id"] != order
 
 
 def test_an_order_the_hub_does_not_keep_ends_in_figures(meter: Meter) -> None:

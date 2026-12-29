@@ -13,6 +13,9 @@
   sign-in against an active passkey of the caller and keeps its counter); then the open, unexpired confirmation of the
   caller becomes `confirmed` with the confirming passkey (`proven_by`). A confirmation of another user or an unknown
   one is `404 not_found`, a decided or expired one `409 conflict`.
+  For an act of the person on GitHub (`gate.ACT`) the body also carries `request`, the device request the person's
+  browser sealed for exactly the shown act; without it, or with one for any other step, it is `400 request_invalid`
+  before the ceremony is consumed. The pull request of the act is read anew, so the act meets fresh facts.
 - `decline` (`POST /v1/me/step-confirmations/{id}/decline {}`, the person or an agent of the user: declining takes no
   capability): the open, unexpired confirmation becomes `declined`; the gate then refuses the request until it expires.
 
@@ -26,6 +29,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -34,13 +38,16 @@ from agent_hub.events import paging, tally
 from agent_hub.http.context import HubContext
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
+from agent_hub.orgs.routes import parse_id
+from agent_hub.personacts import outside
+from agent_hub.requests.store import envelope_too_large
 from agent_hub.stepconfirm.gate import audit
 
 Connection = psycopg.Connection[Any]
 LIST_LIMIT = 50
 """The open confirmations an answer without `before` and `limit` lists at most (there are rarely more than one or
 two)."""
-_COLUMNS = "id, agent_id, method, route, target, created_at, expires_at, fields"
+_COLUMNS = "id, agent_id, method, route, target, created_at, expires_at, fields, act"
 _IS_OPEN = "FROM hub.step_confirmation WHERE user_id = %(user)s AND outcome IS NULL AND expires_at > %(now)s"
 _AFTER = " AND (expires_at, id) < (%(at)s, %(id)s)"
 _ORDER = " ORDER BY expires_at DESC, id DESC LIMIT %(limit)s"
@@ -50,7 +57,7 @@ _ROW = f"SELECT {_COLUMNS}, outcome FROM hub.step_confirmation WHERE id = %s AND
 
 
 def _view(row: tuple[Any, ...]) -> dict[str, Any]:
-    ident, agent, method, route, target, created, expires, fields = row[:8]
+    ident, agent, method, route, target, created, expires, fields, act = row[:9]
     return {
         "confirmation_id": str(ident),
         "agent_id": str(agent),
@@ -60,6 +67,7 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
         "created_at": format_time(created),
         "expires_at": format_time(expires),
         "fields": dict(fields or {}),
+        "act": act,
     }
 
 
@@ -87,17 +95,24 @@ def _open_row(connection: Connection, user: UUID, ident: UUID, now: datetime) ->
     row = connection.execute(_ROW, (ident, user)).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[8] is not None or row[6] <= now:
+    if row[9] is not None or row[6] <= now:
         raise HubError("conflict")
     return tuple(row)
 
 
 def _decide(
-    connection: Connection, user: UUID, row: tuple[Any, ...], *, outcome: str, proven_by: str | None, now: datetime
+    connection: Connection,
+    user: UUID,
+    row: tuple[Any, ...],
+    *,
+    outcome: str,
+    proven_by: str | None,
+    now: datetime,
+    envelope: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     connection.execute(
-        "UPDATE hub.step_confirmation SET decided_at = %s, outcome = %s, proven_by = %s WHERE id = %s",
-        (now, outcome, proven_by, row[0]),
+        "UPDATE hub.step_confirmation SET decided_at = %s, outcome = %s, proven_by = %s, envelope = %s WHERE id = %s",
+        (now, outcome, proven_by, None if envelope is None else Jsonb(envelope), row[0]),
     )
     audit(
         connection,
@@ -113,17 +128,40 @@ def _decide(
     return {**_view(row), "outcome": outcome}
 
 
-def confirm(context: HubContext, user: UUID, ident: UUID, assertion: RecoveryAssertion) -> dict[str, Any]:
+def _fits(context: HubContext, user: UUID, ident: UUID, envelope: dict[str, Any] | None, now: datetime) -> None:
+    """The confirmation is open, and it carries a sealed request exactly when it is about an act (module docstring)."""
+    with transaction(context.pool) as connection:
+        act = _open_row(connection, user, ident, now)[8]
+    if (act is None) != (envelope is None) or (envelope is not None and envelope_too_large(envelope)):
+        raise HubError("request_invalid", detail={"pointers": ["/request"]})
+
+
+def _read_anew(connection: Connection, user: UUID, row: tuple[Any, ...], now: datetime) -> None:
+    act, org = row[8], parse_id(str(row[4]).split("/")[3])
+    if act.get("number") is not None and org is not None:
+        outside.moved(connection, user, org, act["repo"], act["number"], now=now)
+
+
+def confirm(
+    context: HubContext,
+    user: UUID,
+    ident: UUID,
+    assertion: RecoveryAssertion,
+    envelope: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """`POST /v1/me/step-confirmations/{id}/confirm` (module docstring): the consumed proof ceremony stays a commit of
     its own; the passkey's counter, the decision and its audit row share one."""
     now = context.clock()
+    _fits(context, user, ident, envelope, now)
     proof = recovery_code.take(context, user, assertion, now)
     with transaction(context.pool) as connection:
         proven_by = recovery_code.verify_assertion(
             connection, context, user_id=user, assertion=assertion, ceremony=proof, now=now
         )
         row = _open_row(connection, user, ident, now)
-        return _decide(connection, user, row, outcome="confirmed", proven_by=proven_by, now=now)
+        if envelope is not None:
+            _read_anew(connection, user, row, now)
+        return _decide(connection, user, row, outcome="confirmed", proven_by=proven_by, now=now, envelope=envelope)
 
 
 def decline(context: HubContext, user: UUID, ident: UUID) -> dict[str, Any]:

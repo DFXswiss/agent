@@ -60,15 +60,21 @@ export interface MailboxRow {
   readonly mailbox: Mailbox;
   readonly known: Known;
   readonly onChanged: () => void;
+  /** Tells whether a dialog of the card is open: the list page keeps such a card, and what was typed there. */
+  readonly onOpen: (id: string, open: boolean) => void;
 }
 
 export const mailboxRowKey = (row: MailboxRow): string => row.mailbox.id;
 
-export function MailboxCard({ item: { mailbox: item, known, onChanged } }: RowProps<MailboxRow>) {
+export function MailboxCard({ item: { mailbox: item, known, onChanged, onOpen } }: RowProps<MailboxRow>) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const reason = useReason();
-  const [open, setOpen] = useState<Open>('none');
+  const [open, setChosen] = useState<Open>('none');
+  const setOpen = (to: Open) => {
+    setChosen(to);
+    onOpen(item.id, to !== 'none');
+  };
   const [failure, setFailure] = useState<string | null>(null);
   const verified = item.status === 'verified';
   const provider = item.signIn === 'provider';

@@ -10,7 +10,7 @@ import type { OrgHolds } from '../../../core/urgency/hold';
 import { urgencyQuotaPauseOn } from '../../../core/work/features';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { ReadState } from '../../calm/ReadState';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import type { RowProps } from '../../lists/WindowedList';
@@ -35,6 +35,12 @@ function HoldsRow({ item }: RowProps<HoldsItem>) {
   return <OrgHoldsLink org={item.org} name={item.name} />;
 }
 
+const READ = {
+  failed: 'subscriptions.urgency.failed',
+  loading: 'lists.loading',
+  testId: 'subscriptions.paused',
+} as const;
+
 export function UrgencyHoldsScreen() {
   const { app } = useAppEnv();
   const { t } = useTexts();
@@ -53,6 +59,7 @@ export function UrgencyHoldsScreen() {
       })),
     [rows, directories, t],
   );
+  const view = { answer: rows, error: code, reload: again };
   if (!on) return <NotAvailable testId="subscriptions.paused.not-available" />;
   return (
     <FullListPage<HoldsItem>
@@ -64,6 +71,7 @@ export function UrgencyHoldsScreen() {
         </Info>
       }
       back={{ to: '/subscriptions', label: t('subscriptions.title') }}
+      intro={<StaleFailure read={view} {...READ} />}
       items={items}
       getKey={holdsKey}
       Row={HoldsRow}
@@ -73,12 +81,7 @@ export function UrgencyHoldsScreen() {
       ready={rows !== null}
       empty={
         rows === null ? (
-          <ReadState
-            read={{ answer: rows, error: code, reload: again }}
-            failed="subscriptions.urgency.failed"
-            loading="lists.loading"
-            testId="subscriptions.paused"
-          />
+          <ReadState read={view} {...READ} />
         ) : (
           <p className="text-gray-600" data-testid="subscriptions.paused.none">
             {t('subscriptions.urgency.none')}

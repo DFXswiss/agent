@@ -38,9 +38,10 @@ them:
   it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
   GitHub keeps 1000 per commit and context.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
-  ADR-1417 section 5); the session or the hub's review runner carries them out. No `review_1` for a head that adds
-  nothing to its base (`Assessment.unchanged`), as the coordinator gives none (its wait `no_change_yet`): the status
-  says `NO_CHANGE`, and once the head or the count of its files changed a later pass orders the review.
+  ADR-1417 section 5); the session or the hub's review runner carries them out. A head that adds nothing to its base
+  (`Assessment.unchanged`) gets no intent of a review, a check, Ready or the merge, also with a review that was recorded
+  for it, as the coordinator gives it no job (its wait `no_change_yet`): the status says `NO_CHANGE`, and once the head
+  or the count of its files changed a later pass orders what is due.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
@@ -210,6 +211,8 @@ its time limit ended (module docstring); it is no recovery of a lost start (`Don
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
+UNNUMBERED = 10
+"""How far, in multiples of the intents read, `_standing_try` looks for an attempt recorded without `TRY`."""
 RECORDS_WRITES: frozenset[IntentKind] = frozenset({"ci_dispatch", "ci_recover"})
 """The writes the hub carries out itself while the review records decide (`hub_starts`, `prflow.dispatch`); every
 other write stays behind `hub_pr_live` (`prflow.live`)."""
@@ -248,9 +251,9 @@ class Assessment:
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     heavy_rows_open: bool = False
-    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is red: a heavy run the
-    change touches has no renewed row yet that passed or is ignored, or the hub refuses an ignored one
-    (`ignores_refused`). No light check."""
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is not green: a heavy run
+    the change touches has no renewed row yet, or one that failed and is not ignored, or the
+    hub refuses an ignored one (`ignores_refused`). No light check."""
     ignores_refused: tuple[str, ...] = ()
     """Why the hub refuses rows of the test runs the pull request ignores (`automerge.ignores.REASONS`, ADR-3374),
     sorted; `heavy_rows_open` is then true, and the explanation names them once the light checks passed."""
@@ -280,21 +283,16 @@ class Assessment:
     plans a `draft_hold`, not False and not None - the facts do not say who took the pull request out of draft, or miss
     an event."""
     waits: str | None = None
-    """What the pull request waits for, `waits_for` or `earlier_open` (`agent_hub.automerge.holds`): the hub sets no
-    Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
-    pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
-    lasts (`agent_hub.prflow.ready._reviewed`)."""
+    """What the pull request waits for, `waits_for`, `earlier_open` or `no_change_yet` (`agent_hub.automerge.holds`):
+    the hub sets no Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of
+    `holds`, which send a pull request that left draft back to it; only a Ready of the hub that raced with a new head is
+    taken back while it lasts (`agent_hub.prflow.ready._reviewed`)."""
     unchanged: bool = False
     """The head adds nothing to its base by the reader's count of its changed files (`coordinator.store.UNCHANGED`), so
-    there is nothing to review yet; False as well while the count of exactly the head is not known."""
+    there is nothing to review or to merge yet; False as well while the count of exactly the head is not known."""
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
-
-    @property
-    def nothing_to_review(self) -> bool:
-        """No Review 1 stands and the head has no change it could be of."""
-        return self.unchanged and self.review1 in {"missing", "invalid"}
 
     @property
     def review2_holds(self) -> bool:
@@ -355,6 +353,8 @@ class Done:
     up none of `TRIES` (`standing_key`)."""
     tried: tuple[int, ...] = ()
     """The numbers of the attempts after the first among `keys` (`TRY`), lowest first."""
+    cut: bool = False
+    """The head has more intents than `store.read_done` reads, so the first attempts may be missing in `keys`."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
     """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub or
     are repeated (`unsent_wait`)."""
@@ -409,7 +409,8 @@ def _standing_try(
     view: View, head: str, kind: IntentKind, attempt: str, done: Done, *, tries: int, marked: bool
 ) -> tuple[str, int] | None:
     """`standing_key` with the number of its attempt, 0 for the first. The count begins at the oldest attempt
-    `store.read_done` still reads (`Done.tried`), so a head with more intents than it reads never gets an old key."""
+    `store.read_done` still reads (`Done.tried`), so a head with more intents than it reads never gets an old key. An
+    attempt recorded before `TRY` existed names no number: for such a head (`Done.cut`) its key itself tells it."""
     if not marked and (not done.live or kind not in CARRIED):
         return intent_key(view.repo, view.number, head, kind, attempt), 0
     start = "" if marked else "live:"
@@ -420,7 +421,8 @@ def _standing_try(
 
     number = used = 0
     if key_of(0) not in done.keys:
-        number = next((tried for tried in done.tried if key_of(tried) in done.keys), 0)
+        unnumbered = range(1, UNNUMBERED * len(done.keys)) if done.cut else ()
+        number = next((tried for tried in (*done.tried, *unnumbered) if key_of(tried) in done.keys), 0)
     while used < tries:
         key = key_of(number)
         if key not in done.lost:
@@ -452,7 +454,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
     reasons: tuple[tuple[bool, str], ...] = (
         (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
         (view.conflict, "conflict"),
-        (assessment.nothing_to_review, NO_CHANGE),
+        (assessment.unchanged, NO_CHANGE),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (bool(assessment.ignores_refused), f"{HEAVY_ROWS}:{','.join(assessment.ignores_refused)}"),
@@ -609,6 +611,8 @@ def _transitions(
         if step.kind == "ordinary":
             want("conflict")
         return
+    if assessment.unchanged:
+        return
     if step.kind == "ordinary":
         _reviews_and_ci(view, assessment, done, now, want)
     if assessment.review1 != "clean" or assessment.review2_holds:
@@ -623,8 +627,6 @@ def _transitions(
 
 
 def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
-    if assessment.nothing_to_review:
-        return
     if assessment.review1 in {"missing", "invalid"}:
         want("review_1", attempt=assessment.review1)
         return

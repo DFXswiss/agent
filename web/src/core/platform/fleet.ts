@@ -38,7 +38,7 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
-import { LIMIT, type ListPage, pageTotal, PREVIEW } from '../org/pages';
+import { countedTotal, LIMIT, type ListPage, pageTotal, PREVIEW } from '../org/pages';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
 import { withHostName, withNameHint } from '../org/name-hint';
@@ -84,6 +84,8 @@ export interface FleetDevice extends CapacityFigures {
   readonly org_ids: readonly string[];
   /** The hub listed only the first orgs the device serves. */
   readonly org_ids_truncated?: boolean;
+  /** Every org it is an active member of, as the hub counted them; absent from an answer of an older hub. */
+  readonly orgs_total?: number;
   readonly online: boolean;
   readonly last_seen_at: string | null;
   readonly agent_version: string;
@@ -273,8 +275,8 @@ export interface FleetSummary {
   readonly capacity_low?: number;
   /** FLEET-SUMMARY-TOTALS: the test VMs of both kinds together, the hub's figure; absent from an older hub. */
   readonly test_vms_total?: number;
-  /** FLEET-FREE-CAPACITY: the devices that take new work (online, or restricted by low capacity alone), the hub's
-   *  figure; absent from an older hub. */
+  /** FLEET-FREE-CAPACITY: the devices usable by their state alone (online, or restricted by low capacity alone; one
+   *  whose starts keep failing still counts), the hub's figure; absent from an older hub. */
   readonly usable?: number;
 }
 
@@ -546,6 +548,7 @@ function device(item: unknown): FleetDevice | null {
     owner_org: item.owner_org,
     org_ids: item.org_ids,
     ...(item.org_ids_truncated === true && { org_ids_truncated: true }),
+    ...(countedTotal(item.orgs_total) !== null && { orgs_total: item.orgs_total as number }),
     online: item.online,
     last_seen_at: item.last_seen_at,
     agent_version: item.agent_version,
@@ -756,6 +759,20 @@ export async function readFleetVms(
     truncated: false,
     ...pageTotal(body),
   };
+}
+
+/** One page of the organizations a device serves (`?part=orgs`, LISTS-ADMIN), by ID, with the hub's number of them. */
+export async function readFleetOrgs(
+  client: Client,
+  device: string,
+  before: string | null,
+): Promise<ListPage<FleetOrg>> {
+  const params = new URLSearchParams({ part: 'orgs', device, limit: String(LIMIT) });
+  if (before !== null) params.set('before', before);
+  const body = await client.request('GET', `/v1/platform/fleet?${params.toString()}`);
+  if (!isRecord(body) || !Array.isArray(body.orgs) || !(body.next_before === null || isText(body.next_before)))
+    throw new HubError('unavailable', 200);
+  return { rows: items(body.orgs, org), nextBefore: body.next_before, truncated: false, ...pageTotal(body) };
 }
 
 /** The whole overview, for the pages whose one purpose is a list of every device. */

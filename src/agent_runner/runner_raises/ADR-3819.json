@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older central executor does not ask GitHub whose account a person connected, does not re-run the failed jobs of a run alone and does not ask again while a new read is awaited"}

@@ -203,7 +203,7 @@ import hashlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
 from uuid import UUID
@@ -304,6 +304,9 @@ repositories, `quota` the account's quota is kept for persons, `github` GitHub r
 failure) or did not tell its conflict (`conflict`: `handed` handed and not taken yet, `waiting` a person's prompt, a
 pause or the session's lock comes first, `in_turn` the session in its turn took the same files on the same head,
 `keeper` left to the branch keeper's round). Stored with the link's state (`pr_link_watch.reason`)."""
+UNOPENED = "unopened"
+"""The device reason of a link the device cannot open (`DEVICE_REASONS`): it hands no `tell` of its report's answer to
+the session, so the report keeps the auto-merge notice the hub keeps (`automerge.Report.unopened`)."""
 TEXT_CODES = (
     "details_unclosed",
     "summary_missing",
@@ -481,13 +484,16 @@ _FOUND = (
     " JOIN LATERAL (SELECT * FROM hub.pr_link l WHERE l.wg_id = a.wg_id AND l.epoch = a.epoch AND l.tag = a.tag"
     " LIMIT 1) l ON true"
     f" JOIN hub.task t ON t.id = l.task_id JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
-    f" WHERE a.state = 'merging' AND {_SCOPE} AND n.device_id = %(device)s"
+    f" WHERE (a.state = 'merging' OR (a.untold IS NOT NULL AND t.state <> 'closed')) AND {_SCOPE}"
+    " AND n.device_id = %(device)s"
 )
 """The links the reading device watches, whatever their watch says (ADR-1191), in three parts no link is in twice: the
 links of its open tasks (`_MINE`) without an outcome, or `closed` with `HUB_OUTCOME` (`_SETTLED`); the links of closed
 tasks an open task of the device adopted (`_WATCHER`); and the links whose auto-merge outcome is pending
-(`automerge.OUTCOME_PENDING`), of an open task or a closed one. Found from the device, not by reading every open link of
-its workgroups and dropping those of the other devices at the end (before #2703), it reads what one device watches."""
+(`automerge.OUTCOME_PENDING`: `merging`, of an open task or a closed one, or the notice of an outcome the hub took
+itself not handed over yet, of an open task only; the third part repeats that condition with its own task row).
+Found from the device, not by reading every open link of its workgroups and dropping those of the other devices at the
+end (before #2703), it reads what one device watches."""
 _WATCH_COLUMNS = (
     "w.state, w.told_session_id, w.told_key, w.checked_at, w.conflict_key, w.conflict_at, w.conflict_since,"
     " w.polled_at, w.repo_id, w.number, w.text_mark"
@@ -1673,8 +1679,10 @@ def _rest(
     if item.auto_merge is not None:
         key = (item.wg_id, item.epoch, item.tag)
         reporter = automerge.Scope(device, scope.session_id)
+        # a link the device could not open: it hands no tell of the answer, so no kept notice goes with it
+        reported = replace(item.auto_merge, unopened=item.reason == UNOPENED)
         answer["auto_merge"], merged = automerge.decide(
-            connection, key, item.auto_merge, reporter, now=now, prefetched=prefetched
+            connection, key, reported, reporter, now=now, prefetched=prefetched
         )
     events: list[str] = []
     if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)

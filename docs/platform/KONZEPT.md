@@ -464,7 +464,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-23
 - **Regel:** Jeder Kunde kann alles Weitere vollautomatisch von seinem KI-Agenten einrichten lassen – auch sein
-  Claude-Abo durch Übertragen des vorhandenen Auth-Tokens; nichts davon setzt ein Terminal beim Nutzer voraus.
+  Abo (Claude oder ChatGPT) durch Übertragen des vorhandenen Auth-Tokens; nichts davon setzt ein Terminal beim Nutzer voraus.
 - **Wortlaut:** „das muss aber auch mittels übertragung der auth token ganz unkompliziert möglich sein! zwingend! und
   alles vollautomatisch von dir erledigt, nicht dass ich das selber machen will!!! jeder Kunde von uns muss dass alles
   vollautomatisch von seinem ki agent einrichten lassen können, das einzige was der nutzer noch selber macht ist ein
@@ -524,7 +524,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-07 – Betreiber-Abos für freigegebene Organisationen
 
 - **Datum:** 2026-11-23
-- **Regel:** Freigegebene Organisationen nutzen die Claude-Abos des Betreibers auf dem Plattform-Gerät, ohne selbst
+- **Regel:** Freigegebene Organisationen nutzen die Abos des Betreibers auf dem Plattform-Gerät, ohne selbst
   etwas zu verbinden.
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
   Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
@@ -974,7 +974,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-31 – Alle Abos zentral anmelden, nichts läuft lokal
 
 - **Datum:** 2026-11-25
-- **Regel:** Jedes Claude-Abo eines Nutzers hat eine eigene Anmeldung auf einem Plattformgerät, wird dort gemessen und
+- **Regel:** Jedes Abo eines Nutzers, ob Claude oder ChatGPT, hat eine eigene Anmeldung auf einem Plattformgerät, wird dort gemessen und
   erneuert und nie auf einen Rechner des Nutzers übertragen; genutzt wird es nur für die Sitzungen, für die der
   Inhaber es einzeln einschaltet (Voreinstellung: nur messen).
 - **Wortlaut:** „… das will ich! und zwar zentral, und zwar für alle meine abos! ich will nichts local laufen lassen,
@@ -986,7 +986,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung in den Einstellungen.
   **Geändert durch
   [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
   (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
@@ -1969,7 +1969,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
   Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist).
   Claude Code läuft in
-  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person.
+  der VM des Tasks auf den Abos der Plattform, nie auf dem Rechner der Person.
   `window new` fragt nichts: es
   legt den Task an, dessen Hauptsession ohne ersten Prompt startet, und hängt das Fenster an, sobald ihre Pane da ist
   (bis dahin sagt eine Zeile, dass sie startet).
@@ -2329,6 +2329,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
+  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head einmal von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
@@ -2344,7 +2345,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
   Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
   No start by hand goes around it.
-  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there; it shows a result only once every due run has its row.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 
@@ -2395,6 +2396,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
   Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
   Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
+- **Nachtrag (Entscheid des Owners vom 2026-12-28):** Der Hub merged jeden fertigen Pull Request sofort, der die Bedingungen des Merges erfüllt.
+  Den Pull Request des Owners, aus seinem eigenen Task oder von ihm selbst erstellt, merged er ohne weitere Sperre, solange der Owner nichts anderes anordnet; Workflows, CI-Regeln und die Guard-Konfiguration halten ihn dann nicht auf.
+  Wessen Pull Requests der Hub so merged, ist eine Einstellung der Organisation (Merge-Owner, `agent-platform repo merge-owner`); ein Eintrag gilt nur, solange seine Person aktiver Admin ist.
+  Die Migration nennt den Gründer jeder Organisation; ausgenommen sind private Organisationen und ein Gründer, der nicht mehr aktiver Admin ist.
+  Diese Einträge haben kein `set_by` und keine Audit-Zeile.
+  Für den Pull Request eines Merge-Owners – aus seinem Task oder, ohne Task, von seinem bestätigten GitHub-Konto – entfallen `not_admin`, `not_eligible` und `protected_path`, auch für `.github/`, den Guard und den Auto-Merge-Code; in einem Kern-Repository auch ohne Link zu einem Task.
+  Hat ein Task einer anderen Person auf ihn gepusht, ihn rebased oder seine Konflikte gelöst, ist er niemandes, und es gilt alles wie bisher; einen Push direkt auf GitHub, ausserhalb der Plattform, sieht der Hub nicht.
+  Ausserhalb der Kern-Repositories zählt nur ein Pull Request, den ein Task der Plattform erstellt hat: von jedem anderen hat der Hub dort keine Zeile und kann ihn nicht entscheiden.
+  Es bleiben die Reviews nach Einstellung, grüne Prüfungen, kein Konflikt, „Aus“, der Draft-Hold, `waits_for`, `earlier_open`, `no_change_yet`, der Freeze, der Schalter der Arbeitsgruppe, ein Fork, jede Release-Basis und jede Basis ausserhalb von `auto_merge.bases`.
+  Für jede andere Person, auch einen anderen Admin, gilt alles wie bisher ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-28).
 - **Supplement of 2026-12-27:** An agent has the hub merge the finished release pull request `develop` -> `staging`, under a release grant of the person it acts for.
   The sentences above that leave every release to a person no longer hold for that merge.
   Only a person merges into a production branch: `staging` -> `main`, or the default branch of a repository without `develop`.
@@ -2490,6 +2501,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Exception of 2026-12-26 – token use per hour on the start page:**
   - **Scope:** The charts "Net free over time" and "Token use per hour" stand on "My subscriptions" and on the start page `/o/:org`, at every width one below the other, each over the full width, with one range switch and one time axis.
     On the start page both stand in the card "Model availability", whatever the switch `start_net_free`, from the same answers of the hub and the same component; nothing is computed a second time.
+    There the range is the one period of the page and the charts have no switch of their own ([ADR-3861](adr/3861-start-page-overview-only.md)).
   - **Implementation:** [ADR-1189](adr/1189-start-page-net-free.md) §11; the check `web/tests/ui/one-place.test.tsx` names the two modules with this exception as the reason.
 - **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
@@ -3650,14 +3662,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Anweisung vom 2026-12-14 (10:05 UTC) hat die Plattform als Anweisung des Auftraggebers bestätigt, gesendet über seinen Orchestrator.
   Sie berichtet die Worte des Auftraggebers „entscheide das selbst“ und im selben Text die Wahl des Orchestrators, Entscheid A mit seinen vier Bedingungen.
   Wer die Übertragung berichtet, ist also dieselbe Partei, die gewählt hat: der Orchestrator; gesendet hat diese Anweisung der Auftraggeber (von der Plattform bestätigt).
-  **Entscheid A**: Runner-Geräte dürfen `openai_api_key` und `openai_subscription` auf dem direkten Weg genau so öffnen, wie sie die Zugangsdaten des ersten Programms öffnen.
+  **Entscheid A**: Runner-Geräte dürfen `openai_api_key` und `openai_subscription` auf dem direkten Weg genau so öffnen, wie sie die Zugangsdaten von Claude öffnen.
   Das ersetzt den Entscheid vom 2026-12-12 „nie über ein Runner-Gerät“ für die Familie `openai` und gilt nur bis P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
-  **Die Abweichung von E-62 wird damit breiter:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  **Die Abweichung von E-62 wird damit breiter:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen von Claude Code.
   Vier verbindliche Bedingungen:
-  1. Jeder Schutz der Zugangsdaten des ersten Programms gilt auch für sie, nachgewiesen mit denselben, erweiterten Tests.
+  1. Jeder Schutz der Zugangsdaten von Claude gilt auch für sie, nachgewiesen mit denselben, erweiterten Tests.
   2. Dieser Nachtrag hält den Entscheid fest.
   3. Zuerst DEV; Staging und Produktion nur über den normalen Release-Weg, und dort bleibt `multi_agent` aus, bis die Abnahme auf DEV bestanden ist.
-  4. Sonst ändert sich nichts am Sicherheitsmodell; würde A eine Eigenschaft schwächen, die das erste Programm heute hat, hält die Arbeit an und meldet es.
+  4. Sonst ändert sich nichts am Sicherheitsmodell; würde A eine Eigenschaft schwächen, die Claude Code heute hat, hält die Arbeit an und meldet es.
 
   Die frühere Anweisung des Auftraggebers vom 2026-12-14 (06:39 UTC) sagt wörtlich: „If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it.“
   Bedingung 4 der Anweisung zu Entscheid A (10:05 UTC) setzt diesen Satz um.
@@ -3850,7 +3862,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
   #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3
-  (seit dem Nachtrag vom 2026-12-14 nur noch für Google; Codex nimmt den doppelten Weg des ersten Programms),
+  (seit dem Nachtrag vom 2026-12-14 nur noch für Google; Codex nimmt den doppelten Weg von Claude Code),
   das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
   mit einer Schnittstelle je Providerfamilie), danach #1027.
 - **Nachtrag 2026-12-14 (owner decision 14.12.2026, Pull Request #1069):** „codex und claude vollständig identisch
@@ -3860,17 +3872,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   gehostete und der Haupt-Orchestrator, erfasste Aufgaben und Analysen, dieselbe Seite für den Modellzugang und
   derselbe Umgang mit Zugangsdaten.
   `openai_api_key` und `openai_subscription` sind Datensätze des Owners unter
-  seinem `CK` wie die Claude-Datensätze und nehmen den doppelten Weg des ersten Programms: das zentrale Modell-Relay,
+  seinem `CK` wie die Claude-Datensätze und nehmen den doppelten Weg von Claude Code: das zentrale Modell-Relay,
   solange eines online ist, sonst den direkten Weg (der Runner öffnet den Datensatz und gibt ihn dem Gateway der VM,
   das ihn einsetzt; Codex hält nur das Gateway-Token).
   Damit gilt Punkt 1 für OpenAI nicht mehr.
   **Das erweitert die offene
   Abweichung von [E-62](#e-62) auf die Familie `openai`:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und
-  geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen von Claude Code.
   Das darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber.
   Die Anweisung vom 2026-12-14 (10:05 UTC), von der Plattform als Anweisung des Auftraggebers bestätigt und über seinen Orchestrator gesendet, berichtet seine Worte „entscheide das selbst“ und im selben Text die Wahl des Orchestrators; wer die Übertragung berichtet, ist also die Partei, die gewählt hat.
-  Entscheid A: Runner-Geräte öffnen die Zugangsdaten von OpenAI auf dem direkten Weg genau so wie die des ersten Programms, anstelle von Punkt 1,
-  nur bis P6 von ADR-538 und unter den vier Bedingungen des Nachtrags zu E-78 vom 2026-12-14 (gleicher Schutz mit erweiterten Tests, dieser Nachtrag, zuerst DEV mit `multi_agent` aus in Staging und Produktion bis zur Abnahme, Anhalten und Melden, wenn A eine heutige Eigenschaft des ersten Programms schwächen würde).
+  Entscheid A: Runner-Geräte öffnen die Zugangsdaten von OpenAI auf dem direkten Weg genau so wie die von Claude, anstelle von Punkt 1,
+  nur bis P6 von ADR-538 und unter den vier Bedingungen des Nachtrags zu E-78 vom 2026-12-14 (gleicher Schutz mit erweiterten Tests, dieser Nachtrag, zuerst DEV mit `multi_agent` aus in Staging und Produktion bis zur Abnahme, Anhalten und Melden, wenn A eine heutige Eigenschaft von Claude Code schwächen würde).
   Der
   ChatGPT-Plan-Login ist erlaubt wie ein Claude-Abo.
   Es bleiben drei Sicherheitsausnahmen: das Abnahme-Gate der
@@ -3921,7 +3933,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft
-  mit dem ersten und dem zweiten Programm (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+  mit Claude Code und mit Codex (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
 <a id="e-83"></a>
 
@@ -4607,7 +4619,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-23
 - **Rule:**
   1. **The default.**
-     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model the first agent program takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
+     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model Claude Code takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
      The value is the hub's ([E-76](#e-76)).
   2. **An explicit choice stays.**
      A model a person, a task or an organization chose explicitly stays as it is, and so does every model a task or session has stored.
@@ -4695,10 +4707,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
   Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
   Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
-- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), pull request #3726; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
-  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow in the browser through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md) and [ADR-3819](adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), pull requests #3726 and #3819; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
+  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+  They do it on the pull request's page or with a request of their own agent they confirm with the passkey, also in a repository the hub does not keep.
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
+  The re-run of workflow runs in every repository, also outside those the hub coordinates, is [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md), pull request #3800.
 
 <a id="e-103"></a>
 
@@ -5232,10 +5246,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
     Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
-    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das Abo des zweiten Agent-Programms einer Organisation.
-    Es teilt diese Lücke mit ihren Abos des ersten Programms (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
-    Auch das Lesen der Kontingente teilt die Lücke, für Personen wie Organisationen: Beide Programme haben eine Wahl des messenden Geräts und eine Regel für seine Berichte (`agent_hub.usage.polling.polls_for`), das gewählte Gerät misst und erneuert die Abos beider Programme.
-    Ausgenommen ist das Erneuern der eigenen Hauptanmeldung einer Person beim ersten Programm (`claude_subscription` mit Refresh-Token): Das macht nur ein zentraler Ausführer ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), „Built: the need of every login“).
+    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das ChatGPT-Abo einer Organisation.
+    Es teilt diese Lücke mit ihren Claude-Abos (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
+    Auch das Lesen der Kontingente teilt die Lücke, für Personen wie Organisationen: Beide Anbieter haben eine Wahl des messenden Geräts und eine Regel für seine Berichte (`agent_hub.usage.polling.polls_for`), das gewählte Gerät misst und erneuert die Abos beider Anbieter, auch die eigene Hauptanmeldung einer Person.
     Ohne geeigneten zentralen Ausführer ist das ein Gerät, das den Schlüssel des Owners nach der bestehenden Regel schon hält; kein weiteres Gerät bekommt dafür einen Schlüssel.
     Mit einem geeigneten zentralen Ausführer misst und erneuert kein anderes Gerät eines der beiden; beide verlassen die Lücke gemeinsam.
     Auf dem Hub-Host läuft noch kein zentraler Ausführer.
@@ -5270,7 +5283,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; beides ist gebaut.
     Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
     [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
-    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
+    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
     Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`).
@@ -5438,7 +5451,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
     Seit 2026-12-14 breiter: Entscheid A, den der Orchestrator des Auftraggebers wählte und mit dessen Worten „entscheide das selbst“ in der von der Plattform bestätigten Anweisung des Auftraggebers vom 2026-12-14 (10:05 UTC) berichtete ([E-78](#e-78), Nachtrag vom 2026-12-14), erweitert die Abweichung auf die Familie `openai`:
-    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (gebaut mit #1071 auf der Seite des Hubs und #1070 auf der Seite von Runner und Gast; nur bis P6 und unter den vier Bedingungen des Nachtrags)
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen von Claude Code (gebaut mit #1071 auf der Seite des Hubs und #1070 auf der Seite von Runner und Gast; nur bis P6 und unter den vier Bedingungen des Nachtrags)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,

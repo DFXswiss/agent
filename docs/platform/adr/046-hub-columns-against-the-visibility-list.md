@@ -55,11 +55,11 @@ Status: Accepted (2026-11-22)
   - Added on 2026-12-28, for tables whose columns had no entry, most of them created since migration `0060_github_enablement`:
     - `audit_count*`, `audit_piece_window`, `audit_prefix_count`, `audit_read_wait` → **audit**: counts of audit rows and rows waiting for their place in the chain.
     - `row_history` → **audit**: the former values of rows the hub overwrites or deletes (E-66); it holds nothing its tables did not hold.
-    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
+    - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `model_name`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
     - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due` → **tasks**: events and marks of a task's sessions.
     - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_binding`, `request_picture` → **operations**: orders to devices and executors with their states.
     - `operation_count`, `operation_count_delta` → **operations**: counts of operations.
-    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `session_figure*`, `subscription_usage_hour*` → **metrics**.
+    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `session_figure*`, `task_figure`, `subscription_usage_hour*` → **metrics**.
     - `cost_*`, `charge_cover`, `credit_origin`, `referral*`, `subscription_tier_*`, `unheld_cost_hour` → **billing**.
     - `org_unique_name`, `org_current_name`, `org_access_totals` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
@@ -73,7 +73,7 @@ Status: Accepted (2026-11-22)
     - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
-    - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `wg_merge_constraints` → **corepulls**.
+    - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `workflow_run_outside`, `wg_merge_constraints` → **corepulls**.
     - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
       A row of `pull_record`, `pull_finding` or `pull_person_wait` may name one of them by its ID.
     - `context_start_failure` → **contexts**: checkpoints whose restored start failed.

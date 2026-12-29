@@ -18,10 +18,12 @@ reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside
 and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
 `outside_merge.BUILD_DUE` and `outside_merge.KEEP`, the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
-`outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`. Every
-request and every statement must hold the bound, no percentile
-(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
-coverage tracing."""
+`outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
+`outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
+whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person.
+Every request and every statement must hold the bound, no percentile
+(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
+measuring run."""
 
 from __future__ import annotations
 
@@ -389,6 +391,94 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("hold", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_merge.ASKED, head))
         took.setdefault("asked", []).append(ms)
+
+
+OWNER_EVERY = 4
+OWNER_SEED = (
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
+    " merge_head = head_sha, merge_base = 'develop', merge_facts = '{}'::jsonb,"
+    f" merge_failure = CASE WHEN number %% {OWNER_EVERY} = 0 THEN NULL ELSE 'held:person' END,"
+    f" merge_built_at = CASE WHEN number %% {OWNER_EVERY} = 0 THEN %(now)s - interval '5 minutes'"
+    " ELSE %(now)s - interval '20 minutes' - make_interval(secs => number %% 300) END,"
+    f" updated_at = CASE WHEN number %% {OWNER_EVERY} = 0 THEN %(now)s - interval '1 minute'"
+    " ELSE %(now)s - interval '1 day' END"
+    f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 0",
+    "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+    " SELECT %(wg)s, 1, substr(md5(p.id::text) || md5(p.number::text), 1, 42) || 'A', p.org_id, p.repo, p.number,"
+    " 'device', %(now)s - interval '1 day' FROM hub.pull_record_pull p"
+    f" WHERE p.org_id = %(org)s AND p.state = 'open' AND p.number %% {MERGE_EVERY} = 0",
+    "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+    f" SELECT {V7}, ln.wg_id, ln.epoch, ln.tag, %(task)s, %(session)s, 'created', %(sealed)s, ln.named_at,"
+    " ln.named_at FROM hub.pr_link_pull ln WHERE ln.org_id = %(org)s",
+    "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %(org)s"
+    " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %(task)s)",
+    "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+    " SELECT %(org)s, t.owner_id, 'user', 'admin', 0 FROM hub.task t WHERE t.id = %(task)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = %(org)s AND m.principal_id = t.owner_id)",
+    "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at)"
+    " SELECT %(org)s, owner_id, owner_id, %(now)s - interval '30 minutes' FROM hub.task WHERE id = %(task)s",
+)
+"""Every open pull request ready for the hub's merge is one an admin whose pull requests the hub merges at once created
+through a named link (`owners.OUTSIDE`, the owner's decision of 2026-12-28), named half an hour ago: three of four
+built after the naming and held for a person (a fork or a base outside the list, `held:person`), older than every other
+build, so `outside_merge.BUILD_DUE` asks `owners.NAMED_SINCE` of each before it finds one due; the fourth changed after
+its build, due."""
+
+
+@pytest.mark.timing
+def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    task, session = ops.session()
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    for statement in OWNER_SEED:
+        owner.execute(statement, {**params, "session": session, "sealed": "A" * 379})
+    held = owner.execute(
+        "SELECT count(*) FROM hub.pull_record_pull WHERE org_id = %s AND merge_failure = 'held:person'",
+        (ops.desk.org,),
+    ).fetchone()
+    assert held is not None
+    assert held[0] > 700
+    seeded = (*SEEDED, "hub.pr_link_pull", "hub.pr_involvement", "hub.org_merge_owner", "hub.org_member")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
+    took: dict[str, list[float]] = {}
+    for _round in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        _owner_jobs(ops, took)
+    for case, found in took.items():
+        print(f"{case}: {len(found)} calls, slowest {max(found):.1f} ms, median {sorted(found)[len(found) // 2]:.1f}")
+    slowest = max(max(found) for found in took.values())
+    assert slowest <= BOUND_MS, f"a statement took {slowest:.1f} ms ({took})"
+
+
+def _owner_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
+    """The reader pass's `outside_merge.BUILD_DUE` past the owner's rows held for a person, its build of the row found
+    (`outside_merge.KEEP`), and the job's `outside_merge.ROW` of one held row, which names it the owner's."""
+    now = ops.hub.clock()
+    stale = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        due = {"org": ops.desk.org, "stale": stale, "limit": outside_merge.PER_PASS}
+        found, ms = _timed(partial(connection.execute, outside_merge.BUILD_DUE, due))
+        rows = found.fetchall()
+        took.setdefault("owner build due", []).append(ms)
+        assert len(rows) == outside_merge.PER_PASS
+        assert rows[0][2] % OWNER_EVERY == 0, rows
+        connection.execute(outside_merge.KEEP, outside_merge.keep_params(rows[0], None, "moved", now))
+        named = connection.execute(
+            "SELECT repo, number FROM hub.pull_record_pull WHERE org_id = %s AND merge_failure = 'held:person'"
+            " AND number > %s ORDER BY number LIMIT 1",
+            (ops.desk.org, rows[0][2]),
+        ).fetchone()
+        assert named is not None
+        found, ms = _timed(partial(connection.execute, outside_merge.ROW, (ops.desk.org, *named)))
+        row = found.fetchone()
+        took.setdefault("owner row", []).append(ms)
+        assert row is not None
+        assert row[outside_merge.OWNED] is True
 
 
 def _report(

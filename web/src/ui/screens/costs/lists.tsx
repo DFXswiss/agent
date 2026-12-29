@@ -6,6 +6,7 @@
 import '../../../core/i18n/lazy/costs';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { SORT_KEY } from '../../../core/calm/query';
+import { rowModel } from '../../../core/chat/claude';
 import { formatCompact, formatNumber } from '../../../core/i18n';
 import { type ModelRow, type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
 import { TASK_STATES } from '../../../core/tasks/countdown';
@@ -135,7 +136,7 @@ export interface TaskItem {
 export function ModelLine({ item }: RowProps<ModelRow>) {
   const { t, locale } = useI18n();
   const money = useMoney();
-  const name = item.modelId ?? t('costs.models.unknown');
+  const name = rowModel(item, t('costs.models.unknown'));
   return (
     <div className={`${ROW} ${MODEL_GRID}`} data-testid="costs.model.row">
       <span className={TITLE} data-testid="costs.model.name">
@@ -380,7 +381,7 @@ export function useTaskColumns(state = false): Column<TaskItem>[] {
             {
               id: 'state',
               header: t('costs.col.state'),
-              kind: 'extra' as const,
+              kind: 'status' as const,
               cell: (item: TaskItem) => <TaskState task={item.task} />,
             },
           ]

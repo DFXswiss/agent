@@ -114,6 +114,7 @@ What has a work package or a condition goes when that is met, never before; ever
   Until it is there the runner announces `login.cli_missing` instead of
   `subscriptions` to the hub, which then sends subscription logins to another device; with no other device the agent
   tool answers `no_device` with `login_cli_missing`.
+  While Codex alone is missing the runner leaves out `login.program`, and the web client and the agent tool name the same cause for a ChatGPT login.
   Once the program is found the runner reconnects within one
   heartbeat (15 s) and announces the logins again.
 

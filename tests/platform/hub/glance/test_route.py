@@ -153,6 +153,19 @@ def test_several_pull_requests_newest_first_by_link_and_title(ops: Ops) -> None:
     assert [p["number"] for p in _ok(ops, other)["pulls"]] == [3]
 
 
+def test_the_list_is_cut_at_its_limit_and_the_total_counts_every_pull_request(ops: Ops) -> None:
+    """A task with more pull requests than one answer lists: the newest `read.LIMIT` of them, and how many there are."""
+    task, core = _scene(ops)
+    repo = core.repo()
+    newest = read.LIMIT + 2
+    for number in range(1, newest + 1):
+        core.pull(repo, number)
+        core.link(repo, number, task)
+    glance = _ok(ops, task)
+    assert [pull["number"] for pull in glance["pulls"]] == list(range(newest, newest - read.LIMIT, -1))
+    assert glance["pulls_total"] == newest
+
+
 def test_an_open_worker_next_to_a_closed_creator_has_the_pull_request(ops: Ops) -> None:
     """ADR-1137 section 6: the closed creator gives way to the newest open task with a working row."""
     creator, core = _scene(ops)

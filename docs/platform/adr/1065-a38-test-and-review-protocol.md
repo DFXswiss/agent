@@ -343,6 +343,7 @@ Amended on 2026-12-28 for `DFXswiss/agent` by a newer order of the owner ([ADR-1
 - In `DFXswiss/agent` the newest run is the one to re-run: a re-run keeps the ID of its run, and an older run ends as superseded.
 - In `DFXswiss/agent` a run judges only the pull request that started it, at the commit of its event, and looks for no other release pull request.
   A run that breaks sets the status of that commit to `pending`, which replaces the sentence of section 8 on every open release pull request.
+  Amended on 2026-12-28 for `DFXswiss/agent`: a run whose time runs out sets the same `pending`, which names the time limit, and ends green instead of red; it ends red only when GitHub does not take that status either.
   When GitHub drops the run of a newer commit, that commit has no status, which holds the merge until the pull request is closed and reopened or gets a commit.
 - GitHub holds the first run of a release pull request the release automation opened until a person approves it or closes and reopens the pull request.
   In `DFXswiss/agent` the dispatch of 2026-12-28 judges that head instead; the held run, approved later, judges by the same rules or ends as superseded when it is the older run.

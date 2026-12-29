@@ -206,7 +206,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             time.sleep(ROUND_PAUSE_SECONDS)
         held = {}
         for session_id, task_id, wg, of_parent in waiting:
-            act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
+            read, main = anywhere and bool(of_parent), not of_parent
+            act = partial(_waiting, wg=wg, read=read, main=main, online_seconds=online_seconds)
             try:
                 placed += _placed(context, task_id, session_id, act, ending="audit" not in held.values())
             except occupancy.PlacementHeld:
@@ -404,6 +405,7 @@ def _waiting(
     *,
     wg: UUID,
     read: bool,
+    main: bool,
     online_seconds: int,
 ) -> int:
     """Place one waiting session (`_one`); 1 when it got a device. `read`: a waiting child (an attempt, or a first child
@@ -417,7 +419,7 @@ def _waiting(
     until the commit. Either ending belongs under the audit lock (`need_audit_lock`: `AuditNeeded` in a turn without it,
     which `_placed` repeats with it). A main session, and every session while the switch is off, is read nothing here:
     `_one` places it, an attempt by the lookups of before the switch (`child_retry.candidates`, whose `fitting`
-    reads the bookings of all candidates at once)."""
+    reads the bookings of all candidates at once). `main`: it is a main session, as `_one` takes it."""
     child: child_retry.Waiting | None = None
     if read:
         _request_held(connection, session.id)
@@ -425,7 +427,8 @@ def _waiting(
     if child is not None and (child.orphaned or child.overdue(now)):
         need_audit_lock(connection)
         return _end_first(connection, task, session, child, reason=child_retry.REASON, now=now, effects=effects)
-    return _one(connection, task, (session.id, wg, child), now=now, online_seconds=online_seconds, effects=effects)
+    waiting = (session.id, wg, child)
+    return _one(connection, task, waiting, main=main, now=now, online_seconds=online_seconds, effects=effects)
 
 
 def _one(
@@ -433,13 +436,15 @@ def _one(
     task: TaskRow,
     waiting: tuple[UUID, UUID, child_retry.Waiting | None],
     *,
+    main: bool,
     now: datetime,
     online_seconds: int,
     effects: Effects,
 ) -> int:
     """Place one waiting session whose task and session rows the caller holds (module docstring): `waiting` is its
     ID, its workgroup and, for a child while the switch `child_anywhere` is on, what `child_retry.waiting` read of it;
-    1 when it got a device."""
+    1 when it got a device. `main`: a main session (it has no parent), whose type its device must run (`_able`); a
+    child is none with the switch on or off."""
     session_id, wg, waiting_child = waiting
     # ADR-1452: the occupancy of now, after the placement lock, which `_turn` took first, so this waits for nothing (a
     # turn under the audit lock takes it here)
@@ -447,7 +452,6 @@ def _one(
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)
     found = load.refreshed(connection, load.candidates(connection, wg, now, online_seconds, reserved_now=False))
-    main = waiting_child is None
     able = _able(connection, task, found, now, online_seconds, session_id=session_id, main=main)
     running = able.running
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: only on a

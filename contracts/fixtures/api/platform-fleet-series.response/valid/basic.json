@@ -30,9 +30,9 @@
       "computed": true,
       "load_pct": 0,
       "free_pct": 100,
-      "devices": 0,
-      "measured": 0,
-      "cores": 0,
+      "devices": 2,
+      "measured": 2,
+      "cores": 36,
       "core_hours": 0
     },
     {

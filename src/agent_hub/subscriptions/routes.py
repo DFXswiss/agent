@@ -76,7 +76,14 @@ for (`claude_subscription` without one) up to the time it read (it shows every r
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
-the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4).
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A login - by a browser or the agent tool
+every new version that does not say that the login stayed (`same_login`), by a device one that answers a request or,
+made by the platform itself, names the account's `address` - continues the tasks it serves that wait for an access
+(`_continue_tasks`, `agent_hub.sessions.model_retry`, ADR-079): of an organization's subscription the hosted
+orchestrators of its members, of a person's the owner's tasks. So does a write whose `use` releases the record to the
+pool, an organization or its person for the first time (`store.releases_further`), also when the login stayed, and a
+transfer after which the record serves someone it did not serve before (`store.serves`). A new name, note or mailbox, a
+use that releases it no further, a device's renewal, a re-seal and the repeat of a stored item continue none.
 """
 
 from __future__ import annotations
@@ -89,6 +96,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import psycopg
 from fastapi import Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
@@ -99,7 +107,7 @@ from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
-from agent_hub.credentials.routes import user_author
+from agent_hub.credentials.routes import Signature, bind_scheduler, sig_bytes, user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
 from agent_hub.db.pool import single
@@ -123,6 +131,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, bound_record, login_record
+from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
     accounts,
@@ -161,7 +170,11 @@ ANSWERED = frozenset({200})
 figure, or hands out an answer whose order's reads are on the disk (`agent_hub.http.readlog.Deferred`). A refusal
 (`403`, `404`, `400`) commits as before."""
 TOLD_TO_REPEAT = frozenset({200, 429})
-"""The same for a page of the hours that names no order: its `429 rate_limited` holds no figure either."""
+"""The same for a page of the hours and an agent tool of `GET /v1/me/subscriptions/usage` that name no order: their
+`429 rate_limited` holds no figure either. It answers a read the hub accepted and ordered figures for, so its audit row
+records the result `ok` (`orders.recording`, `orders.unordered`, `readlog.Deferred.accepted`): an order is durable only
+through such rows, and the figures never leave on the strength of a row that says `rejected` (PR-3797 finding A). The
+hub's own request limit and every refusal keep their result."""
 
 
 def _defer(request: Request, deferred: Deferred) -> None:
@@ -177,14 +190,24 @@ class UseBody(BaseModel):
     orgs: list[Uuid] = Field(max_length=50)
 
 
+class ComparedBody(BaseModel):
+    """Another record of the same owner in the state the caller compared this one with (`records.Compared`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Uuid
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sig: Signature
+
+
 class PutBody(BaseModel):
     """Body of `PUT /v1/subscriptions/{id}` (the record form is checked by `records`)."""
 
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any]
     expected_version: Version
-    expected_sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] | None = None
-    """The signature of the stored record the caller opened: another one of the same version is a conflict too."""
+    expected_sig: Signature | None = None
+    compared: ComparedBody | None = None
+    """The record this one was compared with (one account, one record): a conflict when it changed since."""
     use: UseBody | None = None
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
@@ -194,6 +217,13 @@ class PutBody(BaseModel):
     anew, so it ends the addresses of every organization `addresses` leaves out."""
     addresses: Addresses | None = None
     """The same address for organizations: the owning one of a new record and every one `use` newly names."""
+    same_login: Literal[True] | None = None
+    """The login is the one of the stored version, only the owner's words or the use changed: the claims of a renewal go
+    along (`agent_hub.credentials.claims`). Refused with a new record and with `address`, which names an account."""
+
+
+def _compared(record_id: str, version: int, sig: str) -> records.Compared:
+    return records.Compared(UUID(record_id), version, b64u_decode(sig))
 
 
 class DevicePutBody(BaseModel):
@@ -203,10 +233,13 @@ class DevicePutBody(BaseModel):
     owner_id: Uuid
     record: dict[str, Any]
     expected_version: Version
+    expected_sig: Signature | None = None
     request_id: Uuid | None = None
     address: OwnerAddressBody | None = None
     """The account's address, always with a login (ADR-1892 section 6e)."""
     addresses: Addresses | None = None
+    renewed: Literal[True] | None = None
+    """The provider gave the device this login for the refresh token of the stored one (`claims.carry`)."""
 
 
 class ClaimBody(BaseModel):
@@ -216,12 +249,28 @@ class ClaimBody(BaseModel):
     owner_id: Uuid
     subscription_id: Uuid
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    returned: Literal[True] | None = None
+    claim_id: Uuid | None = None
+    """The claim a return ends; without `returned` it says nothing."""
 
 
-async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
-    def run() -> T:
+async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
+    """`work` in one transaction in a worker thread; with `once_more` a transaction PostgreSQL aborts as a deadlock
+    victim is run once more, as `agent_hub.credentials.routes` does: a write that keeps a login takes the row of its
+    account's naming (`accounts.login_renewed`, `accounts.logins_kept`) beside the lock of the audit chain, and an
+    outbox push takes both as well. `work` then makes its effects itself, so an aborted attempt sends none."""
+
+    def attempt() -> T:
         with context.pool.connection() as connection, connection.transaction():
             return work(connection)
+
+    def run() -> T:
+        if not once_more:
+            return attempt()
+        try:
+            return attempt()
+        except psycopg.errors.DeadlockDetected:
+            return attempt()
 
     return await asyncio.to_thread(run)
 
@@ -471,6 +520,7 @@ async def get_subscriptions(
 async def get_subscriptions_usage(
     context: Context,
     principal: CurrentPrincipal,
+    request: Request,
     *,
     period: str | None = None,
     since: str | None = None,
@@ -486,7 +536,10 @@ async def get_subscriptions_usage(
     `new` or the ID of the answer before - read no figure: the request leaves an order or fetches the answer of one
     (`agent_hub.subscriptions.orders`). A client from before SUB-USAGE-ORDER names no order for its span: it gets
     `429 rate_limited` with `Retry-After` until the figures are made, and its unchanged repetition fetches them. The
-    agent tool repeats such a request by itself."""
+    agent tool repeats such a request by itself. As for the summary (`get_subscriptions_summary`), the figures of an
+    order leave only once the reads that ordered it are on the disk (`orders.durable`), and no answer of an order holds
+    a figure whose read is not, so its read commits without waiting for the disk (`ANSWERED`, `TOLD_TO_REPEAT`, and
+    the status of a failure of the work, `orders.failed`); the running windows answered at once commit as before."""
     user, narrow = user_id(principal), usage.narrowed(session, task, subscription, by_session, people)
     asked = (period, since, until, session, task, subscription, by_session, people)
 
@@ -509,15 +562,26 @@ async def get_subscriptions_usage(
     if order is None and period != "range":
         return Response(await asyncio.to_thread(leave()), media_type="application/json")
     if order is None:
-        made = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
-        if made is None:
+        repetition = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
+        if repetition.taken is None:
+            if repetition.left is not None:
+                _defer(request, orders.recording(repetition.left, TOLD_TO_REPEAT))
+            else:
+                _defer(request, orders.unordered(context, TOLD_TO_REPEAT))
             raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
-        return Response(made.result(), media_type="application/json")
+        _defer(request, orders.unordered(context, ANSWERED, orders.failed(repetition.taken)))
+        return Response(orders.handed(repetition.taken), media_type="application/json")
     found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
+    if found is not None and found.asked == asked and found.answer.done() and orders.durable(found):
+        if orders.taking(found):
+            _defer(request, orders.unordered(context, ANSWERED, orders.failed(found)))
+            return Response(orders.handed(found), media_type="application/json")
+        found = None  # another request took its failure: as for an order no longer kept
     if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
-        found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
-    elif found.answer.done():
-        return Response(orders.handed(found), media_type="application/json")
+        found = orders.place(context, user, asked, leave(), scope=orders.USAGE, leaving=True)
+        _defer(request, orders.recording(found, ANSWERED))
+    else:
+        _defer(request, orders.unordered(context, ANSWERED))
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
@@ -735,16 +799,18 @@ async def _hours(
     route has checked in this request that the caller may see the answer. The figures are those of the time the work
     begins, so also a request that shares a waiting order gets none older than itself. A page that names no order
     (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the order of its own
-    span is left for its next read. A failed answer is handed out once (`orders.handed`) and leaves no order: the next
-    read leaves one. No answer of these holds a figure whose read is not on the disk, so none waits for the disk
-    (`ANSWERED`)."""
+    span is left for its next read. A failed answer is handed out to one request (`orders.taking`) and leaves no order:
+    the next read, also one at the same time, leaves one. No answer of these holds a figure whose read is not on the
+    disk, so none waits for the disk (`ANSWERED`, and the status of a failure of the work, `orders.failed`)."""
+    if asked.order is not None and asked.made and not orders.taking(asked.order):
+        asked = asked.anew()  # another request took its failure: as for an order no longer kept
     found, kept = asked.order, asked.kept
     if found is not None and asked.made:
         if asked.unnamed is not None and found.answer.exception() is None:
             # the next read of the page takes the answer of this one's span
             _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
         else:
-            _defer(request, orders.unordered(context, asked.statuses))
+            _defer(request, orders.unordered(context, asked.statuses, orders.failed(found)))
         return Response(orders.handed(found), media_type="application/json")
     if found is None:
         found = _leave(context, user, asked, kept, read)
@@ -839,6 +905,13 @@ async def get_subscriptions_summary(
     del skip, unloaded, cursor
     user, now, one = user_id(principal), context.clock(), onelist.asked(list)
     found = orders.find(context, user, order)
+    if found is not None and found.answer.done() and orders.durable(found):
+        # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
+        # until then it is one being made; a failure to one request alone, the next one leaves a new order
+        if orders.taking(found):
+            _defer(request, orders.unordered(context, ANSWERED, orders.failed(found)))
+            return Response(orders.handed(found), media_type="application/json")
+        found = None
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
         params |= {"limit": limit, "sort": sort, "before": before}
@@ -846,11 +919,7 @@ async def get_subscriptions_summary(
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
         _defer(request, orders.recording(found, ANSWERED))
     else:
-        # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
-        # until then it is one being made
         _defer(request, orders.unordered(context, ANSWERED))
-        if found.answer.done() and orders.durable(found):
-            return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"at": format_time(now), "general": None, "fable": None, "order": placed}), media_type="application/json"
@@ -958,33 +1027,48 @@ def _released(
     connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes
 ) -> records.Change:
     """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
-    the owner's own sessions in those organizations among them - and is measured, limited and renewed under its ID like
+    the owner's own sessions there among them - and is measured, limited and renewed under its ID like
     every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
     under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
-    stays as it is.
+    stays as it is, so the repeat of a write that ended the mark is answered like any repeat. A renewal of the login
+    never holds this write back: the device that made it finds no primary record any more and writes it to this one by
+    its ID (`agent_runner.quota.renewal`, step 8).
 
-    `409 conflict` with reason `in_use` while a device renews the login of the version this write replaced
-    (`claims.running`): the device writes the new token to the record without an ID, where it finds none after this,
-    and the token the provider replaced would be lost. The client repeats the write."""
+    `409 version_conflict` for a repeat of the stored bytes while the record has the mark: `put_identity` answers it
+    before it compares what the client expects, and it stores no version that seals the use."""
     if not found.primary or found.owner.kind != records.USER:
         return change
-    if claims.running(connection, found.id, change.version - int(change.stored), now):
-        raise HubError("conflict", detail={"reason": "in_use"})
+    if not change.stored:
+        raise HubError("version_conflict", detail={"expected": change.version})
     devices = records.unmark(connection, found, now=now, root_key=root_key)
     store.carry(connection, found.id, found.owner.id, found.kind, now)
     return replace(change, devices=tuple(sorted({*change.devices, *devices})))
 
 
+def _continue_tasks(connection: Any, effects: Effects, owner: records.Owner, kind: str, now: datetime) -> None:
+    """A login of the owner's subscription was stored by its ID, or its use releases it further: the tasks it serves
+    that wait for an access continue right after the answer (`agent_hub.sessions.model_retry`), a person's own ones or
+    the hosted orchestrators of the organization's members."""
+    if owner.kind == records.ORG:
+        model_retry.after_org_credential(connection, owner.id, kind, now, effects)
+    else:
+        model_retry.after_own_record(connection, owner.id, kind, now, effects)
+
+
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_subscription(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
     user, record_id, now, enabled = user_id(principal), _path(id, write=True), context.clock(), _org_on(context)
-    effects = Effects()
     if body.org_id is not None and not enabled:
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
+    if body.same_login is not None and (body.expected_version == 0 or body.address is not None):
+        raise HubError("params_invalid")
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
+    bind_scheduler(context)
+    other = body.compared
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         owner = _write_owner(connection, record_id, user, body, enabled=enabled, kind=kind, create=create)
         change = records.put_identity(
             connection,
@@ -999,8 +1083,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             org_subscriptions=enabled,
             create=create or owner.kind == records.USER,
             given=given(body.address, body.addresses),
-            expected_sig=None if body.expected_sig is None else b64u_decode(body.expected_sig),
+            expected_sig=sig_bytes(body.expected_sig),
+            compared=None if other is None else _compared(other.id, other.version, other.sig),
         )
+        if body.same_login is not None and change.stored:
+            claims.carry(connection, [record_id])
         used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
         # a repeat of the stored bytes changes no address, but it may release the record to further organizations
         if change.stored or used:
@@ -1014,16 +1101,23 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
                 replace=named,
                 required=(owner.id,) if org and named else used,
             )
+        further = False
         if body.use is not None:
             found = records.load_subscription(connection, record_id)
             assert found is not None  # stored above, under the owner's lock
+            further = store.releases_further(connection, found, pool=body.use.pool, orgs=body.use.orgs)
             change = _released(connection, found, change, now, context.config.platform_root_key)
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
-        return change, account, owner.id
+        # without `same_login` the hub takes a new version for a login: the agent tool names no address for the login of
+        # the computer it writes into a record (#4201), and a logout says nothing else either
+        if further or (change.stored and body.same_login is None):
+            _continue_tasks(connection, effects, owner, kind, now)
+        return change, account, owner.id, effects
 
-    change, account, owner_id = await _in_transaction(context, work)
+    # a push may hold the audit lock and wait for the record this write holds (`accounts.NAME`)
+    change, account, owner_id, effects = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
     # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
     candidate_rows.moved(record=record_id)
@@ -1042,29 +1136,45 @@ async def delete_subscription(
     *,
     version: Annotated[str | None, Query(pattern="^[1-9][0-9]{0,8}$")] = None,
     sig: Annotated[str | None, Query(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] = None,
+    compared_id: Annotated[Uuid | None, Query()] = None,
+    compared_version: Annotated[str | None, Query(pattern="^[1-9][0-9]{0,8}$")] = None,
+    compared_sig: Annotated[str | None, Query(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")] = None,
 ) -> dict[str, Any]:
     """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
-    record itself is not readable (`multi_agent` off). With `version` and `sig` only the record the caller opened."""
+    record itself is not readable (`multi_agent` off). With `version` and `sig` only the record the caller opened, with
+    the three `compared_…` beside them only while the record it was compared with is in that state."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     if (version is None) is not (sig is None):
         raise HubError("request_invalid", detail={"pointers": ["/version" if version is None else "/sig"]})
     opened = None if version is None or sig is None else (int(version), b64u_decode(sig))
-    effects = Effects()
+    compared = None
+    if compared_id is not None and compared_version is not None and compared_sig is not None and opened is not None:
+        compared = _compared(compared_id, int(compared_version), compared_sig)
+    elif (compared_id, compared_version, compared_sig) != (None, None, None):
+        raise HubError("request_invalid", detail={"pointers": ["/compared_id"]})
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         # a record is removed whatever the switches of the second program: nothing of it stays behind them
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
         change = records.delete_identity(
-            connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key, opened=opened
+            connection,
+            identity,
+            actor=actor,
+            now=now,
+            root_key=context.config.platform_root_key,
+            opened=opened,
+            compared=compared,
         )
         # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
         addresses.clear(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=identity.kind)
         _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
-        return change, account, identity
+        return change, account, identity, effects
 
-    change, account, identity = await _in_transaction(context, work)
+    # a push may hold the audit lock and wait for the record this deletion holds (`accounts.NAME`)
+    change, account, identity, effects = await _in_transaction(context, work, once_more=True)
     # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
     candidate_rows.moved(record=record_id)
     await _after(context, change, identity.owner.id, account)
@@ -1233,8 +1343,11 @@ async def put_device_subscription(
 ) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
     owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
-    kind, effects = _written_kind(context, body.record), Effects()
+    if body.renewed is not None and (body.request_id is not None or body.address is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/renewed"]})
+    kind = _written_kind(context, body.record)
     program = kind in PROGRAM_KINDS
+    bind_scheduler(context)
 
     def admitted(connection: Any, found: records.Identity | None) -> bool:
         """The write is one of the module docstring: without a request a re-seal or a renewal, else the login the
@@ -1246,7 +1359,8 @@ async def put_device_subscription(
             not program or login_record(connection, request) == record_id
         )
 
-    def work(connection: Any) -> records.Change:
+    def work(connection: Any) -> tuple[records.Change, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         # an organization's subscription (ADR-1892): a new one only while the switch is on; a stored one is renewed
         # whatever the switch, because the elected device renews it at the provider, which rotates the refresh token,
         # and a refused write would leave the hub with a dead login; the device holds its key
@@ -1294,16 +1408,19 @@ async def put_device_subscription(
             kind=kind,
             create=create,
             given=given(body.address, body.addresses, needed=body.request_id is not None),
+            expected_sig=sig_bytes(body.expected_sig),
         )
         if body.request_id is not None and not bind_record(
             connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        # a login the owner asked for, or one the platform made itself, which names the account's address without a
+        # request; renewals and re-seals name none
+        account = body.request_id is not None or body.address is not None
         if change.stored:
             # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
-            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals name none and
-            # keep them, and an idempotent repeat stores no version
-            account = body.request_id is not None or body.address is not None
+            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals keep them, and an
+            # idempotent repeat stores no version
             addresses.with_record(
                 connection,
                 addresses.Record(record_id, change.version, device, now),
@@ -1320,15 +1437,18 @@ async def put_device_subscription(
                 required=(owner_id,) if account and org else (),
             )
             if found is not None and not account:
+                claims.carry(connection, [record_id], writer=device, renewed=body.renewed is True)
                 accounts.login_renewed(
                     connection, record_id, version=found.version, stored_at=found.updated_at, now=now
                 )
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
-        return change
+        if account and change.stored:
+            _continue_tasks(connection, effects, owner, kind, now)
+        return change, effects
 
-    change = await _in_transaction(context, work)
+    change, effects = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
     candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
@@ -1340,7 +1460,9 @@ async def put_device_subscription(
 async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
     """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
     asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
-    gone or has another version, or another device holds the claim; the device then asks the provider for nothing."""
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. A
+    granted claim has a `claim_id`. With `returned` the device gives the claim of that ID back instead: its request
+    ended without a new login."""
     device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
     record, root = UUID(body.subscription_id), context.config.platform_root_key
     window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
@@ -1351,16 +1473,20 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
         if not writes_for(connection, device, owner, root, share=False):
             raise HubError("forbidden")
         records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
+        if body.returned:
+            claim = None if body.claim_id is None else UUID(body.claim_id)
+            claims.give_back(connection, owner=owner, record=record, device=device, claim=claim)
+            return {"claimed": False}
         found = records.load_subscription(connection, record)
         elected = polling.polls_for(
             connection, device, owner, now, window, central=measuring(connection, root), kinds=kinds
         )
         if not elected or found is None or found.owner.id != owner or found.kind not in kinds:
             return {"claimed": False}
-        claimed = found.version == body.version and claims.take(
-            connection, record=record, device=device, version=body.version, now=now
-        )
-        return {"claimed": claimed}
+        if found.version != body.version:
+            return {"claimed": False}
+        taken = claims.take(connection, record=record, device=device, version=body.version, now=now)
+        return {"claimed": False} if taken is None else {"claimed": True, "claim_id": str(taken)}
 
     return await _in_transaction(context, work)
 
@@ -1506,12 +1632,15 @@ class TransferItemBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record: dict[str, Any] | None = None
     expected_version: Version | None = None
+    expected_sig: Signature | None = None
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
     address: OwnerAddressBody | None = None
     """The account's address sealed for the new owner, always with a record (ADR-1892 section 6e)."""
     addresses: Addresses | None = None
     use: UseBody | None = None
     """The mirror of the moved record's sealed use, only with `record` (`_moved_use`); None from an older client."""
+    own_words: Annotated[bool, Field(strict=True)] | None = None
+    """Whether the sealed body holds a name, a note or a use, only with `record`; None from an older client."""
 
 
 Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
@@ -1628,10 +1757,14 @@ async def put_subscription_transfer_item(
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     if body.use is not None and body.record is None:
         raise HubError("request_invalid", detail={"pointers": ["/use"]})
-    effects = Effects()
+    if body.own_words is not None and body.record is None:
+        raise HubError("request_invalid", detail={"pointers": ["/own_words"]})
+    bind_scheduler(context)
     ended: list[str] = []
+    left: list[bool] = []
 
-    def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
+    def work(connection: Any) -> tuple[records.Change | None, UUID | None, Effects]:
+        effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
         if body.failed is not None:
             # the item's state: `failed`, or that of an item that was no longer pending (`orgowned.fail_item`)
             ended.append(
@@ -1645,7 +1778,9 @@ async def put_subscription_transfer_item(
                     now=now,
                 )
             )
-            return None, None
+            return None, None, effects
+        # whom the record serves before the move: a trigger may write its use with the move itself
+        served = store.serves(connection, record_id)
         change = orgowned.put_item(
             connection,
             org=found,
@@ -1654,31 +1789,38 @@ async def put_subscription_transfer_item(
             record_id=record_id,
             record=dict(body.record or {}),
             expected_version=int(body.expected_version or 0),
+            expected_sig=sig_bytes(body.expected_sig),
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,
             create_further=_creates_program(context),
             given=given(body.address, body.addresses, needed=True),
+            use=None if body.use is None else (body.use.pool, body.use.orgs),
+            own_words=body.own_words,
         )
         owner = orgowned.moved_record(connection, record_id)
+        left.append(orgowned.without_login(connection, owner))
         if change.stored:
             _moved_use(connection, owner, body.use, now)
         if change.stored:
             _decide_again(connection, effects, owner.owner.id, record_id, now, kind=owner.kind)
-        if change.stored and owner.kind != KIND:
-            # a login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) may be or
-            # become the person's primary record, which serves the person's own sessions: they are decided again as
-            # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
+            # a login of either program may be or become the person's primary record, which serves the person's own
+            # sessions: they are decided again as after any change of an own record (the job's starter is that person,
+            # `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
-        return change, owner.owner.id
+            if not served.issuperset(store.serves(connection, record_id)):
+                _continue_tasks(connection, effects, owner.owner, owner.kind, now)
+        return change, owner.owner.id, effects
 
-    change, owner_id = await _in_transaction(context, work)
+    change, owner_id, effects = await _in_transaction(context, work, once_more=True)
     if change is None:
         return {"state": ended[-1]}
     assert owner_id is not None  # a stored or repeated item names its record's owner
     await _after(context, change, owner_id, [])
     effects.flush()
-    return {"state": "done", "version": change.version}
+    # a record that came back and serves no own session, while no other login does: the person is told
+    outcome = {"own_sessions": False} if left[-1] else {}
+    return {"state": "done", "version": change.version, **outcome}
 
 
 @router.post(
@@ -1708,7 +1850,7 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
             session=session,
         )
 
-    rotation = await _in_transaction(context, work)
+    rotation = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists with a record of the organization are built right after the answer
     candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
@@ -1773,6 +1915,6 @@ async def post_org_rotation_finish(
             session=session,
         )
 
-    rotated, count = await _in_transaction(context, work)
+    rotated, count = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(rotated.devices, found)
     return {"epoch": body.epoch, "records": count}

@@ -6,7 +6,7 @@ PostgreSQL.
 Measured as `test_mirror_session_read_timing` does. The commit read has as many check runs and statuses as a read
 answers at all (`ci.MAX_ROWS`) and more workflow runs than one answer names, each delivery as large as GitHub's; the
 tables hold the checks of a large organization's other commits. A module of its own: its seeding is heavy. Marked
-`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

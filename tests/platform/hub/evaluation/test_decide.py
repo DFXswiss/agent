@@ -20,6 +20,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
@@ -63,6 +64,7 @@ def stored(facts: Any) -> dict[str, Any]:
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
     data[review_columns.BUILT] = True
+    data[checks.ROWS] = "success"  # every build names the state of the rows of the heavy runs (ADR-3478)
     return data
 
 
@@ -612,7 +614,7 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     unread = decide.decision_of(row(None), APP.name, "develop", NOW)
     assert unread.rules is not None
     assert [rule[:2] for rule in unread.rules["rules"]] == [["facts", "unknown"]]
-    failed = decide.decision_of(row({"head_at": "never"}), APP.name, "develop", NOW)
+    failed = decide.decision_of(row({"head_at": "never", checks.ROWS: "success"}), APP.name, "develop", NOW)
     assert (failed.blockers, failed.rules) == ((decide.FAILED,), None)
 
 

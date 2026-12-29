@@ -9,16 +9,24 @@
     ["memory_use_sum", "bigint"],
     ["disk_use_milli_sum", "bigint"],
     ["use_milli_sum", "bigint"],
-    ["cores", "integer"]
+    ["cores", "integer"],
+    ["free_pct", "double precision"],
+    ["free_cpu_pct", "double precision"],
+    ["free_memory_pct", "double precision"],
+    ["free_disk_pct", "double precision"]
   ],
   "primary_key": ["device_id", "step", "ts"],
   "indexes": [
     "(step, ts)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["fleet_device_step_free", "O", ["row", "before", "insert", "update"], "fleet_device_step_free"]
+  ],
   "notes": {
     "columns": [
-      "the sums of a runner device's load measurements per step of the fleet's charts (20261226213000_fleet_steps)"
+      "the sums of a runner device's load measurements per step of the fleet's charts (20261226213000_fleet_steps);",
+      "their free percentages as the pages show them (20261228174450_fleet_step_free)"
     ],
     "primary_key": [
       "migration 20261226213000_fleet_steps"
@@ -28,6 +36,10 @@
     ],
     "writer": [
       "derived, never deleted (E-66, migration 20261226213000_fleet_steps)"
+    ],
+    "triggers": [
+      "the free percentages written with every row, also by the previous hub code (E-101, migration",
+      "20261228174450_fleet_step_free)"
     ]
   }
 }

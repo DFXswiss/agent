@@ -15,7 +15,7 @@ link; a second without a change, which writes nothing; a third after every merge
 after the ends of `ENDS` again, with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone;
 psycopg prepares a statement on the server from its sixth execution, so the later windows run generic plans); and a
 fifth after every task of the workgroup closed, in which every covered link is compared once more and leaves coverage.
-Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`").
 """
 
 from __future__ import annotations

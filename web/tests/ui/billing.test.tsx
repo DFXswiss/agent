@@ -416,41 +416,87 @@ describe('the list pages of the billing', () => {
   it.each([
     [
       'credits',
-      'balance',
       (at: number) => ({ at: T, kind: 'grant', amount_micro_usd: 1e6, balance_micro_usd: at * 1e6, reason: `r${at}.` }),
-      'r59.',
       'r7.',
     ],
-    ['days', 'total', (at: number) => ({ day: `day-${at}.`, ...totals, total_micro_usd: at }), 'day-59.', 'day-7.'],
-    ['workgroups', 'time', (at: number) => ({ wg_id: `wg-${at}.`, ...totals, runtime_ms: at }), 'wg-59.', 'wg-7.'],
-    ['people', 'tokens', (at: number) => ({ user_id: `u-${at}`, ...totals, tokens_micro_usd: at }), null, null],
+    ['days', (at: number) => ({ day: `day-${at}.`, ...totals }), 'day-7.'],
+    ['workgroups', (at: number) => ({ wg_id: `wg-${at}.`, ...totals }), 'wg-7.'],
+    ['people', (at: number) => ({ user_id: `u-${at}`, ...totals }), null],
     [
       'prices',
-      'output',
       (at: number) => ({ model: `model-${at}.`, input_usd_per_million: 1, output_usd_per_million: at }),
-      'model-59.',
       'model-7.',
     ],
-  ] as const)(
-    'orders every row of %s, not only the read ones, and searches them',
-    async (list, by, make, top, find) => {
-      const t = await credWorld();
-      t.client.on(`GET /v1/orgs/${t.org}/billing`, paged(make));
-      open(t, list);
-      const prefix = `billing.list.${list}`;
-      const rows = () => screen.getByTestId(`${prefix}.rows`);
-      await waitFor(() => expect(rows().dataset.total).toBe('50'));
-      // the order is offered while the hub has a further page; choosing one reads the list to its end
-      fireEvent.change(screen.getByTestId(`${prefix}.sort`), { target: { value: by } });
-      await waitFor(() => expect(rows().dataset.total).toBe('60'));
-      const first = rows().querySelector('[aria-posinset="1"]')!;
-      if (top === null) expect(first).toHaveAttribute('data-user', 'u-59');
-      else expect(first).toHaveTextContent(top);
-      if (find === null) return;
-      fireEvent.change(screen.getByRole('searchbox'), { target: { value: find } });
-      await waitFor(() => expect(rows().dataset.total).toBe('1'));
-    },
-  );
+  ] as const)('keeps the order of the hub for %s and searches the list', async (list, make, find) => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, paged(make));
+    open(t, list);
+    const prefix = `billing.list.${list}`;
+    const rows = () => screen.getByTestId(`${prefix}.rows`);
+    await waitFor(() => expect(rows().dataset.total).toBe('50'));
+    // no order is made here of the pages read so far (KONZEPT E-101)
+    expect(screen.queryByTestId(`${prefix}.sort`)).toBeNull();
+    if (find === null) return;
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: find } });
+    await waitFor(() => expect(rows().dataset.total).toBe('1'));
+  });
+
+  /** A stored market price of vCPU, and the hub's page of `prices` with the price in force. */
+  const vcpu = (at: number) => ({
+    price_id: at,
+    resource: 'vcpu',
+    unit: 'vcpu_hour',
+    price_usd: '0.5',
+    source: { provider: 'P', product: 'Q', region: 'R', url: 'https://example.com/p' },
+    read_on: '2026-12-02',
+    valid_from: T,
+    created_at: T,
+  });
+  const market = (inForce: number) => ({
+    currency: 'USD',
+    prices: [vcpu(1), vcpu(2)],
+    in_force: { vcpu: inForce, memory: null, disk: null, egress: null, mac: null },
+    next_before: null,
+    total: 2,
+  });
+
+  it('takes the prices in force from the answer of the rows, never from one that comes late', async () => {
+    const t = await credWorld();
+    let late!: (value: unknown) => void;
+    const first = new Promise((resolve) => (late = resolve));
+    let calls = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => {
+      calls += 1;
+      return calls === 1 ? first : market(1);
+    });
+    open(t, 'market-prices');
+    await waitFor(() => expect(calls).toBe(1));
+    rereadBilling();
+    const rows = await screen.findByTestId('billing.list.market-prices.rows');
+    expect(calls).toBe(2);
+    const shown = rows.textContent;
+    expect(shown).toContain('Processing power (previous rate)');
+    await act(async () => late(market(2)));
+    expect(screen.getByTestId('billing.list.market-prices.rows').textContent).toBe(shown);
+  });
+
+  it('shows no price of before once the prices could not be read again', async () => {
+    const t = await credWorld();
+    let failing = false;
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => {
+      if (failing) throw new HubError('not_found', 404);
+      return market(1);
+    });
+    open(t, 'market-prices');
+    await screen.findByTestId('billing.list.market-prices.rows');
+    failing = true;
+    rereadBilling();
+    expect(await screen.findByTestId('billing.list.failed')).toHaveAttribute('data-code', 'not_found');
+    expect(screen.queryByTestId('billing.list.market-prices.rows')).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByTestId('billing.list.reload'));
+    expect(await screen.findByTestId('billing.list.market-prices.rows')).toBeVisible();
+  });
 
   it('lists every market price with its source, and says so when none is there or the list does not load', async () => {
     const t = await credWorld();
@@ -486,7 +532,7 @@ describe('the list pages of the billing', () => {
       throw new HubError('not_found', 404);
     };
     open(t, 'market-prices');
-    expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
+    expect(await screen.findByTestId('billing.list.failed')).toHaveAttribute('data-code', 'not_found');
   });
 });
 

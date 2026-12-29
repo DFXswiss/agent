@@ -14,6 +14,7 @@ the hub from it, by the functions auto-merge decides with (`agent_hub.automerge.
   pass (`UNJUDGED`) and an organization its writer cannot write for (`NO_EXECUTOR`);
 - an earlier pull request of the line `Merge order` that is still open (`machine.EARLIER_OPEN`), and the quiet time of
   a link (`machine.QUIET_TIME`): both end by themselves, and the hub's own time starts then;
+- a head that changes no file against its base (`machine.NO_CHANGE_YET`): only the session's next push ends it;
 - None: nothing holds it, or only something the hub waits for itself, so its next step is due.
 
 It reads the hub's own records only, in the background job `coordinator.sweep`, and nothing at GitHub.
@@ -147,7 +148,7 @@ def hold_of(
         return True, SET_OFF if off else NO_ACCOUNT
     if hold == "draft_hold" and facts.draft_hold != "held":
         return True, None  # the reader has not read who set the draft yet
-    if hold in machine.PERSON_HOLDS or hold in (machine.EARLIER_OPEN, machine.QUIET_TIME):
+    if hold in machine.PERSON_HOLDS or hold in (machine.EARLIER_OPEN, machine.NO_CHANGE_YET, machine.QUIET_TIME):
         return True, hold
     return True, None if facts.draft is not False else _handed(connection, wg, org, frozen=frozen)
 

@@ -85,7 +85,7 @@ from agent_hub.device import row as device_row
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
-from agent_hub.platformjoin.sql import self_joined
+from agent_hub.platformjoin.sql import not_excluded
 from agent_hub.platformjoin.store import certified_seq, certified_seqs
 
 Connection = psycopg.Connection[Any]
@@ -484,7 +484,6 @@ def candidates_sql() -> str:
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND d.id = ANY(%s::uuid[])"
         # KONZEPT E-89: an executor whose runner is below the minimum runner version is handed no operation
         f" AND {runner_version.meets_sql('d')}"
-        " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
-        f" AND {self_joined('w.org_id', 'd.id')})"
+        f" AND {not_excluded('w.org_id', 'd.id')}"
         " ORDER BY d.id"
     )

@@ -3,13 +3,14 @@
 Production (2026-12-01): `runner.workvm push ... files=6127 bytes=110580617 export_ms=155836 apply_ms=51360`; other
 pushes of about 11 300 files and 63 MB took 41 to 126 s. The export of the workspace went into the scratch file with a
 plain file write in the loop's thread, as the export of a checkpoint (`contexts/test_loop_responsive.py`), and the
-archive fed to the VM was read the same way. The test pushes 11 000 files and about 100 MB on a disk whose writes wait
-0.5 s at every 16 MiB (`loopprobe`), with a trivial coroutine beside it: it gets its turn within
-`loopprobe.BOUND_S` (0.4 s).
+archive fed to the VM was read the same way. The test pushes a workspace of several pieces of the export's file sink on
+a disk whose writes wait at every MiB (`loopprobe`), with a trivial coroutine beside it: that coroutine gets its turns,
+and no file of the push is opened or written in the loop's thread. No duration is judged (ADR-3753).
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -25,6 +26,9 @@ from agent_runner.workvm.records import WorkVm
 
 from .. import loopprobe
 from .kit import FakeHelper, World, export_tar, session
+
+FILES = 600
+"""Files of the workspace, 9 100 bytes each: more than five pieces of the export's file sink (`bulkio.PIECE_BYTES`)."""
 
 
 class StreamingGuest:
@@ -73,14 +77,13 @@ class ApplyingHelper(FakeHelper):
         return await super().__call__(vm, argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
 
 
-@pytest.mark.timing  # it bounds the longest stall of the event loop (loopprobe.BOUND_S), which coverage tracing slows
 def test_a_push_of_a_large_workspace_leaves_the_event_loop_responsive(
     runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert migrate(runner_dsn).status == "applied"
-    files = loopprobe.workspace()
+    files = loopprobe.workspace(FILES)
     guest = StreamingGuest(export_tar(files))
-    assert len(guest.exported) > 100_000_000
+    assert len(guest.exported) > 5 * bulkio.PIECE_BYTES
     world = World(dsn=runner_dsn, tmp=tmp_path / "scratch")
     world.tmp.mkdir()
     world.helper = helper = ApplyingHelper(world)
@@ -92,16 +95,17 @@ def test_a_push_of_a_large_workspace_leaves_the_event_loop_responsive(
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.request(session(), {"cpus": 4})
-        disk = loopprobe.SlowDisk(world.tmp).install(monkeypatch)
+        disk = loopprobe.SlowDisk(world.tmp, every=loopprobe.MIB, wait_s=0.02).install(monkeypatch)
         async with loopprobe.Probe() as probe:
             synced = await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})
-        assert disk.waits >= 5  # the export crossed the disk's waits (about 100 MB at one wait per 16 MiB)
-        assert probe.turns > 0
-        assert probe.worst < loopprobe.BOUND_S, f"the event loop stood still for {probe.worst:.3f} s"
+        assert disk.waits >= 5  # the export crossed the disk's waits (more than 5 MiB at one wait per MiB)
+        assert probe.turns > 0  # the coroutine ran beside the push
+        assert disk.threads  # the disk saw the push's files
+        assert threading.get_ident() not in disk.threads, "a file of the push was handled in the loop's thread"
         return dict(synced)
 
     synced = world.run(body)
-    assert (synced["files"], synced["deleted"]) == (11_000, 0)
+    assert (synced["files"], synced["deleted"]) == (FILES, 0)
     assert synced["bytes"] == sum(len(data) for data in files.values())
     assert guest.exports == [None]  # the first mirror: a full export
     [applied] = helper.sizes

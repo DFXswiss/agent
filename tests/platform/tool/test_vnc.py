@@ -887,19 +887,22 @@ def test_the_buttons_bridge_waits_for_a_viewer_only_so_long() -> None:
     assert _hand_over(Device().connect, lambda port: None, accept_seconds=0.05) == "not_opened"
 
 
-@pytest.mark.timing  # the hub double closes a connection whose pong is 0.1 s late (CONTRIBUTING: `timing`)
 def test_the_tunnel_is_read_while_the_person_types_so_the_hubs_pings_are_answered() -> None:
-    """A hub that pings every 0.1 s and closes a connection whose pong is 0.1 s late, reached with the tool's own
-    WebSocket client; the person answers the password after 0.6 s and is joined."""
+    """The hub pings the tool's own WebSocket client, which answers a ping only while it is read, behind the first
+    message of the device; the person answers the password only once three pings in a row got their pong, and is joined.
+    A tunnel not read meanwhile answers none: the person never types, and the bridge ends `not_opened`."""
     device = Device()
     request = uuid7()
     seen: list[bytes] = []
+    tunnel: asyncio.Queue[ServerConnection] = asyncio.Queue()
 
     async def hub(connection: ServerConnection) -> None:
         async with device.connect("ws://hub.test/v1/vnc/" + request, {}) as end:
 
             async def down() -> None:
                 with contextlib.suppress(ConnectionClosed):
+                    await connection.send(await end.recv())
+                    tunnel.put_nowait(connection)  # paired: from here on the bridge waits for the password
                     while True:
                         await connection.send(await end.recv())
 
@@ -912,7 +915,9 @@ def test_the_tunnel_is_read_while_the_person_types_so_the_hubs_pings_are_answere
 
     def typing(port: int) -> str:
         async def view() -> None:
-            await asyncio.sleep(0.6)
+            connection = await tunnel.get()
+            for _ in range(3):
+                await (await connection.ping())
             reader, writer = await asyncio.open_connection(vnc.HOST, port)
             try:
                 seen.append(await rfb_viewer(reader, writer, PASSWORD))
@@ -924,10 +929,12 @@ def test_the_tunnel_is_read_while_the_person_types_so_the_hubs_pings_are_answere
 
     async def main() -> str:
         VIEWS.clear()
-        async with serve(hub, vnc.HOST, 0, ping_interval=0.1, ping_timeout=0.1) as server:
+        async with serve(hub, vnc.HOST, 0, ping_interval=None) as server:
             port = next(iter(server.sockets)).getsockname()[1]
             url = f"ws://{vnc.HOST}:{port}/v1/vnc/{request}"
-            result = await vnc.bridge(url, {}, KEY, request, PASSWORD, opener=typing, connect=websocket_connect)
+            result = await vnc.bridge(
+                url, {}, KEY, request, PASSWORD, opener=typing, connect=websocket_connect, accept_seconds=30.0
+            )
             await asyncio.gather(*VIEWS)
             return result
 

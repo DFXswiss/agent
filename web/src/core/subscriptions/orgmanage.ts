@@ -22,6 +22,7 @@ import {
   changeSubscription,
   emailOf,
   entryFrom,
+  fetchSubscription,
   type FirstNumbers,
   holdsWaiting,
   type Labels,
@@ -46,8 +47,11 @@ import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 import { programAccount } from './addresses';
-import { older, orgFirst, orgList, sealedRecords, type Seen } from './onelist';
+import { isSeen, older, type Only, orgFirst, orgList, sealedRecords } from './onelist';
 import type { Reading } from './ownmanage';
+import { type ProgramAccount, sameAccount } from './replaced';
+
+export { type ProgramAccount, sameAccount };
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -62,11 +66,6 @@ const namesAccount = (provider: Program): boolean => provider === 'openai';
 /** What tells two logins of one provider apart: the address in lower case and the account the login names, for a pasted
  *  token the one the token names (`programAccount`). A login of the first provider names no account and its token no
  *  address, so its stored address alone tells. */
-export interface ProgramAccount {
-  readonly email: string | null;
-  readonly account: string | null;
-}
-
 export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
@@ -74,14 +73,6 @@ export function accountOf(body: unknown, provider: Program): ProgramAccount {
     account: namesAccount(provider) ? programAccount(found) : null,
   };
 }
-
-/** Whether two logins are of one account, which has one quota (ADR-1882, "One account, one record"): the same address,
- *  and no two different accounts. The account alone says nothing: the members of a team share it, each with a quota of
- *  their own; a login that names no address is compared with none. */
-export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean =>
-  one.email !== null &&
-  one.email === other.email &&
-  (one.account === null || other.account === null || one.account === other.account);
 
 /** How another login of the same account is named: by its address, its own name beside it (both logins have that
  *  address, the name tells which one is meant). */
@@ -231,8 +222,9 @@ export interface AccountCheck {
  *  with its code. One whose record the list does not name yet is compared with none either (`listed` false): the caller
  *  asks again. A record that holds no login any more has no account to compare, so nothing is named.
  *
- *  Only the compared login is ever taken back (`takenBack`): when another write reached the record meanwhile, it is
- *  compared again from the start, `COMPARISONS` times at most, then `version_conflict`. */
+ *  Of two written in the same millisecond the one with the smaller ID stays, as the agent tool decides it. Only the
+ *  compared login is ever taken back (`takenBack`): when another write reached it or the one it was compared with
+ *  meanwhile, it is compared again from the start, `COMPARISONS` times at most, then `version_conflict`. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,
@@ -250,10 +242,19 @@ export async function refuseSameAccount(
 /** How often `refuseSameAccount` compares a login whose record changes between the comparison and the way back. */
 export const COMPARISONS = 3;
 
-/** Takes the compared login back: removes the record it created, logs out one that existed. Only the record in the
- *  compared state `seen`: false when it changed, moved or went meanwhile, and nothing is done. A hub that cannot remove
- *  one state alone (`older`) logs the new record out instead. */
-async function takenBack(context: RequestsContext, org: string, id: string, seen: Seen): Promise<boolean> {
+/** Takes the compared login back: removes the record it created, logs out one that existed. Only while the record and the
+ *  one it was compared with (`seen.compared`) are in their compared states, at this organization: false when one of them
+ *  changed, moved or went meanwhile, and nothing is done. A hub that cannot remove one state alone (`older`) logs the
+ *  new record out instead, or refuses that too (`signature_hub_outdated`), which the check then says; for one that
+ *  compares no other record it is read once more right before. */
+async function takenBack(
+  context: RequestsContext,
+  org: string,
+  id: string,
+  seen: Only & Required<Pick<Only, 'compared'>>,
+): Promise<boolean> {
+  const held = await fetchSubscription(context, seen.compared.id);
+  if (!isRecord(held) || held.owner_id !== org || !isSeen(held.record, seen.compared)) return false;
   try {
     if (seen.version === 1) {
       try {
@@ -271,6 +272,15 @@ async function takenBack(context: RequestsContext, org: string, id: string, seen
   return true;
 }
 
+/** An opened login of the organization's list, to compare. */
+interface Login {
+  readonly row: ReturnType<typeof orgRows>[number];
+  readonly version: number;
+  readonly ts: string;
+  readonly account: ProgramAccount;
+  readonly title: string | null;
+}
+
 /** One comparison of `refuseSameAccount`; null when the login changed before it was taken back. */
 async function compareLogin(
   context: RequestsContext,
@@ -284,7 +294,7 @@ async function compareLogin(
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   if (own === undefined) return { listed: false, refused: null, notCompared: [] };
   const keys = await orgKeys(context, org);
-  const logins = [];
+  const logins: Login[] = [];
   const notCompared: NotCompared[] = [];
   for (const row of rows) {
     let opened;
@@ -308,9 +318,15 @@ async function compareLogin(
   for (const { row, account } of logins)
     if (row !== own && (mine.account.email === null || account.email === null))
       notCompared.push({ id: row.id, provider, code: NO_ADDRESS });
-  const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
+  // in the same millisecond the ID decides, so of two logins exactly one is taken back
+  const earlier = (item: Login) => item.ts < mine.ts || (item.ts === mine.ts && item.row.id < mine.row.id);
+  const other = logins.find((item) => earlier(item) && sameAccount(mine.account, item.account));
   if (other === undefined) return { listed: true, refused: null, notCompared };
-  const { sig } = mine.row.record as { sig: string }; // checked when the record was opened
-  if (!(await takenBack(context, org, mine.row.id, { version: mine.version, sig }))) return null;
+  const state = ({ row, version }: Login) => ({
+    version,
+    sig: (row.record as { sig: string }).sig, // checked when the record was opened
+  });
+  const seen = { ...state(mine), compared: { id: other.row.id, ...state(other) } };
+  if (!(await takenBack(context, org, mine.row.id, seen))) return null;
   return { listed: true, refused: other.title, notCompared };
 }

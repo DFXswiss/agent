@@ -1,34 +1,42 @@
-"""U-HUB-personacts (timing, ADR-3726, ADR-1191): every request of a person's acts on GitHub and every statement of its
-two jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's read, the act
-itself, the name of the account, the central executor's question and its answer, the release page with what the person
-may do, the release approval that carries the act, and the approval that rolls out a release merged on GitHub.
+"""U-HUB-personacts (timing, ADR-3726, ADR-3819, ADR-1191): every request of a person's acts on GitHub and every
+statement of its jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's
+read, the act itself, one act alone, the name of the account and the one GitHub named, the central executor's question
+and its answer, the release page with what the person may do, the release approval that carries the act, and the
+approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
-with a named account and its right in every kept repository, and `ROWS` accounts of other people. Each kind of call is
+with a named account and its right in every kept repository, `ROWS` accounts of other people, the connected record of
+each of them, for which GitHub named the account, `ROWS` pull requests the person named outside the kept repositories
+and `ROWS` used confirmations of an act. The page of the open confirmations is full of acts. Each kind of call is
 measured `CALLS` times after `WARM`; what a call needs is set up outside the timer. The statements of the jobs are timed
 one by one."""
 
 from __future__ import annotations
 
+import itertools
 import time
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.http import limits
-from agent_hub.personacts import rights, settle
-from agent_hub.personacts.store import KIND
+from agent_hub.personacts import outside, rights, settle
+from agent_hub.personacts.store import KIND, RUN_UNREAD
+from agent_hub.stepconfirm.person import LIST_LIMIT
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import repo_id
-from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of
+from tests.platform.hub.merging.support import local_client, repo_id
+from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of, named, worked_out
 from tests.platform.hub.personacts.test_release_own import MERGED, Release
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.release.test_release_timing import CALLS, _measure
+from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required
 
 ROWS, MEMBERS = 20_000, 1_000
 FIRST = 10_000
@@ -46,10 +54,10 @@ SELECT 900000000 + n, 'dfxswiss', %(github)s, %(first)s + n, 'open', false, fals
   %(github)s, 'develop', repeat('d', 40), '{{}}', '{{}}', %(now)s, false, '{{}}', sha256('a'), sha256('b'), %(now)s,
   %(now)s, 'read', 7 FROM generate_series(1, %(rows)s) n;
 INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method,
-  passed_over, role, role_read_at, created_at, written_at, outcome, outcome_at)
+  passed_over, role, role_read_at, created_at, written_at, outcome, outcome_at, state)
 SELECT {V7}, {V7}, %(org)s, %(user)s, %(account)s, 'merge', %(name)s,
   CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END, 'develop', repeat('b', 40), 'squash', ARRAY['draft'],
-  'write', t.at, t.at, t.at, 'done', t.at FROM generate_series(1, %(rows)s) n
+  'write', t.at, t.at, t.at, 'done', t.at, 'done' FROM generate_series(1, %(rows)s) n
   CROSS JOIN LATERAL (SELECT %(now)s - n * interval '1 minute' AS at) t;
 INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)
 SELECT a.request_id, a.person_id, %(device)s, 'github.person_act', 'answered', '{{}}', a.created_at,
@@ -61,6 +69,23 @@ SELECT m.principal_id, %(first)s + row_number() OVER (), %(now)s FROM hub.org_me
   WHERE m.org_id = %(org)s AND m.kind = 'user' ON CONFLICT DO NOTHING;
 INSERT INTO hub.github_account (user_id, account_id, named_at)
 SELECT {V7}, 900000 + n, %(now)s FROM generate_series(1, %(rows)s) n;
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,
+  created_at, is_primary)
+SELECT {V7}, a.user_id, 'github', 1, 1, '{{}}', '\\x00', sha512(a.user_id::text::bytea), %(now)s, 'user', %(now)s, true
+  FROM hub.github_account a ON CONFLICT DO NOTHING;
+UPDATE hub.github_account a SET confirmed_at = %(now)s, proof_account = a.account_id, proof_record = c.id,
+  proof_sig = c.sig FROM hub.credential c WHERE c.owner_id = a.user_id AND c.kind = 'github' AND c.is_primary;
+INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id, role, state,
+  draft, base, head, head_sha, node_id, conflict, word, waiting, frozen, methods, method, acts)
+SELECT %(user)s, %(org)s, 'dfxswiss/example', n, t.at, t.at, 'read', %(account)s, 'admin', 'open', false, 'develop',
+  'feature-' || n, repeat('b', 40), 'PR_node' || n, false, 'clean', false, false, ARRAY['merge', 'squash'], 'merge',
+  '[{{"act": "merge", "refusal": null, "conditions": []}}]' FROM generate_series(1, %(rows)s) n
+  CROSS JOIN LATERAL (SELECT %(now)s - n * interval '1 second' AS at) t;
+INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256, created_at, expires_at,
+  decided_at, outcome, proven_by, used_at, act, envelope)
+SELECT {V7}, %(user)s, {V7}, 'POST', '/v1/orgs/{{org}}/person-acts', '/v1/x', sha256(n::text::bytea), %(now)s,
+  %(now)s + interval '5 minutes', %(now)s, 'confirmed', 'AAAA', %(now)s, '{{}}', '{{}}'
+  FROM generate_series(1, %(rows)s) n;
 INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at)
 SELECT r.id, a.account_id, r.org_id, 'write', %(now)s FROM hub.core_repo r CROSS JOIN hub.github_account a
   WHERE a.account_id < 900000 ON CONFLICT DO NOTHING
@@ -71,8 +96,11 @@ SEEDED = (
     "hub.person_act",
     "hub.device_request",
     "hub.org_member",
+    "hub.credential",
     "hub.github_account",
     "hub.github_right",
+    "hub.person_pull",
+    "hub.step_confirmation",
 )
 
 
@@ -96,9 +124,15 @@ def _seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: Hu
     quiet(database, *SEEDED)
 
 
-def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
+@pytest.fixture(autouse=True)
+def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No limit of requests, from before the first request on: the bucket of a caller keeps the size it was made with,
+    and the scene's browser already stores the person's record."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+
+
+def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
     app = checkpoints.outbox.hub.app
     timer = Timer(app.middleware_stack)
     monkeypatch.setattr(app, "middleware_stack", timer)
@@ -120,11 +154,26 @@ def test_every_request_of_an_act_stays_below_100_ms(
     held = [f"condition_{number:02d}" for number in range(20)]
     conditions_of(checkpoints, held)
     _seed(checkpoints, owner, migrated_db, acts.device)
+    worked_out(acts.hub)
     timer = _timer(checkpoints, monkeypatch)
     current: dict[str, Any] = {"account": 0}
+    [(act,)] = acts.desk.rows("SELECT id FROM hub.person_act WHERE person_id = %s LIMIT 1", acts.writer.id)
 
     def page() -> None:
-        assert acts.page()[0] == 200
+        assert acts.page(fresh=False)[0] == 200
+
+    def one() -> None:
+        assert acts.writer.browser.get(f"/v1/orgs/{acts.org}/person-acts/{act}").status_code == 200
+
+    def check() -> None:
+        current["check"] = acts.check()
+
+    def prove() -> None:
+        current["account"] = ACCOUNT + 1 if current["account"] == ACCOUNT else ACCOUNT
+        path = f"/v1/device/requests/{current['check']}/github-account"
+        body = {"account_id": current["account"], "record_sig": acts.record["sig"]}
+        sent = checkpoints.client(acts.device).post(path, json=body)
+        assert (sent.status_code, sent.json()) == (200, {})
 
     def seal() -> None:
         current["sealed"] = acts.sealed()
@@ -163,7 +212,155 @@ def test_every_request_of_an_act_stays_below_100_ms(
             "POST person-acts": _measure(timer, order, seal),
             "POST person-act (lets the write happen)": _measure(timer, ask, ordered),
             "POST device response with the outcome": _measure(timer, answer, written),
+            "GET person-acts of one act": _measure(timer, one),
             "PUT github-account": _measure(timer, name),
+            "POST github-account (GitHub named it)": _measure(timer, prove, check),
+        }
+    )
+
+
+@pytest.mark.timing
+def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ask for a read, the page, the act an agent asks for - its first refusal, the person's confirmation with the
+    sealed request, and the same request admitted -, the executor's question before and after the new read, and a re-run
+    of a run the hub does not know."""
+    acts = Acts(checkpoints)
+    person = Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    _seed(checkpoints, owner, migrated_db, acts.device)
+    timer = _timer(checkpoints, monkeypatch)
+    pulls, orders = itertools.count(1), itertools.count(1)
+    address = f"/v1/orgs/{acts.org}/person-acts"  # written out: `scripts/measure_response_time.py` finds the test by it
+    current: dict[str, Any] = {}
+
+    def name() -> None:
+        body = {"repo": "DFXswiss/example", "number": next(pulls)}
+        sent = acts.writer.browser.post(f"/v1/orgs/{acts.org}/person-pulls", json=body)
+        assert sent.status_code == 200, sent.text
+        # at most `outside.OPEN_ROWS` wait: the pass of the job, outside the timer's next call
+        owner.execute("UPDATE hub.person_pull SET waiting = false WHERE waiting")
+
+    def page() -> None:
+        assert acts.page(fresh=False, repo="DFXswiss/example", number=7)[0] == 200
+
+    def ordered_read(age: str) -> None:
+        number = next(orders)
+        current["asked"] = acts.ordered("close", repo="DFXswiss/example", number=number, head_sha="b" * 40)
+        owner.execute(
+            "UPDATE hub.person_pull SET read_at = %s - %s::interval WHERE repo = 'dfxswiss/example' AND number = %s",
+            (acts.hub.clock(), age, number),
+        )
+
+    def ask_new() -> None:
+        assert acts.may(current["asked"])[1]["state"] == "write"
+
+    def ask_old() -> None:
+        assert acts.may(current["asked"])[1]["reason"] == "read_awaited"
+
+    def seal() -> None:
+        current["sealed"] = acts.sealed()
+
+    def again() -> None:
+        sent = acts.ask("rerun", RUN_UNREAD, repo="DFXswiss/example", run_id=99, sealed=current["sealed"])
+        assert sent[0] == 200, sent
+
+    def fresh() -> None:
+        current["body"] = {
+            "act": "close",
+            "repo": "DFXswiss/example",
+            "number": next(orders),
+            "base": "develop",
+            "head_sha": "b" * 40,
+            "account_id": ACCOUNT,
+            "passed_over": [],
+            "request": None,
+        }
+
+    def asks() -> None:
+        current["id"] = required(agent.post(address, json=current["body"]))
+
+    def asked() -> None:
+        fresh()
+        asks()
+        current["confirm"] = {"assertion": person.assertion(), "request": acts.sealed()}
+
+    def confirm() -> None:
+        path = f"/v1/me/step-confirmations/{current['id']}/confirm"
+        assert acts.writer.browser.post(path, json=current["confirm"]).status_code == 200
+
+    def confirmed() -> None:
+        asked()
+        confirm()
+
+    def admitted() -> None:
+        sent = agent.post(address, json=current["body"])
+        assert sent.status_code == 200, sent.text
+
+    _within(
+        {
+            "POST person-pulls": _measure(timer, name),
+            "GET person-acts (outside)": _measure(timer, page),
+            "POST person-acts (an agent asks)": _measure(timer, asks, fresh),
+            "POST step-confirmation confirm (an act)": _measure(timer, confirm, asked),
+            "POST person-acts (confirmed)": _measure(timer, admitted, confirmed),
+            "POST person-act (outside, a new read)": _measure(timer, ask_new, lambda: ordered_read("1 second")),
+            "POST person-act (outside, awaits a read)": _measure(timer, ask_old, lambda: ordered_read("1 minute")),
+            "POST person-acts (a re-run outside)": _measure(timer, again, seal),
+        }
+    )
+
+
+@pytest.mark.timing
+def test_the_open_confirmations_of_acts_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person's list full of acts, each as long as the contract lets it be: as the browser reads it and as one
+    page with its total, and the refusal of one of them."""
+    acts = Acts(checkpoints)
+    Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    _seed(checkpoints, owner, migrated_db, acts.device)
+    timer = _timer(checkpoints, monkeypatch)
+    numbers = itertools.count(1)
+    held = [f"failed: {number:03d} {'x' * 100}" for number in range(73)]  # just below `ASKED_CHARS`
+    current: dict[str, Any] = {}
+
+    def opened() -> None:
+        body = {
+            "act": "merge",
+            "repo": "DFXswiss/example",
+            "number": next(numbers),
+            "base": "b" * 200,
+            "head_sha": "b" * 40,
+            "method": "squash",
+            "account_id": ACCOUNT,
+            "passed_over": held,
+            "request": None,
+        }
+        current["id"] = required(agent.post(f"/v1/orgs/{acts.org}/person-acts", json=body))
+
+    def listed() -> None:
+        found = acts.writer.browser.get("/v1/me/step-confirmations").json()
+        assert (len(found["confirmations"]), found["cut"]) == (LIST_LIMIT, True)
+        assert all(item["act"]["passed_over"] == held for item in found["confirmations"])
+
+    def paged() -> None:
+        found = acts.writer.browser.get("/v1/me/step-confirmations", params={"limit": LIST_LIMIT}).json()
+        assert (len(found["confirmations"]), found["total"]) == (LIST_LIMIT, LIST_LIMIT + 1)
+
+    def decline() -> None:
+        sent = acts.writer.browser.post(f"/v1/me/step-confirmations/{current['id']}/decline", json={})
+        assert (sent.status_code, sent.json()["outcome"]) == (200, "declined")
+
+    for _ in range(LIST_LIMIT + 1):
+        opened()
+    _within(
+        {
+            "GET step-confirmations (acts alone)": _measure(timer, listed),
+            "GET step-confirmations (a page of acts)": _measure(timer, paged),
+            "POST step-confirmation decline (an act)": _measure(timer, decline, opened),
         }
     )
 
@@ -176,14 +373,48 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
     release.ordered(*release.own()["conditions"])
     _seed(checkpoints, owner, migrated_db, release.device)
     org, now = checkpoints.outbox.desk.org, release.hub.clock()
+    # GitHub named every account just now (`VOLUME`), and the writer's is another one than their pull requests were
+    # read for
+    named(checkpoints, checkpoints.scene.writer.id, ACCOUNT + 1, confirmed=True)
+    quiet(migrated_db, "hub.github_account")
     [(merge,)] = release.desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
     repo = repo_id(checkpoints, name=KEPT)
+    kept = {
+        "state": "open",
+        "draft": False,
+        "base": "develop",
+        "head": "feature-7",
+        "head_sha": "b" * 40,
+        "node_id": "PR_node7",
+        "conflict": False,
+        "word": "blocked",
+        "author_id": 7,
+        "methods": ["merge", "squash"],
+        "method": "squash",
+        "ruled": ["merge"],
+        "outcome": "read",
+        "account": ACCOUNT,
+        "role": "write",
+        "frozen": True,
+        "acts": Jsonb([{"act": "merge", "refusal": None, "conditions": ["frozen", "github_blocked"]}]),
+        "person": checkpoints.scene.writer.id,
+        "org": org,
+        "repo": "dfxswiss/example",
+        "number": 7,
+        "read_at": now,
+    }
     statements: dict[str, tuple[str, Any]] = {
-        "rights: the repositories and their accounts": (
-            rights._REPOS,
-            {"org": org, "limit": rights.REPOS_PER_PASS},
-        ),
+        "rights: the repositories and their accounts": (rights._REPOS, {"org": org}),
         "rights: one kept right": (rights._KEEP, (repo, ACCOUNT, org, "admin", now)),
+        "pulls: what waits": (outside._DUE, outside.after((now - outside.WAITS, UUID(int=0), UUID(int=0), "", 0))),
+        "pulls: one kept read": (outside._KEEP, kept),
+        "pulls: another proven account": (outside._AGAIN, outside.anew(now)),
+        "pulls: a read nobody made": (outside._ENDED, {"waits": now + outside.WAITS}),
+        "pulls: what holds no more": (
+            outside._MOVES,
+            {"oldest": now - rights.MAX_AGE, "limit": outside.REFRESH_ROWS},
+        ),
+        "pulls: one judged again": (outside._JUDGED, {**kept, "stale": True}),
         "settle: the waiting merges": (settle.DUE, (settle.PER_PASS,)),
         "settle: a merge": (settle._MERGED, (MERGED, now, now, merge)),
         "settle: a refusal": (settle._REFUSED, ("act_refused", "act_refused", now, now, merge)),
@@ -195,8 +426,10 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
             for _ in range(CALLS):
                 with connection.transaction(force_rollback=True):
                     started = time.perf_counter()
-                    connection.execute(statement, params)
+                    ran = connection.execute(statement, params)
                     found.append(time.perf_counter() - started)
+                    if statement == outside._AGAIN:
+                        assert ran.rowcount == outside.REFRESH_ROWS
     _within(measured)
 
 
@@ -236,17 +469,21 @@ def test_every_request_of_a_release_a_person_gives_stays_below_100_ms(
     def ask() -> None:
         assert release.may(current["request"])[1]["state"] == "write"
 
+    def own() -> None:
+        release.own(fresh=False)
+
     def roll_out() -> None:
         status, body = release.approve("merged_on_github", rollout=True)
         assert (status, body["merge_request"]["state"]) == (200, "merged"), body
 
     measured = {
-        "GET release-overview (open)": _measure(timer, release.own),
+        "GET release-overview (open)": _measure(timer, own),
         "POST release-approvals (merges through the person's account)": _measure(timer, order, reset),
         "POST person-act (of a release)": _measure(timer, ask, ordered),
     }
     reset()
     release.merged_on_github()
-    measured["GET release-overview (merged on GitHub)"] = _measure(timer, release.own)
+    worked_out(release.hub)
+    measured["GET release-overview (merged on GitHub)"] = _measure(timer, own)
     measured["POST release-approvals (rolls out a merge made on GitHub)"] = _measure(timer, roll_out, reset)
     _within(measured)

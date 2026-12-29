@@ -21,6 +21,9 @@ are built again outside any request (`candidate_rows.rebuild`). At start no requ
 candidates itself: a first `POST /v1/tasks` that built three lists of 60 candidates in the request took 97 to 123 ms,
 the requests after it 54 to 91 ms (tr-a09b0f6ef0fb). A failure of one organization is logged and leaves the others to
 the pass (`rebuild`); only a pass that cannot read which lists exist stops the start, as every `at_start` job does.
+
+`models.names` runs at start and every hour: the names of the model catalog are kept in `hub.model_name`, from which
+every answer that names a model reads them (`agent_hub.models.names`).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from uuid import UUID
 from agent_hub.billing import binding
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.models import candidate_rows, dfx, occasions, pending, verdict_key
+from agent_hub.models import candidate_rows, dfx, names, occasions, pending, verdict_key
 from agent_hub.stream.publish import hint
 
 INTERVAL_SECONDS = 10.0
@@ -66,6 +69,13 @@ JOBS = (
         candidate_rows.JOB_SECONDS,
         candidate_rows_pass,
         initial_delay_seconds=candidate_rows.JOB_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "models.names",
+        names.FILL_SECONDS,
+        names.fill_pass,
+        initial_delay_seconds=names.FILL_SECONDS,
         at_start=True,
     ),
     Job("models.dfx_keys", INTERVAL_SECONDS, keys_pass, initial_delay_seconds=5.0),

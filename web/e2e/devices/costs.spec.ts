@@ -16,6 +16,8 @@ import { openPage } from '../helpers/nav.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
 const MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+/** Its name in the hub's catalog (contracts/model-catalog.example.json), which the pages show. */
+const MODEL_LABEL = 'DeepSeek V4.1 Flash';
 const HOUR_MS = 3_600_000;
 const SCREENS = process.env.COSTS_SCREENS;
 
@@ -124,7 +126,7 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await expect(page.getByTestId('costs.models.table').getByTestId('costs.models.table.row')).toHaveCount(1);
   await expect(page.getByTestId('costs.models.overview.show-all')).toHaveCount(0);
   await navigateInApp(page, `/o/${user.org}/costs/models?period=7d`);
-  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
+  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL_LABEL]);
   await page.goBack();
   await expect(page.getByTestId('costs.people.list')).toBeVisible();
 
@@ -141,10 +143,10 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   expect(listed).toBe(3);
   await page.getByTestId('costs.headline').scrollIntoViewIfNeeded();
   await shoot(page, 'costs-person-desktop');
-  // three tasks are the whole list: no "Show all"; the list page of every one, its order the hub's
-  await expect(page.getByTestId('costs.person.tasks.overview.show-all')).toHaveCount(0);
+  // three tasks are the whole list, and the way to its search stands there too; its order is the hub's
   const personPath = new URL(page.url()).pathname;
-  await navigateInApp(page, `${personPath}/tasks?period=7d`);
+  await page.getByTestId('costs.person.tasks.overview.show-all').click();
+  await expect(page).toHaveURL(new RegExp(`${personPath}/tasks\\?period=7d$`));
   await expect(page.getByTestId('costs.person.tasks.page.title')).toHaveText('Costs per task: Ada Lovelace');
   await expect(rows).toHaveCount(listed);
   const order = page.getByTestId('costs.person.tasks.page.rows').locator('[data-task]');
@@ -183,12 +185,12 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   // the person's models: the hub's models_count and its full list, its order sent to the hub as models_sort
   expect(own.models_count).toBe(1);
   await navigateInApp(page, `${personPath}/models?period=7d`);
-  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
+  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL_LABEL]);
   const byTokens = answer(page, 'models_sort=tokens_asc');
   await head('tokens').click();
   await head('tokens').click();
   expect((await byTokens).total).toBe(1);
-  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
+  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL_LABEL]);
   await shoot(page, 'costs-person-models-desktop');
   // back to the person's page, the period kept
   await page.getByTestId('costs.person.models.page.back').click();

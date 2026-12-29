@@ -116,6 +116,7 @@
       "_Walk.choice": "format"
     },
     "agent_guest.sessions": {
+      "LEAVE_SECONDS": "transport",
       "TMUX_CHECK_SECONDS": "physics",
       "WATCH_INTERVAL_SECONDS": "transport",
       "PIPED_TOOLS_SECONDS": "transport"
@@ -127,6 +128,7 @@
     "agent_guest.tmux": {
       "ATTEND_SECONDS": "transport",
       "RESTART_SECONDS": "transport",
+      "STEADY_SECONDS": "transport",
       "TIMEOUT": "physics"
     },
     "agent_guest.transcribe": {
@@ -656,6 +658,7 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "CHECKPOINT_SECONDS": "bound",
+      "KEEP_END_LEAST": "transport",
       "KEEP_END_SECONDS": "transport",
       "POLL_SECONDS": "transport",
       "SETTLED_SECONDS": "transport"

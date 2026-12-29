@@ -68,7 +68,7 @@ def test_the_holds_of_the_largest_report_are_read_below_100_ms(
         for name, records in (("the largest report", False), ("the largest report, records", True)):
             found = hubfacts.kept_many(connection, keys, now, records=records)
             assert len(found) == LINKS
-            assert all(holds.held(kept.facts) == (True, True) for kept in found.values())
+            assert all(holds.held(kept.facts) == (True, True, False) for kept in found.values())
             measured[name] = timed(lambda records=records: hubfacts.kept_many(connection, keys, now, records=records))
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])

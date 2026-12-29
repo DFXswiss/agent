@@ -467,6 +467,23 @@ describe('loadUsage: a chosen span is ordered (SUB-USAGE-ORDER)', () => {
     expect(oldest.calls).toEqual([`${one}&order=new`, one, asked]);
   });
 
+  it('leaves out only the number of sessions first, so that an older hub still answers the sessions', async () => {
+    const unknown = new HubError('request_invalid', 400);
+    const listed = [entry()];
+    const older = hub((target) => (target.includes('by_session=') ? unknown : body('week', listed)));
+    const answer = await loadUsage(older.context, 'week', undefined, 'sub', undefined, 10);
+    expect(older.calls).toEqual([
+      '/v1/me/subscriptions/usage?period=week&subscription=sub&by_session=10',
+      '/v1/me/subscriptions/usage?period=week&subscription=sub',
+    ]);
+    expect(answer.subscriptions).toHaveLength(1);
+    // only a hub that does not know the subscription either is asked for all of them
+    const oldest = hub((target) => (target.includes('subscription=') ? unknown : body('week', listed)));
+    await loadUsage(oldest.context, 'week', undefined, 'sub', undefined, 10);
+    expect(oldest.calls).toHaveLength(3);
+    expect(oldest.calls.at(-1)).toBe('/v1/me/subscriptions/usage?period=week');
+  });
+
   it('passes a refused value and every other failure on at once', async () => {
     for (const failure of [
       new HubError('request_invalid', 400, { pointers: ['/since'] }),

@@ -12,6 +12,8 @@ import {
   SignedClient,
   type SessionNotice,
   unsignedAllowed,
+  unverified,
+  VERIFICATION_FAILURES,
 } from '../../../src/core/net/signedFetch';
 import { type Answer, fakeHub, HOST, HUB_KEY, makeSession, type Received, T0 } from './hub';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -120,6 +122,25 @@ describe('answer verification', () => {
   it('refuses an answer with a hub time outside the window (expired)', async () => {
     const { client } = await setup(() => ({ body: {}, hubTime: T0 - 10 * 60_000 }));
     expect((await failure(() => client.request('GET', '/v1/me'))).code).toBe('time_skew');
+  });
+
+  it('keeps the status of a 503 whose signature or time does not verify, and names it unverified', async () => {
+    const forged = await setup(() => ({
+      status: 503,
+      body: { error: 'unavailable' },
+      sign: (h) => h.set('agent-hub-signature', 'A'.repeat(86)),
+    }));
+    const skewed = await setup(() => ({ status: 503, body: { error: 'unavailable' }, hubTime: T0 - 10 * 60_000 }));
+    const errors = [
+      await failure(() => forged.client.request('GET', '/v1/me')),
+      await failure(() => skewed.client.request('GET', '/v1/me')),
+    ];
+    expect(errors.map((error) => [error.code, error.status, unverified(error)])).toEqual([
+      ['signature_invalid', 503, true],
+      ['time_skew', 503, true],
+    ]);
+    expect([...VERIFICATION_FAILURES]).toEqual(['signature_invalid', 'time_skew']);
+    expect(unverified(new HubError('unavailable', 503))).toBe(false);
   });
 
   it('returns null for a signed success without a JSON body', async () => {

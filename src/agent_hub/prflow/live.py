@@ -775,14 +775,16 @@ def _ran(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
     """The files of the workflows that have a run of the head by the kept facts of exactly it, whatever their age and
     required or not (`checks.LIFECYCLE_OPEN`, `ran`): a marked start of the workflows still missing leaves them out, so
     none runs twice. Only a run the facts name counts: a workflow a label required after the facts were built, and one
-    GitHub only skipped, are started. None while the facts name no missing workflow: then the start sends every one."""
+    GitHub only skipped, are started. Facts built before `ran` existed still name a running one (`running`). None while
+    the facts name no missing workflow: then the start sends every one."""
     row = connection.execute(LIFECYCLE, (repo_id, write.number, write.head_sha)).fetchone()
     still_open = None if row is None else row[0]
     if not isinstance(still_open, Mapping) or still_open.get("read") is not True:
         return ()
     if not any(str(name).startswith(WORKFLOWS) for name in still_open.get("missing") or ()):
         return ()
-    return tuple(str(path).rsplit("/", 1)[-1] for path in still_open.get("ran") or ())
+    began = {str(path) for key in ("ran", "running") for path in still_open.get(key) or ()}
+    return tuple(path.rsplit("/", 1)[-1] for path in sorted(began))
 
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:

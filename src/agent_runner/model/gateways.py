@@ -103,7 +103,7 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `model.ordered` (session reason `budget_exceeded`).
 
 Secrets exist only in the request body for one call; stamps keep the record version and a SHA-256 digest of the
-platform key, never a secret.
+platform key or of a released login's token, never a secret.
 """
 
 from __future__ import annotations
@@ -662,7 +662,7 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
         # the organization's subscription of a further program's family: opened on this device with the organization's
         # key like its first-program subscriptions (ADR-1882 amendment of 2026-12-23, `ordered._program_org`), in place
         found = await ordered.provide(env, wanted, order, start=False)
-        return found.stamp, None if known == found.stamp else found.credential
+        return found.stamp, None if access.unchanged(known, found.stamp) else found.credential
     if order.label != orders.OPERATOR:
         # the gateway holds a credential of another owner (the organization's record of a further family): a move to
         # the owner's own record is a change of the installed owner, never a renewal of the same owner's record - also
@@ -744,10 +744,10 @@ async def owner_target(
         return None
     # the same version of the same record of the owner: a gateway that holds the organization's record of the family
     # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions, and so is
-    # one that holds another record of the owner at that version (a further family's stamp names its record), and one
+    # one that holds another record of the owner at that version (the stamp names its record, for every family), and one
     # that holds the owner's record of the other kind: an API key and a subscription of the same owner may both be at
     # version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1)
-    record = access.record_of(found) if family != provision.CLAUDE else None
+    record = access.record_of(found)
     if (
         known is not None
         and held.kind == kind
@@ -768,13 +768,13 @@ async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, fa
         if isinstance(opened, str):
             return KEEP
         body = access.own_body(env, wanted, str(kind), opened, family)
-        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.record), body
+        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.source), body
     first = await access.owner_opened(env, owner, credential_kind)
     if isinstance(first, str):
         return KEEP
     upstream = access.upstream_anthropic(env.context)
     body = provision.owner_credential(kind=str(kind), secret=first.secret, upstream=upstream, catalog=env.catalog)
-    return Stamp(access=str(kind), owner_id=owner, version=first.version, opened=first.source), body
+    return Stamp(access=str(kind), owner_id=owner, version=first.version, record=first.source), body
 
 
 async def bound_target(env: SessionEnv, session: LocalSession, name: str) -> tuple[Stamp, dict[str, Any] | None] | str:
@@ -1122,13 +1122,14 @@ async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp
     the holder was kept gets its holder from the runner migration `20261224013500_session_held_holder_backfill` before
     the first renewal; that holder is a guess - the row may have been NULL because a change of the holder was cut
     off -, so until a delivery confirms it (`access.backfilled`) a failed delivery is not kept either and withdraws as
-    before the holder was kept (`UNDELIVERED`).
+    before the holder was kept (`UNDELIVERED`). A row kept before every family's holder named its record counts as the
+    holder of its owner's record (`access.same_holder`), until a delivery the guest takes writes the new form.
     Not `runner.session.model_key`, which `operator.bind` rewrites before a delivery, and which names no owner of a
     further family's login."""
     found = await access.held(env, session.id)
     if found == access.HELD_NONE:
         return True
-    return found == access.holder_of(stamp) and not await access.backfilled(env, session.id)
+    return access.same_holder(found, access.holder_of(stamp)) and not await access.backfilled(env, session.id)
 
 
 async def _deliver(env: SessionEnv, session: LocalSession, stamp: Stamp, body: Mapping[str, Any]) -> bool:
@@ -1183,7 +1184,7 @@ async def _renew(env: SessionEnv, session: LocalSession, stamp: Stamp, body: dic
     never stays live under an order that no longer names it. The delivery keeps its holder (`_deliver`)."""
     found = provisions(env.context)
     known = found.stamps.get(session.id)
-    if known == stamp:
+    if access.unchanged(known, stamp):
         return
     assert body is not None  # `target` builds the body whenever the stamp changed
     if await _deliver(env, session, stamp, body):
@@ -1471,7 +1472,9 @@ def subscribe(context: Any) -> None:
     found.subscribed = True
 
 
-async def hand_over(context: Any, record_id: str, version: int, token: str, expires_at: str | None = None) -> None:
+async def hand_over(
+    context: Any, record_id: str, version: int, token: str, expires_at: str | None = None, *, at: str | None = None
+) -> None:
     """A renewal of this device (`quota.renewal`, module docstring): the new token of the shared subscription
     `sub-<record_id>` becomes the pool's entry with the identity of the record version that will hold it and its end
     (`expires_at`), and the sessions bound to it are provisioned at once. Without a pool, without that entry, with a
@@ -1479,12 +1482,13 @@ async def hand_over(context: Any, record_id: str, version: int, token: str, expi
     has it. A token that expires within the margin is published to nobody (`operator.renewed`): the end it brings
     stays, so the former token of the entry is not handed out either, and the verified use of the record stays. Every
     hand-over to a pool marks its version (`operator.handed`), whatever its token is and whether the pool holds the
-    entry, so no refresh publishes a lower version of the record (Review 2 of #2371 at 3ef3e7ad)."""
+    entry, so no refresh publishes a lower version of the record (Review 2 of #2371 at 3ef3e7ad), unless the record was
+    signed later than the login the renewal replaced, which was signed `at`: that one was stored again."""
     pool = operator.pool_for(context)
     service = running_service(context)
     name = operator.SHARED_PREFIX + record_id
     if pool is not None:
-        operator.handed(pool, name, version)
+        operator.handed(pool, name, version, at)
     if pool is None or service is None or name not in pool.shared or operator.parse_token(token.encode()) is None:
         return
     if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token), expires_at):

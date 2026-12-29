@@ -77,8 +77,10 @@ export function useHubDevices(
   return list;
 }
 
-/** The organization of a page of the devices as the verified log and the viewer's rights show it. */
-export function useDeviceOrg(org: string) {
+/** The organization of a page of the devices as the verified log and the viewer's rights show it. `label` (the full list
+ *  alone): an admin's client also labels the devices without a label, once per org and sign-in (`device-names.ts`): that
+ *  job reads the whole device list, which no other page of the devices asks for (06-web.md section 12.3c C3). */
+export function useDeviceOrg(org: string, label = false) {
   const { app } = useAppEnv();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -89,9 +91,8 @@ export function useDeviceOrg(org: string) {
   useEffect(() => {
     if (!ready) return;
     pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
-    // an admin's client labels the devices without a label here, once per org and sign-in
-    void labelUnnamedDevicesOnce(app.tasks, org);
-  }, [app, org, ready]);
+    if (label) void labelUnnamedDevicesOnce(app.tasks, org);
+  }, [app, org, ready, label]);
   // the platform log is verified by the log job of an org; a fresh session may not have run it yet
   const platformMissing = ready && verified === null;
   useEffect(() => {
@@ -108,19 +109,19 @@ export function useDeviceOrg(org: string) {
 
 export type DeviceOrg = ReturnType<typeof useDeviceOrg>;
 
-const EVERY: DeviceQuery = {};
 const NO_HUB: readonly HubDevice[] = [];
 
 /** The device `id` of the verified log with what the hub's list says of it (null: the organization has none), and why
- *  the last read failed. The hub has no read of one device, and one enrolled long ago stands on a further page of its
- *  list: the list is read on until it names the device. Nothing is read while `active` is false (no row then). */
+ *  the last read failed. The hub is asked for that one device alone (`device`), however long ago it was enrolled.
+ *  Nothing is read while `active` is false (no row then). */
 export function useOneDevice(
   view: DeviceOrg,
   id: string,
   active = true,
 ): { readonly row: DeviceRow | null; readonly code: string | null } {
   const { org, state, verified, labels } = view;
-  const hub = useHubDevices(org, active ? view.head : null, EVERY, active);
+  const query = useMemo((): DeviceQuery => ({ device: id, limit: 1 }), [id]);
+  const hub = useHubDevices(org, active ? view.head : null, query, active);
   const hubRows = hub.rows ?? NO_HUB;
   const row = useMemo(
     () =>
@@ -129,11 +130,6 @@ export function useOneDevice(
         : (deviceRows(state, verified, hubRows, labels).find((found) => found.id === id) ?? null),
     [state, verified, hubRows, labels, id, active],
   );
-  const { hasMore, loading, failed, loadMore } = hub.paging;
-  const missing = row !== null && row.hub === null;
-  useEffect(() => {
-    if (missing && hasMore && !loading && !failed) loadMore();
-  }, [missing, hasMore, loading, failed, loadMore]);
   return { row, code: hub.code };
 }
 

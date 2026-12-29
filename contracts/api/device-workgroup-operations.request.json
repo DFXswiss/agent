@@ -21,6 +21,14 @@
       "type": "string",
       "const": "type"
     },
+    "view": {
+      "type": "string",
+      "enum": [
+        "refused_starts",
+        "devices"
+      ],
+      "description": "reads the VM starts without a VM or the devices of the test VMs instead of operations; refused with type, state or group_by; before and limit page refused_starts alone"
+    },
     "before": {
       "$ref": "../common.json#/$defs/q_before"
     },

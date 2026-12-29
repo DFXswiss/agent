@@ -593,7 +593,7 @@ TAKES_FURTHER = (
     "SELECT o.id::text FROM unnest(%(orgs)s::uuid[]) o(id) WHERE EXISTS (SELECT 1 FROM hub.org_member fd"
     " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
     " AND (%(records)s::text IS NULL OR %(records)s::text = ANY(dv.features))"
-    " AND (NOT %(platform)s OR dv.kind = 'platform')"
+    " AND (NOT %(platform)s OR dv.kind = 'platform') AND (NOT %(elsewhere)s OR dv.kind <> 'platform')"
     " WHERE fd.org_id = o.id AND fd.kind = 'device' AND fd.removed_seq IS NULL"
     + RUNS_SESSIONS
     + " AND EXISTS (SELECT 1 FROM hub.wg_device fw JOIN hub.wg fg ON fg.id = fw.wg_id AND fg.org_id = o.id"
@@ -602,7 +602,7 @@ TAKES_FURTHER = (
 )
 """The organizations of `orgs` with an active device that runs sessions, is assigned to a workgroup of the organization
 (`ASSIGNED_IN`, with `wg` to that one), announced the capability `records` (null: any device does) and, with `platform`,
-is a platform device (`taking_further`). It starts from the organization's devices
+is a platform device, with `elsewhere` none (`taking_further`). It starts from the organization's devices
 (`hub.org_member`, as `ON_ORG_DEVICE`), so each device is read once however many workgroups it is assigned to, and its
 certificate and its assignments are probed only once it announced the feature (ADR-1191)."""
 ON_ORG_DEVICE = (
@@ -891,6 +891,7 @@ def taking_further(
     feature: str | None = PROGRAM_RECORDS,
     *,
     platform: bool = False,
+    elsewhere: bool = False,
     wg: UUID | None = None,
 ) -> set[str]:
     """The organizations of `orgs` one of whose devices can run a session on a further record of the second program
@@ -901,26 +902,38 @@ def taking_further(
     the live read of a task that cannot start the preferred model, the model picker -, and a list of the
     organization's subscriptions shows it as not usable (`Shared.opened`). Every caller asks only for an organization
     it already found a further record of. `platform`: only a platform device counts, for a record the operator's pool
-    alone releases (`Release.only_pooled`), of either program: `feature` None for one that needs none. `wg`: only the
-    devices of that workgroup."""
+    alone releases (`Release.only_pooled`), of either program: `feature` None for one that needs none. `elsewhere`:
+    only a device that is no platform device counts, for a record judged without the platform state (`access.Facts
+    .platform`). `wg`: only the devices of that workgroup."""
     wanted = sorted({str(org) for org in orgs})
     if not wanted:
         return set()
-    asked = {"orgs": wanted, "records": feature, "platform": platform, "wg": wg}
+    asked = {"orgs": wanted, "records": feature, "platform": platform, "elsewhere": elsewhere, "wg": wg}
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, asked)}
 
 
 def startable(
-    connection: Connection, org: UUID | str, releases: Iterable[Release], *, wg: UUID | None = None
+    connection: Connection,
+    org: UUID | str,
+    releases: Iterable[Release],
+    *,
+    wg: UUID | None = None,
+    platform: bool | None = None,
 ) -> list[Release]:
     """Those of `releases` - read for `org` and the organizations it is served for - that some device of `org`, with
     `wg` of that workgroup, can run a session of it on, in their order: one that needs a feature only while a device
     announced it (`Release.needs`), one of the operator's pool alone only while a platform device is there
-    (`only_pooled`), as the decision on one device takes them. At most one statement for each such condition,
-    none for the releases every device opens."""
+    (`only_pooled`), as the decision on one device takes them. `platform`: only the platform devices count, with False
+    only the others, for releases judged for that kind of device (`verdict.where`); then even one every device opens
+    needs a device. At most one statement for each such condition, none for the releases every device opens."""
+
+    def taking(feature: str | None, pooled: bool) -> set[str]:
+        there = pooled or platform is True
+        return taking_further(connection, [org], feature, platform=there, elsewhere=platform is False, wg=wg)
+
     asked = [(release, (release.needs(), release.only_pooled())) for release in releases]
     held = {
-        need: need == (None, False) or bool(taking_further(connection, [org], need[0], platform=need[1], wg=wg))
+        need: (platform is None and need == (None, False)) or bool(taking(*need))
         for need in dict.fromkeys(need for _release, need in asked)
     }
     return [release for release, need in asked if held[need]]

@@ -29,6 +29,9 @@ check `heavy test rows` of the repository judges the time and the form of the re
   it and the coordinator hands it back to its session. An entry that did not read (`UNREAD`) only holds the head.
 - The verdict is no light check: what the light checks alone say is kept beside it (`LIGHT_KEY`), so their start after
   a clean Review 1 and their state never follow from it (`agent_hub.prflow.facts`, ADR-3478).
+- The same key holds what the build itself holds the head for (`check_details.HUB_REASONS`, ADR-3826): those entries
+  stay when the rows are judged (`with_reasons`), and no reader of the rows takes them for one (`refused`, `unread`,
+  `judged`).
 - The rows and reasons (`refused`) stand in the entry `agent/light-checks` of the pull request
   (`agent_hub.prflow.cistatus`), in the notice to its task (`agent_hub.openpulls.store`, "Refused rows") and, in the
   working mode `coordinator`, in the job `fix_checks` (`agent_hub.coordinator.machine`), both in the words of `told`.
@@ -90,8 +93,9 @@ LIGHT_KEY = "light"
 """Beside `KEY`: `red` and `checks` of the light checks alone, as the build had them before the verdict."""
 KEPT = f"'{check_details.KEY}' -> '{KEY}'"
 """The path of the rows in the kept facts, for a statement."""
-SHOWN = 100
-"""The most rows one head keeps."""
+SHOWN = 99
+"""The most rows one head keeps: with the ID of its order their marks are the at most 100 `covers` of one notice
+(`agent_hub.notices.pull`)."""
 READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
 """The lines of each entry that set or decide something, by its blob SHA: the row's name, its values and the task or
 overrun it names; None for a file of another form. A blob SHA names its content, so no later build reads one again."""
@@ -261,10 +265,20 @@ def judge(
     return found
 
 
+def _hub_held(details: Mapping[str, Any]) -> list[list[str]]:
+    """The entries of `KEY` the build itself wrote before (`check_details.HUB_REASONS`, ADR-3826), which stay."""
+    found = details.get(KEY)
+    pairs = found if isinstance(found, list) else ()
+    return [list(one) for one in pairs if len(one) == 2 and one[1] in check_details.HUB_REASONS]
+
+
 def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
-    """The build with what does not hold, an empty list too (module docstring)."""
+    """The build with what does not hold, an empty list too (module docstring); what the build itself holds the head
+    for under `KEY` stays in front (`check_details.HUB_REASONS`)."""
     facts = dict(built.facts)
-    kept: dict[str, Any] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    before = facts.get(check_details.KEY, {})
+    rows = [*_hub_held(before), *(list(one) for one in found[:SHOWN])]
+    kept: dict[str, Any] = {**before, KEY: rows}
     facts[check_details.KEY] = kept
     if found and LIGHT_KEY not in kept:  # a judged control check kept the light checks alone already (ADR-3826)
         light = facts.get(checks.LIGHT_ALONE)
@@ -289,11 +303,13 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
 
 def refused(found: object) -> tuple[tuple[str, str], ...]:
     """The rows the pull request may not ignore, each with its reason, of the kept value of `KEY`; without an entry that
-    did not read, which is the hub's to read again and no session's to repair."""
+    did not read, which is the hub's to read again and no session's to repair. At most `SHOWN`, also of facts built
+    while a head kept more."""
     if not isinstance(found, Sequence) or isinstance(found, str):
         return ()
     pairs = (tuple(one) for one in found if isinstance(one, Sequence) and not isinstance(one, str) and len(one) == 2)
-    return tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+    rows = tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+    return rows[:SHOWN]
 
 
 def shown(row: str) -> str:
@@ -324,16 +340,37 @@ def told(rows: Sequence[tuple[str, str]]) -> str:
     )
 
 
+def _mark(row: str, reason: str) -> str:
+    """The first 16 bytes of the SHA-256 of the row and its reason with the version and variant bits of a UUIDv7, the
+    form of an ID in the `covers` of a notice, as 32 hex digits."""
+    value = int.from_bytes(sha256(f"{reason} {row}".encode()).digest()[:16])
+    value = value & ~(0xF << 76) | 7 << 76
+    return UUID(int=value & ~(0x3 << 62) | 2 << 62).hex
+
+
 def marks(rows: Sequence[tuple[str, str]]) -> list[str]:
     """A mark for each refused row with its reason (`refused`), by which the guard of open pull requests knows what an
     earlier order had (`hub.core_pull_order.refused`): the same row refused for another reason has another one."""
-    return sorted({sha256(f"{reason} {row}".encode()).hexdigest()[:32] for row, reason in rows})
+    return sorted({_mark(row, reason) for row, reason in rows})
+
+
+def unread(found: object) -> bool:
+    """Whether the kept value of `KEY` names an entry that did not read (`UNREAD`)."""
+    if not isinstance(found, Sequence) or isinstance(found, str):
+        return False
+    return any(isinstance(one, Sequence) and len(one) == 2 and one[1] == UNREAD for one in found)
 
 
 def judged(built: Built) -> bool:
-    """Whether the build judged a row, so that its result may change without the pull request."""
+    """Whether the build judged a row, so that its result may change without the pull request. The entries the build
+    holds the head for itself (`check_details.HUB_REASONS`) are no such judgement: they follow the pull request, its
+    statuses and its base alone, which `unchanged` compares. A build that judged rows, found none and holds the head
+    for such an entry counts as none either; that entry holds the head until a change of those builds it again."""
     details = built.facts.get(check_details.KEY)
-    return isinstance(details, Mapping) and KEY in details
+    if not isinstance(details, Mapping) or KEY not in details:
+        return False
+    found = details[KEY]
+    return not found or any(one[1] not in check_details.HUB_REASONS for one in found)
 
 
 async def with_ignores(

@@ -1,0 +1,77 @@
+{
+  "range": "7d",
+  "from": "2026-12-20T10:00:00.000Z",
+  "to": "2026-12-27T10:00:00.000Z",
+  "step": 3600,
+  "resource": "core",
+  "held": 180,
+  "scarcest": null,
+  "free": null,
+  "kept": {
+    "state": "behind",
+    "as_of": null,
+    "valid_until": null,
+    "then": null,
+    "read_at": "2026-12-27T10:00:03.000Z"
+  },
+  "overview": {
+    "identities": [
+      {
+        "identity": "installation:31",
+        "kind": "installation",
+        "app": "dfx-agent",
+        "account": "example-org",
+        "now": {
+          "limit": 6750,
+          "remaining": 0,
+          "percent": 0,
+          "reset_at": "2026-12-27T10:12:00.000Z"
+        }
+      },
+      {
+        "identity": "account:7",
+        "kind": "account",
+        "app": null,
+        "account": null,
+        "now": null
+      }
+    ],
+    "more": false
+  },
+  "times": [
+    1798362000,
+    1798365600
+  ],
+  "lines": [
+    {
+      "identity": "installation:31",
+      "kind": "installation",
+      "app": "dfx-agent",
+      "account": "example-org",
+      "now": {
+        "limit": 6750,
+        "remaining": 0,
+        "percent": 0,
+        "reset_at": "2026-12-27T10:12:00.000Z"
+      },
+      "held": 180,
+      "values": [
+        41.5,
+        0
+      ]
+    },
+    {
+      "identity": "account:7",
+      "kind": "account",
+      "app": null,
+      "account": null,
+      "now": null,
+      "held": 0,
+      "values": [
+        null,
+        88.9
+      ]
+    }
+  ],
+  "next_after": "1798365598000.2"
+}

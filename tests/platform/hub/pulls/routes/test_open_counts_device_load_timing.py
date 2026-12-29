@@ -12,7 +12,10 @@ Python, so no statement of the test's own runs over the budget), handed over in 
 device borrowers outside the worker threads (as a device request's late work), so the connections the device work can
 use are all held and more device work waits for one (`pool_available=0`, `pool_waiting` above 0). Meanwhile a member
 reads the counts `CALLS` times through the hub app (signature, rights, read log, statement, encoding) at the volume of
-`test_pull_overview_timing.py`; every single request is measured and must answer within 100 ms."""
+`test_pull_overview_timing.py`; every single request is measured and must answer within 100 ms.
+
+The test of every run (ADR-3753) judges no time: its device work ends only after the read was answered, so a read that
+needed a thread or a connection of the device calls would get no answer."""
 
 from __future__ import annotations
 
@@ -21,7 +24,9 @@ import contextvars
 import statistics
 import threading
 import time
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -34,6 +39,8 @@ from agent_hub.http import limits, timing
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.support import Seed
+from tests.platform.hub.pulls.routes.test_pull_overview import counts_path, get, put
 from tests.platform.hub.pulls.routes.test_pull_overview_timing import PULLS, REPOS, SEED, SEEDED, SETTING
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
@@ -46,6 +53,8 @@ DEVICE_WORK = 3 * THREADS
 """Device work handed over at a time: every device thread busy and twice as many pieces waiting (`threads_queued`)."""
 HOLD_SECONDS = 0.5
 """How long a piece of device work holds its connection: an outbox push that waits for a lock (`db_lock_waits`)."""
+HELD_SECONDS = 30.0
+"""How long the device work of the test of every run holds at most when no read was answered: the test fails then."""
 HOLDERS = 4
 """Device borrowers outside the worker threads: with the 8 device threads more than the 10 connections of a pool."""
 POOL = 10
@@ -63,11 +72,17 @@ def served_pool(database: HubDatabase) -> Any:
     return pool_module.open_pool(parse_connection_string(database.writer_url), max_size=POOL, **options)
 
 
-class DeviceLoad:
-    """Device work that keeps the device threads and connections busy and waiting until `running` is cleared."""
+def held() -> None:
+    """One piece of the measured device work: idle in Python with its connection."""
+    time.sleep(HOLD_SECONDS)
 
-    def __init__(self, executor: timing.TimedExecutor, pool: Any) -> None:
-        self.executor, self.pool = executor, pool
+
+class DeviceLoad:
+    """Device work that keeps the device threads and connections busy and waiting until `running` is cleared; each piece
+    holds its connection as long as `hold` takes."""
+
+    def __init__(self, executor: timing.TimedExecutor, pool: Any, hold: Callable[[], object] = held) -> None:
+        self.executor, self.pool, self.hold = executor, pool, hold
         self.running = threading.Event()
         self.holding = 0
         """The connections the device work holds now."""
@@ -85,7 +100,7 @@ class DeviceLoad:
                 # own statement over the budget on the hub's connection, which the statement guard rightly fails
                 # (`tests/platform/hub/statement_budget.py`; as `boards/test_sequence.py` holds its transaction)
                 connection.execute("SELECT 1")
-                time.sleep(HOLD_SECONDS)
+                self.hold()
             finally:
                 with self._count:
                     self.holding -= 1
@@ -165,15 +180,11 @@ def report(durations: list[float], saturated: int, alone: float, beside: float) 
     assert over == 0, figures
 
 
-@pytest.mark.timing
-def test_the_counts_answer_within_100_ms_while_device_calls_hold_their_threads_and_connections(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
-    counts = seeded(desk, owner, migrated_db)
-    reader = desk.scene.reader.browser
+@contextmanager
+def served(desk: Desk, database: HubDatabase) -> Iterator[tuple[timing.TimedExecutor, Any]]:
+    """The test hub with the threads and the pool of the served hub (module docstring)."""
     executor = timing.TimedExecutor(THREADS)
-    pool = served_pool(migrated_db)
+    pool = served_pool(database)
     state = desk.hub.app.state
     original = state.hub
 
@@ -182,32 +193,73 @@ def test_the_counts_answer_within_100_ms_while_device_calls_hold_their_threads_a
 
     desk.hub.base.portal.call(serve_with, executor)  # type: ignore[union-attr]
     state.hub = replace(original, pool=pool, read_log=ReadLog(pool, clock=original.clock))
-    load = DeviceLoad(executor, pool)
-    keeper = load.start()
-    durations: list[float] = []
     try:
-        deadline = time.monotonic() + 10
-        while not full(executor, pool, load) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert full(executor, pool, load), "the device load never held the hub's threads and connections"
-        saturated = 0
-        # the device calls are no slower: the device work that ends in a fixed time without and with the reads
-        done, began = load.done, time.perf_counter()
-        time.sleep(DEVICE_SECONDS)
-        alone = (load.done - done) / (time.perf_counter() - began)
-        done, began = load.done, time.perf_counter()
-        # at least `CALLS` reads, and reads for as long as the device rate was measured alone
-        while len(durations) < CALLS or time.perf_counter() - began < DEVICE_SECONDS:
-            saturated += full(executor, pool, load)
-            started = time.perf_counter()
-            response = reader.get(counts)
-            durations.append(time.perf_counter() - started)
-            assert response.status_code == 200, response.text
-        beside = (load.done - done) / (time.perf_counter() - began)
+        yield executor, pool
     finally:
-        load.stop(keeper)
         state.hub = original
         pool.close()
+
+
+def fill(executor: timing.TimedExecutor, pool: Any, load: DeviceLoad) -> None:
+    """Wait until the device work holds every thread and connection it can get."""
+    deadline = time.monotonic() + 10
+    while not full(executor, pool, load) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert full(executor, pool, load), "the device load never held the hub's threads and connections"
+
+
+def test_the_counts_are_answered_while_device_calls_hold_all_their_threads_and_connections(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    seed = Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+    seed.pull(seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now), 1)
+    put(desk, ["example-org/app"])
+    free = get(desk, counts_path(desk))
+    assert free["total"] == 1
+    answered = threading.Event()
+    with served(desk, migrated_db) as (executor, pool):
+        load = DeviceLoad(executor, pool, lambda: answered.wait(HELD_SECONDS))
+        keeper = load.start()
+        try:
+            fill(executor, pool, load)
+            assert get(desk, counts_path(desk)) == free
+            # no piece of the device work ended meanwhile: the read had a thread and a connection of its own
+            assert load.done == 0
+            assert full(executor, pool, load)
+        finally:
+            answered.set()
+            load.stop(keeper)
+
+
+@pytest.mark.timing
+def test_the_counts_answer_within_100_ms_while_device_calls_hold_their_threads_and_connections(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
+    counts = seeded(desk, owner, migrated_db)
+    reader = desk.scene.reader.browser
+    durations: list[float] = []
+    with served(desk, migrated_db) as (executor, pool):
+        load = DeviceLoad(executor, pool)
+        keeper = load.start()
+        try:
+            fill(executor, pool, load)
+            saturated = 0
+            # the device calls are no slower: the device work that ends in a fixed time without and with the reads
+            done, began = load.done, time.perf_counter()
+            time.sleep(DEVICE_SECONDS)
+            alone = (load.done - done) / (time.perf_counter() - began)
+            done, began = load.done, time.perf_counter()
+            # at least `CALLS` reads, and reads for as long as the device rate was measured alone
+            while len(durations) < CALLS or time.perf_counter() - began < DEVICE_SECONDS:
+                saturated += full(executor, pool, load)
+                started = time.perf_counter()
+                response = reader.get(counts)
+                durations.append(time.perf_counter() - started)
+                assert response.status_code == 200, response.text
+            beside = (load.done - done) / (time.perf_counter() - began)
+        finally:
+            load.stop(keeper)
     report(durations, saturated, alone, beside)
 
 

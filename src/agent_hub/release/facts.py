@@ -6,7 +6,8 @@
   (`github_writer.READ`, `merge.read`): the pull request's state, branches and head, GitHub's computed merge
   (`potentialMergeCommit`: its commit, parents and tree), the head of `main` and the accounts whose newest opinion
   is an approval of exactly the head (`latestOpinionatedReviews`), apart by whether they may push to the
-  repository: only such an approval counts at GitHub. The answer is kept in
+  repository: only such an approval counts at GitHub. The platform's own App, which writes the review of a release
+  (section 7), is named among them by its bot account; no other bot is. The answer is kept in
   `hub.release_fact` (one row per organization and pull request, overwritten, its old values kept by
   `hub.keep_row()`); a failed read keeps the code in `read_error` and leaves the facts to age out. `read_at` is the
   time the read began, so facts whose `read_at` is later than a write show what came of it (`release.review.ask`).
@@ -40,6 +41,7 @@ from uuid import UUID
 import httpx
 import psycopg
 
+from agent_hub.automerge.rules.visual_copy import APP_LOGINS
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ, SHA, USER_AGENT
 from agent_hub.merging.policy import TokenSource, TokenUnavailable
@@ -94,7 +96,8 @@ QUERY = (
     " pullRequest(number: $number) { state isCrossRepository baseRefName headRefName headRefOid"
     " potentialMergeCommit { oid tree { oid } parents(first: 3) { nodes { oid } } }"
     " latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { state authorCanPushToRepository"
-    " commit { oid } author { ... on User { databaseId } } } } }"
+    " commit { oid } author { __typename login ... on User { databaseId }"
+    " ... on Bot { databaseId } } } } }"
     " ref(qualifiedName: $main) { target { oid } } } }"
 )
 CANARY_BRANCH = "release-canary"
@@ -117,7 +120,8 @@ class Read:
     parents: tuple[str, ...]
     tree: str | None
     approved_by: tuple[int, ...] = ()
-    """The accounts whose newest opinion approves exactly `head_sha` and that may push to the repository."""
+    """The accounts whose newest opinion approves exactly `head_sha` and that may push to the repository, and the
+    platform's own App."""
     approved_no_access: tuple[int, ...] = ()
     """The same for accounts that may not push: GitHub does not count their approval."""
 
@@ -205,15 +209,19 @@ def _sha(value: Any) -> str:
 def _approvals(value: Any, head: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """The accounts that approve exactly `head`, with and without push access (`Read`), from GitHub's newest opinion of
     each account; a longer list than one page is refused (`invalid_answer`), never read as complete. A review of a
-    deleted account or a bot names no account and is nobody's here."""
+    deleted account or of a bot is nobody's here, except the platform's own App: GitHub names no push access for a bot,
+    so whether its approval lets the merge happen is GitHub's own word (`release_hold`, `merge_word`)."""
     nodes = _node(value, "nodes")
     if not isinstance(nodes, list) or _node(value, "pageInfo", "hasNextPage") is not False:
         raise FactError("invalid_answer")
     found: dict[bool, set[int]] = {True: set(), False: set()}
     for item in nodes:
-        account = _node(item, "author", "databaseId")
-        if type(account) is int and (_node(item, "state"), _node(item, "commit", "oid")) == ("APPROVED", head):
-            found[_node(item, "authorCanPushToRepository") is True].add(account)
+        account, bot = _node(item, "author", "databaseId"), _node(item, "author", "__typename") == "Bot"
+        ours = bot and f"{_node(item, 'author', 'login')}[bot]" in APP_LOGINS
+        if type(account) is not int or (bot and not ours):
+            continue
+        if (_node(item, "state"), _node(item, "commit", "oid")) == ("APPROVED", head):
+            found[ours or _node(item, "authorCanPushToRepository") is True].add(account)
     return tuple(sorted(found[True])), tuple(sorted(found[False]))
 
 

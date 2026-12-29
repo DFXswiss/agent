@@ -19,7 +19,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
-import { modelName } from '../../../core/chat/claude';
+import { labelledModel } from '../../../core/chat/claude';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
 import { formatMoney, formatNumber, type I18n } from '../../../core/i18n';
@@ -416,10 +416,11 @@ function columns(t: I18n['t'], rows: SessionRows): readonly Column<SessionItem>[
 
 /** A session's model by its name, as the conversation's head names it ("Opus 5.5"), "–" without one. */
 export function SessionModel({ item }: { readonly item: SessionItem }) {
-  const id = sessionMeta(item.node.entry).modelId;
+  const { entry } = item.node;
+  const id = sessionMeta(entry).modelId;
   return (
     <span className="whitespace-nowrap font-normal" data-testid="sessions.model">
-      {id === null ? '–' : modelName(id)}
+      {id === null ? '–' : labelledModel(id, entry.row.model_label)}
     </span>
   );
 }

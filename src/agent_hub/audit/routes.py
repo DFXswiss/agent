@@ -20,7 +20,7 @@ from uuid import UUID
 
 from fastapi import Query
 
-from agent_hub.audit import query, verification
+from agent_hub.audit import bound, query, verification
 from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import tally
@@ -55,14 +55,14 @@ def _list(
             before=before,
             limit=limit,
             window=window,
+            key=bound.derive(context.config.signing_key),
             paged=paged,
             counted_task=counted_task,
         )
 
-    if counted_task:  # one snapshot for the right, the window of the task and its page
-        return snapshot.read(context.pool, work)
-    with context.pool.connection() as connection:
-        return work(connection)
+    # one snapshot for the right, the page and its total: with a workgroup's right withdrawn between two statements, the
+    # cursor could name a row written after that
+    return snapshot.read(context.pool, work)
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:

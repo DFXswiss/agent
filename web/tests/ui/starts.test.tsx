@@ -32,7 +32,7 @@ import {
 import { setLiveOrg } from '../../src/core/store/slices/session';
 import { applyFrame } from '../../src/core/net/frames';
 import { I18nProvider } from '../../src/ui/i18n';
-import { FAMILY, sameItem, StartsScreen } from '../../src/ui/screens/starts/StartsScreen';
+import { sameItem, StartsScreen } from '../../src/ui/screens/starts/StartsScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { T0 } from '../core/log/world';
@@ -59,6 +59,7 @@ interface Session {
   readonly task_id: string;
   readonly parent_session_id: string | null;
   readonly model_id: string | null;
+  readonly model_label?: string | null;
   readonly created_at: string;
 }
 
@@ -172,7 +173,10 @@ class Hub {
       const counts = new Map<string | null, number>();
       for (const item of sessions) counts.set(item.model_id, (counts.get(item.model_id) ?? 0) + 1);
       const models = [...counts]
-        .map(([model, count]) => ({ model, count }))
+        .map(([model, count]) => {
+          const label = sessions.find((item) => item.model_id === model)?.model_label;
+          return { model, count, ...(label !== undefined && { model_label: label }) };
+        })
         .sort((a, b) => b.count - a.count || (a.model ?? '').localeCompare(b.model ?? ''));
       // the figures of each creator's card: its distinct tasks and per group its tasks, none in a cut read
       const cards = new Map<string, { creator: unknown; tasks: Set<string>; of: (string | null)[] }>();
@@ -428,8 +432,6 @@ describe('who started whom', () => {
     expect(main.textContent).not.toContain('0190f000');
     const badge = within(main).getByTestId('starts.model');
     expect(badge.textContent).toBe('Fable 5.2');
-    expect(badge.className).toContain(FAMILY.fable.badge);
-    expect(badge.dataset.family).toBe('fable');
     // the start time is the shared label of a time: relative, the exact time behind its button by keyboard (C7), shown
     // inside the row's time column, which wraps it, in a row of no fixed height
     const time = within(main).getByTestId('starts.time');
@@ -752,6 +754,17 @@ describe('who started whom', () => {
     );
   });
 
+  it('names a model of every provider as the hub names it, and by its ID where the hub sends no name', async () => {
+    const { t, hub } = await setup();
+    hub.tasks = [{ task: taskRow(t, { task_id: T1 }), creator: { kind: 'user', id: t.me.id, session: null } }];
+    hub.sessions = [{ ...node(1, T1, null, 'model-x-1'), model_label: 'Model X 1' }, node(2, T1, 1, 'model-y-1')];
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('starts.total')).toHaveLength(2));
+    expect(screen.getAllByTestId('starts.total').map((item) => item.textContent)).toEqual(['Model X 11', 'model-y-11']);
+    const main = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
+    expect(within(main).getAllByTestId('starts.model')[0]!.textContent).toBe('Model X 1');
+  });
+
   it('shows each orchestrator of a cycle of creators once, each heading a card of its own tasks', async () => {
     const { t, hub } = await setup();
     hub.tasks = [
@@ -766,7 +779,6 @@ describe('who started whom', () => {
     expect(tops.map((top) => top.dataset.origin)).toEqual(['session', 'session']);
     expect(tops[0]!.textContent).toContain('Orchestrator');
     expect(within(tops[0]!).getByTestId('starts.model').textContent).toBe('Fable 5.2');
-    expect(within(tops[0]!).getByTestId('starts.model').dataset.family).toBe('fable');
     // every session once, each task directly in its creator's card: as many rows as the hub counts for the card
     expect(opened().map(keyOf)).toEqual([
       [`session:${sid(20)}`, 0],

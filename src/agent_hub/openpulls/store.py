@@ -102,8 +102,9 @@ GitHub is red for it, so its session would wait for a merge that never comes. Ea
 when it was made (`hub.core_pull_order.refused`, `ignores.marks`). A row that no order of the head to a main session
 whose turn has ended had is told at once: the notice waits neither for `GUARD_AFTER` (rule 4) nor for `REPEAT_AFTER`,
 and a head the supervision woke a session for (rule 5) gets it as well, since that wake did not name the row. Only a
-notice that still waits undelivered gets no second one: it names the rows as they are when it is handed, and its order
-then keeps those (`agent_hub.notices.pull`), so a row refused meanwhile is not told twice. A closed task, or one whose
+notice that still waits undelivered gets no second one: it names the rows as they are when it is handed, and with the
+device's report its order keeps exactly those (`agent_hub.notices.pull`), so a row refused meanwhile is not told twice
+and one refused after the hand-over is told. A closed task, or one whose
 session ended, gets its new session for such a row without waiting for `REPEAT_AFTER`, also at a head the supervision
 woke a session for; `GUARD_AFTER` holds there, since the hub's other restarts come first and a person who closed the
 task may still close the pull request (rule 4). A notice whose session ended before it was handed told nobody: its rows

@@ -201,6 +201,9 @@ class Read:
     readied: tuple[datetime, datetime] | None = field(default=None, compare=False)
     """The delivery took the pull request out of draft and changed nothing else: the row's `changed_at` before and after
     its write (`told.Told.readied`)."""
+    closed: bool = field(default=False, compare=False)
+    """The delivery closed the pull request (`action` `closed`, merged or not): a later pull request of the repository
+    that waited for it (`automerge.holds`, `earlier_open`) is decided again at once (`enqueue`, `hubdecide.again`)."""
 
 
 @dataclass(frozen=True)
@@ -680,7 +683,9 @@ def _pull_request(hand: Hand) -> list[Read]:
             count_contained=hand.count_contained,
             readied=readied,
         )
-    return [Read(Key.pull(hand.repo.id, number), "pull_request", readied=readied[0] if readied else None)]
+    closed = fields is not None and hand.payload.get("action") == "closed"
+    key = Key.pull(hand.repo.id, number)
+    return [Read(key, "pull_request", readied=readied[0] if readied else None, closed=closed)]
 
 
 def _outdate(hand: Hand, number: int) -> None:
@@ -927,7 +932,8 @@ def enqueue(
     """Put `reads` into the dirty queue (`QUEUE` unless one is given) after the commit; the number the queue took (a
     full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
     (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
-    read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`)."""
+    read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`). A pull request the delivery closed
+    lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -952,4 +958,10 @@ def enqueue(
                 ),
             )
         )
+    closed = {read.key.repo_id for read in reads if read.closed}
+    if closed:
+        from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge imports the pulls area
+
+        for repo in sorted(closed, key=str):  # a later pull request that waited for the closed one is decided at once
+            hubdecide.again(repo=repo)
     return taken

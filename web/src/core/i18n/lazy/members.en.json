@@ -90,7 +90,7 @@
   "column.actions": "Actions",
   "count.open": "open",
   "count.waiting": "waiting",
-  "count.running": "running",
+  "count.running": "running agents",
   "empty": "No members yet.",
   "ungrant.item": "Remove access to {wg}",
   "invites.sort.newest": "Newest first",

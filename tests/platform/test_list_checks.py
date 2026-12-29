@@ -318,20 +318,25 @@ def test_a_change_that_touches_no_heavy_run_passes(repository: Repository) -> No
     assert rows["description"].startswith("0 heavy test runs touched since ")
 
 
-def test_a_touched_run_without_its_row_holds_by_its_own_check_and_never_the_light_one(
+def test_a_touched_run_without_its_row_is_open_and_never_red(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The owner's order of 2026-12-28 (ADR-3478): the check has a result only once every due run has its row. Red on
+    the old state: `failure` while the runs were still running."""
     repository.save()
     develop(repository)
     touch(repository)
     heavy, rows = with_rows(repository, 0)
     assert heavy["state"] == "success"
-    assert (rows["state"], rows["level"]) == ("failure", "warning")
-    assert rows["description"] == f"1 heavy runs without a row that passed or is ignored: {ONE}"
+    assert (rows["state"], rows["level"]) == ("open", "warning")
+    assert rows["description"] == f"1 heavy runs still open (due or running): {ONE}"
     assert f"start each of these runs and commit its row.\n\n- `{ONE}`\n" in capsys.readouterr().out
     repository.rows[ONE] = RED
     heavy, rows = with_rows(repository, 0)
-    assert (heavy["state"], heavy["level"], rows["state"]) == ("success", "warning", "failure")
+    assert (heavy["state"], heavy["level"]) == ("success", "warning")
+    assert (rows["state"], rows["level"]) == ("failure", "error")
+    assert rows["description"] == f"1 heavy runs failed and not ignored: {ONE}"
+    assert "## 1 failed and not ignored\n\nRepair the cause of each" in capsys.readouterr().out
     assert heavy["description"] == f"Judged by `heavy test rows`. Heavy test runs: 0 ignored, 1 failed: {ONE}"
     repository.rows[ONE] = f"{RED},2026-12-26T00:00:00Z"
     assert with_rows(repository, 0)[1]["state"] == "failure"  # a line of the CSV file names no repair (ADR-3374)
@@ -347,8 +352,35 @@ def test_a_touched_run_without_its_row_holds_by_its_own_check_and_never_the_ligh
     assert with_rows(repository, 0)[1]["state"] == "success"
 
 
-@pytest.mark.parametrize("row", [None, "0,0,,", RED])
-def test_a_new_run_can_have_green_light_checks_before_it_ever_ran(repository: Repository, row: str | None) -> None:
+def test_a_failed_run_is_no_result_while_another_one_is_open(repository: Repository) -> None:
+    """Both runs are touched: one failed, the other has no row yet. The check is final only with the last row."""
+    repository.save()
+    develop(repository)
+    touch(repository)
+    repository.rows[GROUP] = RED
+    rows = with_rows(repository, 0)[1]
+    assert (rows["state"], rows["level"]) == ("open", "warning")
+    assert rows["description"] == (
+        f"1 heavy runs still open (due or running): {ONE}; 1 heavy runs failed and not ignored: {GROUP}"
+    )
+    repository.rows[ONE] = f"2026-12-24T11:30:00Z,{RUN}"
+    assert with_rows(repository, 0)[1]["state"] == "failure"
+
+
+def test_an_open_check_names_every_run_in_full(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its text is the annotation alone, which no limit of a commit status cuts."""
+    develop(repository)
+    names = [f"hub/run {number} with a long name" for number in range(40)]
+    monkeypatch.setattr(lists.due, "touched_text", lambda *_: lists.due.Touched("t", names, [], {}))
+    rows = with_rows(repository, 0)[1]
+    assert rows["state"] == "open"
+    assert all(name in rows["description"] for name in names)
+
+
+@pytest.mark.parametrize(("row", "state"), [(None, "open"), ("0,0,,", "open"), (RED, "failure")])
+def test_a_new_run_can_have_green_light_checks_before_it_ever_ran(
+    repository: Repository, row: str | None, state: str
+) -> None:
     run = repository.definition["runs"].pop(1)
     repository.rows.pop(GROUP)
     develop(repository)
@@ -356,7 +388,7 @@ def test_a_new_run_can_have_green_light_checks_before_it_ever_ran(repository: Re
     if row:
         repository.rows[GROUP] = row
     heavy, rows = with_rows(repository, 0)
-    assert (heavy["state"], rows["state"]) == ("success", "failure")
+    assert (heavy["state"], rows["state"]) == ("success", state)
     assert GROUP in rows["description"]
 
 
@@ -377,7 +409,7 @@ def test_a_time_that_may_not_stand_in_an_untouched_row_holds_the_rows(
     assert heavy["state"] == "success"
     assert rows["state"] == "failure"
     title = "1 with an `ignored_until` that may not stand there"
-    assert rows["description"] == f"No run missing, {title}: {ONE}"
+    assert rows["description"] == f"1 entries to correct: {ONE}"
     report = capsys.readouterr().out
     assert f"## {title}\n\nNo run is asked for these" in report
     assert "start each of these runs" not in report
@@ -396,8 +428,8 @@ def test_the_report_names_every_run_in_full_and_apart_from_what_needs_an_edit(
     _heavy, rows = with_rows(repository, 0)
     assert rows["state"] == "failure"
     assert len(rows["description"]) <= lists.MESSAGE
-    assert rows["description"].startswith("1 heavy runs without a row that passed or is ignored; 1 entries to correct")
-    edits, runs = capsys.readouterr().out.split(f"# {lists.ROWS}\n")[1].split("without a row that passed")
+    assert rows["description"].startswith(f"1 heavy runs failed and not ignored: {ONE}; 1 entries to correct: ")
+    edits, runs = capsys.readouterr().out.split(f"# {lists.ROWS}\n")[1].split("failed and not ignored")
     assert f"- `{GROUP}`: " in edits
     assert f"- `{ONE}`: " not in edits
     assert f"- `{ONE}`\n" in runs
@@ -472,8 +504,9 @@ ENTRIES = [
     {"context": "response times check", "state": "success", "description": "All", "level": "notice", "soon": "1: b"},
 ]
 ROWS = {
-    "context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "warning", "soon": "",
+    "context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "error", "soon": "",
 }  # fmt: skip
+OPEN_ROWS = {**ROWS, "state": "open", "description": "2 heavy runs still open: a, b", "level": "warning"}
 
 
 def run_step(
@@ -579,6 +612,18 @@ def test_a_red_check_of_the_rows_fails_no_light_check(tmp_path: Path) -> None:
     done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES[1:], ROWS])
     assert done.returncode == 0
     assert "state=failure -f context=heavy test rows" in calls[-1]
+
+
+@needs_jq
+@pytest.mark.parametrize("gh", [0, 1])
+def test_open_runs_get_no_status_and_fail_no_light_check(tmp_path: Path, gh: int) -> None:
+    """The owner's order of 2026-12-28 (ADR-3478): no status, neither red nor pending, while a run has no row. The
+    annotation, which the hub reads, says so and names the runs."""
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES[1:], OPEN_ROWS], gh=gh)
+    assert done.returncode == 0, done.stdout
+    assert not [call for call in calls if "heavy test rows" in call]
+    assert "::warning title=heavy test rows::2 heavy runs still open: a, b\n" in done.stdout
+    assert "::error" not in done.stdout
 
 
 @needs_jq

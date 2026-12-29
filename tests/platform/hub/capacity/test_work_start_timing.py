@@ -8,7 +8,11 @@ organization, all assigned to its workgroup, online and with a fresh load score,
 other devices in `hub.work_start`, and `MAINS` idle main sessions on the scene's device, the caller.
 
 Measured, `TRIES` calls each, at the hub (ADR-1191 section 2: from the request handed to the application to the last
-byte of its answer, `HubTime`; the time at the client holds the harness's contract check and is printed only):
+byte of its answer, `HubTime`; the time at the client holds the harness's contract check and is printed only). No
+request judges a start (V23): it opens or keeps its ticket and leaves the judgement to the hub's worker, and the next
+poll tells what that decided. A call "judged in full" below is these two requests with the worker's judgement between
+them (`told.Told`); its figure is the slower one of the two, each held to 100 ms, and each statement of the judgement is
+in the statement budget of the test:
 
 - `renewal`: the poll of a live grant (the fast path: it renews the lease).
 - `waiting`: the poll of a ticket whose retry time has not come (the fast path of a waiting ticket).
@@ -47,9 +51,8 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   judgement also reads the rollout and marks the ticket (`starts._rollout`), two statements by primary key.
 - `rollout marks`: these two statements alone, on tickets of the caller among every ticket of the estate.
 - `new ticket, due poll, refuse, each under a held lock` (V23, ML-19): the same estate while another connection holds
-  the audit and the placement lock for `HOLD_S` from before the request: it tries the placement lock, leaves its
-  judgement to the hub's worker (`agent_hub.capacity.later`) and answers; the worker judges the ticket over the whole
-  estate once the lock is free, with each of its statements in the statement budget of the test.
+  the audit and the placement lock for `HOLD_S` from before the request: it answers as with free locks, and the worker
+  (`agent_hub.capacity.later`) judges the ticket over the whole estate once the lock is free.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
@@ -70,7 +73,8 @@ import pytest
 from agent_hub.capacity import later, room, starts
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import diskroom, occupancy
-from tests.platform.hub.conftest import WORK_START_TRY, HubDatabase
+from tests.platform.hub.capacity.told import Told
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World, new_id
@@ -321,6 +325,7 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("work_starts_left")
 def test_the_central_admission_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
@@ -339,7 +344,8 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     # one window of the write log for the whole run: its first row of a window is measured by its own tests (V23,
     # `agent_hub.audit.readwait`), so every request of the paths under a held lock repeats a row written before
     hub.app.state.hub.read_log.window = 24 * 3600.0
-    caller = fleet.client(scene.device)
+    once = fleet.client(scene.device)
+    caller = Told(once, hub_time)
     figures: dict[str, list[float]] = {}
     client: dict[str, list[float]] = {}
 
@@ -362,12 +368,12 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
             state = call(index)
             client[name].append(time.perf_counter() - started)
             assert state in expected, (name, index, state)
-            assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+            assert len(hub_time.seconds) == before + 1, "a measured call leaves exactly one figure"
             figures[name].append(hub_time.seconds[-1])
             answers[name].append(state)
 
-    def post(session: str, ticket: int, action: str = "poll", cpus: int = 2) -> str:
-        response = caller.post(PATH, json={**body(session, ticket, action), "cpus": cpus})
+    def post(session: str, ticket: int, action: str = "poll", cpus: int = 2, by: Any = caller) -> str:
+        response = by.post(PATH, json={**body(session, ticket, action), "cpus": cpus})
         assert response.status_code == 200, response.text
         return str(response.json()["state"])
 
@@ -502,22 +508,22 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     _rollouts(hub, scene.device.id, first)
     with seeding(hub.pool) as connection:  # the release request ends: the paths below judge an open device again
         connection.execute(_ROLLOUT_ENDED, {"caller": scene.device.id})
-    monkeypatch.setattr(occupancy, "try_alone", WORK_START_TRY)
-    _under_a_held_lock(hub, at_hub, post, first)
+    _under_a_held_lock(hub, at_hub, post, once, first)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
-def _under_a_held_lock(hub: Any, at_hub: Callable[..., None], post: Callable[..., str], first: str) -> None:
-    """The paths under a held lock of the module docstring. Ticket 3 of `first` holds the device's one grant and
-    ticket 4 waits, both from the due poll; no path moves the clock, so ticket 3 needs no renewal."""
+def _under_a_held_lock(hub: Any, at_hub: Callable[..., None], post: Callable[..., str], once: Any, first: str) -> None:
+    """The paths under a held lock of the module docstring, each request sent by `once`, which asks no second time.
+    Ticket 3 of `first` holds the device's one grant and ticket 4 waits, both from the due poll; no path moves the
+    clock, so ticket 3 needs no renewal."""
 
     def held(ticket: int, action: str = "poll") -> str:
         """One request sent while another connection holds the lock `HOLD_S`; its answer never waits for the end."""
         with ThreadPoolExecutor(max_workers=1) as sender, seeding(hub.pool) as writer:
             occupancy.lock(writer)  # the audit lock and the placement lock
-            sent = sender.submit(post, first, ticket, action)
+            sent = sender.submit(post, first, ticket, action, by=once)
             time.sleep(HOLD_S)
             assert sent.done(), (ticket, action)
             writer.commit()

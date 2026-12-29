@@ -70,12 +70,20 @@ describe('the short list', () => {
 });
 
 describe('the use of a subscription', () => {
+  const ME = 'user';
+
   it('is the own sessions, shared with sessions, only measured, or unknown for a record that does not open', () => {
-    expect(kindOfUse(sub('a', 'logged_in', { primary: true, use: null }))).toBe('own');
-    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: true, orgs: [] } }))).toBe('shared');
-    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: false, orgs: ['org'] } }))).toBe('shared');
-    expect(kindOfUse(sub('a', 'logged_in'))).toBe('measure');
-    expect(kindOfUse(sub('a', 'unverifiable', { use: null }))).toBeNull();
+    expect(kindOfUse(sub('a', 'logged_in', { primary: true, use: null }), ME)).toBe('own');
+    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: true, orgs: [] } }), ME)).toBe('shared');
+    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: false, orgs: ['org'] } }), ME)).toBe('shared');
+    expect(kindOfUse(sub('a', 'logged_in'), ME)).toBe('measure');
+    expect(kindOfUse(sub('a', 'unverifiable', { use: null }), ME)).toBeNull();
+    // a use that names the person itself is the one for the own sessions, never an organization
+    const named = (user: string | null, pool: boolean, ...orgs: string[]) =>
+      kindOfUse(sub('a', 'logged_in', { use: { pool, orgs } }), user);
+    expect(named(ME, false, ME)).toBe('own');
+    expect(named(ME, false, ME, 'org')).toBe('shared');
+    expect(named(ME, true, ME)).toBe('shared');
     expect(USE_KINDS).toEqual(['own', 'shared', 'measure']);
   });
 });

@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from agent_runner import sealfile, vm_size
 from agent_runner.crypto.encoding import format_time
 from agent_runner.github import snapshot
-from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, shell, test_rule, testrun
@@ -427,8 +427,28 @@ def test_no_run_starts_without_credit_and_the_checks_fail_the_operation(world: W
     assert run_rows(world) == []
 
 
-def test_an_unreadable_workspace_fails_the_operation_retryable(world: World) -> None:
-    world.export_error = GuestUnreachable("guest_unreachable")
+def test_a_workspace_above_the_limit_ends_the_operation_at_once(world: World) -> None:
+    """Red before: `upstream_error`, retryable - the pipeline exported the same files four times within a minute and
+    the session read a failure of the platform (production 2026-12-28)."""
+    world.export_error = GuestRefused("files", 413, "size_exceeded")
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        with pytest.raises(OperationFailed) as failed:
+            await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "x"}))
+        return failed.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.retryable) == ("limit_exceeded", False)
+    assert "512 MiB, 100000 entries" in str(failed.message)
+    assert vm_rows(world) == []
+    assert run_rows(world) == []
+
+
+@pytest.mark.parametrize(
+    "error", [GuestUnreachable("guest_unreachable"), GuestRefused("files", 409, "state_conflict")], ids=["away", "busy"]
+)
+def test_an_unreadable_workspace_fails_the_operation_retryable(world: World, error: Exception) -> None:
+    world.export_error = error
 
     async def body(vms: WorkVms) -> OperationFailed:
         with pytest.raises(OperationFailed) as failed:

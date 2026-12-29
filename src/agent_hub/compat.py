@@ -125,6 +125,8 @@ FACTS: dict[str, Fact] = {
     "pull_page": Fact(OPTIONAL, "PR-2279"),
     # ADR-2032 S9: without it the hub's mirror answers the operation nothing and the device reads GitHub as before
     "mirror_target": Fact(OPTIONAL, "ADR-2032"),
+    # ADR-3800: a runner without it refuses every run but those of the task's own pull requests itself
+    "rerun_target": Fact(OPTIONAL, "ADR-3800"),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),
@@ -142,6 +144,8 @@ FACTS: dict[str, Fact] = {
     # ADR-2925: the note types carry it; without `plain_comment` a comment is posted as before
     "pull_note": Fact(WITH_TYPE, "ADR-2925"),
     "plain_comment": Fact(OPTIONAL, "ADR-2925"),
+    # ADR-889, addendum of 2026-12-29: `ci.rerun` carries it
+    "ci_rerun": Fact(WITH_TYPE, "ADR-889"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

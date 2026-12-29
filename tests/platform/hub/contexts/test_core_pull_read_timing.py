@@ -6,7 +6,7 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`); every statement of the route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a
 fresh instance for the test): its largest single duration under the route's owner. The 99th percentile and the median
 are printed only as an aid for reports (`docs/platform/hub-call-inventory.md`). A module of its own: its seeding is
-heavy. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+heavy. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

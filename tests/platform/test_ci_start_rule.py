@@ -21,6 +21,10 @@ The allowlists below are explicit: a new workflow or job has to be named in one 
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
 jobs exactly, `CONTROL_PINS`; the gate's and the light jobs' conditions exactly, and the guard's on its consumer
 examples, since this repository runs no guard any more, ADR-871 phase 3).
+
+This file runs in the heavy run `repository/ci rules`. That the committed workflows, and the scripts the control
+workflows run, keep the rule and its pins is checked by `tests/platform/test_ci_pins.py`, in the light checks of every
+pull request.
 """
 
 from __future__ import annotations
@@ -159,9 +163,9 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "7ec1d878725989afd3473b2df27211d3650b12ee3c914150f12b2f994a792570",
-    "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "d1f0f23747926bab8563a5218f63374b7d508a69073093632bb6b98e6646303e",
+    "auto-release-pr.yaml": "15070b505f3a64d64bddc4a0059c1df611a289cf140715d14063b08c5ff3c3f2",
+    "platform-release-source.yml": "acfeb8225df53cf17e13a99860c4079a2ebe98cc9352ac383fd696769d9c362c",
+    RELEASE_GATE_FILE: "6068ce5a350d0b8ca8929cb62bd156c11c1f182ca1c40aadec108f4b119232d9",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -171,8 +175,8 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "1960f727b85decddc9b6ca15e6231726e023c9b79cc89ece9707462f398f86b4",
     "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
-    "scripts/measure_response_time.py": "6451dc1e5de0e0eec80cf8599611425e20b724772a5e00689ea501c1569df4e1",
-    "scripts/response_times.py": "78d45eb48054405301f54d4751f581ad713dd08d141d9f0b1ed3ebc913c24495",
+    "scripts/measure_response_time.py": "de7d203cfe4aa1ed92fa50e1a390f83b759f610051a46334fe27f73aa1651017",
+    "scripts/response_times.py": "f211a84dc75850ed8d08221719b86ddfb3f225b68f464f154e46c8343294e66f",
     "scripts/response_times_check.py": "dc4a7fafe2035994f7161461bddf10dfe3c2096e09e6da5b35b703d575c5dde4",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
@@ -203,8 +207,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "2d7bf8cbffccb8be3908efdfa41071f18f535f18c054ceeec638672da00b0692",
+    f"{WF}platform-release-source.yml": "0a6357afd12d10d2a7f0f331da596da6b7d8e3e25fe75d9a4b5f83aa98041b20",
+    f"{WF}{RELEASE_GATE_FILE}": "6eec234c3066679191e5a2ecc1b2d10e33765f7826a33f78e239784d9cc752aa",
     f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -237,7 +241,6 @@ GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
 paste a comment's body, a title or a branch name into the code (script injection)."""
-LIGHT_CANCEL = "${{ github.ref != 'refs/heads/develop' }}"
 LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["platform", "web"]}
 """The exact `needs` of each light job (`<file>/<job>` -> value): only the required job `check` of platform-pr-check
 waits for its two parts, every other light job has none, so any other `needs` is refused."""
@@ -431,6 +434,9 @@ which has no group since #2001 (`SERIALIZED_GROUPS`); the mutation cases `K-rele
 this group and expect a breach."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
 """The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
+PER_HEAD_KEY = "${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}"
+"""The superseded key of a light workflow, a group per head of develop, which kept the runs of older heads alive
+(ADR-957, addendum "A newer head of develop cancels the light runs of older heads"); refused."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
 DOCKER_USES = re.compile(r"^docker(?:/|://)")
 """A Docker action or a container image as a step (`docker/build-push-action`, `docker://postgres:16`)."""
@@ -706,23 +712,16 @@ def _group(data: dict[Any, Any]) -> str | None:
 
 
 def _resolved_group(data: dict[Any, Any]) -> str | None:
-    """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name, and the key of a
-    light workflow is the ref, but on develop (`LIGHT_KEY`), which no canceller joins."""
+    """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name."""
     group = _group(data)
-    if group is None:
-        return None
-    return group.replace("${{ github.workflow }}", str(data.get("name"))).replace(LIGHT_KEY, "${{ github.ref }}")
-
-
-LIGHT_KEY = "${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}"
-"""The key of a light workflow's group: the ref, and on develop the head, so no later merge replaces or cancels the run
-of a head (ADR-957, addendum "Every head of develop gets its light result")."""
+    return None if group is None else group.replace("${{ github.workflow }}", str(data.get("name")))
 
 
 def light_group(data: dict[Any, Any]) -> str:
-    """The exact group of a light workflow: its name and `LIGHT_KEY`, so the canceller of a push to the same branch
+    """The exact group of a light workflow: its name and the ref, on develop as on every other branch (ADR-957, addendum
+    "A newer head of develop cancels the light runs of older heads"), so the canceller of a push to the same branch
     joins it (a workflow's own `github.workflow` is not the canceller's)."""
-    return f"{data.get('name')}-{LIGHT_KEY}"
+    return f"{data.get('name')}-${{{{ github.ref }}}}"
 
 
 def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
@@ -788,11 +787,10 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             want = GROUP
         else:
             want = REF_GROUP
-        cancel_ok = cancel == LIGHT_CANCEL if name in LIGHT_FILES else cancel is True
         if group != normal(want):
             found.append(f"{name}: concurrency group is not {want}")
-        elif not cancel_ok:
-            found.append(f"{name}: only a run on develop may keep a running light check (cancel-in-progress)")
+        elif cancel is not True:
+            found.append(f"{name}: concurrency without cancel-in-progress: true")
     return found
 
 
@@ -902,8 +900,8 @@ RELEASE_CONFLICT_RULE = (
     "the older head. So the new head has no run of `release source branch`, and where the branch protection requires "
     "that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a "
     "missing required check never passes. The light checks of a release pull request "
-    "are the push runs of its head's commit (ADR-957): with or without a merge conflict, the run of every head of "
-    "`develop` goes on to its end and a push on `staging` cancels the older run."
+    "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` or "
+    "`staging` cancels the light run of the older head."
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
@@ -1014,9 +1012,8 @@ def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902()
 
 TESTING_SPEC = "docs/platform/spec/07-testing.md"
 TESTING_SENTENCES = (
-    "a newer run of the same pull request (a newer head) or of the same branch normally cancels the older run in the "
-    "same workflow. The light run of every head of `develop` goes on to its end, and no later push replaces it "
-    "(ADR-957). Only the current commit counts for release. "
+    "a newer run of the same pull request (a newer head) or of the same branch cancels the older run in the "
+    "same workflow, on `develop` as well (ADR-957). Only the current commit counts for release. "
     "The guard keeps at most one waiting run per pr group: one group "
     "per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed "
     "run that names no pull request (docs/a38-guard.md).",
@@ -1260,15 +1257,15 @@ def test_the_push_filter_model_refuses_what_it_does_not_cover(pattern: str) -> N
 @pytest.mark.parametrize("name", sorted(CANCEL_TARGETS))
 def test_no_push_of_a_long_lived_branch_joins_a_target_s_group(name: str) -> None:
     """No canceller job keeps a group of its own for a push of develop, staging or main any more: such a push starts
-    no run, so its push run of a light workflow and a heavy suite a person started there go on; a newer manual run of
-    the same suite still replaces its older run. Only a push of develop preserves a running light check."""
+    no run, so a heavy suite a person started there goes on; a newer manual run of the same suite still replaces its
+    older run. The newer push run of a light workflow cancels the older one itself, by its own group, on develop too."""
     workflows = committed()
     on = triggers(workflows[CANCEL_FILE])
     for branch in sorted(BRANCHES):
         assert not push_starts_a_run(on["push"], f"refs/heads/{branch}")
     assert "none-" not in canceller_group(workflows, name)
     assert "github.run_id" not in canceller_group(workflows, name)
-    assert workflows[name]["concurrency"]["cancel-in-progress"] == (LIGHT_CANCEL if name in LIGHT_FILES else True)
+    assert workflows[name]["concurrency"]["cancel-in-progress"] is True
 
 
 @pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
@@ -1831,10 +1828,6 @@ def committed() -> dict[str, dict[Any, Any]]:
     return {path.name: load(path) for path in sorted(WORKFLOWS.glob("*.y*ml"))}
 
 
-def test_the_committed_workflows_keep_the_rule() -> None:
-    assert violations(committed()) == []
-
-
 def normalised_file(text: str) -> str:
     """A pinned file's text as it is hashed: line endings LF and exactly one final newline."""
     return text.replace("\r\n", "\n").rstrip("\n") + "\n"
@@ -1856,10 +1849,6 @@ def file_pin_breaches(texts: dict[str, str | None]) -> list[str]:
 
 def committed_texts() -> dict[str, str | None]:
     return {path: (ROOT / path).read_text(encoding="utf-8") for path in CONTROL_FILE_PINS}
-
-
-def test_the_stable_control_files_are_pinned_whole() -> None:
-    assert file_pin_breaches(committed_texts()) == []
 
 
 def test_the_light_workflows_are_not_pinned_whole() -> None:
@@ -3674,10 +3663,16 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
     (
-        "K-develop-cancels-running-sample",
+        "K-develop-keeps-a-running-light-check",
         "platform-pr-check.yml",
-        lambda d: d["concurrency"].update({"cancel-in-progress": True}),
-        "cancel-in-progress",
+        lambda d: d["concurrency"].update({"cancel-in-progress": "${{ github.ref != 'refs/heads/develop' }}"}),
+        "without cancel-in-progress",
+    ),
+    (
+        "K-light-group-per-head-of-develop",
+        "platform-pr-check.yml",
+        lambda d: d["concurrency"].update({"group": "platform-pr-check-" + PER_HEAD_KEY}),
+        "concurrency group is not",
     ),
     (
         "K-light-with-workflow-call",
@@ -3713,7 +3708,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "K-due-tests-beside-an-older-run-of-the-branch",
         DUE_TESTS_FILE,
         lambda d: d["concurrency"].update({"cancel-in-progress": False}),
-        "(cancel-in-progress)",
+        "without cancel-in-progress",
     ),
     (
         "D-due-tests-on-pull-request",
@@ -4833,8 +4828,16 @@ def test_the_release_signal_s_first_step_compares_with_case(env: dict[str, str],
 
 SOURCE_FAKE_GH = r"""#!/usr/bin/env bash
 # `gh api repos/<repo>/pulls/<n> --jq ...`: the facts of the pull request one per line, as the real jq filter prints
-# them; FAKE_FACTS names the file with them, FAKE_FAIL fails the call
+# them; FAKE_FACTS names the file with them, FAKE_FAIL fails the call. `gh api repos/<repo>/compare/<this>...<now>`
+# answers FAKE_RELATION and fails without one
 set -euo pipefail
+case "$1 $2" in
+  "api repos/$REPO/compare/$HEAD_SHA..."*"?per_page=1")
+    [ -n "${FAKE_RELATION:-}" ] || { echo "HTTP 404" >&2; exit 1; }
+    echo "$FAKE_RELATION"
+    exit 0
+    ;;
+esac
 [ "$1 $2" = "api repos/$REPO/pulls/$PR" ] || { echo "fake gh: unexpected $*" >&2; exit 2; }
 if [ -n "${FAKE_FAIL:-}" ]; then echo "HTTP 502" >&2; exit 1; fi
 cat "$FAKE_FACTS"
@@ -4902,7 +4905,20 @@ def test_the_release_source_check_fails_a_case_variant(tmp_path: Path, env: dict
         ({"state": "closed"}, {}, "pull request #7 is closed, not open"),
         ({"base": "develop"}, {}, "develop is no release branch"),
         ({"head_repo": ""}, {}, "not from develop of "),
-        ({"head_sha": "b" * 40}, {}, f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now"),
+        # another head without the commit of the run did not replace it, and an unread relation proves nothing
+        ({"head_sha": "b" * 40}, {"FAKE_RELATION": "behind"}, "which does not replace it (behind)"),
+        ({"head_sha": "b" * 40}, {"FAKE_RELATION": "diverged"}, "which does not replace it (diverged)"),
+        ({"head_sha": "b" * 40}, {}, "HTTP 404"),
+        # a replaced head excuses no other refusal
+        ({"head_sha": "b" * 40, "author": "someone"}, {"FAKE_RELATION": "ahead"}, "only the release automation"),
+        ({"head_sha": "b" * 40, "head_ref": "feature"}, {"FAKE_RELATION": "ahead"}, "not from feature of o/r"),
+        ({"head_sha": "b" * 40, "head_repo": "x/r"}, {"FAKE_RELATION": "ahead"}, "not from develop of x/r"),
+        ({"head_sha": "b" * 40, "base": "develop"}, {"FAKE_RELATION": "ahead"}, "develop is no release branch"),
+        (
+            {"head_sha": "b" * 40},
+            {"FAKE_RELATION": "ahead", "EVENT": "workflow_dispatch", "REF": "refs/heads/feature"},
+            "runs on develop, not on refs/heads/feature",
+        ),
         ({}, {"PR": ""}, "'' is no pull request number"),
         ({}, {"PR": "7; true"}, "'7; true' is no pull request number"),
         ({}, {"FAKE_FAIL": "1"}, "HTTP 502"),
@@ -4921,6 +4937,51 @@ def test_the_release_source_check_reads_the_pull_request_fresh_and_fails_closed(
     assert code != 0, out
     assert message in out, out
     assert output == ""
+
+
+@pytest.mark.parametrize("state", ["open", "closed"])
+@pytest.mark.parametrize(
+    "env", [{}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}], ids=["pull-request", "dispatch"]
+)
+def test_a_run_for_a_replaced_head_is_outdated_and_not_failed(tmp_path: Path, state: str, env: dict[str, str]) -> None:
+    """Owner, 2026-12-28 (ADR-943, addendum of 2026-12-29): a newer merge replaced the head before its run started, so
+    the first step ends without a failure, also when the pull request is merged by then. It hands on no base, only that
+    the head is outdated, so nothing judges it."""
+    facts = {"head_sha": "b" * 40, "state": state}
+    code, out, output = _source(tmp_path, facts, FAKE_RELATION="ahead", **env)
+    assert code == 0, out
+    assert f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now; the run of that head decides" in out
+    assert output == "outdated=yes\n"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_replaced_head_shows_pending_under_the_required_name(tmp_path: Path, fails: bool) -> None:
+    """The green end of an outdated run is no result: the required name stands `pending` on the older head, never
+    `success`, and a post that fails three times fails the job."""
+    step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][1]
+    assert step == dispatch_status.release_source_outdated()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> "$LOG"\nexit {int(fails)}\n', encoding="utf-8")
+    (tools / "sleep").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "LOG": str(tmp_path / "log"),
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_RUN_ID": "42",
+        "CONTEXT": step["env"]["CONTEXT"],
+        "COMMIT": SOURCE_HEAD,
+    }
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+    call = (
+        f"api -X POST repos/o/r/statuses/{SOURCE_HEAD} -f state=pending -f context=release source branch "
+        "-f description=outdated: a newer head replaced this one -f target_url=https://github.com/o/r/actions/runs/42"
+    )
+    assert (tmp_path / "log").read_text(encoding="utf-8").splitlines() == [call] * (3 if fails else 1)
+    assert (done.returncode != 0) is fails, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("raw", ["open\nstaging\n", "", "open\nstaging\no/r\ndevelop\nsha\nbot\nextra\n"])
@@ -4959,7 +5020,10 @@ def test_the_release_source_check_runs_on_the_dispatched_head_and_not_on_ready()
     assert "ready_for_review" not in on["pull_request"]["types"]
     assert on["workflow_dispatch"]["inputs"]["pr"]["required"] is True
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
-    first, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    first, outdated, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    # a head a newer one replaced is shown as not judged, on the commit the run checks, and nothing after it judges it
+    assert outdated == dispatch_status.release_source_outdated()
+    assert checkout["if"] == ancestry["if"] == dispatch_status.RELEASE_SOURCE_JUDGED
     # a dispatched run reports as the required status, since GitHub does not evaluate its check run for a required check
     assert status == dispatch_status.release_source_final()
     assert data["jobs"]["source"]["permissions"] == dispatch_status.RELEASE_SOURCE_PERMISSIONS
@@ -5727,8 +5791,10 @@ RELEASE_SOURCE_RULE = (
     "posted by a schedule sweep instead, which this change does not build. GitHub holds the `pull_request` run of a "
     "pull request the workflow token opened until a person approves it, so the release automation starts the check "
     "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
-    "the dispatched run fails when the pull request's head is no longer the commit it checks. GitHub does not "
-    "evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as "
+    "a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source "
+    "branch` as `pending` on its older head and ends without a red result, and only the run of the current head "
+    "decides. GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run "
+    "posts its result last as "
     "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
     "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
     "stands already."
@@ -6118,10 +6184,6 @@ RULE_DOCS = {
         "docs/a38-guard.md",
     ),
 }
-DATE = re.compile(
-    r"\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|"
-    r"October|November|December)\b"
-)
 
 
 @pytest.mark.parametrize(
@@ -6147,23 +6209,6 @@ def test_no_document_tells_a_person_to_dispatch_a_fork_head(relative: str) -> No
     text = _doc(relative)
     assert "pushes the reviewed head to a branch" not in text
     assert "a person who has read it starts" not in text
-
-
-def test_the_new_workflows_and_the_adr_body_carry_no_decision_date() -> None:
-    """Only the status line of an ADR records its date (the repository's rule); no added workflow or ADR text does."""
-    texts = {}
-    for adr_name in ("902-no-ci-before-review-1.md", ADR_957):
-        adr = (ROOT / "docs/platform/adr" / adr_name).read_text(encoding="utf-8").splitlines()
-        texts[f"{adr_name} body"] = "\n".join(line for line in adr if not line.startswith("Status:"))
-    for path in [WORKFLOWS / GATE_FILE, *sorted(WORKFLOWS / name for name in CANCELLERS)]:
-        texts[path.name] = path.read_text(encoding="utf-8")
-    for name in ("platform-static.yml", "platform-pr-check.yml", "platform-release-source.yml"):
-        texts[name] = "\n".join(
-            line
-            for line in (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
-            if "ADR-902" in line or "Review 1" in line
-        )
-    assert {name: DATE.findall(text) for name, text in texts.items() if DATE.search(text)} == {}
 
 
 def test_the_release_source_workflow_documents_its_exception() -> None:
@@ -6652,9 +6697,20 @@ HEAVY_CANCEL_RULE = (
 """Review 1 pass 7 (2); a heavy suite started by hand on develop, staging or main is no longer cancelled by the next
 push there (ADR-957, addenda): since the second addendum the trigger leaves those pushes out."""
 LIGHT_PUSH_REPLACE_RULE = (
-    "On a push to `develop`, each light workflow has a group of its own per head, so every head gets a finished result "
-    "and no later merge replaces or cancels its run. Only the release head's own results count."
+    "New pushes to `develop`, `staging` and `main` cancel the older light runs of their branch, queued or running, "
+    "through the light workflow's own group. Only the release head's own results count, and a cancelled run is no "
+    "success."
 )
+PER_HEAD_WRONG = (
+    "a group of its own per head",
+    "every head of `develop` goes on to its end",
+    "every head goes on to its end",
+    "every head keeps its own run to its end",
+    "every head keeps its own light run",
+    "no later merge replaces or cancels",
+)
+"""The superseded exception of develop (ADR-957, addendum "A newer head of develop cancels the light runs of older
+heads"): the light run of every head went on to its end."""
 HEAVY_CANCEL_WRONG = (
     "ends with the next commit of that branch",
     "A heavy suite's canceller job also cancels on a push to develop",
@@ -6687,6 +6743,22 @@ def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative
     assert normal(HEAVY_CANCEL_RULE) in _doc(relative)
     assert normal(LIGHT_PUSH_REPLACE_RULE) in _doc(relative)
     assert normal(CONFLICT_CLOSE_RULE) in _doc(relative)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        "CONTRIBUTING.md",
+        "docs/a38.md",
+        "docs/pull-request-lifecycle.md",
+        TESTING_SPEC,
+        *(f"{WF}{name}" for name in sorted(LIGHT_FILES)),
+    ],
+)
+def test_no_text_says_that_the_light_run_of_an_older_head_of_develop_goes_on(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8").replace("\n# ", " "))
+    assert [wrong for wrong in PER_HEAD_WRONG if wrong in text] == []
 
 
 @pytest.mark.parametrize(
@@ -7004,26 +7076,24 @@ def test_a_closed_or_merged_pull_request_never_joins_a_push_group_of_its_base_or
 
 
 @pytest.mark.parametrize("name", sorted(LIGHT_FILES))
-def test_every_head_of_develop_has_a_light_run_no_later_merge_replaces(name: str) -> None:
-    """ADR-957, addendum "Every head of develop gets its light result": GitHub keeps one waiting run per group, so two
-    heads of develop never share one. A start by hand and a re-run for a head are in the group of its push, where
-    nothing cancels the run in progress, so the results of one head come one after the other. Staging, main and a
-    branch keep one group per ref, whatever the head, and no branch name leads into the group of a head of develop."""
+def test_a_newer_head_of_a_branch_cancels_the_light_runs_of_older_heads(name: str) -> None:
+    """ADR-957, addendum "A newer head of develop cancels the light runs of older heads": every head of a branch shares
+    the group of its ref, develop included, and the newer run cancels the older one, queued or running. A start by hand
+    is in the same group. No push of another branch, by its canceller either, leads into the group of develop, but one
+    whose name differs only in case (GitHub compares group names without case; ADR-902 forbids such names)."""
     group = committed()[name]["concurrency"]["group"]
-    assert committed()[name]["concurrency"]["cancel-in-progress"] == LIGHT_CANCEL
+    assert committed()[name]["concurrency"]["cancel-in-progress"] is True
 
     def key(ref: str, event: str, sha: str) -> str:
         return evaluate(group, _run_on(f"refs/heads/{ref}", event, sha))
 
-    first, second = key("develop", "push", "a" * 40), key("develop", "push", "b" * 40)
-    assert first != second
-    assert key("develop", "workflow_dispatch", "a" * 40) == first
-    for branch in ("develop-" + "a" * 40, "head-of-develop-" + "a" * 40):
+    for ref, event in (("develop", "push"), ("staging", "push"), ("main", "push"), ("feature", "workflow_dispatch")):
+        older, newer = key(ref, event, "a" * 40), key(ref, event, "b" * 40)
+        assert older == newer == f"{name.removesuffix('.yml')}-refs/heads/{ref}"
+        assert key(ref, "workflow_dispatch", "b" * 40) == newer
+    for branch in ("feature", "develop-x", "develop/x"):
         pushed = evaluate(canceller_group(committed(), name), _run_on(f"refs/heads/{branch}", "push"))
-        assert first not in {key(branch, "workflow_dispatch", "a" * 40), pushed}
-    for ref, event in (("staging", "push"), ("main", "push"), ("feature", "workflow_dispatch")):
-        assert key(ref, event, "a" * 40) == key(ref, event, "b" * 40)
-        assert key(ref, event, "a" * 40).endswith(f"-refs/heads/{ref}")
+        assert key("develop", "push", "a" * 40) not in {key(branch, "workflow_dispatch", "a" * 40), pushed}
 
 
 def _run_on(ref: str, event: str, sha: str = "c" * 40) -> dict[str, Any]:

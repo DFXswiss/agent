@@ -19,7 +19,10 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
 - **publish**: once the device's image archive is in the spool (`received`), the checks of `publish.check_archive`
   with the size and SHA-256 the device reported, the push of the blobs and the commit tag, and the channel tag only
   when it may move; then `published`, or `head_moved` when only the commit tag was written. A refused archive is
-  `failed` with the check's reason.
+  `failed` with the check's reason. While the device uploads (the state `upload`) the step waits for the image
+  archive only as long as the spool holds the build's head archive, which stays there while the build is ordered:
+  without both the spool dropped the build's files, the device may have dropped its image as well, and the step ends
+  `error` with `image_missing` instead of waiting forever and keeping its rule from the next head.
 - **The channel tag moves only forward** (`may_move`): right before it is written the branch is read again and must
   still contain the built head (GitHub's comparison of the current head with it is `identical` or `behind`), and the
   commit the channel tag names now (the label `org.opencontainers.image.revision` of its image,
@@ -373,9 +376,9 @@ class Steps:
     async def _publish(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
         archive = self.spool.image(str(order["build_id"]))
         if not archive.is_file():
-            if order["state"] == "upload":
+            if order["state"] == "upload" and self.spool.head(str(order["build_id"])).is_file():
                 return WAITING, None  # the device still uploads it over the archive channel
-            raise Refused("image_missing")
+            raise Refused("image_missing")  # in `upload` without the head archive: the spool dropped the build's files
         if order["state"] == "upload":
             return "received", None
         try:

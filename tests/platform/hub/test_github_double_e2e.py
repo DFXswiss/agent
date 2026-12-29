@@ -112,15 +112,37 @@ def _list(writer: psycopg.Connection[Any], org: str, clock: FixedClock) -> None:
         sync.write_list(writer, org, (ALPHA,), {}, clock() - timedelta(seconds=1))
 
 
-def _pinned(org: str, repo: str, head: str) -> Pinned:
+def _pinned(org: str, repo: str, head: str, workflows: bool | None) -> Pinned:
+    # the double's pull request changes no workflow file (ADR-1759 section 3): with that fact kept (`False`) the writer
+    # asks only for `merge`; with no fact (`None`) it asks for `merge.workflows` first, the double's installation lacks
+    # it and refuses it with GitHub's `422` (`not_granted`), and `merge` writes, so GitHub's own answer decides
     return Pinned(
-        id=str(uuid7()), repo=repo, number=1, base="develop", head_sha=head, policy_version="v", attempts=0, org=org
+        id=str(uuid7()),
+        repo=repo,
+        number=1,
+        base="develop",
+        head_sha=head,
+        policy_version="v",
+        attempts=0,
+        org=org,
+        workflows=workflows,
     )
 
 
+def _asked_workflows(double: GitHubDouble) -> list[int]:
+    """The answers of the double to every token exchange that asked for the permission `workflows`."""
+    return [
+        record["status"]
+        for record in double.journal.records()
+        if record["path"].endswith("/access_tokens")
+        and "workflows" in ((record.get("body") or {}).get("permissions") or {})
+    ]
+
+
+@pytest.mark.parametrize("workflows", [False, None])
 @pytest.mark.parametrize("environment", ["dev", "stg", "prd", "local"])
 def test_an_organization_reads_and_merges_its_synthetic_repositories_on_the_double(
-    writer: psycopg.Connection[Any], pool: Any, hosts: list[str], environment: str
+    writer: psycopg.Connection[Any], pool: Any, hosts: list[str], environment: str, workflows: bool | None
 ) -> None:
     double = _double()
     try:
@@ -152,10 +174,14 @@ def test_an_organization_reads_and_merges_its_synthetic_repositories_on_the_doub
         merger = policy.writer()
         assert isinstance(merger, AppWriter)
         for org, repo in ((ORG_B, "synthetic-org/alpha"), (ORG_A, "synthetic-org/beta")):
-            refused = merger.merge(_pinned(org, repo, head[0]), "merge")
+            refused = merger.merge(_pinned(org, repo, head[0], workflows), "merge")
             assert (refused.outcome, refused.code) == ("refused", "not_found")
-        written = merger.merge(_pinned(ORG_A, "synthetic-org/alpha", head[0]), "merge")
+        written = merger.merge(_pinned(ORG_A, "synthetic-org/alpha", head[0], workflows), "merge")
         assert written.outcome == "merged"
+        # no token of `workflows` was ever given: the installation lacks it, and the merge went through with `merge`
+        assert all("workflows" not in (token.permissions or {}) for token in double.world.tokens.values())
+        # a kept fact `False` never asks for it; no fact asks once and takes GitHub's `422` as the installation's word
+        assert _asked_workflows(double) == ([] if workflows is False else [422])
         pull = double.world.repos["synthetic-org/alpha"].pulls[1]
         assert pull.merged_at is not None
         assert double.world.repos["synthetic-org/beta"].pulls[1].merged_at is None

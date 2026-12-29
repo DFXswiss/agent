@@ -122,4 +122,4 @@ The mission text, the repository list and the standing instructions of a user ar
   Every duty is judged from GitHub and the platform's own state; whether production causes a failure is an investigation, and a task does it.
   These reads return text customers typed, and a session that reads it and writes on GitHub would bring untrusted text and a public channel together.
 - Commits, pushes, branches, pull requests, tests, work VMs, reviews and the operation `github.merge` stay with tasks and the hub.
-- `github.rerun` and `github.workflow_dispatch` stay operations for the pull request of a session's own task, which the hosted orchestrator does not have.
+- `github.rerun` and `github.workflow_dispatch` stay operations of a task session, which the hosted orchestrator does not have: for the pull request of its own task, and `github.rerun` outside the repositories the hub coordinates also for another run that is no release ([ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md)).

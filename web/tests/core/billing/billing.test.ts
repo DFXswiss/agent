@@ -70,8 +70,8 @@ describe('org billing', () => {
 
   it('reads the totals of the whole lists and the course of the days, and nothing of a malformed one', () => {
     const found = orgBilling({ ...BILLING, totals: { credits: 12, days: 1, workgroups: 10_001, people: 'x' } });
-    // a count past the bound of the hub (10 001) is no number of the list
-    expect(found?.totals).toEqual({ credits: 12, days: 1 });
+    // a count past the bound of the hub (10 001) stays: the link says "more than" that bound
+    expect(found?.totals).toEqual({ credits: 12, days: 1, workgroups: 10_001 });
     expect(found?.series).toEqual([{ day: '2026-11-21', tokensMicroUsd: 445_200, runtimeMicroUsd: 3000 }]);
     expect(orgBilling({ ...BILLING, totals: undefined })?.totals).toEqual({});
     const series = { days: ['2026-11-21'], tokens_micro_usd: [1], runtime_micro_usd: [2] };

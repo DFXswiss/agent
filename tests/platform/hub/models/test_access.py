@@ -16,19 +16,20 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents.programs import FAMILY_MODELS
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.entries import entry_hash
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
-from agent_hub.subscriptions import summary
+from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions.shared import OPENS, usable_by, walk_kinds
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
@@ -38,7 +39,7 @@ from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions,
 from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import KINDS, each_kind
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 DEEPSEEK = CATALOG["access"]["platform"]["allowed"][0]
@@ -409,12 +410,12 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
 
 def _obeys(keys: Keys, session: str, obeys: bool = True) -> None:
     """The runner of the session's device announced (or not) that it carries the access orders out; what it opens of
-    the second program's records (`model.program_records`) stays as announced."""
+    the records of every kind (`shared.OPENS`) stays as announced."""
     keys.execute(
-        "UPDATE hub.device SET features = %s::text[] || ARRAY(SELECT f FROM unnest(features) f WHERE f = %s)"
+        "UPDATE hub.device SET features = %s::text[] || ARRAY(SELECT f FROM unnest(features) f WHERE f = ANY(%s))"
         " WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
         [MODEL_ACCESS_ORDER] if obeys else [],
-        PROGRAM_RECORDS,
+        list(OPENS),
         session,
     )
 
@@ -437,7 +438,30 @@ def _session(keys: Keys, device: Actor | None = None, **columns: Any) -> str:
     if columns:
         changes = ", ".join(f"{name} = %s" for name in columns)
         keys.execute(f"UPDATE hub.session SET {changes} WHERE id = %s", *columns.values(), session)
+    if keys.kind != KINDS[0]:
+        _pin(keys, str(session), device or keys.device)
     return str(session)
+
+
+def _pin(keys: Keys, session: str, device: Actor) -> None:
+    """Pin the session's task to the program of `keys.kind` on its subscription, on a device whose runner opens the
+    records of every kind. A session of the registry's first kind names no program, so it needs no pin."""
+    entry = BY_KIND[keys.kind]
+    keys.execute(
+        "UPDATE hub.device SET features = array(SELECT f FROM unnest(features) f WHERE f <> ALL(%s::text[]))"
+        " || %s::text[] WHERE id = %s",
+        list(OPENS),
+        list(OPENS),
+        device.id,
+    )
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, %s, 'subscription', %s FROM hub.session WHERE id = %s ON CONFLICT (task_id) DO NOTHING",
+        entry.program,
+        entry.family,
+        T0,
+        session,
+    )
 
 
 def _child(keys: Keys, parent: str, device: Actor | None = None, **columns: Any) -> str:
@@ -470,15 +494,15 @@ def _further(
     orgs: list[str] | None = None,
     pool: bool = False,
     forged: bool = False,
-    kind: str = "claude_subscription",
+    kind: str | None = None,
 ) -> str:
-    """A further subscription of `owner` of `kind` released for the organization (or `orgs`, or the pool) with a
-    reading whose five-hour window is `used` percent full (or with `windows`; without either: never read); its record
-    ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it
-    verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key
-    instead. The record is written now, at the hub's time, as the credential routes write it
-    (`agent_hub.models.limits` judges a refusal by that time)."""
-    record = uuid7()
+    """A further subscription of `owner` of `kind` (default: `keys.kind`) released for the organization (or `orgs`, or
+    the pool) with a reading whose five-hour window is `used` percent full (or with `windows`; without either:
+    never read); its record ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's
+    registered identity, so it verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged`
+    signs it with a stranger's key instead. The record is written now, at the hub's time, as the credential routes
+    write it (`agent_hub.models.limits` judges a refusal by that time)."""
+    record, kind = uuid7(), kind or keys.kind
     header, ct, sig = _sealed(keys, record, owner, forged=forged, kind=kind)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
@@ -1000,18 +1024,21 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
     # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred one
     assert waits == Order("subscription", SHARED, deferred, T0 + limits.DEFER, False)
-    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release
+    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release; it looks again
+    # before it, at the next try of the one used up for a time nobody knows (`Step.again`) - the time it waited for
+    # already, which stands (`recheck`)
     keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", LATER, deferred)
     waits = _decide(keys, session, T0)
     assert _candidates(keys, session)[deferred]["until"] == format_time(LATER)
-    assert waits == Order("subscription", SHARED, fable_full, soon, False)
-    assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
+    again = T0 + limits.DEFER
+    assert waits == Order("subscription", SHARED, fable_full, again, False)
+    assert _current(keys, session)[4] == {"until": format_time(again), "dfx_choice": False}
     # no known release at all: the session waits on the used-up one until the time of the next try - never no access
     # for a subscription that is only used up (2026-12-14)
     _settings(keys, "subscription")
     used = [full, fable_full, refusing, refused, throttled, login, blocked, deferred, exhausted]
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", used)
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, T0 + limits.PROBE, False)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, again, False)
     # no subscription that serves the session at all: no access
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", unknown)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
@@ -1284,16 +1311,20 @@ def _account(keys: Keys, *records: str) -> None:
 
 def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
     """The writer's own subscription of `kind` and a session pinned to its program, on a device that announced `opens`
-    of the features for the second program's other logins (`shared.OPENS`): `(session, record)`. The caller unbinds the
-    settings."""
+    of the features for the second program's other logins (`shared.OPENS`): `(session, record)`. It is the only device
+    of the organization that runs sessions, as the model picker asks them all. The caller unbinds the settings."""
     settings.bind(keys.hub.config)
     writer, entry = keys.bill.scene.writer.id, BY_KIND[kind]
     keys.execute(
         "UPDATE hub.device SET features = array(SELECT f FROM unnest(features) f WHERE f <> ALL(%s::text[]))"
         " || %s::text[] WHERE id = %s",
-        list(OPENS),
-        list(opens),
+        [*OPENS, AGENT_CODEX],
+        [*opens, AGENT_CODEX],
         keys.device.id,
+    )
+    keys.execute(
+        "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s AND unassigned_seq IS NULL",
+        keys.issuer.id,
     )
     _record(keys, writer, kind)
     session = _session(keys)
@@ -1312,16 +1343,26 @@ def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
 
 
 def _own_offered(keys: Keys, kind: str) -> set[bool]:
-    """Whether the writer's model picker offers the models of the kind's family on the own subscription."""
+    """Whether the writer's model picker offers the models of the kind's family on the own subscription: every one a
+    subscription of the family runs. One its provider runs on an API key alone is `not_offered` there whatever the
+    login, and one its provider retired is no model of the picker, for either program."""
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
     assert response.status_code == 200, response.text
-    return {
-        entry["available"]
+    family = BY_KIND[kind].family
+    found = {
+        model["model_id"]: entry
         for model in response.json()["models"]
-        if model["provider_family"] == BY_KIND[kind].family
+        if model["provider_family"] == family
         for entry in model["access"]
         if entry["kind"] == "subscription"
     }
+    runs = {
+        *CATALOG["access"]["subscription"]["allowed"],
+        *(model.model_id for model in FAMILY_MODELS.get(family, ()) if "subscription" in model.kinds),
+    }
+    refused = {model for model, entry in found.items() if entry["reason"] == choice.NOT_OFFERED}
+    assert refused == found.keys() - runs
+    return {entry["available"] for model, entry in found.items() if model in runs}
 
 
 @each_kind()
@@ -1377,6 +1418,33 @@ def test_a_duplicate_of_a_persons_released_subscription_serves_from_it(
         serves = opens or subscription_kind in walk_kinds()  # those every device opens
         own_stays = Order("subscription", "own"), {True}
         assert found == ((Order("subscription", SHARED, lent), {False}) if serves else own_stays)
+    finally:
+        settings.unbind()
+
+
+@each_kind()
+def test_a_duplicate_stays_while_no_device_opens_the_credentials_of_the_releasing_member(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """Review 2 of #3707: the released record of the same account is verified and the device announced the feature, but
+    it holds no key of the member who released it, so the walk refuses that record there. The own login stays then, in
+    the decision and in the picker: skipped before, its owner's session had no access at all."""
+    try:
+        session, own = _own_login(keys, subscription_kind, PROGRAM_PERSONAL)
+        writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+        lent = _further(keys, reader, 20, kind=subscription_kind)
+        _account(keys, own, lent)
+        family = None if subscription_kind in walk_kinds() else BY_KIND[subscription_kind].family
+        keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
+        with keys.hub.pool.connection() as connection:
+            found = opening.substitutes(connection, UUID(writer), family, lambda: None)
+            assert [item.owner for item in found] == [reader]
+            on = opening.yields_on(
+                connection, UUID(writer), family, [keys.device.id], lambda: None, org=keys.org, private=False
+            )
+            assert on == frozenset()
+        assert _decide(keys, session, T0) == Order("subscription", "own")
+        assert _own_offered(keys, subscription_kind) == {True}
     finally:
         settings.unbind()
 

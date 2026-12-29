@@ -926,6 +926,25 @@ def test_an_installed_instance_is_reused(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert service.workvms_for(ctx) is other
 
 
+def test_the_word_on_a_waiting_start_reaches_the_daemons_pipeline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The production wiring of `Deps.wait_said`: before the daemon has its pipeline nobody is told."""
+    from agent_runner.operations import pipeline  # noqa: PLC0415
+
+    fake_service(monkeypatch)
+    ctx = context(tmp_path)
+    built = service.workvms_for(ctx)
+    assert built is not None
+    built.deps.wait_said("op-1", "Waiting.", 5.0)
+    told: list[tuple[str, str | None, float]] = []
+    found = SimpleNamespace(vm_wait=lambda *said: told.append(said))
+    monkeypatch.setattr(pipeline, "existing", lambda given: found if given is ctx else None)
+    built.deps.wait_said("op-1", "Waiting.", 5.0)
+    built.deps.wait_said("op-1", None, 6.0)
+    assert told == [("op-1", "Waiting.", 5.0), ("op-1", None, 6.0)]
+
+
 def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     db = object()
     fake_service(monkeypatch, db)

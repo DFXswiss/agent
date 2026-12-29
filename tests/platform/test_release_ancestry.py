@@ -46,18 +46,22 @@ def test_the_release_source_check_runs_the_script_after_the_check_of_the_facts()
     """The head is checked out only after the check of the pull request's facts passed, so only develop or staging of
     this repository opened by the automation is checked out, at the commit that check judged (the event's head, or the
     dispatched commit); the ancestry step takes the base the first step checked and reads it fresh,
-    and only the status of a dispatched run follows it."""
-    names = [step.get("name") or step.get("uses", "") for step in steps("platform-release-source.yml")]
-    assert names[0] == "The head is the branch before the base on the release path"
-    assert names[1].startswith("actions/checkout@")
-    assert names[2] == "The head has one merge base with the base branch"
-    assert names[3:] == ["Report the result of the dispatched run as a commit status"]
-    checkout = steps("platform-release-source.yml")[1]["with"]
+    and only the status of a dispatched run follows it. A replaced head is only shown as not judged: neither the
+    checkout nor the script runs for it."""
+    first, outdated, checked_out, ancestry, *rest = steps("platform-release-source.yml")
+    assert first["name"] == "The head is the branch before the base on the release path"
+    assert outdated["name"] == "Show the replaced head as not judged"
+    assert checked_out["uses"].startswith("actions/checkout@")
+    assert ancestry["name"] == "The head has one merge base with the base branch"
+    assert [step["name"] for step in rest] == ["Report the result of the dispatched run as a commit status"]
+    assert "if" not in first
+    assert checked_out["if"] == ancestry["if"] == "steps.source.outputs.outdated != 'yes'"
+    checkout = checked_out["with"]
     assert checkout["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
-    assert steps("platform-release-source.yml")[2]["env"]["BASE_REF"] == "${{ steps.source.outputs.base }}"
+    assert ancestry["env"]["BASE_REF"] == "${{ steps.source.outputs.base }}"
     assert checkout["fetch-depth"] == 0
     assert checkout["persist-credentials"] is False
-    run = steps("platform-release-source.yml")[2]["run"]
+    run = ancestry["run"]
     assert 'git fetch --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"' in run
     assert SCRIPT_CALL in run
     assert "continue-on-error" not in (WORKFLOWS / "platform-release-source.yml").read_text(encoding="utf-8")

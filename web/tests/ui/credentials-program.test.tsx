@@ -5,7 +5,13 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
-import { openRecord, ownKeys, programSubscriptionBody, validBody } from '../../src/core/credentials/records';
+import {
+  longTokenBody,
+  openRecord,
+  ownKeys,
+  programSubscriptionBody,
+  validBody,
+} from '../../src/core/credentials/records';
 import { PROFILE_CLAIM } from '../../src/core/credentials/address';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
@@ -58,7 +64,7 @@ async function shown(
 }
 
 /** The body the hub stores for `kind`, opened with the user's `CK` as any device holding it would. */
-async function opened(t: CredWorld, kind: 'openai_api_key' | 'openai_subscription'): Promise<unknown> {
+async function opened(t: CredWorld, kind: (typeof KINDS)[number] | 'claude_subscription'): Promise<unknown> {
   const stored = t.hub.records.get(kind);
   expect(stored).toBeDefined();
   const keys = await ownKeys(t.context, t.me.id, t.me.identity);
@@ -155,7 +161,9 @@ describe('the second agent program’s subscription login', () => {
     };
     await save(TOKEN);
     // the login before goes as a whole, and with it its address: the new token names its own
-    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
+    const body = await opened(t, 'openai_subscription');
+    expect(body).toMatchObject({ ...words, token: TOKEN, email: EMAIL });
+    for (const gone of ['refresh_token', 'kind']) expect(body).not.toHaveProperty(gone);
     expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
     noSecrets();
   });
@@ -192,6 +200,26 @@ describe('the second agent program’s subscription login', () => {
     expect(input).toHaveValue(TOKEN);
     expect(screen.queryByTestId('openai-subscription.saved')).toBeNull();
     expect(screen.getByTestId('openai-subscription.save')).toBeEnabled();
+  });
+
+  it.each([
+    ['en', 'logged in elsewhere. Nothing was changed'],
+    ['de', 'anderswo neu angemeldet. Es wurde nichts geändert'],
+  ] as const)('replaces no login stored since the page read that there is none (%s)', async (locale, words) => {
+    const t = await shown(true, null, locale);
+    let puts = 0;
+    t.client.on('PUT /v1/me/credentials/openai_subscription', async () => {
+      puts += 1;
+      await seed(t, 'openai_subscription', { token: 'test-program-login-other', email: 'other@example.com' });
+      throw new HubError('version_conflict', 409);
+    });
+    fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('openai-subscription.save'));
+    const failed = await screen.findByTestId('openai-subscription.failed');
+    expect(failed).toHaveAttribute('data-code', 'subscription_replaced');
+    expect(failed).toHaveTextContent(words);
+    expect(puts).toBe(1);
+    expect(await opened(t, 'openai_subscription')).toMatchObject({ email: 'other@example.com' });
   });
 
   it('sends nothing when the form is submitted with a body out of form', async () => {
@@ -259,6 +287,58 @@ describe('the second agent program’s subscription login', () => {
     await screen.findByTestId('credentials.empty');
     expect(t.hub.records.has('openai_subscription')).toBe(false);
     noSecrets();
+  });
+});
+
+describe('a token of the first provider entered by hand', () => {
+  const LONG = 'test-long-token-not-real-0004';
+
+  it('is stored with the address of its account, which it does not name itself', async () => {
+    const t = await shown();
+    const input = await screen.findByTestId('claude-subscription.input');
+    const address = screen.getByTestId('claude-subscription.email');
+    const save = screen.getByTestId('claude-subscription.save');
+    expect(input).toHaveAttribute('type', 'password');
+    expect(address).toBeRequired();
+    // it has no known expiry, so none is asked for
+    expect(screen.queryByTestId('claude-subscription.expires')).toBeNull();
+    fireEvent.change(input, { target: { value: LONG } });
+    expect(save).toBeDisabled();
+    fireEvent.submit(input.closest('form')!);
+    fireEvent.change(address, { target: { value: 'no address' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(address, { target: { value: ` ${EMAIL} ` } });
+    fireEvent.click(save);
+    expect(await screen.findByTestId('claude-subscription.saved')).toBeVisible();
+    expect([input, address].map((field) => (field as HTMLInputElement).value)).toEqual(['', '']);
+    expect(await opened(t, 'claude_subscription')).toEqual({ token: LONG, email: EMAIL, kind: 'setup_token' });
+    expect(t.client.of('PUT /v1/me/credentials/claude_subscription')).toHaveLength(1);
+    expect(document.body.innerHTML).not.toContain(LONG);
+  });
+
+  it.each([
+    ['en', /does not name its account/],
+    ['de', /nennt sein Konto nicht/],
+  ] as const)('says behind the (i) why the address is asked for (%s)', async (locale, why) => {
+    await shown(true, null, locale);
+    fireEvent.click(await screen.findByTestId('claude-subscription.email.info'));
+    expect(await screen.findByText(why)).toBeVisible();
+  });
+
+  it('is offered whatever the switch of the second provider says', async () => {
+    await shown(false);
+    expect(screen.getByTestId('claude-subscription')).toBeVisible();
+  });
+
+  it('makes a body of the contract only', () => {
+    expect(longTokenBody(` ${LONG} `, ` ${EMAIL} `)).toEqual({ token: LONG, email: EMAIL, kind: 'setup_token' });
+    for (const [token, email] of [
+      [LONG, ''],
+      [LONG, 'no'],
+      ['', EMAIL],
+      ['has space', EMAIL],
+    ] as const)
+      expect(longTokenBody(token, email)).toBeNull();
   });
 });
 

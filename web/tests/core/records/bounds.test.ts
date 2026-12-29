@@ -6,9 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { addTodo, readFindings, readPull, readRecords, readTaskTodos, pullPath } from '../../../src/core/records/api';
 import {
-  blockersFirst,
   CI_OMITTED,
-  type Finding,
   isFinding,
   isPullRecord,
   isTodo,
@@ -159,18 +157,6 @@ describe('the forms of a record', () => {
       { state: 'dropped', dropped_by: 'person' },
     ]);
   });
-
-  it('orders the findings of one class by their position', () => {
-    const at = (position: number, name: Finding['class']): Finding => ({
-      record_id: R1,
-      position,
-      class: name,
-      harm: null,
-      todo_id: null,
-    });
-    const sorted = blockersFirst([at(3, 'hint'), at(4, 'task_todo'), at(1, 'hint'), at(2, 'task_todo')]);
-    expect(sorted.map((item) => item.position)).toEqual([2, 4, 1, 3]);
-  });
 });
 
 describe('the answers out of bounds', () => {
@@ -200,7 +186,7 @@ describe('the answers out of bounds', () => {
       record: reviewRecord(R1, 1, {}),
       findings: Array.from({ length: MAX_FINDINGS + 1 }, () => finding),
     }));
-    expect(await rejects(readFindings(t.context, t.org, R1))).toBe('unavailable');
+    expect(await rejects(readFindings(t.context, t.org, R1, 'class'))).toBe('unavailable');
     for (const answer of [null, { todos: 'none' }, todosAnswer(Array(51).fill(todoRow(TODO1, 1)), 51)]) {
       t.client.on(`GET /v1/tasks/${TASK}/todos`, () => answer);
       expect(await rejects(readTaskTodos(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');

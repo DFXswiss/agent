@@ -5,18 +5,24 @@
 // every other refusal is passed on.
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { putKnown } from '../../../src/core/subscriptions/newer';
 import {
   asked,
   asOne,
+  LOGOUT,
   NEED_LOADING,
   needIn,
+  type Only,
   orgList,
   OWN_LIST,
   ownList,
   ownSources,
   readById,
   removeById,
+  SAME_LOGIN,
   sealedRecords,
+  writeById,
+  writePrimary,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -303,6 +309,124 @@ describe('the figures of an older hub', () => {
       general: { subscriptions: 'x' },
       fable: 7,
     });
+  });
+});
+
+describe('a write at a hub of any age', () => {
+  const PATH = '/v1/x';
+  const [ID, KIND] = ['/v1/subscriptions/p', '/v1/me/credentials/k'];
+  const compared = { id: 'o', version: 2, sig: 'z' };
+  const put = { record: 'r', expected_version: 1, expected_sig: 's', compared, same_login: true };
+  /** A hub that knows the fields of a write but `unknown`. */
+  const knowing = (unknown: readonly string[]) => {
+    const client = new FakeClient();
+    client.on(`PUT ${PATH}`, (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return 'stored';
+    });
+    const sent = () => client.calls.map((call) => Object.keys(call.body as object));
+    return { client, context: { client } as unknown as RequestsContext, sent };
+  };
+
+  it.each([
+    [[], 1, []],
+    [['compared'], 2, ['compared']],
+    [['compared', 'same_login'], 3, ['compared', 'same_login']],
+  ] as const)('leaves out only what the hub does not know (%j)', async (unknown, asks, left) => {
+    const { context, sent } = knowing(unknown);
+    expect(await putKnown(context, PATH, put)).toBe('stored');
+    expect(sent()).toHaveLength(asks);
+    expect(sent().at(-1)).toEqual(Object.keys(put).filter((field) => !(left as readonly string[]).includes(field)));
+  });
+
+  it.each([
+    [[], 1, ['compared', 'expected_sig', 'same_login']],
+    [['same_login'], 2, ['compared', 'expected_sig']],
+    [['same_login', 'compared'], 3, ['expected_sig']],
+  ] as const)('by the ID still compares what the hub knows, without the fields %j', async (unknown, asks, known) => {
+    const client = new FakeClient();
+    client.on('PUT /v1/subscriptions/p', (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await writeById(context, 'p', { record: 'r' }, true, { version: 1, sig: 's', compared });
+    expect(client.calls).toHaveLength(asks);
+    expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
+  });
+
+  it.each([
+    [[], 1, ['expected_sig', 'logout']],
+    [['logout'], 2, ['expected_sig']],
+  ] as const)('is told that the own login ended, where it knows the word (%j)', async (unknown, asks, known) => {
+    const client = new FakeClient();
+    client.on('PUT /v1/me/credentials/claude_subscription', (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await writePrimary(context, 'claude_subscription', { record: 'r' }, 's', LOGOUT);
+    expect(client.calls).toHaveLength(asks);
+    expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
+  });
+
+  const seen: Only = { version: 1, sig: 's' };
+  const written = { record: 'r', expected_version: 1 };
+  type Write = (context: RequestsContext) => Promise<void>;
+  const guarded: [string, string, Write, number][] = [
+    ['the ID with every field', ID, (at) => writeById(at, 'p', written, true, { ...seen, compared }), 3],
+    ['the ID with the signature alone', ID, (at) => writeById(at, 'p', written, false, seen), 1],
+    ['the kind for the words', KIND, (at) => writePrimary(at, 'k', written, 's', SAME_LOGIN), 2],
+    ['the kind for a logout', KIND, (at) => writePrimary(at, 'k', written, 's', LOGOUT), 2],
+  ];
+  it.each(guarded)('never replaces a record created again meanwhile: by %s', async (_what, path, write, asks) => {
+    // the hub knows none of the fields; after its first refusal the record is another login of the same version
+    let held = { version: 1, record: 'opened' };
+    const client = new FakeClient();
+    client.on(`PUT ${path}`, (body) => {
+      const sent = body as { record: string; expected_version: number };
+      if (['expected_sig', 'compared', 'same_login', 'logout'].some((field) => field in sent)) {
+        held = { version: 1, record: 'created again' };
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      }
+      if (sent.expected_version === held.version) held = { version: 2, record: sent.record };
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await expect(write(context)).rejects.toMatchObject({ code: 'signature_hub_outdated' });
+    expect(held).toEqual({ version: 1, record: 'created again' });
+    expect(client.calls.map((call) => (call.body as { expected_sig?: string }).expected_sig)).toEqual(
+      Array(asks).fill('s'),
+    );
+  });
+
+  it('is asked once without such a field, and every other refusal stands', async () => {
+    const plain = knowing(['compared', 'expected_sig']);
+    await putKnown(plain.context, PATH, { record: 'r', expected_version: 1 });
+    expect(plain.sent()).toHaveLength(1);
+    // a write that names no signature replaces no stored record: its refusal is the hub's own
+    const first = knowing(['record']);
+    await expect(putKnown(first.context, PATH, { record: 'r', expected_version: 0 })).rejects.toMatchObject({
+      code: 'request_invalid',
+    });
+    const errors = [
+      new HubError('version_conflict', 409),
+      new HubError('request_invalid', 400),
+      new HubError('request_invalid', 400, { pointers: ['/record'] }),
+      new HubError('request_invalid', 400, { pointers: ['', '/record'] }),
+      new TypeError('offline'),
+    ];
+    for (const error of errors) {
+      const { client, context, sent } = knowing([]);
+      client.on(`PUT ${PATH}`, () => {
+        throw error;
+      });
+      await expect(putKnown(context, PATH, put)).rejects.toBe(error);
+      expect(sent()).toHaveLength(1);
+    }
   });
 });
 

@@ -18,6 +18,8 @@ from agent_runner.loki.executors import query
 from agent_runner.loki.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
+from agent_runner.subscription_kinds import BY_KIND
+from tests.platform.kind_cases import each_kind
 
 from ..credentials.kit import Env, kit_env
 from .kit import PARAMS, RESULT, OpEnv, add_session, operation, operation_context, serve, session
@@ -309,3 +311,10 @@ def test_the_device_knows_no_login_and_no_log_store() -> None:
         source = inspect.getsource(module)
         assert "loki/api" not in source
         assert "password" not in source.lower()
+
+
+@each_kind()
+def test_the_refusals_name_every_permitted_provider(subscription_kind: str) -> None:
+    name = BY_KIND[subscription_kind].company
+    assert name in access.NOT_PERMITTED
+    assert name in access.TASK_NOT_PERMITTED

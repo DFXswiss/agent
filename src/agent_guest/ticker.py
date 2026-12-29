@@ -174,8 +174,13 @@ class Ticker:
             self._jobs[key] = entry
             self._push(key, entry)
             if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
-                self._thread.start()
+                thread = threading.Thread(target=self._run, name=self.name, daemon=True)
+                try:
+                    thread.start()
+                except BaseException:
+                    del self._jobs[key]  # the caller gets the error; the next job tries a thread again
+                    raise
+                self._thread = thread
             self._poke()
 
     def wake(self, key: Hashable) -> None:

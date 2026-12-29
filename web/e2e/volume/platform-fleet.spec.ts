@@ -11,9 +11,11 @@ export const COVERS = [
   'route:/platform/fleet/all',
   'route:/platform/fleet/:device',
   'route:/platform/fleet/:device/vms',
+  'route:/platform/fleet/:device/orgs',
   'route:/platform/fleet/work-starts',
   'list:platform.fleet',
   'list:platform.fleet.vms',
+  'list:platform.fleet.orgs',
   'list:platform.fleet.work-starts',
 ];
 
@@ -108,5 +110,13 @@ test('route:/platform/fleet/:device', async ({ volume }, info) => {
     ready: (current) => current.getByTestId('platform-fleet.vm').first(),
     primary: (current) => current.getByTestId('calm.filter.search'),
     also: ['list:platform.fleet.vms'],
+  });
+  // the organizations of the device that serves some (`fleet_device_orgs` of the data set): the volume org's own
+  await openView(volume, info, {
+    id: 'route:/platform/fleet/:device/orgs',
+    path: `/platform/fleet/${volume.data.device}/orgs`,
+    ready: (current) => current.getByTestId('platform-fleet.org-row').first(),
+    primary: (current) => current.getByTestId('calm.filter.search'),
+    also: ['list:platform.fleet.orgs'],
   });
 });

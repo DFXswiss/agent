@@ -3,9 +3,8 @@ section 6), shared by `test_program_login_timing.py` (the login, the record and 
 `test_program_login_store_timing.py` (the routes that store the second program's subscription) and
 `test_program_login_decide_timing.py` (the routes that decide again for a pinned session). Each of the two route tests
 builds the whole session volume of `tests/platform/hub/models/test_program_limits_timing.py` (`volume`) in a database
-of its own, so each stands in a file of its own: one part of the job `timing` holds each within its time
-(`scripts/affected_tests.py`, `TIMING_SECONDS`). The volume is an estimate of production's: no production row was
-read."""
+of its own, so each stands in a file of its own, which fits a run of its own. The volume is an estimate of
+production's: no production row was read."""
 
 from __future__ import annotations
 

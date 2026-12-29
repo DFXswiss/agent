@@ -23,7 +23,7 @@ import pytest
 
 from agent_guest.gateway_credentials import parse_credential
 from agent_guest.relay_grant import Grant, credential_body
-from agent_hub.agents import combinations, programs, relay
+from agent_hub.agents import combinations, programs, relay, retirement
 from agent_hub.agents.combinations import ALLOWED, CLAUDE_CODE, PROGRAM_FAMILIES, PROGRAMS, Combination
 from agent_hub.config import CatalogInvalid, parse_model_catalog
 from agent_hub.errors import HubError
@@ -52,6 +52,13 @@ FIRST_MODEL = CATALOG["access"]["api_key"]["allowed"][0]
 PARSED = parse_model_catalog(CATALOG)
 RELEASED_CATALOG = Path(__file__).resolve().parents[4] / "contracts" / "model-catalog.example.json"
 """The catalog the release ships as the hub's (`docs/platform/runbooks/model-removal.md`)."""
+
+
+@pytest.fixture(autouse=True)
+def day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A day on which one access of the second program refused `gpt-5.2-codex` and the other still ran it: the rule per
+    access kind; what holds once a model ended for both is `test_retired.py`."""
+    monkeypatch.setattr(retirement, "today", lambda: "2026-06-01")
 
 
 def test_one_table_per_family_and_per_program() -> None:

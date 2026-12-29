@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The session's device names the facts of a run it re-runs, so the hub can decide which run beside those of the task's own pull requests a session re-runs."}

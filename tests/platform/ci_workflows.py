@@ -341,11 +341,11 @@ WORKFLOWS: dict[str, dict[str, str]] = {
         "digest": "1cb0e25a439f9a91",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
-    "platform-runner.yml": {**SUITE, "digest": "af6478fba7e7c8f4"},
+    "platform-runner.yml": {**SUITE, "digest": "0a5335d7701b8b7f"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "1947ff1e3026ad83"},
     "platform-web.yml": {**SUITE, "digest": "bef5403e4d5dc3f9"},
-    "test.yml": {**SUITE, "digest": "5a60b069240cb41d"},
+    "test.yml": {**SUITE, "digest": "d16eacdce406b10b"},
 }
 
 # The checks of the platform CI (.agent/ci.json, run by the CI controller of agent.dfx.swiss) are no GitHub Actions

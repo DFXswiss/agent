@@ -170,8 +170,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   // default workgroup is named like its organization (#334)
   const adaDefault = 'Privat Ada Lovelace · Privat Ada Lovelace';
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText(['Privat Ada Lovelace', 'Research', 'Privat Ada Lovelace']);
-  // the card table has exactly the prototype's cells: the owner is a column of Home's lists only (`owner` of
-  // TaskCardTable, #1608)
+  // the card table has exactly the prototype's cells (`TaskCardTable`, #1608): no owner
   await expect(rows.getByTestId('tasks.row.owner')).toHaveCount(0);
   // the filter card of the DFX Work design (#1608): Ada's readable workgroups (the route's organization first), then
   // Bob's own; never "Secret"; the organizations behind "More filters and counts"

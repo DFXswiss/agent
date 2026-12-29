@@ -407,6 +407,34 @@ def test_a_program_that_ends_although_its_page_failed_is_checked_like_the_automa
     assert choices == ([not named] if stored else [])
 
 
+@pytest.mark.parametrize("named", [True, False])
+def test_a_login_the_automation_never_ran_for_is_the_persons_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """No mailbox or no automation on the device (`disabled`): the person alone confirms, with the account that person
+    chooses, so neither the named address nor the record's account decides."""
+    choices: list[bool] = []
+
+    async def nothing(*_args: Any) -> None:
+        return None
+
+    async def store(*_args: Any, same_account: bool, **_options: Any) -> int:
+        choices.append(same_account)
+        return 1
+
+    monkeypatch.setattr(program_login, "_plan", nothing)
+    monkeypatch.setattr(program_records, "store_login", store)
+    token = jwt({"exp": EXP, "https://api.openai.com/profile": {"email": "other@example.test"}})
+    body: dict[str, Any] = {"kind": "openai_subscription", "mode": "automatic", "extended": True}
+    if named:
+        body["email"] = "team@example.test"
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens(access_token=token)), body)
+    run(flow)
+    asked = {"step": "authorize", "url": URL, "user_code": CODE, "automation": "failed", "reason": "disabled"}
+    assert flow.answers == [(asked, False), ({"step": "done"}, True)]
+    assert choices == [False]
+
+
 @pytest.mark.parametrize(
     "body",
     [

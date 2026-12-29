@@ -1,11 +1,15 @@
 """The verdict on the rows of the heavy runs a pull request touches, read from the run that judged them (ADR-3478).
 
-The light workflow of `WORKFLOWS` judges the rows (`scripts/list_checks.py --rows`), shows the result as the commit
-status `checks.HEAVY_ROWS` and names the same result in an annotation of that title on its own job. The hub decides by
-the annotation alone. A commit status says neither which run posted it nor from which commit: whoever may write
-statuses could post one, and a run of an older commit could answer for this one. A check run belongs to exactly one
-commit and one workflow run, GitHub gives an annotation only to the run it names, and both are read for the head the
-facts are built for. So the result counts only from a job of the light workflow of exactly this head.
+The light workflow `WORKFLOW` judges the rows (`scripts/list_checks.py --rows`), names the result in an annotation of
+the title `checks.HEAVY_ROWS` on its own job `JOB` and shows a final one as the commit status of that name. While a run
+is open it posts no status, so only the annotation says so. The hub decides by the annotation alone. A commit status
+says neither which run posted it nor from which commit: whoever may write statuses could post one, and a run of an older
+commit could answer for this one. A check run belongs to exactly one commit and one workflow run, GitHub gives an
+annotation only to the run it names, and both are read for the head the facts are built for. So the result counts only
+from a job of the light workflow of exactly this head.
+
+Which repository owes the verdict is the organization's setting (`agent_hub.automerge.mergerules`, `verified_rows`),
+never a constant here: this module knows only the form in which any repository names it.
 
 A re-run of only the failed jobs lists a job that passed before as a copy: a new check run with a higher ID, in the
 check suite of the same workflow run, with the start time of the original and, by public reports, without its
@@ -13,20 +17,32 @@ annotations. So where the last job passed and names no verdict, the hub reads it
 attempts of the same run (`_original`), never from another run, another head or a job that ran anew.
 
 The last job is the one that started last, not the one with the highest ID: with two workflow runs at one head a copy
-of the first has the highest ID, while the second judged the rows later (`_attempts`). Should a copy ever get a start of
-its own, its green verdict does not stand against a red one another run gave since its original (`_disputed`).
+of the first has the highest ID, while the second judged the rows later (`_attempts`). Where the order is not certain,
+a green verdict counts only while no other run says anything else (`_disputed`): another run whose job started in the
+same second, or, should a copy ever get a start of its own, one that judged the rows since the copy's original.
+
+GitHub answers the check runs and the workflow runs of a head one after the other, so the first list may lack what the
+second already names. Every run of the light workflow at the head has to be over and has to have its job among the
+check runs read; where one is missing, the hub asks once more for all attempts and believes only a list that holds
+every job it saw before (`_ran`).
 
 `state` answers in one of these words:
 
 - `success`: every such job ended, and every annotation of the title of the last one, or of its original, is a
   notice;
-- `failure`: one of them is a warning (a row is missing, red or old) or an error (the script could not judge);
+- `failure`: one of them is an error: every run the change owes has its row, and one failed and is not ignored or an
+  entry is not valid; or the script could not judge;
+- `open` (`checks.OPEN`): none is an error, and one is a warning: a run has no row yet, so it is due or still runs. That
+  is no red (ADR-3478, amendment of 2026-12-28 on open runs), but it holds Ready and the merge, and the job for the runs
+  follows. A branch whose script is older than that rule names a failed run by a warning too, so its head is `open`;
 - `pending` (`UNJUDGED`): nobody has judged the rows of this head yet, or the hub could not read the result. A missing
-  result is no proof that nothing is missing, so it holds Ready and Review 2 like a check that runs;
-- None: this head owes no such result. That is another repository, a branch of a fork, where the hub starts no checks, a
-  release branch (its release gate reads the rows), and a branch so old that its own workflow does not have the check
-  yet. There a commit status of that name still counts as it stands (`rules.checks.rows_of`): `DFXswiss/front-api`
-  posts one without an annotation, so the hub cannot tell which run it comes from.
+  result is no proof that nothing is missing, so it holds Ready and Review 2 like a check that runs. A new run of the
+  light workflow ends it, also where the order stays uncertain;
+- None: this head owes no such result. That is a repository the setting does not name, a head of a fork without a run
+  of the light workflow, where the hub starts no checks, a release branch (its release gate reads the rows), and a
+  branch so old that its own workflow does not have the check yet. There a commit status of that name still counts as
+  it stands (`rules.checks.rows_of`): `DFXswiss/front-api` posts one without an annotation, so the hub cannot tell which
+  run it comes from.
 
 The annotations of an ended check run never change, so the build asks for them once (`hubfacts.SETTLED`), in the
 background and never in a request.
@@ -43,30 +59,39 @@ from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.operations.releases import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubAppError
 
-WORKFLOWS: Final[Mapping[str, tuple[str, str]]] = {
-    "dfxswiss/agent": (".github/workflows/platform-pr-check.yml", "platform tests"),
-}
-"""The light workflow that judges the rows and the name of its job, by the repository in lower case; a test holds both
-to the workflow file."""
+WORKFLOW: Final = ".github/workflows/platform-pr-check.yml"
+JOB: Final = "platform tests"
+"""The light workflow that judges the rows and the name of its job, the same in every repository; a test holds both to
+the workflow file of this one."""
 UNJUDGED = "pending"
+IDLE = frozenset({"cancelled", "skipped", "startup_failure", "action_required", "stale"})
+"""How a workflow run ends that may never have had a job: it judged nothing, so none is missing."""
 
 
-def owes(repo: str, pull: Mapping[str, Any]) -> bool:
-    """Whether a head of this pull request owes the verdict (module docstring): the repository has the check, and the
-    branch is one of its own but no release branch."""
+def owes(repo: str, pull: Mapping[str, Any], *, asked: bool) -> bool:
+    """Whether a head of this pull request owes the verdict (module docstring): the setting asks the repository for it
+    (`asked`), and the branch is no release branch of its own. A fork's head owes it once the light workflow ran there
+    (`state`): no commit status would say that its runs are open."""
     head = pull.get("head")
-    if repo.lower() not in WORKFLOWS or not isinstance(head, Mapping):
+    if not asked or not isinstance(head, Mapping):
         return False
-    source, ref = head.get("repo"), head.get("ref")
+    ref = head.get("ref")
+    if not _own(repo, head):
+        return True
+    return isinstance(ref, str) and ref.casefold() not in {branch.casefold() for branch in RELEASE_HEADS}
+
+
+def _own(repo: str, head: Mapping[str, Any]) -> bool:
+    """The head is a branch of the repository itself, not of a fork."""
+    source = head.get("repo")
     name = source.get("full_name") if isinstance(source, Mapping) else None
-    own = isinstance(name, str) and name.lower() == repo.lower()
-    return own and isinstance(ref, str) and ref.casefold() not in {branch.casefold() for branch in RELEASE_HEADS}
+    return isinstance(name, str) and name.lower() == repo.lower()
 
 
-async def _older(read: Any, repo: str, path: str, head: str) -> bool:
+async def _older(read: Any, repo: str, head: str) -> bool:
     """The workflow of the head does not have the check yet; False when it does not read."""
     try:
-        text = await read.file(repo, path, head)
+        text = await read.file(repo, WORKFLOW, head)
     except GitHubAppError as error:
         if is_holding(error):
             raise
@@ -83,7 +108,9 @@ def _said(found: object) -> str | None:
     ]
     if not levels:
         return None
-    return "success" if all(level == "notice" for level in levels) else "failure"
+    if all(level == "notice" for level in levels):
+        return "success"
+    return "failure" if "failure" in levels else checks.OPEN
 
 
 class Attempt(NamedTuple):
@@ -95,11 +122,22 @@ class Attempt(NamedTuple):
     passed: bool
 
 
-async def _attempts(read: Any, repo: str, head: str, job: str, suites: Collection[int]) -> list[Attempt]:
+def _attempt(run: object) -> Attempt | None:
+    """One entry of GitHub's list as an attempt; None for one out of form."""
+    suite = run.get("check_suite") if isinstance(run, Mapping) else None
+    if not isinstance(run, Mapping) or not isinstance(suite, Mapping):
+        return None
+    started, ident, of = run.get("started_at"), run.get("id"), suite.get("id")
+    if not isinstance(started, str) or type(ident) is not int or type(of) is not int:
+        return None
+    return Attempt(started, ident, of, run.get("conclusion") == "success")
+
+
+async def _attempts(read: Any, repo: str, head: str, suites: Collection[int]) -> list[Attempt]:
     """The ended attempts of the job in the workflow runs of `suites`, the last started first and the ID as tie-break;
     none where GitHub does not tell them all with their start. The query names the status, so GitHub answers it and
     never the mirror of a draft, which holds no start times."""
-    query = {"check_name": job, "filter": "all", "status": "completed"}
+    query = {"check_name": JOB, "filter": "all", "status": "completed"}
     try:
         listed = await read.items(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs", params=query)
     except GitHubAppError as error:
@@ -108,14 +146,23 @@ async def _attempts(read: Any, repo: str, head: str, job: str, suites: Collectio
         return []
     found = []
     for run in listed:
-        suite: Any = (run.get("check_suite") or {}).get("id")
-        if run.get("name") != job or suite not in suites:
-            continue
-        started, ident = run.get("started_at"), run.get("id")
-        if not isinstance(started, str) or not isinstance(ident, int):
+        one = _attempt(run)
+        if one is None:
             return []
-        found.append(Attempt(started, ident, suite, run.get("conclusion") == "success"))
+        if one.suite in suites and run.get("name") == JOB:
+            found.append(one)
     return sorted(found, reverse=True)
+
+
+async def _ran(
+    read: Any, repo: str, head: str, jobs: Sequence[Mapping[str, Any]], light: Sequence[Mapping[str, Any]]
+) -> list[Attempt]:
+    """`_attempts` of the runs `light`; none where the list lacks one of `jobs`, which an earlier list named, or every
+    job of a run that worked (`IDLE`): then the lists do not say what ran last."""
+    found = await _attempts(read, repo, head, {run["suite"] for run in light})
+    seen, told = {(run["suite"], run["id"]) for run in jobs}, {(one.suite, one.ident) for one in found}
+    worked = {run["suite"] for run in light if run["conclusion"] not in IDLE}
+    return found if seen <= told and worked <= {one.suite for one in found} else []
 
 
 async def _original(read: Any, repo: str, attempts: Sequence[Attempt], copy: Attempt) -> str | None:
@@ -135,33 +182,40 @@ async def _original(read: Any, repo: str, attempts: Sequence[Attempt], copy: Att
 
 
 async def _disputed(read: Any, repo: str, attempts: Sequence[Attempt], last: Attempt) -> bool:
-    """Whether the green `last` may be a copy that got a start of its own, while another workflow run judged the rows
-    since its original and did not find them complete. GitHub does not document that a copy keeps the start; where it
-    did not, an old verdict would look like the last one. A run started anew has no earlier attempt and is never one."""
-    before = [
-        one.started
+    """Whether another workflow run may have judged the rows after the green `last` and does not say that they are
+    complete: one whose job started no earlier than `last`, or than a passed attempt before it in the same run, since
+    `last` may be a copy of that one. GitHub does not document that a copy keeps the start; where it did not, an old
+    verdict would look like the last one."""
+    since = min(
+        [last.started]
+        + [one.started for one in attempts if one.suite == last.suite and one.ident < last.ident and one.passed]
+    )
+    passed = {(one.suite, one.started): one.ident for one in attempts if one.passed}  # the last named: the original
+    others = [
+        one
         for one in attempts
-        if one.suite == last.suite and one.ident < last.ident and one.started != last.started and one.passed
+        if one.suite != last.suite
+        and one.started >= since
+        and not (one.passed and one.ident != passed[one.suite, one.started])  # a copy, for which its original speaks
     ]
-    since = [one for one in attempts if before and one.suite != last.suite and one.started >= min(before)]
-    if len(since) > coordinator_checks.READS:
+    if len(others) > coordinator_checks.READS:
         return True
-    for one in since:
-        notes = await coordinator_checks.annotations_of(read, repo, one.ident)
-        if not isinstance(notes, list) or _said(notes) == "failure":
+    for one in others:
+        if _said(await coordinator_checks.annotations_of(read, repo, one.ident)) != "success":
             return True
     return False
 
 
 async def _judged(
-    read: Any, repo: str, head: str, jobs: Sequence[Mapping[str, Any]], suites: Collection[int]
+    read: Any, repo: str, head: str, jobs: Sequence[Mapping[str, Any]], light: Sequence[Mapping[str, Any]]
 ) -> str | None:
-    """The verdict of the last of the ended `jobs`, one of each workflow run of the head (module docstring)."""
-    path, job = WORKFLOWS[repo.lower()]
+    """The verdict of the last job of the ended runs `light` of the head (module docstring); `jobs` the latest one of
+    each run as the list of the head's check runs named them."""
     attempts: list[Attempt] = []
-    ident, passed = int(jobs[0]["id"]), jobs[0]["conclusion"] == "success"
-    if len(jobs) > 1:  # several runs at this head: a copy has the highest ID and did not run last
-        attempts = await _attempts(read, repo, head, job, suites)
+    if len(jobs) == 1 and len(light) == 1:
+        ident, passed = int(jobs[0]["id"]), jobs[0]["conclusion"] == "success"
+    else:  # a copy has the highest ID and did not run last, and a run without its job came after the list
+        attempts = await _ran(read, repo, head, jobs, light)
         if not attempts:
             return UNJUDGED
         ident, passed = attempts[0].ident, attempts[0].passed
@@ -170,12 +224,12 @@ async def _judged(
     # a job that failed before the check says nothing about the rows; one that passed always names them, but where the
     # branch is older than the check or the job is a copy
     if said is None and isinstance(found, list) and passed:
-        if await _older(read, repo, path, head):
+        if await _older(read, repo, head):
             return None
-        attempts = attempts or await _attempts(read, repo, head, job, suites)
+        attempts = attempts or await _ran(read, repo, head, jobs, light)
         copy = next((one for one in attempts if one.ident == ident), None)
         said = None if copy is None else await _original(read, repo, attempts, copy)
-    if said == "success" and len(jobs) > 1 and await _disputed(read, repo, attempts, attempts[0]):
+    if said == "success" and attempts and await _disputed(read, repo, attempts, attempts[0]):
         return UNJUDGED
     return said or UNJUDGED
 
@@ -186,20 +240,26 @@ async def state(
     pull: Mapping[str, Any],
     head: str,
     *,
+    asked: bool,
     head_runs: Sequence[Mapping[str, Any]] | None,
     runs: Sequence[Mapping[str, Any]] | None,
 ) -> str | None:
-    """The verdict on the rows of `head` (module docstring), from its check runs `head_runs` and its workflow `runs`,
-    each None when it did not read."""
-    if not owes(repo, pull):
+    """The verdict on the rows of `head` (module docstring), from its check runs `head_runs` and then its own workflow
+    `runs`, never those of a merge commit, each None when it did not read; `asked` whether the organization's setting
+    asks the repository for it (`mergerules.verified_rows`)."""
+    if not owes(repo, pull, asked=asked):
         return None
     if head_runs is None or runs is None:
         return UNJUDGED
-    path, job = WORKFLOWS[repo.lower()]
-    suites = {run["suite"] for run in runs if run["path"] == path and run["suite"] is not None}
-    jobs = [
-        run for run in head_runs if run["name"] == job and run.get("suite") in suites and isinstance(run.get("id"), int)
-    ]
-    if not jobs or any(run["status"] != "completed" for run in jobs):
+    light = [run for run in runs if run["path"] == WORKFLOW]
+    if not light and not _own(repo, pull["head"]):
+        return None
+    if not light or any(run["status"] != "completed" or run["suite"] is None for run in light):
         return UNJUDGED
-    return await _judged(read, repo, head, jobs, suites)
+    suites = {run["suite"] for run in light}
+    jobs = [
+        run for run in head_runs if run["name"] == JOB and run.get("suite") in suites and isinstance(run.get("id"), int)
+    ]
+    if any(run["status"] != "completed" for run in jobs):
+        return UNJUDGED
+    return await _judged(read, repo, head, jobs, light)

@@ -714,6 +714,65 @@ def test_the_windows_of_a_lost_lazy_row_are_forgotten(hub_pool: ConnectionPool[A
     assert second != first
 
 
+def _repeat_counts(pool: ConnectionPool[Any], actor: UUID) -> list[int]:
+    """The repeat counts of the `audit.repeat` rows of `actor`, in the chain or waiting for their place."""
+    with pool.connection() as connection:
+        found = connection.execute(
+            "SELECT (detail->>'repeats')::int FROM hub.audit WHERE action = 'audit.repeat' AND actor_id = %s"
+            " UNION ALL SELECT (detail->>'repeats')::int FROM hub.audit_read_wait"
+            " WHERE action = 'audit.repeat' AND actor_id = %s AND chained_seq IS NULL",
+            (actor, actor),
+        ).fetchall()
+    return sorted(int(count) for (count,) in found)
+
+
+@pytest.mark.parametrize("waits", [False, True], ids=["chain", "waiting"])
+@pytest.mark.parametrize("path", ["sweep", "eviction", "final"])
+def test_no_repeat_row_names_a_lazy_first_row_that_is_not_there(
+    hub_pool: ConnectionPool[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    waits: bool,
+) -> None:
+    """PR-3797 finding B: a lazy first row lost in a crash of the database, whose `seq` or waiting `id` another row
+    took, before the flushing thread of the orders found it missing. The transaction that writes the repeats checks the
+    first row itself (`ReadLog._lost`) and drops the repeats of that window, named in the log, on the sweep, for a
+    window ended early beyond `max_keys` and in the final flush of a stop; appended to the chain or stored to wait for
+    their place (`_store_repeats`). The repeats of a first row that is there are written."""
+    if waits:  # the audit lock is found held: the first rows and the repeat rows wait for their place
+        monkeypatch.setattr(readlog, "try_append_audits", lambda _connection, _rows: None)
+    now = [0.0]
+    log = ReadLog(hub_pool, monotonic=lambda: now[0], clock=lambda: FIXED_NOW, max_keys=1 if path == "eviction" else 9)
+    lost, kept = uuid7(), uuid7()
+    rows = {
+        actor: AuditRow(at=FIXED_NOW, actor_kind="user", actor_id=actor, action="read.org", result="ok")
+        for actor in (lost, kept)
+    }
+    first = log.admit(rows[lost], lazy=True).row
+    assert first is not None
+    assert log.repeated(rows[lost], lazy=True) is not None
+    [window] = log._open.values()
+    # another row has the lost row's place now: the same `seq` with another hash, the same waiting `id` of another actor
+    window.lazy = readlog.Stored(seq=first.seq, hash="0" * 64, waiting=first.waiting, at=first.at, actor=uuid7())
+    log.admit(rows[kept], lazy=True)  # beyond `max_keys` it ends the lost row's window early
+    assert log.repeated(rows[kept], lazy=True) is not None
+    if path == "sweep":
+        now[0] = log.window
+        log.flush(all_windows=False)
+    elif path == "eviction":
+        assert len(log._ended) == 1
+        log.flush(all_windows=False)
+        assert _repeat_counts(hub_pool, lost) == []
+        log.flush(final=True)
+    else:
+        log.flush(final=True)
+    assert _repeat_counts(hub_pool, lost) == []
+    assert _repeat_counts(hub_pool, kept) == [1]
+    assert "the repeats of their windows are dropped" in caplog.text
+    assert log.pending() == 0
+
+
 def test_a_repeated_read_over_http_takes_no_worker_thread(reads: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     client, org = reads.browser(), uuid7()
     assert client.get(f"/v1/test/orgs/{org}").status_code == 200

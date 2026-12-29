@@ -57,8 +57,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # auto-merge class a review confirms in `review_record` (14); the notes about a pull request (15); the query
         # `follows` of the core reviews (16); what a read of
         # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
-        # facts (19)
-        "api": 19,
+        # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20)
+        "api": 20,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -98,6 +98,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "usage_unknown": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
+        "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
     },
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
@@ -148,6 +149,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "start_failed",
             "runner_restarted",
         ],
+        "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     },
 }
 EMPTY_SECTIONS["subscriptions"]["family_elected"] = True  # the elected device reads both programs (ADR-1027)
@@ -193,7 +195,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 19,
+        "api": 20,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -246,7 +248,14 @@ def test_the_limits_name_the_flags_of_the_local_ci_record_as_the_hub_runs_it(
 
 
 @pytest.mark.parametrize(
-    "switch", [features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE]
+    "switch",
+    [
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_PAGE_LINK,
+    ],
 )
 def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Fleet, switch: str) -> None:
     """pull-request-records.md: each switch the session rules are stated by is false while it alone is off, and the
@@ -261,7 +270,13 @@ def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Flee
         limits = fleet.client(device).get("/v1/device/state").json()["limits"]
     finally:
         app_state.hub = original
-    named = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
+    named = (
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_PAGE_LINK,
+    )
     assert {name: limits[name] for name in named} == {name: name != switch for name in named}
 
 
@@ -419,6 +434,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "report_vm_purpose": True,
         "report_vm_assignment": True,
         "report_job_disk": True,
+        "transition_resets": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says

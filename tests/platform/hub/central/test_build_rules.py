@@ -20,7 +20,7 @@ from agent_hub.errors import HubError
 from agent_hub.platform import cli
 from agent_runner import vm_size as runner_sizes
 from agent_runner.crypto.centralsecrets import buildrule as executor_rule
-from tests.platform.hub.conftest import root_private_key
+from tests.platform.hub.conftest import root_private_key, switched_off
 from tests.platform.hub.credentials.support import Desk
 
 from .test_central import root_public
@@ -254,6 +254,17 @@ def test_the_routes_of_the_operator(desk: Desk) -> None:
     assert refused.json()["reason"] == buildrule.BRANCH_PRODUCTION
     removed = desk.hub.root.post("/v1/platform/build-rules", json={"item": signed(None, version=2)})
     assert removed.json()["result"] == "stored"
+    listing = desk.hub.root.get("/v1/platform/build-rules").json()
+    assert [item["version"] for item in listing["rules"]] == [2]
+
+
+@switched_off
+def test_the_rules_are_kept_and_listed_while_the_hub_orders_no_build(desk: Desk) -> None:
+    """The switch `central_builds` guards the orders alone: a rule is stored, replaced and listed whatever it says."""
+    _task(desk)
+    for version in (1, 2):
+        answer = desk.hub.root.post("/v1/platform/build-rules", json={"item": signed(version=version)})
+        assert answer.json() == {"id": RULE_ID, "version": version, "result": "stored"}
     listing = desk.hub.root.get("/v1/platform/build-rules").json()
     assert [item["version"] for item in listing["rules"]] == [2]
 

@@ -10,8 +10,6 @@
 //   shows a row in the wrong place and never skips one.
 // - Reading on loads the next page of the list that holds the cut-off (the binding list) until at least one page more
 //   of merged rows is shown or no list has a further page.
-// - A page that shows only the first tasks of the organization merges nothing: it names the organization's one list
-//   (`orgScope`) in the place of the workgroups.
 // - The title search runs in the browser over the merged rows, because titles are encrypted; so do the GitHub
 //   organisation and repository of a captured task (sealed in its `task.meta`, ADR-107 section 2). Status, urgency,
 //   person, topic and "My tasks" (the tasks the reader created or is assigned to) are hub filters (the list key,
@@ -37,7 +35,7 @@ export function readableWorkgroups(state: OrgState, user: string): string[] {
 
 export interface OverviewQuery {
   readonly org: string;
-  /** The workgroups to merge (readable ones only, see `readableWorkgroups`), or the one `orgScope`. */
+  /** The workgroups to merge (readable ones only, see `readableWorkgroups`). */
   readonly wgs: readonly string[];
   /** The hub filters as a list key (`filters.ts`: the state alone, or with the ticket fields and "My tasks"; null:
    * every task). */

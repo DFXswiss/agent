@@ -41,6 +41,9 @@ from tests.platform.hub.scheduler.test_reach import (
 )
 from tests.platform.hub.tasks.support import Desk
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
+
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 """The switches with `admin_private_accesses` off."""
 JUDGED = pytest.mark.parametrize("walk", [FIRST, SECOND], ids=["first-program", "second-program"], indirect=True)

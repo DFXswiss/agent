@@ -20,8 +20,11 @@ export const COVERS = [
   'list:costs.person.models',
 ];
 
-/** Loaded: the page shows the hub's answer (the headline figures, the full list's count, or its empty line). */
-const MODELS_LOADED = '[data-testid$=".count"], [data-testid="costs.models.none"]';
+/** A full list shows the hub's answer: its count, or its first row while the hub has a further page (the page then
+ *  names no number, `FullListPage`). */
+const LISTED = '[data-testid$=".count"], [data-calm-page="full-list"] li[aria-posinset]';
+/** Loaded: the page shows the hub's answer (the full list, or its empty line). */
+const MODELS_LOADED = `${LISTED}, [data-testid="costs.models.none"]`;
 
 test('route:/o/:org/costs/models', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -43,8 +46,8 @@ test('route:/o/:org/costs/people/:user/models', async ({ volume }, info) => {
   });
 });
 
-/** Loaded: the page shows the hub's answer (the headline figures, or the full list's count). */
-const LOADED = '[data-testid="costs.headline"], [data-testid$=".count"], [data-testid="costs.empty"]';
+/** Loaded: the page shows the hub's answer (the headline figures, the full list, or its empty line). */
+const LOADED = `[data-testid="costs.headline"], ${LISTED}, [data-testid="costs.empty"]`;
 
 test('route:/o/:org/costs', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -78,7 +81,7 @@ test('route:/o/:org/costs/people/:user/tasks', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/costs/people/:user/tasks',
     path: orgPath(volume.data, `/costs/people/${volume.data.founder}/tasks?period=30d`),
-    ready: (page) => page.locator('[data-testid$=".count"], [data-testid="costs.person.none"]').first(),
+    ready: (page) => page.locator(`${LISTED}, [data-testid="costs.person.none"]`).first(),
     primary: (page) => page.getByTestId('costs.period.7d'),
     also: ['list:costs.person.tasks'],
   });

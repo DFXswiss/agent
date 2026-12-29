@@ -1297,6 +1297,20 @@ def _armed(scene: Scene, accepted: datetime) -> set[str]:
     }
 
 
+def test_recover_pending_records_one_batch_a_statement(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each statement records exactly a batch of the hook's pending asks while one is left, none of them twice."""
+    monkeypatch.setattr(store, "BATCH", 2)
+    scene.run()
+    for name in ("one", "two", "three"):
+        _gap(scene, name, reason="failed", asks=1)
+    scene.watch.desk.execute("UPDATE hub.gh_delivery_gap SET ask_pending = true")
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        assert [askstore.recover_pending(connection, HOOK) for _ in range(3)] == [2, 1, 0]
+    recorded = scene.watch.desk.rows("SELECT delivery_id, http_status, outcome FROM hub.gh_redelivery ORDER BY 1")
+    assert recorded == [(name, 0, "unrecorded") for name in ("one", "three", "two")]
+    assert scene.watch.desk.rows("SELECT count(*) FROM hub.gh_delivery_gap WHERE ask_pending") == [(0,)]
+
+
 def test_arm_signature_takes_only_what_is_still_to_arm(scene: Scene) -> None:
     """Sent strictly before the accepted delivery, asked strictly before it, with an attempt, asks left, open."""
     scene.run()

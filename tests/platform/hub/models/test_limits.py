@@ -15,6 +15,8 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents import combinations
+from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -23,6 +25,7 @@ from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
 from agent_hub.scheduler import settings
+from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -43,6 +46,7 @@ from tests.platform.hub.models.test_access import (
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item, usage_body
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import KINDS, each_kind
 
 
 @pytest.fixture(autouse=True)
@@ -118,7 +122,7 @@ def _state(keys: Keys, key: str) -> Limit | None:
 
 def _mine(keys: Keys, record: str, actor: Actor | None = None) -> Json:
     """The record's row of `GET /v1/me/subscriptions` of its owner (default: `writer`)."""
-    response = (actor or keys.bill.scene.writer).browser.get("/v1/me/subscriptions")
+    response = (actor or keys.bill.scene.writer).browser.get("/v1/me/subscriptions", params={"list": "one"})
     assert response.status_code == 200, response.text
     [row] = [item for item in response.json()["subscriptions"] if item["id"] == record]
     return dict(row)
@@ -132,8 +136,10 @@ def _figure(keys: Keys, key: str) -> Json:
     return dict(row)
 
 
-def _picker(keys: Keys, kind: str, model: str = OPUS) -> tuple[bool, str | None, str | None]:
-    """`(available, reason, until)` of one access of a model in `GET /v1/orgs/{org}/models` of `writer`."""
+def _picker(keys: Keys, kind: str, model: str | None = None) -> tuple[bool, str | None, str | None]:
+    """`(available, reason, until)` of one access of a model (default: the one a session of the kind runs) in
+    `GET /v1/orgs/{org}/models` of `writer`."""
+    model = model or FAMILY_DEFAULTS.get(BY_KIND[keys.kind].family) or OPUS
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
     assert response.status_code == 200, response.text
     [entry] = [item for item in response.json()["models"] if item["model_id"] == model]
@@ -141,7 +147,11 @@ def _picker(keys: Keys, kind: str, model: str = OPUS) -> tuple[bool, str | None,
     return found["available"], found["reason"], found["until"]
 
 
-def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_session(keys: Keys) -> None:
+@each_kind()
+def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_session(
+    keys: Keys, subscription_kind: str
+) -> None:
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
     (session, order), (stayer, placed) = _placed(keys), _placed(keys)
@@ -190,7 +200,9 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
     assert (found["reason"], found["until"], found["free"]) == ("used_up", format_time(until), 0.0)
     # one state for the page, the summary, the picker and the decision
     assert _mine(keys, first)["state"] == {"usable": False, "binding": "five_hour", "release": format_time(until)}
-    assert _mine(keys, first)["fable_state"]["usable"] is False
+    # the figure for the model with a week of its own is one of its provider alone
+    fable = _mine(keys, first)["fable_state"]
+    assert fable is None if subscription_kind != KINDS[0] else fable["usable"] is False
     assert _mine(keys, second)["state"]["usable"] is True
     figure = _figure(keys, first)
     assert (figure["state"], figure["figure"]["free_percent"], figure["release"]) == (
@@ -214,11 +226,15 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
     assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE session_id = %s", session) == [(6,)]
 
 
-def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_session(keys: Keys) -> None:
+@each_kind()
+def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_session(
+    keys: Keys, subscription_kind: str
+) -> None:
     """Review 2 of #903: the runner continues a turn a rate limit ended not before the provider's `Retry-After`, so a
     wait longer than the streak window never lets three `429` come together within it, and the access would be left
     only after the next quota reading (every 900 s). Such a wait marks the access used up until it ends at once, and
     the hub decides again for its session; a short wait only counts towards the streak, as before."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     (session, order), (stayer, placed) = _placed(keys), _placed(keys)
@@ -253,10 +269,12 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
     assert [row[0] for row in _held(keys, first)] == ["deferred", "exhausted"]
 
 
-def test_a_retry_after_mark_is_capped_and_ends_at_a_free_reading(keys: Keys) -> None:
+@each_kind()
+def test_a_retry_after_mark_is_capped_and_ends_at_a_free_reading(keys: Keys, subscription_kind: str) -> None:
     """Review 2 of #903: the wait is the untrusted guest's word. A huge `retry_after` marks the subscription used up
     for at most `LONGEST_WAIT` (8 days, the longest limit of a subscription), and a reading that shows the
     subscription free ends that mark at once; a streak mark keeps its probe time over a free reading, as before."""
+    keys.kind = subscription_kind
     meter, reader = keys.bill.meter, keys.bill.scene.writer
     meter.desk.online(meter.low)
     first = _further(keys, reader.id, 20, fetched=_now(keys))
@@ -296,7 +314,9 @@ def test_a_retry_after_mark_is_capped_and_ends_at_a_free_reading(keys: Keys) -> 
     assert _held(keys, second)[-1] == ("exhausted", probe, None)
 
 
-def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Keys) -> None:
+@each_kind()
+def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     session, _order = _placed(keys)
@@ -339,6 +359,7 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     # a session without an order a runner carries out, and one on an access that cannot run out, end nothing
     plain = _session(keys)
     assert meter.usage(plain, keys.device, output_tokens=7) == ("ok", None)
+    keys.kind = KINDS[0]  # a session no subscription is pinned for, on a key
     _settings(keys, "api_key")
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     keys.execute(
@@ -352,7 +373,8 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE status = 'success'") == [(1,)]
 
 
-def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
+@each_kind()
+def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys, subscription_kind: str) -> None:
     """ADR-818 amendment of 2026-12-17: a token that dies before a measuring device reports it and before a session
     older than `GRACE` is refused is hit only by new sessions, each failing within seconds (on 2026-12-16 review
     children exited about 20 s after their start with 0 tokens). Their refusals fell within `GRACE` of their first
@@ -360,9 +382,10 @@ def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> N
     `401`/`403` of a session that ran on no other access before counts at once: it blocks the record, the next session
     is placed elsewhere, and "My subscriptions" asks the owner for a login. A session that moved from another access
     keeps the grace, and so does a `429`; a record written just before the refusal (a renewal race) is not blocked."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer
     keys.bill.meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = keys.own_key(writer.id)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
     _wait(keys, 120)
     # a renewal race: the record is written 10 s before a first placement's refusal - the request may still have
@@ -394,10 +417,12 @@ def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> N
     assert _held(keys, pooled) == [("blocked", None, None)]
 
 
-def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
+@each_kind()
+def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys, subscription_kind: str) -> None:
     """A session that ran on another access before its order may still send a request with that access within
     `GRACE`: its `401` is no fact about the new one (`Observed.before`). A `429` keeps the grace also on a first
     placement."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     _wait(keys, 120)
@@ -455,8 +480,10 @@ def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
     assert orders(("subscription", second, False)) is True
 
 
-def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys) -> None:
+@each_kind()
+def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys, subscription_kind: str) -> None:
     """The guest that reports is untrusted (ADR-052 section 6): a forged refusal cannot take the whole pool away."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second, third = _further(keys, writer, 20), _further(keys, writer, 25), _further(keys, writer, 30)
     session, _order = _placed(keys)
@@ -492,7 +519,9 @@ def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys
     assert _held(keys, third) == []
 
 
-def test_a_blocked_subscription_until_a_new_login(keys: Keys) -> None:
+@each_kind()
+def test_a_blocked_subscription_until_a_new_login(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -549,10 +578,12 @@ def _on_file(keys: Keys) -> str:
     return session
 
 
-def test_an_observation_on_a_token_file_makes_no_limit(keys: Keys) -> None:
+@each_kind()
+def test_an_observation_on_a_token_file_makes_no_limit(keys: Keys, subscription_kind: str) -> None:
     """ADR-538 as amended on 2026-12-27: a token file is no access any more. What the gateway of a session whose order
     still names one observes is kept as an observation and makes no limit, whatever the answer was. An answered request
     (a `usage` item: no runner reports a success as an observation) finds no open streak and leaves no row."""
+    keys.kind = subscription_kind
     _settings(keys, "subscription")
     session = _on_file(keys)
     _wait(keys, 60)
@@ -567,12 +598,16 @@ def test_an_observation_on_a_token_file_makes_no_limit(keys: Keys) -> None:
     assert keys.rows("SELECT count(*) FROM hub.access_limit") == [(0,)]
 
 
-def test_a_refusal_right_after_a_renewal_does_not_block_a_record_of_the_organization(keys: Keys) -> None:
+@each_kind()
+def test_a_refusal_right_after_a_renewal_does_not_block_a_record_of_the_organization(
+    keys: Keys, subscription_kind: str
+) -> None:
     """A renewal revokes the former token at once and makes no new order, so a request that still carried the former
     token is refused under the session's unchanged order, after the grace of that order. A `401`/`403` of a record of
     the organization written within 60 s before the refusal or after it is no fact about the record of now (as for an
     own subscription): it blocks nothing, is kept as an observation and is no act of the session. A `429` counts as
     before, and a refusal of a record written long before it, or of a removed record, blocks it."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record, other = _further(keys, writer, 20), _further(keys, writer, 25)
 
@@ -635,7 +670,7 @@ def _record_reading(keys: Keys, record: str, fetched: datetime, *, unavailable: 
         body: Json = {"owner_id": owner, "unavailable": True, "fetched_at": format_time(fetched)}
     else:
         body = meter.quota_body(owner, window("five_hour", 20, format_time(LATER)), fetched=format_time(fetched))
-    assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+    assert meter.status("quota", {**body, **meter.named, "subscription_id": record}, meter.low) == ("ok", None)
 
 
 def _answered(keys: Keys, session: str, device: Actor, at: datetime | None, record: str | None = None) -> None:
@@ -649,13 +684,15 @@ def _answered(keys: Keys, session: str, device: Actor, at: datetime | None, reco
     assert keys.bill.meter.status("usage", body, device) == ("ok", None)
 
 
-def test_a_block_of_a_record_ends_at_a_reading_that_shows_its_version_works(keys: Keys) -> None:
+@each_kind()
+def test_a_block_of_a_record_ends_at_a_reading_that_shows_its_version_works(keys: Keys, subscription_kind: str) -> None:
     """Measured 2026-12-11 to 2026-12-14: 54 blocks of records of the organization, each from one `401` of a request
     that still carried the token a renewal had just revoked, held for hours while the record had free quota, until a
     person logged in again. A readable reading of the record taken after the block and after its current version was
     written ends the block by itself (`ended_by` `reading`), and the hub places the session without an access on the
     record again. A reading taken before the block, one the usage endpoint refused and one taken before the record's
     last write end nothing."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -695,9 +732,11 @@ def test_a_block_of_a_record_ends_at_a_reading_that_shows_its_version_works(keys
     assert _log(keys, session)[-1][1] == "reading"
 
 
-def test_a_block_of_an_older_version_is_not_ended_by_a_reading(keys: Keys) -> None:
+@each_kind()
+def test_a_block_of_an_older_version_is_not_ended_by_a_reading(keys: Keys, subscription_kind: str) -> None:
     """A block holds only while its record has the version it was made for; a reading taken between the block and a
     new version is about the version the block named and ends nothing: the block's row keeps no end of a reading."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record, _other = _further(keys, writer, 20), _further(keys, writer, 25)
     session, _order = _placed(keys)
@@ -711,12 +750,14 @@ def test_a_block_of_an_older_version_is_not_ended_by_a_reading(keys: Keys) -> No
     assert _state(keys, record) is None  # the new version ended it, without a write
 
 
-def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys) -> None:
+@each_kind()
+def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys, subscription_kind: str) -> None:
     """An answered request (a `usage` item with output tokens and the time of its request) of a session whose order in
     effect at that time named the record, made after the block and after the record's current version was written,
     ends the block (`ended_by` `success`) and the hub decides again with the trigger `observation`. A request made
     before the block, an item without the time of its request, an item of a session the hub never ordered onto the
     record, and a request made after the hub moved the session off the record end nothing."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -756,11 +797,13 @@ def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys) ->
     assert _current(keys, waiting)[1:5] == ("subscription", SHARED, record, None)
 
 
-def test_a_session_still_on_the_record_answers_in_the_push_of_the_block(keys: Keys) -> None:
+@each_kind()
+def test_a_session_still_on_the_record_answers_in_the_push_of_the_block(keys: Keys, subscription_kind: str) -> None:
     """An older runner names no record in its `usage` item: the access the session runs on counts. In one push the
     refusal of one session blocks the record and an answered request of another session still on it ends the block
     (the decision for the sessions on it runs after the push). The request's time is the device's, never later than
     the hub's."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -780,11 +823,13 @@ def test_a_session_still_on_the_record_answers_in_the_push_of_the_block(keys: Ke
     assert _current(keys, other)[1:4] == ("subscription", SHARED, record)
 
 
-def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys: Keys) -> None:
+@each_kind()
+def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys: Keys, subscription_kind: str) -> None:
     """The usage endpoint may answer while the provider refuses the record's model requests: a reading would end
     each block, and the next session placed there would be refused again. A block made within 24 hours after a reading
     ended a block of the same version is confirmed: neither a reading nor an answered request ends it. A block of a new
     version or exactly 24 hours later is not confirmed."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -831,11 +876,13 @@ def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys
     assert _state(keys, record) is None
 
 
-def test_a_stale_token_of_an_older_order_does_not_confirm_a_block(keys: Keys) -> None:
+@each_kind()
+def test_a_stale_token_of_an_older_order_does_not_confirm_a_block(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: a renewal writes a new version; a session that still holds the revoked token is refused
     after the grace (the first block), and a reading ends that block. A second session that runs on an order made
     before that end may still hold the revoked token: its refusal is no fact about the current version, so it makes an
     ordinary block that the next reading ends - only a session placed on the record since the end confirms a block."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record, other = _further(keys, writer, 10), _further(keys, writer, 60)
     first, order = _placed(keys)
@@ -866,10 +913,12 @@ def test_a_stale_token_of_an_older_order_does_not_confirm_a_block(keys: Keys) ->
     assert _state(keys, record) is None
 
 
-def test_an_order_made_at_the_end_of_a_block_confirms_the_next_one(keys: Keys) -> None:
+@each_kind()
+def test_an_order_made_at_the_end_of_a_block_confirms_the_next_one(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: a reading the hub receives at the moment it was taken ends the block then and places the
     session on the record by an order of the same moment. That order is made since the end: the session's refusal
     under it makes a confirmed block that the next reading does not end."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -893,10 +942,12 @@ def test_an_order_made_at_the_end_of_a_block_confirms_the_next_one(keys: Keys) -
     assert _state(keys, record) is not None
 
 
-def test_a_later_block_of_an_older_version_does_not_end_a_probation(keys: Keys) -> None:
+@each_kind()
+def test_a_later_block_of_an_older_version_does_not_end_a_probation(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: the probation of the record's current version is about that version alone. A block of an
     older version that a late report makes after the end does not end it; a later block of the current version holds
     the record `blocked` while it holds, and its own end starts the probation anew."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -914,11 +965,13 @@ def test_a_later_block_of_an_older_version_does_not_end_a_probation(keys: Keys) 
         assert limits.probation(connection, [record], _now(keys)) == {record: ended}
 
 
-def test_forged_answers_cost_a_bounded_number_of_sessions_per_version(keys: Keys) -> None:
+@each_kind()
+def test_forged_answers_cost_a_bounded_number_of_sessions_per_version(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: an answered request is the untrusted guest's word. A forged answer that ends a real block
     puts the record on probation as an end by a reading does: one session tries it, and its refusal makes a block that
     is confirmed - neither a further forged answer nor a reading ends it, the other sessions are never placed on the
     record, and only a new version ends the block."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -948,12 +1001,14 @@ def test_forged_answers_cost_a_bounded_number_of_sessions_per_version(keys: Keys
     assert _state(keys, record) is None
 
 
-def test_a_record_on_probation_takes_one_session_at_a_time(keys: Keys) -> None:
+@each_kind()
+def test_a_record_on_probation_takes_one_session_at_a_time(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: a reading that ends a block decides again for every session it may serve, so several could
     be placed on a record whose model requests the provider refuses, each refused in turn. After a reading ended its
     block the record is on probation: one session at a time is placed on it, a further one finds it deferred until
     600 s after the newest placement, and an answered request on it ends the probation (kept as a row `success`), after
     which every session is placed on it again."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -1003,10 +1058,12 @@ def test_a_record_on_probation_takes_one_session_at_a_time(keys: Keys) -> None:
     assert len(keys.rows("SELECT 1 FROM hub.access_observation WHERE status = 'success'")) == 1
 
 
-def test_the_probation_of_a_record_ends_24_hours_after_the_end_of_its_block(keys: Keys) -> None:
+@each_kind()
+def test_the_probation_of_a_record_ends_24_hours_after_the_end_of_its_block(keys: Keys, subscription_kind: str) -> None:
     """A record on probation that no answered request proves - its sessions made no request - is placed again freely
     24 hours after the end of its block: a session decided a second later is placed at once, also within 600 s of the
     newest placement on it."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -1094,10 +1151,12 @@ def _probation(keys: Keys) -> tuple[str, str, datetime]:
     return record, session, ended
 
 
-def test_an_ended_streak_mark_does_not_confirm_a_block(keys: Keys) -> None:
+@each_kind()
+def test_an_ended_streak_mark_does_not_confirm_a_block(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: only the end of a block of the version confirms a later block. A streak mark `exhausted` of
     the record (it carries the version as well) that a reading ended, followed by an order of the refused session made
     since that end, confirms nothing: the next reading ends the block."""
+    keys.kind = subscription_kind
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session = _session(keys)
     marked = _wait(keys, 60)
@@ -1108,10 +1167,12 @@ def test_an_ended_streak_mark_does_not_confirm_a_block(keys: Keys) -> None:
     assert _ended_by(keys, record) == ["reading", "reading"]
 
 
-def test_an_ended_block_of_another_record_does_not_confirm_a_block(keys: Keys) -> None:
+@each_kind()
+def test_an_ended_block_of_another_record_does_not_confirm_a_block(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: the confirmation is about one record. An ended block of another record with the same version
     number, followed by an order of the refused session made since that end, confirms nothing: the next reading ends
     the block."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record, other = _further(keys, writer, 20), _further(keys, writer, 25)
     session = _session(keys)
@@ -1123,10 +1184,12 @@ def test_an_ended_block_of_another_record_does_not_confirm_a_block(keys: Keys) -
     assert _ended_by(keys, record) == ["reading"]
 
 
-def test_an_order_of_another_session_does_not_confirm_a_block(keys: Keys) -> None:
+@each_kind()
+def test_an_order_of_another_session_does_not_confirm_a_block(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: a block confirms only when the refused session itself ran on an order made since the end. A
     session on an order made before the end is refused while another session got an order since then: its block is
     ordinary, and the next reading ends it."""
+    keys.kind = subscription_kind
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session, peer = _session(keys), _session(keys)
     _decide(keys, session, _wait(keys, 60))
@@ -1138,9 +1201,11 @@ def test_an_order_of_another_session_does_not_confirm_a_block(keys: Keys) -> Non
     assert _ended_by(keys, record) == ["reading", "reading"]
 
 
-def test_an_ended_streak_mark_starts_no_probation(keys: Keys) -> None:
+@each_kind()
+def test_an_ended_streak_mark_starts_no_probation(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: only the end of a block puts a record on probation, not a streak mark `exhausted` of its
     version that a reading ended."""
+    keys.kind = subscription_kind
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session = _session(keys)
     marked = _wait(keys, 60)
@@ -1149,9 +1214,11 @@ def test_an_ended_streak_mark_starts_no_probation(keys: Keys) -> None:
     assert _unproven(keys, record) == {}
 
 
-def test_an_ended_block_of_an_older_version_starts_no_probation(keys: Keys) -> None:
+@each_kind()
+def test_an_ended_block_of_an_older_version_starts_no_probation(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: the probation is about the record's current version; the end of a block of an older version
     is no fact about it."""
+    keys.kind = subscription_kind
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session = _session(keys)
     blocked = _wait(keys, 60)
@@ -1160,16 +1227,20 @@ def test_an_ended_block_of_an_older_version_starts_no_probation(keys: Keys) -> N
     assert _unproven(keys, record) == {}
 
 
-def test_a_refusal_after_the_end_does_not_end_the_probation(keys: Keys) -> None:
+@each_kind()
+def test_a_refusal_after_the_end_does_not_end_the_probation(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: only an answered request ends the probation, not another observation on the record after
     the end (a `429`)."""
+    keys.kind = subscription_kind
     record, session, ended = _probation(keys)
     _seen(keys, session, record, "429", ended + timedelta(seconds=10))
     assert _unproven(keys, record) == {record: ended}
 
 
-def test_an_answer_before_the_end_does_not_end_the_probation(keys: Keys) -> None:
+@each_kind()
+def test_an_answer_before_the_end_does_not_end_the_probation(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: an answered request made before the end of the block is no proof of the version after it."""
+    keys.kind = subscription_kind
     record, session, ended = _probation(keys)
     _seen(keys, session, record, "success", ended - timedelta(seconds=10))
     assert _unproven(keys, record) == {record: ended}
@@ -1177,17 +1248,21 @@ def test_an_answer_before_the_end_does_not_end_the_probation(keys: Keys) -> None
     assert _unproven(keys, record) == {}
 
 
-def test_an_answer_on_another_record_does_not_end_the_probation(keys: Keys) -> None:
+@each_kind()
+def test_an_answer_on_another_record_does_not_end_the_probation(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: an answered request on another record after the end proves nothing about this one."""
+    keys.kind = subscription_kind
     record, session, ended = _probation(keys)
     other = _further(keys, keys.bill.scene.writer.id, 25)
     _seen(keys, session, other, "success", ended + timedelta(seconds=10))
     assert _unproven(keys, record) == {record: ended}
 
 
-def test_the_probation_runs_from_the_newest_end_of_its_blocks(keys: Keys) -> None:
+@each_kind()
+def test_the_probation_runs_from_the_newest_end_of_its_blocks(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: of two ended blocks of the current version, the probation runs from the newer end - the
     version was refused again after the first one."""
+    keys.kind = subscription_kind
     record, session, first = _probation(keys)
     assert _unproven(keys, record) == {record: first}
     blocked = _wait(keys, 60)
@@ -1197,10 +1272,12 @@ def test_the_probation_runs_from_the_newest_end_of_its_blocks(keys: Keys) -> Non
     assert _unproven(keys, record) == {record: second}
 
 
-def test_a_forged_answer_naming_another_record_ends_no_block(keys: Keys) -> None:
+@each_kind()
+def test_a_forged_answer_naming_another_record_ends_no_block(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: an answered request is the guest's word, so it ends a block only of the record the session's
     order in effect at its time named. A session placed on another record that names the blocked one in its item ends
     nothing; the same item of a session placed on the blocked record ends the block."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -1215,9 +1292,11 @@ def test_a_forged_answer_naming_another_record_ends_no_block(keys: Keys) -> None
     assert _state(keys, record) is not None
 
 
-def test_an_answer_under_an_order_not_carried_out_ends_no_block(keys: Keys) -> None:
+@each_kind()
+def test_an_answer_under_an_order_not_carried_out_ends_no_block(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: an order the session's runner did not carry out (`applied` false) puts no token of the
     record into its gateway, so its answered request naming the record ends no block of it."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -1247,9 +1326,11 @@ def _tried(keys: Keys, count: int) -> tuple[str, list[str], str, Any]:
     return record, sessions, tried, device
 
 
-def test_a_stopped_session_on_a_record_on_probation_defers_no_other(keys: Keys) -> None:
+@each_kind()
+def test_a_stopped_session_on_a_record_on_probation_defers_no_other(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: the one session placed on a record on probation defers further sessions only while it lives;
     once it stopped, a new session is placed on the record at once."""
+    keys.kind = subscription_kind
     record, _sessions, tried, device = _tried(keys, 1)
     newcomer = _session(keys, device)
     deferred = _decide(keys, newcomer, _wait(keys, 5))
@@ -1259,10 +1340,12 @@ def test_a_stopped_session_on_a_record_on_probation_defers_no_other(keys: Keys) 
     assert _decide(keys, newcomer, _wait(keys, 5)) == Order("subscription", SHARED, record)
 
 
-def test_waiting_sessions_on_a_record_on_probation_defer_no_other(keys: Keys) -> None:
+@each_kind()
+def test_waiting_sessions_on_a_record_on_probation_defer_no_other(keys: Keys, subscription_kind: str) -> None:
     """Review 1 of #1206: only a session that runs on a record on probation defers further ones; sessions whose orders
     wait for the record do not. Once the one that ran on it stopped, a new session is placed at once although the
     others still wait for the record."""
+    keys.kind = subscription_kind
     record, sessions, tried, device = _tried(keys, 3)
     waiting = [session for session in sessions if session != tried]
     assert all(_current(keys, session)[4] is not None for session in waiting)
@@ -1271,10 +1354,12 @@ def test_waiting_sessions_on_a_record_on_probation_defer_no_other(keys: Keys) ->
     assert _decide(keys, newcomer, _wait(keys, 5)) == Order("subscription", SHARED, record)
 
 
-def test_a_record_on_probation_that_is_blocked_again_keeps_its_block(keys: Keys) -> None:
+@each_kind()
+def test_a_record_on_probation_that_is_blocked_again_keeps_its_block(keys: Keys, subscription_kind: str) -> None:
     """Review 2 of #1206: the probation only defers a record no other reason excludes. A record on probation that is
     blocked again while the one session placed on it still runs is `blocked` for a further session, not deferred until
     600 s after that placement."""
+    keys.kind = subscription_kind
     record, _sessions, tried, device = _tried(keys, 1)
     _row(keys, record, "blocked", tried, _wait(keys, 5))
     assert _unproven(keys, record) != {}
@@ -1285,9 +1370,11 @@ def test_a_record_on_probation_that_is_blocked_again_keeps_its_block(keys: Keys)
     assert (found["reason"], found["until"]) == ("blocked", None)
 
 
-def test_a_reading_from_the_future_ends_a_block_at_the_hubs_time(keys: Keys) -> None:
+@each_kind()
+def test_a_reading_from_the_future_ends_a_block_at_the_hubs_time(keys: Keys, subscription_kind: str) -> None:
     """Review 2 of #1206: the clock of the polling device may run ahead of the hub's. A reading taken in the hub's
     future counts at the hub's time when it is received: the block it ends ends then, not at the device's time."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -1301,10 +1388,12 @@ def test_a_reading_from_the_future_ends_a_block_at_the_hubs_time(keys: Keys) -> 
     assert _ended_by(keys, record) == ["reading"]
 
 
-def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys) -> None:
+@each_kind()
+def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys, subscription_kind: str) -> None:
     """Review 2 of #1206: only a record of the organization ends a block by an answered request. A block an earlier hub
     kept under the key of a token file stays as it is (history nothing reads), and an answered request with its time of
     a session whose order still names the file is taken without an error."""
+    keys.kind = subscription_kind
     _settings(keys, "subscription")
     session = _on_file(keys)
     _limit(keys, "operator:max-01", "blocked", session, at=_wait(keys, 60))
@@ -1312,14 +1401,18 @@ def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys) -> None:
     assert _held(keys, "operator:max-01") == [("blocked", None, None)]
 
 
-def test_a_refusal_of_an_own_subscription_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:
+@each_kind()
+def test_a_refusal_of_an_own_subscription_is_judged_by_the_record_version_its_gateway_held(
+    keys: Keys, subscription_kind: str
+) -> None:
     """ADR-818 amendment 2026-12-16 (`limits._own_replaced`): a `401`/`403` of the owner's own subscription that names
     another version than the owner's primary record holds now blocks nothing - also a late refusal of a token a
     rotation replaced, long after the time guard; the current version blocks; without a primary record the refusal is
     judged by the time guard as before."""
+    keys.kind = subscription_kind
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = keys.own_key(writer.id)
     session, order = _placed(keys)
     assert order == Order("subscription", "own")
     [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
@@ -1360,14 +1453,18 @@ def test_a_refusal_of_an_own_subscription_is_judged_by_the_record_version_its_ga
     assert _effects(keys, session)[-1] == "blocked"
 
 
-def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by_an_answer(keys: Keys) -> None:
+@each_kind()
+def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by_an_answer(
+    keys: Keys, subscription_kind: str
+) -> None:
     """The block of an owner's own subscription counts for every session of the owner since the amendment of
     2026-12-16 of ADR-818, so one wrong `401` must not keep the owner away until the next renewal: a readable reading
     of the current version, taken after the block, ends it - the usage endpoint accepted that token. An answered
     request, the untrusted guest's word, ends nothing."""
+    keys.kind = subscription_kind
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = keys.own_key(writer.id)
     session, order = _placed(keys)
     assert order == Order("subscription", "own")
     _wait(keys, 120)
@@ -1379,25 +1476,29 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert _held(keys, own) == [("blocked", None, None)]
     # a reading taken before the block ends nothing
     meter.desk.online(meter.low)
-    before = format_time(_now(keys) - timedelta(minutes=10))
-    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=before) == ("ok", None)
+    before, full = format_time(_now(keys) - timedelta(minutes=10)), window("five_hour", 20, format_time(LATER))
+    assert meter.quota(writer.id, full, fetched=before, family=meter.family) == ("ok", None)
     assert _held(keys, own) == [("blocked", None, None)]
     # a reading after it does: the block ends with the reading's time and the cause `reading`
     at = _wait(keys, 5)
-    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(at)) == ("ok", None)
+    assert meter.quota(writer.id, full, fetched=format_time(at), family=meter.family) == ("ok", None)
     assert _held(keys, own) == [("blocked", None, at)]
     ended = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked'", own)
     assert ended == [("reading",)]
 
 
-def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(keys: Keys) -> None:
+@each_kind()
+def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(
+    keys: Keys, subscription_kind: str
+) -> None:
     """Bounded flapping of an own subscription (Review 2 of #1426, the rule of a record of the organization,
     `limits._OWN_WORKS`): a block of the same version made within `CONFIRMED_WITHIN` after an end by a reading - an end
     since the record's current version was written - by a session placed since that end is confirmed; a reading does
     not end it, the next version does. Each condition decides one step below."""
+    keys.kind = subscription_kind
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
-    own = limits.own_key(writer.id)
+    own = keys.own_key(writer.id)
 
     def placed() -> str:
         """A session placed on the own subscription now, past `GRACE` of its order."""
@@ -1415,10 +1516,8 @@ def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(
         """A readable reading of the own subscription by its measuring device; its time."""
         meter.desk.online(meter.low)
         at = _wait(keys, 5)
-        assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(at)) == (
-            "ok",
-            None,
-        )
+        full = window("five_hour", 20, format_time(LATER))
+        assert meter.quota(writer.id, full, fetched=format_time(at), family=meter.family) == ("ok", None)
         return at
 
     session = placed()
@@ -1445,7 +1544,7 @@ def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(
         writer.id,
     )
     with keys.hub.pool.connection() as connection, connection.transaction():
-        limits.renewed(connection, writer.id, _now(keys))
+        limits.renewed(connection, writer.id, _now(keys), meter.family)
     assert all(row[2] is not None for row in _held(keys, own))
     refused(placed(), "403")
     fresh = reading()
@@ -1457,7 +1556,8 @@ def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(
     assert _held(keys, own)[-1] == ("blocked", None, last)
 
 
-def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:
+@each_kind()
+def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys, subscription_kind: str) -> None:
     """ADR-818 section 6, amendment 2026-12-14: a renewal of a record of the organization revokes the former token at
     once, and requests that still carry it are refused - measured on production from 91 s before the hub's write of
     the renewed record to 138 s after it, on the renewing device and on others. The observation names the record
@@ -1466,6 +1566,7 @@ def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) 
     act, the session keeps its order; the current version blocks nothing within `REACH` (180 s) of the record's write
     and blocks that version only later, and the write of the renewal ends the block; a version the hub does not hold
     yet blocks nothing."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record, other = _further(keys, writer, 20), _further(keys, writer, 25)
 
@@ -1481,10 +1582,8 @@ def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) 
             session,
         )
 
-    session, order = _placed(keys)
-    assert order == Order("subscription", SHARED, record)
-    elsewhere, order = _placed(keys, keys.issuer)
-    assert order == Order("subscription", SHARED, record)
+    (session, order), (elsewhere, placed) = _placed(keys), _placed(keys, keys.issuer)
+    assert order == placed == Order("subscription", SHARED, record)
     _wait(keys, 120)
     renew(2)
     written = _now(keys)
@@ -1549,9 +1648,11 @@ def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) 
     ]
 
 
-def test_a_refusal_of_the_current_version_blocks_after_reach_only(keys: Keys) -> None:
+@each_kind()
+def test_a_refusal_of_the_current_version_blocks_after_reach_only(keys: Keys, subscription_kind: str) -> None:
     """The boundary of `REACH` (180 s): a refusal of the current version just inside it after the record's write
     blocks nothing, one just after it blocks that version."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20)
     session, order = _placed(keys)
@@ -1569,14 +1670,16 @@ def test_a_refusal_of_the_current_version_blocks_after_reach_only(keys: Keys) ->
     assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("2",)]
 
 
+@each_kind()
 def test_a_renewal_committed_while_a_refusal_is_judged_never_gets_the_block(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, subscription_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #1213: the outbox handler reads at READ COMMITTED without a lock of the record, so a renewal can
     commit after the hub judged a refusal of version 1 and before it writes the block. The block carries the version
     the refusal names (1), which the committed version 2 ends at once - never the version at the time of the write of
     the block (2), which would block the renewed record (the original defect). The renewal commits right after the
     last read of the judgment, the time guard (a renewal committed before it makes the refusal nothing)."""
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20)
     session, order = _placed(keys)
@@ -1664,7 +1767,7 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
     meter.desk.online(meter.low)
-    own = limits.own_key(writer.id)
+    own = keys.own_key(writer.id)
     later = format_time(LATER)
     assert meter.quota(writer.id, window("five_hour", 20, later), fetched=format_time(_now(keys))) == ("ok", None)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
@@ -1771,7 +1874,9 @@ def test_the_limit_of_a_per_device_dfx_key(keys: Keys) -> None:
     assert keys.rows("SELECT access_key FROM hub.access_observation WHERE session_id = %s", idle) == [(None,)]
 
 
-def test_a_new_reading_decides_again_for_the_sessions_on_the_subscription(keys: Keys) -> None:
+@each_kind()
+def test_a_new_reading_decides_again_for_the_sessions_on_the_subscription(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
     meter, reader = keys.bill.meter, keys.bill.scene.writer
     meter.desk.online(meter.low)
     first = _further(keys, reader.id, 20, fetched=_now(keys))
@@ -1782,7 +1887,7 @@ def test_a_new_reading_decides_again_for_the_sessions_on_the_subscription(keys: 
 
     def reading(record: str, used: float) -> None:
         body = meter.quota_body(reader.id, window("five_hour", used, later), fetched=format_time(_wait(keys, 1)))
-        assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+        assert meter.status("quota", {**body, **meter.named, "subscription_id": record}, meter.low) == ("ok", None)
 
     # a reading that changes no state moves nobody
     reading(first, 50)
@@ -1819,7 +1924,11 @@ def test_a_new_reading_decides_again_for_the_sessions_on_the_subscription(keys: 
     assert [row[0] for row in _log(keys, fresh)] == [1]
 
 
-def test_without_a_bound_configuration_nothing_is_decided_again(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+@each_kind()
+def test_without_a_bound_configuration_nothing_is_decided_again(
+    keys: Keys, subscription_kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    keys.kind = subscription_kind
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session, _order = _placed(keys)
     settings.unbind()
@@ -1843,7 +1952,11 @@ def test_without_a_bound_configuration_nothing_is_decided_again(keys: Keys, capl
     assert again(record) == []
 
 
-def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+@each_kind()
+def test_only_the_content_of_an_item_refuses_it(
+    keys: Keys, subscription_kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys.kind = subscription_kind
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session, _order = _placed(keys)
     _wait(keys, 60)
@@ -1906,7 +2019,9 @@ def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.
     assert keys.rows("SELECT count(*) FROM hub.outbox_receipt WHERE item_kind = 'access_observation'") == [(25,)]
 
 
-def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:
+@each_kind()
+def test_a_record_whose_token_expired_is_no_choice(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     expiring, expired = _further(keys, writer, 5), _further(keys, writer, 1)
     for record, cause in ((expiring, "token_expiring"), (expired, "token_expired")):
@@ -1924,7 +2039,10 @@ def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:
     assert order == Order("subscription", SHARED, expiring)
     assert _candidates(keys, session)[expired]["reason"] == "token"
     keys.execute("UPDATE hub.subscription_need SET cause = 'token_refused' WHERE credential_id = %s", expiring)
-    assert _decide(keys, session, _now(keys)) == Order(reason=access.UNAVAILABLE)
+    # a session whose task names its program is told that this combination has no login
+    pinned = Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
+    nothing = Order(reason=access.UNAVAILABLE) if subscription_kind == KINDS[0] else pinned
+    assert _decide(keys, session, _now(keys)) == nothing
     # a new login stored a new version of the record after that report: the report is about the token before it,
     # so the record is a choice again until its measuring device reports the new token as well
     keys.execute(
@@ -1937,10 +2055,13 @@ def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:
     keys.execute(
         "UPDATE hub.subscription_need SET fetched_at = %s WHERE credential_id = %s", T0 + timedelta(minutes=2), expired
     )
-    assert _decide(keys, session, _now(keys)) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, session, _now(keys)) == nothing
 
 
-def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:
+@each_kind()
+def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
+
     def limit(kind: str, until: datetime | None, device: UUID | None = None, model: str | None = None) -> Limit:
         return Limit("key", kind, T0, until, model, device or UUID(keys.device.id))
 
@@ -1982,7 +2103,9 @@ def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:
     assert _decide(keys, other, T0) == Order("subscription", SHARED, record)
 
 
-def test_the_picker_reads_the_limits_of_the_further_subscriptions(keys: Keys) -> None:
+@each_kind()
+def test_the_picker_reads_the_limits_of_the_further_subscriptions(keys: Keys, subscription_kind: str) -> None:
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20)
     session = _session(keys)
@@ -2006,10 +2129,12 @@ def test_the_picker_reads_the_limits_of_the_further_subscriptions(keys: Keys) ->
     assert _picker(keys, "operator", DEEPSEEK) == (False, "not_offered", None)
 
 
-def test_stored_samples_keep_the_state_they_were_stored_with(keys: Keys) -> None:
+@each_kind()
+def test_stored_samples_keep_the_state_they_were_stored_with(keys: Keys, subscription_kind: str) -> None:
     """REVIEW.md "A new formula, old data": the figure's formula is unchanged, the state it reads now includes the
     limits the hub keeps. A sample stored before a limit keeps its state; a sample taken while a limit holds is
     stored with it - the course shows what the page showed then."""
+    keys.kind = subscription_kind
     meter, reader = keys.bill.meter, keys.bill.scene.writer
     meter.desk.online(meter.low)
     record = _further(keys, reader.id)
@@ -2018,7 +2143,7 @@ def test_stored_samples_keep_the_state_they_were_stored_with(keys: Keys) -> None
     def reading() -> None:
         meter.desk.online(meter.low)
         body = meter.quota_body(reader.id, window("five_hour", 20, later), fetched=format_time(_wait(keys, 1)))
-        assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+        assert meter.status("quota", {**body, **meter.named, "subscription_id": record}, meter.low) == ("ok", None)
 
     def samples() -> list[tuple[bool, bool]]:
         rows = keys.rows(
@@ -2043,7 +2168,11 @@ def test_stored_samples_keep_the_state_they_were_stored_with(keys: Keys) -> None
     assert _mine(keys, record, reader)["state"]["usable"] is False
 
 
-def test_the_log_line_of_a_decision_made_again(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+@each_kind()
+def test_the_log_line_of_a_decision_made_again(
+    keys: Keys, subscription_kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     session, _order = _placed(keys)
@@ -2058,10 +2187,20 @@ def test_the_log_line_of_a_decision_made_again(keys: Keys, caplog: pytest.LogCap
     )
 
 
-def test_a_limited_subscription_without_a_reading_shows_the_state_the_decision_uses(keys: Keys) -> None:
+@each_kind()
+def test_a_limited_subscription_without_a_reading_shows_the_state_the_decision_uses(
+    keys: Keys, subscription_kind: str
+) -> None:
+    keys.kind = subscription_kind
     writer, reader = keys.bill.scene.writer, keys.bill.scene.reader
     never = _further(keys, writer.id)  # released for the organization, never read
     other = _further(keys, writer.id, 50, fetched=_now(keys))
+    _session(keys)  # a device of the organization runs sessions on the records of the kind
+    # the figure for the model with a week of its own is one of its provider alone
+    parts = ("state", "fable_state") if subscription_kind == KINDS[0] else ("state",)
+
+    def states(row: Json) -> list[Json | None]:
+        return [row[part] for part in parts]
 
     def shared(record: str) -> Json:
         response = reader.browser.get("/v1/me/subscriptions")
@@ -2070,8 +2209,7 @@ def test_a_limited_subscription_without_a_reading_shows_the_state_the_decision_u
         return dict(row)
 
     # nothing is known of it: no state on the page, no state in the summary, and the decision may still choose it
-    assert (_mine(keys, never)["state"], _mine(keys, never)["fable_state"]) == (None, None)
-    assert (shared(never)["state"], shared(never)["fable_state"]) == (None, None)
+    assert states(_mine(keys, never)) == states(shared(never)) == [None for _ in parts]
     assert _figure(keys, never)["state"] is None
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, other)
@@ -2079,8 +2217,7 @@ def test_a_limited_subscription_without_a_reading_shows_the_state_the_decision_u
     # the provider refused its login before any reading: the decision excludes it, and every page shows that state
     _limit(keys, never, "blocked", session, at=_now(keys) - timedelta(minutes=1))
     blocked = {"usable": False, "binding": None, "release": None}
-    assert (_mine(keys, never)["state"], _mine(keys, never)["fable_state"]) == (blocked, blocked)
-    assert (shared(never)["state"], shared(never)["fable_state"]) == (blocked, blocked)
+    assert states(_mine(keys, never)) == states(shared(never)) == [blocked for _ in parts]
     assert _figure(keys, never)["state"] == "exhausted"
     assert _candidates(keys, _placed(keys)[0])[never]["reason"] == "blocked"
     # a limit with an end names it as the release

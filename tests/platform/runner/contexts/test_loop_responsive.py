@@ -4,20 +4,21 @@ Production (2026-12-01): `runner.loop stalled seconds=2.2 at=guestlink/client.py
 contexts/checkpoint.py:282 _export <- ...`, 83 times in 1500 log lines; every session request of the guests timed out
 meanwhile. The export wrote every chunk of the guest's stream with a plain file write in the loop's thread, and such a
 write waits for the disk now and then (see `loopprobe`). The test takes a checkpoint of 11 000 files and about 100 MB
-on a disk whose writes wait 0.5 s at every 16 MiB, with a trivial coroutine beside it: that coroutine gets its turn
-within `loopprobe.BOUND_S` (0.4 s). Before HOT-49 the export's writes stopped the loop for 0.5 s each.
+on a disk whose writes wait at every 16 MiB, with a trivial coroutine beside it: that coroutine gets its turns, and no
+file of the checkpoint is opened or written in the loop's thread. Before HOT-49 the export's writes ran there. No
+duration is judged (ADR-3753).
 
 Review 1 of #1042 at e1185065: a guest without workspace gets the trees of the session's repositories with the export
 (up to 100 000 paths, a body of up to 48 MiB). Decoding the stored trees and encoding the body as JSON hold the
 interpreter lock for their whole run (44 to 111 ms per encode near the bound, up to four exports at once); the second
-test takes such a checkpoint and finds no decode or encode of the trees in the daemon's process and the loop answered
-within the bound.
+test takes such a checkpoint and finds no decode or encode of the trees in the daemon's process.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,7 +91,8 @@ def test_a_checkpoint_of_a_large_workspace_leaves_the_event_loop_responsive(
             assert await Checkpointer(ck.contexts).take(due) == "taken"
         assert disk.waits >= 5  # the export crossed the disk's waits (about 100 MB at one wait per 16 MiB)
         assert probe.turns > 0
-        assert probe.worst < loopprobe.BOUND_S, f"the event loop stood still for {probe.worst:.3f} s"
+        assert disk.threads
+        assert threading.get_ident() not in disk.threads, "a file of the checkpoint was handled in the loop's thread"
         [obj] = await objects(ck)
         assert obj.session_id == sid
         assert any(f"checkpoint_taken session_id={sid}" in line for line in ck.lines)
@@ -116,11 +118,8 @@ def test_checkpoints_with_trees_near_the_bounds_leave_the_event_loop_responsive(
 ) -> None:
     """Review 1 of #1042 at e1185065: four checkpoints at once (`EXPORTS_AT_ONCE`) of sessions whose repositories hold
     100 000 paths with long names each. Their trees are decoded and their request bodies encoded in the worker
-    processes (`offload.export_body`), each body once; the daemon's process decodes no tree and encodes no body, and a
-    trivial coroutine beside the exports gets its turn within `loopprobe.BOUND_S`. Each single stop of the loop
-    before (about 0.06 s decoding, 0.05 s encoding per export on a test machine) lies below that bound, which allows
-    for a loaded test machine: what fails the old behaviour without timing is the decode and encode it did in the
-    daemon's process (`in_daemon`)."""
+    processes (`offload.export_body`), each body once; the daemon's process decodes no tree and encodes no body
+    (`in_daemon`), and a trivial coroutine beside the exports gets its turns."""
     trees = {repo: large_tree(repo) for repo in range(REPOS)}
     in_daemon: list[str] = []
     real_decode, real_dumps = gittree.decode, json.dumps
@@ -164,7 +163,6 @@ def test_checkpoints_with_trees_near_the_bounds_leave_the_event_loop_responsive(
         assert len(sizes) == EXPORTS
         assert all(40_000_000 < size <= checkpoint.TREE_REQUEST_BYTES for size in sizes.values()), sizes
         assert probe.turns > 0
-        assert probe.worst < loopprobe.BOUND_S, f"the event loop stood still for {probe.worst:.3f} s"
         assert len(await objects(ck)) == EXPORTS
 
     run(rig, body)

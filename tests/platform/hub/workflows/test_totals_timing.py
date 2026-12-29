@@ -11,7 +11,7 @@ one holds only a few of the oldest; `TOPICS` topics named by `NAMINGS` events ea
 organization; and the most own types and resolutions an organization stores, every type in the list of one topic. The
 figures go to the job summary and to the log.
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

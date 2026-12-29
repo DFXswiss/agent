@@ -96,20 +96,23 @@ export interface UseStart {
   readonly doubt: Doubt;
   /** How many own saves of the use may have changed it by then. */
   readonly round: number;
+  /** Whether a save that ended may have changed the use since the record on the screen was read, asked now: what that
+   *  record says of it may be over. */
+  readonly outdated: () => boolean;
 }
 
 /** The own saves of the use, by the choices each may change; another object after every change (`useSaves`). */
 export interface UseSaves {
   /** The ones that run or wait. One that ends with nothing sent leaves no trace. */
   readonly running: readonly Doubt[];
-  /** The ones that ended and may have changed it, answered or not, in their order. */
-  readonly moved: readonly Doubt[];
+  /** The ones that ended `at` and may have changed it, answered or not, in their order. */
+  readonly moved: readonly { readonly save: Doubt; readonly at: number }[];
 }
 
 /** The choices an own save may have changed since a form started at `round`, or may still change; without `own`, the
  *  save the form itself sent. */
 export const sinceRound = ({ running, moved }: UseSaves, round: number, own: Doubt | null = null): Doubt =>
-  joined(...[...running, ...moved.slice(round)].filter((save) => save !== own));
+  joined(...[...running, ...moved.slice(round).map(({ save }) => save)].filter((save) => save !== own));
 
 /** Whether the record of `item` was read and opened: any other one says nothing of what it holds. */
 export const isOpened = (item: Subscription): boolean =>
@@ -169,6 +172,16 @@ class Known<T> {
   /** Whether the last write of it got no answer and `item` does not say either what became of it. */
   private unclear(item: Subscription): boolean {
     return this.ended !== 0 && this.stored?.at !== this.ended && !proves(item, this.ended);
+  }
+
+  /** Whether a write that may have changed it ended, answered or not, after a read that was started `at`. */
+  outdated(at: number): boolean {
+    return this.ended > at;
+  }
+
+  /** What the last answered write stored and when, while it is known and later than a read that was started `at`. */
+  after(at: number): { readonly value: T; readonly at: number } | null {
+    return this.stored !== null && this.stored.at > at ? this.stored : null;
   }
 
   /** Whether the hub surely holds `now`, and nothing sent is still to change it. */
@@ -282,8 +295,6 @@ export class Writes {
   private readonly label = { name: new Known<string>(), note: new Known<string>() };
   private readonly mailbox = new Known<boolean>();
   private readonly use = new Known<SubscriptionUse>();
-  /** The choices of every write of the use without an answer since the last one that had one. */
-  private useDoubt: Doubt = NO_DOUBT;
   private saves: UseSaves = { running: [], moved: [] };
   /** When each write that failed ended, by its error. */
   private readonly ends = new WeakMap<object, number>();
@@ -316,7 +327,6 @@ export class Writes {
 
   private drop(): void {
     for (const known of this.known()) known.clear();
-    this.useDoubt = NO_DOUBT;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -450,7 +460,6 @@ export class Writes {
   /** A card shows the record as `item` read it: what it proves is over. */
   show(item: Subscription): void {
     for (const known of this.known()) known.show(item);
-    if (this.use.sure(item)) this.useDoubt = NO_DOUBT;
     const { failures } = this.current;
     const open = failures.map((failure) => rest(failure, item));
     if (open.some((failure, index) => failure !== failures[index]))
@@ -536,15 +545,22 @@ export class Writes {
     });
   }
 
-  /** What the form "Use" starts from, `read` being the use the record was last read with. */
-  useNow(item: Subscription, read: SubscriptionUse): UseStart {
-    const start = this.useStart(this.use.now(item, read));
-    return this.use.sure(item) ? start : { ...start, doubt: this.useDoubt };
+  /** What the form "Use" starts from, `read` being the use the record of its card was last read with, by a read that was
+   *  started `at`. In doubt is what every save may have changed that ended after what the form shows: another card's
+   *  record may be newer, which proves nothing of this one. */
+  useNow(read: SubscriptionUse, at: number): UseStart {
+    const stored = this.use.after(at);
+    const later = this.saves.moved.filter((save) => save.at > (stored?.at ?? at));
+    return {
+      ...this.useStart(stored?.value ?? read),
+      doubt: joined(...later.map(({ save }) => save)),
+      outdated: () => this.use.outdated(at),
+    };
   }
 
   /** What it starts from once a write found the hub to hold `use`. */
   useStart(use: SubscriptionUse): UseStart {
-    return { use, doubt: NO_DOUBT, round: this.saves.moved.length };
+    return { use, doubt: NO_DOUBT, round: this.saves.moved.length, outdated: () => false };
   }
 
   /** Whether nobody knows if the hub stored the use of the write that failed with `error`. */
@@ -553,7 +569,8 @@ export class Writes {
   }
 
   /** Writes a use with `send`, which returns the one the record then holds; `sent` are the choices this write may change:
-   *  what nobody knows of it when it gets no answer, beside what the ones before it left in doubt by then. */
+   *  what nobody knows of it when it gets no answer. The object is the save's own, never one another save was sent with:
+   *  the save is known by it (`UseSaves`). */
   chooseUse(
     context: RequestsContext,
     sent: Doubt,
@@ -561,30 +578,28 @@ export class Writes {
   ): Promise<SubscriptionUse> {
     this.setSaves({ ...this.saves, running: [...this.saves.running, sent] });
     return this.turn(async () => {
-      let moved = false;
-      const store = (use: SubscriptionUse, at?: number) => {
-        if (!this.unlocked.open()) return;
-        this.use.store(use, at);
-        this.useDoubt = NO_DOUBT;
+      // when it ended, once it may have changed the use
+      let moved: number | null = null;
+      const store = (use: SubscriptionUse, at: number) => {
+        if (this.unlocked.open()) this.use.store(use, at);
       };
       try {
         const use = await this.bounded(context, send);
-        store(use);
-        moved = true;
+        moved = nextInOrder();
+        store(use, moved);
         return use;
       } catch (error) {
         if (error instanceof UseChanged) store(error.use, this.endOf(error));
         else if (this.unlocked.open() && this.leavesDoubt(error)) {
-          this.useDoubt = joined(this.useDoubt, sent);
-          moved = true;
-          this.use.doubt(this.endOf(error));
+          moved = this.endOf(error);
+          this.use.doubt(moved);
         }
         throw error;
       } finally {
         // in one step, so no open form sees the save gone before it sees what it left
         this.setSaves({
           running: this.saves.running.filter((save) => save !== sent),
-          moved: moved ? [...this.saves.moved, sent] : this.saves.moved,
+          moved: moved === null ? this.saves.moved : [...this.saves.moved, { save: sent, at: moved }],
         });
       }
     });

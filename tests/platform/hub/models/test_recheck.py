@@ -255,19 +255,29 @@ def _exhausted(keys: Keys, key: str, session: str, now: datetime, until: datetim
 
 
 @programs.both
-def test_a_known_release_is_waited_for_before_the_next_try_of_an_unknown_one(
+def test_a_known_release_is_waited_on_and_an_unknown_one_tried_again_before_it(
     keys: Keys, bound: None, program: programs.Program
 ) -> None:
     """Two subscriptions of the organization are used up, one for a time nobody knows and one for an hour: the session
-    waits on the second one until its release - the next try of the first one, 15 minutes from now, is no release -,
-    and the log names a release for the second one alone."""
+    waits on the second one, whose release the log names alone, and looks again at the next try of the first one, 15
+    minutes from now, so it does not sleep past the time the first one is free. An earlier release comes first."""
     unknown, known = program.shared(keys, found=UNKNOWN), program.shared(keys)
     _settings(keys, "subscription")
     session, now = program.session(keys), keys.hub.clock()
-    later = now + timedelta(hours=1)
+    later, retry = now + timedelta(hours=1), now + limits.PROBE
     _exhausted(keys, known, session, now, later)
-    assert _decide(keys, session, now) == Order("subscription", SHARED, known, later)
+    assert _decide(keys, session, now, applied=True) == Order("subscription", SHARED, known, retry)
     assert _reasons(keys, session) == {unknown: (USED_UP, None), known: (USED_UP, format_time(later))}
+    # a look before that time moves nothing; at that time the next try gets its own
+    assert _decide(keys, session, now + SECOND) == Order("subscription", SHARED, known, retry)
+    assert _decide(keys, session, retry) == Order("subscription", SHARED, known, retry + limits.PROBE)
+    soon = now + timedelta(minutes=5)
+    keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", soon, known)
+    assert _decide(keys, session, now + SECOND) == Order("subscription", SHARED, known, soon)
+    # the first one is free again before the release of the second one: the session takes it
+    keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", later, known)
+    program.read(keys, unknown, programs.windows(5, 0, now))
+    assert _decide(keys, session, retry) == Order("subscription", SHARED, unknown)
 
 
 @programs.both

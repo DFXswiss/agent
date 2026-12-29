@@ -21,11 +21,16 @@ over 100 ms by construction, which the statement budget of every test refuses
 (`tests/platform/hub/statement_budget.py`, no opt-out), so the suite does not make those calls; with `ML22_LOCK_WAIT=1`
 this test makes them too, prints their figures and asserts that every single one of them waited for the holder (it did
 not get around the lock) - that run fails at the statement budget, which names each wait, as the overrun says. The
-figures of the pull request are in docs/platform/hub-call-inventory.md, entry V7 (with V6 and V1)."""
+figures of the pull request are in docs/platform/hub-call-inventory.md, entry V7 (with V6 and V1).
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls on the scene's two
+devices and judges no time: the free figure is there exactly with the switch, and the calls that take no audit lock are
+answered while the other writer still holds it."""
 
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -41,6 +46,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler import test_runner_version_timing as estate
 from tests.platform.hub.scheduler.test_runner_version_timing import (
     DEVICES,
     SEEDED,
@@ -57,6 +63,8 @@ BOUND = 0.1
 HOLD = 0.1
 """How long the other writer holds the audit lock per call: as long as the bound, and below what a writer that holds the
 same lock is recorded to take already (V7: `POST /v1/tasks` up to 271.0 ms warm, 482.5 ms after a start)."""
+HELD_SECONDS = 60.0
+"""`HOLD` in the test of every run: far longer than the call, which ends the hold as soon as it is answered."""
 LOCKED = " (audit lock held)"
 KNOWN_OVER = frozenset(
     f"{name}{LOCKED} [{state}]"
@@ -92,18 +100,19 @@ def _plain(call: Callable[[], object]) -> float:
     return time.perf_counter() - started
 
 
-def _held(database: HubDatabase) -> Runner:
+def _held(database: HubDatabase, answered: list[bool]) -> Runner:
     """A runner whose every call is made while another writer holds the audit lock: a holder of its own takes it, the
-    clock starts once it holds it, and the holder lets go after `HOLD`; its connection and its lock are not timed."""
+    clock starts once it holds it, and the holder lets go after `HOLD` or once the call ended; its connection and its
+    lock are not timed. `answered` gets for each call whether it ended while the lock was held."""
 
     def run(call: Callable[[], object]) -> float:
-        held = threading.Event()
+        held, ended = threading.Event(), threading.Event()
 
         def hold() -> None:
             with database.connect(database.writer_role) as holder:
                 holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
                 held.set()
-                time.sleep(HOLD)
+                answered.append(ended.wait(HOLD))
                 holder.rollback()
 
         holder = threading.Thread(target=hold)
@@ -112,14 +121,15 @@ def _held(database: HubDatabase) -> Runner:
             assert held.wait(30), "the holder never took the audit lock"
             return _plain(call)
         finally:
+            ended.set()
             holder.join()
 
     return run
 
 
-def _decided(desk: Desk, online: int, run: Runner) -> list[float]:
+def _decided(desk: Desk, online: int, run: Runner, *, on: bool) -> list[float]:
     """`TRIES` session placements (`load.decide`), each in a transaction of its own that is rolled back after the clock
-    stopped, so no call finds the placement lock already taken by its own transaction."""
+    stopped, so no call finds the placement lock already taken by its own transaction; `on` as `_measured` has it."""
     found: list[float] = []
     for _ in range(TRIES):
         with desk.hub.pool.connection() as connection:
@@ -130,21 +140,22 @@ def _decided(desk: Desk, online: int, run: Runner) -> list[float]:
             connection.rollback()
         [decision] = decisions
         assert isinstance(decision, Placement), decision
-        assert (" free=" in decision.detail) == load.free_placement()
+        assert (" free=" in decision.detail) == on
     return found
 
 
 def _measured(
-    desk: Desk, fleet: Fleet, hub_time: HubTime, run: Runner, *, suffix: str, waiting: bool = True
+    desk: Desk, fleet: Fleet, hub_time: HubTime, run: Runner, *, on: bool, suffix: str, waiting: bool = True
 ) -> dict[str, list[float]]:
     """Every call of the module docstring with the bound switches, each made by `run`, named with `suffix`; without
-    `waiting` only those that take no audit lock. The routes are timed at the hub (`HubTime`), from the request handed
-    to the application."""
+    `waiting` only those that take no audit lock. `on` is the state of the switch the test bound, never read from the
+    code under test: the free figure is there exactly with it. The routes are timed at the hub (`HubTime`), from the
+    request handed to the application."""
     hub = desk.hub
     figures: dict[str, list[float]] = {}
     now = hub.clock()
     online = hub.config.device_online_seconds
-    on = load.free_placement()
+    assert load.free_placement() is on
     with hub.pool.connection() as connection:
         found = load.candidates(connection, desk.wg, now, online)
         assert len(found) >= DEVICES
@@ -158,18 +169,18 @@ def _measured(
         ]
         connection.rollback()
     if waiting:
-        figures.update(_placements(desk, hub_time, run))
+        figures.update(_placements(desk, hub_time, run, on=on))
     figures["GET /v1/device/state"], _client = _at_hub(
         hub_time, lambda: run(lambda: _ok(fleet.client(desk.scene.device).get("/v1/device/state")))
     )
     return {f"{name}{suffix}": values for name, values in figures.items()}
 
 
-def _placements(desk: Desk, hub_time: HubTime, run: Runner) -> dict[str, list[float]]:
+def _placements(desk: Desk, hub_time: HubTime, run: Runner, *, on: bool) -> dict[str, list[float]]:
     """The calls that place a session and take the audit lock: the decision, a new task and a follow-up that places a
     new main session."""
     hub = desk.hub
-    figures = {"load.decide": _decided(desk, hub.config.device_online_seconds, run)}
+    figures = {"load.decide": _decided(desk, hub.config.device_online_seconds, run, on=on)}
     writer = desk.scene.writer
     tasks: list[str] = []
 
@@ -186,6 +197,31 @@ def _placements(desk: Desk, hub_time: HubTime, run: Runner) -> dict[str, list[fl
         hub_time, lambda: run(lambda: _ok(desk.prompt(writer, next(remaining))))
     )
     return figures
+
+
+def test_the_free_figure_is_read_with_the_switch_alone_and_past_a_held_audit_lock(
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = sys.modules[__name__]
+    for name, small in {"DEVICES": 2, "TRIES": 2, "HOLD": HELD_SECONDS}.items():
+        monkeypatch.setattr(module, name, small)
+    monkeypatch.setattr(estate, "TRIES", 2)  # the calls of `_at_hub`
+    desk = Desk(org_device_scene(world))
+    for device in (desk.scene.device, desk.scene.other_device):
+        desk.online(device)
+    with migrated_db.admin() as admin:
+        admin.execute(FIGURES, {"now": desk.hub.clock()})
+    stack = desk.hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", hub_time)
+    for on in (False, True):
+        monkeypatch.setitem(load._bound, "placement_free_figure", on)
+        _measured(desk, fleet, hub_time, _plain, on=on, suffix="")
+        answered: list[bool] = []
+        _measured(desk, fleet, hub_time, _held(migrated_db, answered), on=on, suffix=LOCKED, waiting=False)
+        # the candidates, the reservations and the device state, `TRIES` calls each, none of which waited for the lock
+        assert answered == [True] * 6
 
 
 @pytest.mark.timing
@@ -207,11 +243,11 @@ def test_the_placement_by_the_free_figure_answers_within_100_ms_at_production_vo
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     figures: dict[str, list[float]] = {}
-    for state in ("off", "on"):
-        monkeypatch.setitem(load._bound, "placement_free_figure", state == "on")
-        figures.update(_measured(desk, fleet, hub_time, _plain, suffix=f" [{state}]"))
-        held = _held(migrated_db)
-        figures.update(_measured(desk, fleet, hub_time, held, suffix=f"{LOCKED} [{state}]", waiting=LOCK_WAIT))
+    for state, on in (("off", False), ("on", True)):
+        monkeypatch.setitem(load._bound, "placement_free_figure", on)
+        figures.update(_measured(desk, fleet, hub_time, _plain, on=on, suffix=f" [{state}]"))
+        held, suffix = _held(migrated_db, []), f"{LOCKED} [{state}]"
+        figures.update(_measured(desk, fleet, hub_time, held, on=on, suffix=suffix, waiting=LOCK_WAIT))
     print(
         "\n".join(
             f"ML-22 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"

@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["branches", "ARRAY"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the release branches of an organization, whose workflow runs a session never re-runs outside the pull requests of",
+      "its own task (ADR-3800, amendment of 2026-12-29, migration 20261229000500_org_release_branches)"
+    ]
+  }
+}

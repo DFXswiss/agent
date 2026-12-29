@@ -2,10 +2,11 @@
 // at least 2 px while the value is above 0; the fill is the primary colour, the warning colour from 80 % and the accent
 // at 100 %. The figure stands on the same line in the quiet monospace: "62 %", or "18 / 64" with a unit, whose word is
 // only in the accessible name. A meter of what is still free (`free`) fills with the free share: its fill warns from
-// 20 % free down and is the accent at 0 %, the same limits read from the other side, and the page writes its figure
-// ("38% free").
+// 20 % free down, the same limit read from the other side, and the page writes its figure ("38% free"). At 0 % free that
+// bar is empty, so there the figure itself is red: the warning shows without a bar that claims something is left.
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';
+import { TONE_TEXT } from './tone';
 
 const TRACK = 96;
 
@@ -55,7 +56,10 @@ export function Meter({ value, max, unit, label, free, testId = 'calm.meter' }: 
       <span className="h-1 w-24 shrink-0 overflow-hidden rounded-sm bg-gray-100">
         <span className={`block h-1 rounded-sm ${FILL[tone]}`} style={{ width: `${px}px` }} />
       </span>
-      <span className="whitespace-nowrap font-mono text-[11px] leading-4 text-gray-500" aria-hidden="true">
+      <span
+        className={`whitespace-nowrap font-mono text-[11px] leading-4 ${free !== undefined && tone === 'full' ? TONE_TEXT.bad : 'text-gray-500'}`}
+        aria-hidden="true"
+      >
         {text}
       </span>
     </span>

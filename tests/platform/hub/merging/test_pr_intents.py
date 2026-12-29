@@ -8,6 +8,9 @@ Another organization's intents are never shown, a non-member and an unknown orga
 the switch `hub_pr_orchestration` off the route does not exist. Every answer is checked against its contract by the
 test client.
 
+The plan of the view's statement is judged here on `TOTAL` intents, with the seed and the assertions of the timed test
+(`test_pr_intents_timing.py`) and without a clock.
+
 Red on the old state: no route showed the intents (`404` for every caller)."""
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -25,9 +29,13 @@ from agent_hub.prflow import view
 from agent_hub.prflow.plan import intent_key
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.merging.test_pr_intents_timing import SEEDED, assert_plan, seed_intents
 from tests.platform.hub.orgs.support import new_id
 
 Owner = psycopg.Connection[Any]
+TOTAL, MINE = 4_000, 2_400
+"""The intents of the test of the plan and those of the organization it reads, the oldest: the shares of the timed test,
+and still more of the organization's than the view shows."""
 
 
 def path(org: str) -> str:
@@ -162,6 +170,25 @@ def test_cut_and_the_summary_count_only_the_listed_intents(
     assert [intent["id"] for intent in listed["intents"]] == [made[4]["id"], made[3]["id"], made[2]["id"]]
     assert listed["cut"] is True
     assert listed["summary"] == {"kinds": {"review_1": 1, "status": 2}, "modes": {"live": 1, "shadow": 2}}
+
+
+def test_the_view_of_the_intents_reads_by_its_indexes_in_their_order(checkpoints: Checkpoints, owner: Owner) -> None:
+    """The view reads an organization's newest intents by `core_pull_intent_org_recorded` and their runs by an index of
+    the runs, never a table whole, without statistics and with them, there in the order of the index, past none of the
+    other organizations' newer intents; it reads one row more than it shows and says that it cut the list."""
+    seed_intents(checkpoints, owner, TOTAL, MINE)
+    org, pool = str(checkpoints.scene.org), checkpoints.outbox.hub.pool
+
+    def connect() -> Owner:
+        return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
+
+    assert_plan(connect, org, "no statistics", ordered=False)
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    assert_plan(connect, org, "analyzed", ordered=True)
+    with connect() as connection:
+        assert len(view.read(connection, UUID(org))) == view.SHOWN + 1
+    body = error(checkpoints.scene.reader.browser.get(path(org)))[1]
+    assert (len(body["intents"]), body["cut"]) == (view.SHOWN, True)
 
 
 def test_a_non_member_and_an_unknown_organization_get_not_found(checkpoints: Checkpoints, owner: Owner) -> None:

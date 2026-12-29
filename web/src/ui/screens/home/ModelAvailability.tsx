@@ -3,14 +3,14 @@
 // summary row - the free share of "DFX Workspace" in bold with its share bar, how many of its subscriptions are usable
 // now and when the next one frees up - and (ADR-1189 §11) the two charts of "My subscriptions" one
 // below the other over the full width (`NetFreeChart` in its compact form): "Net free over time" and "Token use per
-// hour", with one switch of the range and one time axis for both, first the last 24 hours.
+// hour", on one time axis, over the period of the page: the one switch at its top (`PeriodFilter.tsx`, ADR-3861), first
+// the last 24 hours. The card has no switch of the range itself.
 //
 // The figures come from the reads the list `/subscriptions/all` makes, with the same rights (`useSubscriptionsRead`,
 // `useTokenUse`); no figure of its own: the share is the hub's headline, the counts and the release the hub's totals of
 // the category (rule E-58). While the reads run the card says "Loading the subscriptions…", a failed read its reason
-// with "Reload"; a user without a subscription sees the empty text of that page and the token use per hour alone, with
-// its own switch of the range, as there. A platform admin also sees the section "GitHub quota" below them, over the same
-// period (`GitHubQuotaChart`, the owner's orders of 2026-12-27 and 2026-12-28). The hours are asked for beside the
+// with "Reload"; a user without a subscription sees the empty text of that page and the token use per hour alone. A
+// platform admin also sees the section "GitHub quota" below them, over the same period (`GitHubQuotaChart`, the owner's orders of 2026-12-27 and 2026-12-28). The hours are asked for beside the
 // figures, and the chart's code beside both: nothing of the page waits for them, and a failed read of the hours is that
 // chart's line only.
 import '../../../core/i18n/lazy/home';
@@ -20,7 +20,7 @@ import { dayClock } from '../../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
 import { workspaceOf } from '../../../core/subscriptions/overview-view';
-import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/summary';
+import { historyRange } from '../../../core/subscriptions/summary';
 import { CARD } from '../../calm/Card';
 import { FREE_ROW, FreeShare } from '../../calm/FreeShare';
 import { useChartCode } from '../../charts/Chart';
@@ -36,17 +36,17 @@ const CARD_TOOL =
   'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
 
-/** The reads of the card (the page makes them once: the start page of net free also follows a locked session) with the
- *  range and the preview of its charts. The figures, the hours and the code of the charts are asked for beside each other. */
-export function useAvailabilityRead() {
-  const [rangeId, onRange] = useState(DEFAULT_HISTORY_RANGE);
+/** The reads of the card (the page makes them once: the start page of net free also follows a locked session) for the
+ *  page's period `rangeId` (`usePeriod`), with the preview of its charts. The figures, the hours and the code of the
+ *  charts are asked for beside each other. */
+export function useAvailabilityRead(rangeId: string) {
   const [foresee, onForesee] = useState(true);
   const state = useSubscriptionsRead(rangeId, false);
   const use = useTokenUse(historyRange(rangeId));
   // the hub answers the quota to platform admins alone: nobody else asks for it
-  const quota = useGitHubQuota(usePlatformAdmin() === true, historyRange(rangeId).id);
+  const quota = useGitHubQuota(usePlatformAdmin() === true, rangeId);
   useChartCode();
-  return { ...state, rangeId, onRange, foresee, onForesee, use, quota };
+  return { ...state, rangeId, foresee, onForesee, use, quota };
 }
 
 export function ModelAvailability({
@@ -58,7 +58,7 @@ export function ModelAvailability({
 }) {
   const { t, locale } = useTexts();
   const titleId = useId();
-  const { page, now, rangeId, onRange, use } = state;
+  const { page, now, rangeId, use } = state;
   // the page holds the figures of the summary, so both are there or neither (`useSubscriptionsRead`)
   const at = page === null ? null : state.read.summary!.at;
   const timeZone = localTimeZone();
@@ -94,7 +94,7 @@ export function ModelAvailability({
             <p className="text-sm text-gray-700" data-testid={`${testId}.empty`}>
               {t('subscriptions.empty')}
             </p>
-            <TokenUseSection rangeId={rangeId} onRange={onRange} use={use} testId={`${testId}.charts`} compact />
+            <TokenUseSection rangeId={rangeId} use={use} testId={`${testId}.charts`} compact />
             <GitHubQuotaChart state={state.quota} />
           </>
         )}
@@ -129,7 +129,6 @@ export function ModelAvailability({
               variant={page.variant}
               ready={state.read.range === rangeId}
               rangeId={rangeId}
-              onRange={onRange}
               foresee={state.foresee}
               onForesee={state.onForesee}
               now={now}

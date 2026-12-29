@@ -202,6 +202,8 @@ PEOPLE_MAX = 50
 NEWEST, OLDEST, NEED = "newest", "oldest", "need"
 SORTS = (NEWEST, OLDEST, NEED)
 """The orders of a workgroup's open list (`Choice.sort`)."""
+OWED_SORTS = (NEWEST, OLDEST)
+"""The orders of a workgroup's list of open obligations: by the time every link has."""
 KEPT = ("conflict", "untold", "checking", "clean", "unknown")
 """What the filter `kept` of a workgroup's open list takes (`Choice.kept`): a state the conflict watch keeps, `untold`
 (past the bound of ADR-608) or `unknown` (no state kept yet)."""
@@ -211,6 +213,7 @@ AUTO = ("waiting", "merging", "stopped")
 be loading here."""
 _LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at"
 _LINK_ORDER = ' ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC'
+_LINK_ORDER_OLDEST = ' ORDER BY created_at, epoch, tag COLLATE "C"'
 _PAGE_SEALED = (
     'CASE WHEN row_number() OVER (ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC) <= %s THEN sealed END'
 )
@@ -1253,9 +1256,10 @@ def list_links(
     only the links whose pull request was opened before `now` minus that bound (`age_filter`), alone or with
     `person`: in the rows, `next_cursor`, every figure of `counts`, `stale_people` and `open_people` alike.
 
-    `choice` (contracts/changes/LISTS-LINKED-PULLS.md; a workgroup's open list only) orders and filters the open links
+    `choice` (contracts/changes/LISTS-LINKED-PULLS.md; a workgroup's open list) orders and filters the open links
     by what the hub knows of each (`OpenFacts`): every page reads every open link once without its body, its facts in
-    two statements, and the body of the page's rows. `counts`, `stale_people` and `open_people` keep counting every
+    two statements, and the body of the page's rows. The open obligations take its `sort` alone, one of `OWED_SORTS`,
+    which the statement of their rows orders by. `counts`, `stale_people` and `open_people` keep counting every
     open link of the person and age, whatever `choice`. With `total` the first page of any list says how many links
     the list holds with all its filters (`_total`); with `people` the first page of the open list names only that many
     persons of `stale_people` and `open_people` (`_people`)."""
@@ -1309,13 +1313,17 @@ def list_links(
         matching = len(every)
         rows = every[: limit + 1]
     else:
-        after = "" if place is None else ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)'
+        # only the open obligations are asked for in the other order (`get_pr_links`)
+        oldest = choice.sort == OLDEST
+        order = _LINK_ORDER_OLDEST if oldest else _LINK_ORDER
+        beyond = ">" if oldest else "<"
+        after = "" if place is None else f' AND (created_at, epoch, tag COLLATE "C") {beyond} (%s, %s, %s)'
         # a task's list and the open obligations are counted by the statement of their rows (index 11), so their
         # condition is answered once; the list of every link of a workgroup has a count that ends early (`_total`)
         with_total = total and cursor is None and (task_id is not None or obligation_only)
         columns = f"{_LINK_COLUMNS}, assignee_id, {column}{', count(*) OVER ()' if with_total else ''}"
         rows = every = connection.execute(
-            f"SELECT {columns} FROM {source} WHERE {where}{after}{_LINK_ORDER} LIMIT %s",
+            f"SELECT {columns} FROM {source} WHERE {where}{after}{order} LIMIT %s",
             (*params, *(() if place is None else place[:3]), limit + 1),
         ).fetchall()
         if with_total:

@@ -314,6 +314,27 @@ def test_an_owner_this_device_does_not_poll_is_not_read(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+def test_a_login_stored_again_under_the_same_version_is_read_at_once(store_dsn: str) -> None:
+    """The record before it held no login; the renewal of the same round read this one from the hub."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        state = desired(ALICE, api=program_quota.RECORDS_API)
+        state["subscriptions"]["outcomes"] = True
+        add(env, {"kind": "oauth_login", "name": "Seat"})
+        found = poller(env, endpoint)
+        await found.tick(state, NOW)
+        assert [item.get("failure") for item in await quota_items(env)] == ["no_login"]
+        add(env, login())
+        await cache.fetch(env.context, ALICE, KIND)
+        endpoint.answers.append(httpx.Response(200, json=USAGE))
+        for after in (30, 60):  # at once, then with its round
+            await found.tick(state, NOW + after)
+        [_before, item] = await quota_items(env)
+        assert (item["windows"], item["fetched_at"]) == (program_windows(USAGE), time_text(NOW + 30))
+
+    run(store_dsn, body)
+
+
 def test_the_schedule_and_the_wait_after_a_429(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())

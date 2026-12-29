@@ -201,6 +201,7 @@ def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch:
         }
         [put] = puts(env)
         assert (put["renewal"], put["expected_version"], "request_id" in put) == (True, 1, False)
+        assert put["renewed"] is True
         stored = env.hub.records[(ALICE, KIND)]
         assert (stored["header"]["id"], stored["header"]["version"], stored["header"]["epoch"]) == (RECORD_ID, 2, 1)
         assert hub_body(env) == renewed_body(token=new, expires_at=time_text(EXP))
@@ -525,6 +526,7 @@ def test_a_dead_login_is_marked_for_a_new_login(store_dsn: str, monkeypatch: pyt
             "relogin": renewal.RELOGIN,
         }
         assert puts(env)[0]["renewal"] is True
+        assert "renewed" not in puts(env)[0]  # the mark of a refused renewal ends no claim of another device
         assert await rows(env) == []
         assert f"program_relogin owner={ALICE} version=2" in env.log()
         assert_no_secret(env)
@@ -796,7 +798,7 @@ def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(
         endpoint.answers.append(tokens())
         await found.tick(desired(owner, api=FURTHER_API[owner]), NOW)
         [put] = hub.puts
-        assert (put["expected_version"], "request_id" in put) == (1, False)
+        assert (put["expected_version"], "request_id" in put, put["renewed"]) == (1, False, True)
         assert hub.opened(second)["refresh_token"] == NEW_REFRESH
         assert hub.served[primary].record["header"]["version"] == 1
         assert await rows(env) == []
@@ -1646,7 +1648,7 @@ def test_an_unknown_address_of_an_organizations_record_is_reported_by_its_id(sto
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         primary = hub.add(org_login("a", LATER), owner=ORG_A, kind=KIND, primary=True)
         second = hub.add(org_login("b", LATER), owner=ORG_A, kind=KIND)
-        need.unnamed(env.context)[ORG_A] = {second: 1}
+        need.unnamed(env.context)[ORG_A] = {second: (1, None)}
         found = renewer(env, endpoint)
         await found.tick(BY_ID, NOW)  # a hub that does not take it
         assert dict(await needs(env)) == {primary: None, second: None}
@@ -1667,7 +1669,7 @@ def test_the_missing_address_of_a_persons_login_is_reported_unless_its_token_nee
 ) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, DEAD if dead else login(LATER))
-        need.unnamed(env.context)[ALICE] = {RECORD_ID: 1}
+        need.unnamed(env.context)[ALICE] = {RECORD_ID: (1, None)}
         found = renewer(env, endpoint)
         await found.tick(desired(ALICE, api=program_records.API), NOW)  # a hub that does not take the address
         await found.tick(addressed(ALICE), NOW + 1)
@@ -1680,7 +1682,7 @@ def test_the_missing_address_of_a_persons_login_is_reported_unless_its_token_nee
 def test_a_refused_login_nobody_names_keeps_its_need_and_its_record(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         dead = hub.add(DEAD, owner=ORG_A, kind=KIND, primary=True)
-        need.unnamed(env.context)[ORG_A] = {dead: 1}
+        need.unnamed(env.context)[ORG_A] = {dead: (1, None)}
         found = renewer(env, endpoint)
         await found.tick(BY_ID, NOW)
         await found.tick(addressed(ORG_A), NOW + 1)
@@ -1691,7 +1693,7 @@ def test_a_refused_login_nobody_names_keeps_its_need_and_its_record(store_dsn: s
 
 
 def test_the_version_named_is_the_judged_one(store_dsn: str) -> None:
-    """A login stored between the judgement and the report never names its own version."""
+    """A login stored between the judgement and the report never names its own version, nor is it reported."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
@@ -1701,7 +1703,7 @@ def test_the_version_named_is_the_judged_one(store_dsn: str) -> None:
         hub.add(org_login("new", LATER), owner=ORG_A, kind=KIND, version=2, record_id=record)
         found.sent.clear()
         await found._report(ORG_A, [record], NOW + 1)
-        assert (await needs(env))[-1] == (record, INCOMPLETE)
+        assert await needs(env) == [(record, INCOMPLETE)]
 
     run_org(store_dsn, body)
 
@@ -1713,10 +1715,64 @@ def test_a_record_of_the_second_program_waits_for_the_address_round_and_counts_a
         found = renewer(env, endpoint)
         await found.tick(addressed(ORG_A), NOW)
         assert await needs(env) == []
-        need.judged(env.context)[ORG_A] = {record: 1}
+        need.judged(env.context)[ORG_A] = {record: (1, None)}
         await found._report(ORG_A, [record], NOW + 1)
         await found._report(ORG_A, [record], NOW + 2)
         assert await needs(env) == [(record, INCOMPLETE)]
+        await found._report(ORG_A, [record], NOW + need.REPEAT_S)
+        assert await needs(env) == [(record, INCOMPLETE)]
+        # again after `REPEAT_S`: the hub removes the record on a report clearly later than its last write
+        await found._report(ORG_A, [record], NOW + 1 + need.REPEAT_S)
+        assert await needs(env) == [(record, INCOMPLETE)] * 2
+
+    run_org(store_dsn, body)
+
+
+def test_a_persons_own_record_of_the_second_program_without_a_login_is_reported_again(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, {"kind": "oauth_login", "name": "Seat"})
+        found = renewer(env, endpoint)
+        for at in (NOW, NOW + 30, NOW + need.REPEAT_S):
+            await found.tick(addressed(ALICE), at)
+        assert await needs(env, ALICE) == [(RECORD_ID, INCOMPLETE)] * 2
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("primary", [False, True])
+def test_a_login_stored_again_under_the_same_version_is_never_reported_unfinished(
+    store_dsn: str, primary: bool
+) -> None:
+    """The device judged the record deleted since; the one in its place has the same ID and version."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        unfinished: dict[str, Any] = {"kind": "oauth_login", "name": "Seat"}
+        record = hub.add(unfinished, owner=ORG_A, kind=KIND, primary=primary)
+        found = renewer(env, endpoint)
+        await found.tick(addressed(ORG_A), NOW)
+        assert await needs(env) == [(record, INCOMPLETE)]
+        hub.add(org_login("new", LATER), owner=ORG_A, kind=KIND, primary=primary, record_id=record)
+        await found._report(ORG_A, [record], NOW + need.REPEAT_S)
+        assert await needs(env) == [(record, INCOMPLETE)]
+        assert not found.facts[record][1].empty
+        assert found.items[record].record == hub.served[record].record
+
+    run_org(store_dsn, body)
+
+
+def test_a_record_the_hub_refuses_is_read_again_with_a_growing_wait(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
+        found = renewer(env, endpoint)
+        await found.tick(addressed(ORG_A), NOW)
+        found.sent.clear()
+        hub.refusals[record] = (403, {"error": "forbidden"})
+        tried = []
+        for at in range(0, 1500, 30):
+            before = len(hub.asked)
+            await found._report(ORG_A, [record], NOW + at)
+            tried += [at] * (len(hub.asked) - before)
+        assert tried == [0, 30, 90, 210, 450, 1350]
 
     run_org(store_dsn, body)
 

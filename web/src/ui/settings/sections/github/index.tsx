@@ -16,7 +16,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
-import { loadIdentities } from '../../../../core/github/identities';
+import { forgetIdentities } from '../../../../core/github/identities';
 import { GithubAccounts } from './Accounts';
 import { GithubConnect } from './Connect';
 import { GithubRelease } from './Release';
@@ -69,10 +69,12 @@ export function GithubSection() {
     );
   }, [app]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
+  const [changes, setChanges] = useState(0);
   const connected = useCallback(() => {
     setDisconnected(null);
+    setChanges((count) => count + 1);
     load();
-    loadIdentities(app.tasks).catch(() => undefined);
+    forgetIdentities(app.tasks);
   }, [load, app]);
   const revocable = connection.status === 'connected' && connection.revocable;
   const disconnect = async () => {
@@ -80,7 +82,8 @@ export function GithubSection() {
     setDisconnectError(null);
     try {
       await disconnectGithub(app.tasks);
-      loadIdentities(app.tasks).catch(() => undefined);
+      setChanges((count) => count + 1);
+      forgetIdentities(app.tasks);
       setDisconnected(revocable ? 'revoked' : 'kept');
       setConfirming(false);
     } catch (error) {
@@ -159,7 +162,7 @@ export function GithubSection() {
           {t('github.disconnect')}
         </button>
       )}
-      <GithubAccounts primaryConnected={connection.status === 'connected'} />
+      <GithubAccounts primaryConnected={connection.status === 'connected'} changes={changes} />
       {confirming && (
         <Dialog
           title={t('github.disconnect.title')}

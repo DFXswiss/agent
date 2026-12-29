@@ -34,6 +34,10 @@
             "maxItems": 20,
             "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
           },
+          "rerun": {
+            "type": "boolean",
+            "description": "true: the start runs the named checks again on the same head; absent from a hub of before it"
+          },
           "actor_id": {
             "description": "the member who asked for the start; null: the hub ordered it itself",
             "anyOf": [

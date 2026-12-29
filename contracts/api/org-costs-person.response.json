@@ -592,6 +592,17 @@
               }
             ]
           },
+          "model_label": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/label_text"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
+          },
           "tokens": {
             "$ref": "../common.json#/$defs/count"
           },

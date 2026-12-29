@@ -204,14 +204,17 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
         await request("g", child_access=ORDER, child_program=named)
         assert (programs.pop() or [None])[0] == "codex-app-server"
         assert orders.remembered_program(context, CHILD) is None
-        # the model reaches the child's start: required where the hub says so, else the parent's as a preference
+        # the model reaches the child's start, required where the hub says so
         parent = await kit_.kit.stored(sid)
         decided = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(MODEL))
         assert (decided.model_id_pref, decided.model_required) == ("claude-sonnet-5-5", True)
-        plain = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(NO_MODEL))
-        assert (plain.model_id_pref, plain.model_required) == (parent.model_id, False)
-        # a model the request names itself is required whatever the answer says
-        own = controller.child_desired(parent, CHILD, "claude-opus-5-5", None, orders.parse_model(NO_MODEL))
+        # an answer that names no model is the hub's decision too (rule E-76, ADR-1027 amendment of 2026-12-29): the
+        # program's default, neither the parent's model nor the request's
+        for asked in (None, "claude-opus-5-5"):
+            plain = controller.child_desired(parent, CHILD, asked, orders.parse(ORDER), orders.parse_model(NO_MODEL))
+            assert (plain.model_id_pref, plain.model_required) == (None, False)
+        # only without an answer about the model (an older hub) the request's own counts, as a required model
+        own = controller.child_desired(parent, CHILD, "claude-opus-5-5", orders.parse(ORDER), None)
         assert (own.model_id_pref, own.model_required) == ("claude-opus-5-5", True)
 
     run(rig, body)

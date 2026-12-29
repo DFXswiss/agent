@@ -475,6 +475,12 @@
       "params": "ops/pull.note_list.params.json",
       "result": "ops/pull.note_list.result.json",
       "dedupe": false
+    },
+    {
+      "type": "ci.rerun",
+      "params": "ops/ci.rerun.params.json",
+      "result": "ops/ci.rerun.result.json",
+      "dedupe": false
     }
   ]
 }

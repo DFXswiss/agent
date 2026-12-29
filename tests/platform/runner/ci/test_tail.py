@@ -146,8 +146,8 @@ def test_only_red_ends_keep_a_tail() -> None:
 @pytest.mark.timing  # a wall-clock bound (CONTRIBUTING: `timing`): 2.088 s next to three workers in shard 11/63
 def test_untrusted_output_does_not_slow_the_masking() -> None:
     """Every pattern ends in one open character class after a bounded start: a hostile output larger than the 32 KiB
-    the area reads masks quickly. It measures wall-clock time, so it runs in the job `timing`, alone and without the
-    coverage tracer: in shard 11/63 of staging a0be4251 the same calls took 2.088 s next to three other workers."""
+    the area reads masks quickly. It measures wall-clock time, so it runs only in a measuring run, alone and without
+    the coverage tracer: in shard 11/63 of staging a0be4251 the same calls took 2.088 s next to three other workers."""
     hostile = "a" * 32768 + "password" * 4096 + "=" + BEGIN * 3000 + 'token: "' + "x" * 32768 + "ghp_" * 8000
     started = time.monotonic()
     masked(hostile)

@@ -118,6 +118,7 @@ export const COVERS = [
   'route:/settings/preferences',
   'route:/settings/preferences/push',
   'route:/settings/connections',
+  'route:/settings/connections/github',
   'route:/settings/connections/mailboxes',
   'route:/settings/connections/mailboxes/workgroups',
   'route:/subscriptions/manage',
@@ -161,6 +162,7 @@ export const COVERS = [
   'list:settings.agents',
   'list:settings.passkeys',
   'list:settings.confirmations',
+  'list:settings.github',
   'list:settings.agents.activity',
   'list:settings.mailboxes',
   'list:settings.mailboxes.workgroups',
@@ -241,6 +243,16 @@ test('route:/settings/preferences/push', async ({ volume }, info) => {
   });
 });
 
+// the member has no GitHub account (`gaps.ts`, `settings.github`): the page says so
+test('route:/settings/connections/github', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/github',
+    path: '/settings/connections/github',
+    ready: (page) => page.getByTestId('github.accounts.all.empty'),
+    primary: (page) => page.getByTestId('github.accounts.all.back'),
+  });
+});
+
 test('route:/settings/connections/mailboxes', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/settings/connections/mailboxes',
@@ -277,12 +289,11 @@ for (const [list, id] of BILLING_LISTS)
     await openView(volume, info, {
       id: `route:/o/:org/billing/${list}`,
       path: orgPath(volume.data, `/billing/${list}`),
-      // the volume hub books nothing and has no price list: a page without a row says so
+      // the volume hub has no price list (`gaps.ts`, `billing.prices`): that page says so, every other one has rows
       ready: (page) =>
-        page
-          .getByTestId(`billing.list.${list}.empty`)
-          .or(page.getByTestId(`billing.list.${list}.rows`))
-          .or(page.getByTestId('billing.load-failed')),
+        list === 'prices'
+          ? page.getByTestId('billing.list.prices.empty')
+          : page.locator(`[data-testid="billing.list.${list}.rows"]:not([data-shown="0"])`),
       primary: (page) => page.getByTestId(`billing.list.${list}.back`),
       also: [`list:${id}`],
     });

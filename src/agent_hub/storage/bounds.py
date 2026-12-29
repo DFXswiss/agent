@@ -318,7 +318,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
         "row_history": (
             "record",
-            "E-66: every deleted or overwritten row of a kept table, never deleted; no reader loads it",
+            "E-66: every deleted or overwritten row of a kept table, never deleted; single rows are read by index"
+            " (agent_hub.storage.history)",
         ),
         **{
             f"{table}_removed": (
@@ -460,6 +461,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per session: the usage counters, charge, runtime and operation counts"
             " (V54, 20261226123000_session_figures)",
+        ),
+        "model_name": (
+            "latest",
+            "one row per model the catalog ever named: its name (20261229060700_model_name)",
+        ),
+        "task_figure": (
+            "latest",
+            "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
         ),
         "session_figure_delta": (
             "retention",
@@ -663,6 +672,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_current_name": ("entity", "at most one per org: its current unique name (ADR-2813)"),
+        "org_release_branches": ("entity", "one per org: its release branches, at most 10 names (ADR-3800)"),
         "org_unique_name": (
             "record",
             "every name an organization ever had, at most 20 per organization, append-only (ADR-2813)",
@@ -759,6 +769,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
+        "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -957,11 +968,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_start": (
             "entity",
-            "one per start of checks a member asked for or the hub ordered, at most one open per pull request head",
+            "one per start of checks a member asked for or the hub ordered, at most one open per pull request head and"
+            " one open rerun per check of it and workgroup",
         ),
         "workflow_run_request": (
             "entity",
             "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
+        ),
+        "workflow_run_outside": (
+            "entity",
+            "one per re-run of a workflow run an admin asked for in a repository the hub does not coordinate",
         ),
         "merge_operation": (
             "record",
@@ -1017,6 +1033,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
         "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
         "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
+        "person_pull": ("latest", "one per person and pull request named outside the kept repositories (ADR-3819)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
@@ -1278,6 +1295,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
         "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_order": (
+            "latest",
+            "the newest order of the GitHub identities per resource and those replaced within the last five minutes, at"
+            " most one per pass of ten seconds (ADR-1914, github_budgets.quota.GENERATION_KEPT)",
+        ),
+        "github_quota_page": (
+            "latest",
+            "per kept order twelve lists of the GitHub identities, a row per 100 of them (ADR-1914)",
+        ),
+        "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
+        "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
         "github_held_total": (
             "record",

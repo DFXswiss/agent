@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["generation", "bigint"],
+    ["range_id", "text"],
+    ["sort", "text"],
+    ["page", "integer"],
+    ["identities", "ARRAY"]
+  ],
+  "primary_key": ["resource", "generation", "range_id", "sort", "page"],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the identities a period of the GitHub quota shows, in both orders, in slices (ADR-1914, 20261228173500_github_quota_rows)"
+    ],
+    "primary_key": [
+      "a page of a read is a place in one generation (ADR-1914)"
+    ]
+  }
+}

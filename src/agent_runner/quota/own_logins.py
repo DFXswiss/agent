@@ -1,6 +1,7 @@
 """The platform's own logins of the subscriptions one poller attends (05-runner.md section 10.6a, `login.unattended`),
-alike for both agent programs: `further.FurtherPoller` (the first program's further subscriptions) and
-`program_renewal.ProgramRenewer` (every record of the second program) take this class.
+alike for both agent programs: `subscription.SubscriptionPoller` (the first program's primary records),
+`further.FurtherPoller` (its further ones) and `program_renewal.ProgramRenewer` (every record of the second program)
+take this class.
 
 - `can_sign_in`: the platform holds a mailbox to sign the record in with (read once per version and `POLL_S`);
 - `start`: a login in the background, one per record at a time, and none before `RETRY_S` of the blocker of the last
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +28,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.quota import refusals
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.reader import POLL_S
 
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
@@ -51,6 +53,8 @@ class OwnLogins:
     """Record ID -> (version, the platform can sign in with a mailbox, when that was read)."""
     logins: dict[str, tuple[int, asyncio.Task[Ended]]]
     """Record ID -> (version, the platform's own login running for it)."""
+    broken: dict[str, Ended]
+    """Record ID -> the end of its login in `logins` that gave no result (`login_ended`)."""
     failed: dict[str, tuple[int, str, float]]
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
     restart in `runner.login_refusal` (`refusals.Known.failed`)."""
@@ -87,12 +91,14 @@ class OwnLogins:
             return
         known = self.failed.get(item.id)
         if known is None or known[0] != item.version or now >= known[2]:
-            self.logins[item.id] = (item.version, asyncio.create_task(self.own_login(item, now, self.began)))
+            task = asyncio.create_task(self.own_login(item, now, self.began))
+            self.logins[item.id] = (item.version, task)
+            task.add_done_callback(functools.partial(self.login_ended, item.id, now, self.began))
 
     async def own_login(self, item: subscriptions.Subscription, now: float, began: float) -> Ended:
         """The platform's own login of the record, started in the round of `now`, which began at `began` of `clock`. A
         failure is kept before the task ends, so a restart before the next round (`ended`) starts no second login. Its
-        next try counts from the end of this one and is set here alone."""
+        next try counts from the end of this one and is set once: here, or by `login_ended` without an outcome."""
         try:
             outcome = str(await self.login(self.context, item))
         except Exception:
@@ -107,6 +113,15 @@ class OwnLogins:
             self.line(f"own_login_not_kept id={item.id} error={type(exc).__name__}")
             return Ended(outcome, retry_at, kept=False)
         return Ended(outcome, retry_at, kept=True)
+
+    def login_ended(self, record_id: str, now: float, began: float, task: asyncio.Task[Ended]) -> None:
+        """The end of an own login that gave no result, because it was cancelled or broke: it counts as failed, and its
+        next try from now, whenever a round takes the outcome and however often the write of it fails."""
+        running = self.logins.get(record_id)
+        if running is None or running[1] is not task or not (task.cancelled() or task.exception() is not None):
+            return
+        failed = unattended.LOGIN_FAILED
+        self.broken[record_id] = Ended(failed, now + self.clock() - began + RETRY_S[failed], kept=False)
 
     async def restore(self, item: subscriptions.Subscription) -> None:
         """The failure of the platform's last own login as the store keeps it, read once per record after a start."""
@@ -124,9 +139,10 @@ class OwnLogins:
         if running is None or not running[1].done():
             return False
         version, task = running
-        if task.cancelled() or task.exception() is not None:  # it ended without setting its next try
-            failed = unattended.LOGIN_FAILED
-            found = Ended(failed, now + RETRY_S[failed], kept=False)
+        if task.cancelled() or task.exception() is not None:
+            if item.id not in self.broken:
+                return False  # it ended this very moment: `login_ended` runs before the next round
+            found = self.broken[item.id]
         else:
             found = task.result()
         if found.outcome == unattended.RENEWED:
@@ -139,12 +155,20 @@ class OwnLogins:
             self.failed[item.id] = (version, found.outcome, found.retry_at)
             self.line(f"own_login_failed id={item.id} blocker={found.outcome}")
         del self.logins[item.id]
+        self.broken.pop(item.id, None)
         return True
 
-    async def login_refused(self, item: subscriptions.Subscription, now: float) -> None:
+    async def login_refused(self, item: subscriptions.Subscription, now: float, renewed: int | None) -> None:
         """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
-        the next one waits for its time (`RETRY_S`) instead of starting with every refusal."""
-        if self.relogged.pop(item.id, None) is None:
+        the next one waits for its time (`RETRY_S`) instead of starting with every refusal. An own login is stored as
+        the version after the one it started for (`unattended._store`), and the renewal after its first `401` as the
+        next one, which is `renewed` (`refusals.Known.renewed`, read before the refusal settled). Any later version
+        counts as another login, whose refusal is no failure of the own one, also when it was stored before the outcome
+        of that one was taken (`ended`). That includes the owner's edit of the record (name, note, use) right after the
+        own login: the refusal is then not counted as that login's failure, so the next own login may start without the
+        wait."""
+        started = self.relogged.pop(item.id, None)
+        if started is None or item.version > started + (2 if renewed == item.version else 1):
             return
         blocker, retry_at = unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED]
         self.failed[item.id] = (item.version, blocker, retry_at)

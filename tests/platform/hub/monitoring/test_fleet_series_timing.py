@@ -25,14 +25,15 @@ Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request hand
 handed to the transport): one pass of the job (`agent_hub.platform.fleet_steps.run`, owned by the job as the hub runs
 it, each statement by the hub's own timing), then `CALLS` requests per route and range after a warm one; each statement
 by the hub's own timing (`agent_hub.http.timing.TIMINGS`); the statement budget of the test run
-(`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well."""
+(`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Last the updates of
+migration `20261228174450_fleet_step_free` on the same estate (`_fill`), printed without a bound."""
 
 from __future__ import annotations
 
 import gc
 import statistics
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -46,6 +47,7 @@ from agent_hub.platform.fleet_steps import LONGEST, floor_to
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.monitoring.test_fleet_series import fill_statements
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, HubTime
@@ -181,6 +183,22 @@ def _estate(watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDataba
     return ids
 
 
+def _fill(owner: psycopg.Connection[Any], now: datetime) -> str:
+    """The updates of migration `20261228174450_fleet_step_free` on the estate, in one transaction as the migrations
+    run while the hub is stopped: their duration (no bound of a request) and the rows, which are bounded. The estate
+    ends at the fixed clock of the suite, so the updates run with its time in the place of `now()`."""
+    told = []
+    with owner.transaction():
+        for statement, copies in zip(fill_statements(), (1, DEVICES), strict=True):
+            assert statement.count("now()") == 1
+            at = statement.replace("now()", f"timestamptz '{now.isoformat()}'")
+            began = time.perf_counter()
+            count = owner.execute(at.encode()).rowcount
+            told.append(f"{count} rows in {(time.perf_counter() - began) * 1000:.0f} ms")
+            assert 1420 * copies < count <= 1440 * copies
+    return ", ".join(told)
+
+
 def _statements(owner: str) -> dict[str, tuple[int, float]]:
     found: dict[str, tuple[int, float]] = {}
     for item in timing.TIMINGS.snapshot().statements:
@@ -234,6 +252,7 @@ def test_the_fleet_series_and_their_pass_stay_within_100_ms(
         for shape, (count, largest) in sorted(shapes.items(), key=lambda item: -item[1][1]):
             print(f"{name} statement: {count} runs, slowest {largest * 1000:.1f} ms: {shape}")
     print(f"fleet steps pass: {found} in {pass_seconds * 1000:.0f} ms")
+    print(f"fleet steps migration fill: platform and device steps {_fill(owner, watch.now())}")
     shown = ", ".join(f"{name} {seconds * 1000:.1f}" for name, seconds in slowest.items())
     worst = {name: max(largest for _, largest in shapes.values()) for name, shapes in statements.items()}
     job_summary(

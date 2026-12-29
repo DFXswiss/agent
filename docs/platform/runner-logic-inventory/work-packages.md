@@ -294,7 +294,7 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-24.json` and its `ceiling` is lowered by the same count
 
 ### WP-25  Logins: program, sandbox, mailbox, time limits and checks are parameters of the request
-- items: CR-14, CR-15, CR-16, CR-17, CR-18, CR-19, CR-20, CR-21, CR-22, CR-23, CR-24, CR-25, CR-26, GU-32, GU-36
+- items: CR-14, CR-15, CR-16, CR-17, CR-18, CR-19, CR-20, CR-21, CR-22, CR-23, CR-24, CR-25, CR-26, CR-60, GU-32, GU-36
 - files: `src/agent_cli/account_login.py`, `src/agent_runner/login/automation.py`, `src/agent_runner/login/full_login.py`, `src/agent_runner/login/mailcode.py`, `src/agent_runner/login/pages.py`, `src/agent_runner/login/profile.py`, `src/agent_runner/login/relay.py`, `src/agent_runner/login/requests.py`, `src/agent_runner/login/sandbox.py`, `src/agent_runner/login/unattended.py`,
   `src/agent_hub/requests/routes.py`, `src/agent_hub/requests/device_state.py`
 - hub decides: the login runs on the central executor (ADR-538 P2); E-76 adds that the hub decides and sends with each request what a device or executor chose itself:

@@ -37,11 +37,6 @@ from agent_runner.queries.rights import ReadRefused
 PROVIDERS: tuple[tuple[str, str], ...] = (("claude-", "Anthropic"), ("deepseek/", "DeepSeek"), ("gpt-", "OpenAI"))
 """The provider of a model by the start of its ID (the families of the packaged catalog, and the family `openai` of the
 second agent program, ADR-1882)."""
-PROGRAM_LABELS: Mapping[str, str] = {"gpt-6.3-astra": "GPT-6.3 Astra"}
-"""The labels of the models of a further program's family that a review record may name (ADR-1882): the preferred
-Review 2 model. The packaged catalog names the second program's models only with their prices, without a label; a test
-keeps every key a model of the hub's family table (`agent_hub.agents.programs.FAMILY_MODELS`) and every preferred model
-of the approval policy a key."""
 FIELDS = ("provider", "model", "model_number")
 DATA_KEY = "a38_models"
 POINTER = "/params/body"
@@ -55,10 +50,9 @@ UNREADABLE = "a38_models: the models of this task's sessions could not be read a
 
 @cache
 def labels() -> Mapping[str, str]:
-    """Model ID -> label of the packaged model catalog (a model without a label has none), and of `PROGRAM_LABELS`."""
+    """Model ID -> label of the packaged model catalog (a model without a label has none)."""
     data = json.loads(catalog.PACKAGED.read_text(encoding="utf-8"))
-    named = {model: str(info["label"]) for model, info in data["models"].items() if "label" in info}
-    return {**named, **PROGRAM_LABELS}
+    return {model: str(info["label"]) for model, info in data["models"].items() if "label" in info}
 
 
 def provider_of(model: str) -> str | None:

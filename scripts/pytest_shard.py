@@ -565,7 +565,7 @@ def _renewed(reports: list[Path], table: Mapping[str, float]) -> tuple[dict[str,
     shard of the same count, each shard once, each of them names the file with the same pieces (`split`) and holds one
     of them; they add up. Every other file several reports name is
     refused, in any order: a whole file of two shards or of two plans (counts that differ), and a file a report without
-    a shard (the jobs `timing` and `realhub`) names beside any other report. The pieces of a split file belong to one
+    a shard (the job `realhub`) names beside any other report. The pieces of a split file belong to one
     plan only when every report names the same `plan_id` (two plans may deal the file alike and differ elsewhere): other
     pieces are refused. A split file counts only when the reports of exactly the shards of its pieces name it and each
     of them finished its run (`complete`): from fewer (a shard that was cancelled or whose report never uploaded), or

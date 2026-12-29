@@ -381,6 +381,24 @@ describe('MailboxesSection', () => {
     await waitFor(() => expect(screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(1));
   });
 
+  it('keeps the draft of the mailbox being changed while a search does not find it', async () => {
+    const { t, hub } = await world();
+    await twelve(hub);
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m');
+    fireEvent.click((await screen.findAllByTestId('mbcard.edit'))[0]!);
+    fill({ purpose: 'a draft' });
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'no such mailbox' } });
+    await waitFor(() => expect(screen.queryAllByTestId(/^mbcard\.[0-9a-f-]{36}$/).length).toBeLessThan(2));
+    fireEvent.change(search, { target: { value: '' } });
+    await waitFor(() => expect(screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(12));
+    expect(screen.getByTestId('mbform.purpose')).toHaveValue('a draft');
+    // closed, it is a row like the others
+    fireEvent.click(screen.getByTestId('mbform.cancel'));
+    fireEvent.change(search, { target: { value: 'no such mailbox' } });
+    await waitFor(() => expect(screen.queryAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(0));
+  });
+
   it('names ten workgroups of a release and leads to the page of all of them', async () => {
     const wgs = Array.from({ length: 12 }, (_, n) => `0190f000-0000-7000-8000-0000000001${10 + n}`);
     const { t } = await page({ seed: (h) => h.add(A, body({ name: 'signin', use: { wgs } }), { use: { wgs } }) });

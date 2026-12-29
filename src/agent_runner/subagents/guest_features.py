@@ -137,6 +137,18 @@ def without_waiting(answer: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in answer.items() if key != "waiting"}
 
 
+VM_ROOM = "vm_room"
+"""The reason of `waiting` of an operation whose VM waits for room (contracts/changes/VM-ROOM-WAITING.md)."""
+
+
+def without_vm_room(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer for a guest before `VM_ROOM_WAITING`: without a `waiting` of the reason it does not know."""
+    waiting = answer.get("waiting")
+    if isinstance(waiting, Mapping) and waiting.get("reason") == VM_ROOM:
+        return without_waiting(answer)
+    return dict(answer)
+
+
 def older_code(code: Any) -> Any:
     """The code an older guest knows (module docstring); any other value as it is."""
     return OLDER_CODES.get(code, code) if isinstance(code, str) else code
@@ -234,8 +246,9 @@ async def answer_for(
     """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before
-    `RUN_LIFETIME`, `without_files` before `RUN_FILES`, `without_move_codes` without
+    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_sha256` before `SHA256`,
+    `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before `RUN_LIFETIME`,
+    `without_files` before `RUN_FILES`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
@@ -276,6 +289,7 @@ def older_forms(
         (RUN_LIFETIME, without_lifetime),
         (RUN_FILES, without_files),
         (WAITING, without_waiting),
+        (VM_ROOM_WAITING, without_vm_room),
         (VERIFICATION, without_verification),
         (SHA256, without_sha256),
         (APP_LOGINS, without_app_logins),
@@ -313,6 +327,8 @@ result (ADR-2488)."""
 
 WAITING = Change("HOT-52-waiting")
 """The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
+VM_ROOM_WAITING = Change("VM-ROOM-WAITING")
+"""The guest change that knows the reason `vm_room` of that `waiting` (`VM_ROOM`)."""
 END_TURN = Change("CHECKPOINT-CAUSE")
 """The guest change that knows the control action `end_turn` and names the cause of a failed export
 (`contexts.checkpoint`)."""

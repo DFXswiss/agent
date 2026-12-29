@@ -367,6 +367,21 @@ def test_the_pre_check(store_dsn: str, tmp_path: Path, answers: dict[str, Any], 
     scenario(store_dsn, tmp_path, answers, body)
 
 
+def test_the_refusal_of_a_draft_names_the_page_and_the_command(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-3819: no session merges a draft; its refusal names the two ways a person does."""
+
+    async def body(r: R10) -> None:
+        op = await r.run(await r.session(), "github.merge", MERGE)
+        assert refused(op) == "merge_unsupported"
+        assert op.answer is not None
+        text = op.answer["error"]["message"]
+        assert text == merge.NOT_OPEN
+        assert "on the pull request's page at agent.dfx.swiss" in text
+        assert "`agent-platform pr merge <owner/name#number> --own-account`" in text
+
+    scenario(store_dsn, tmp_path, {"pull": (200, {**PULL, "draft": True})}, body)
+
+
 def test_a_protected_base(store_dsn: str, tmp_path: Path) -> None:
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=["develop"])

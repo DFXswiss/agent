@@ -47,7 +47,6 @@ def test_every_job_with_the_hub_test_database_writes_out_early() -> None:
         "platform-hub-volume.yml:volume",
         "platform-runner.yml:realhub",
         "platform-runner.yml:runner",
-        "platform-runner.yml:timing",
         "platform-web-e2e.yml:shard",
     } <= set(found)
     for name, steps in found.items():

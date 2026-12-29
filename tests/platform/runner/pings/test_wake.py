@@ -93,7 +93,10 @@ class Deliverer:
     def lock(self, _session_id: str) -> Any:
         return asyncio.Lock()
 
-    async def resume(self, found: Any, amend: Any = None, reason: str | None = None) -> str:
+    async def resume(
+        self, found: Any, amend: Any = None, reason: str | None = None, *, waits_for_room: bool = False
+    ) -> str:
+        assert waits_for_room  # nothing of the hub follows this wake: no room never ends the session
         self.resumed.append(found.id)
         self.reasons.append(reason)
         return self.outcome

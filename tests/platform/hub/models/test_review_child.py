@@ -25,6 +25,7 @@ from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
@@ -33,6 +34,7 @@ from agent_hub.scheduler import load
 from agent_hub.sessions import child_retry
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _order, _pinned, _pooled, _put, _record
 from tests.platform.hub.orgs.support import new_id
@@ -151,7 +153,8 @@ def test_an_accepted_program_runs_the_review_2_of_a_first_program_task_with_its_
     # the coordinator's real Review 2 instruction names the accepted model and the profile `review`
     model, profile = _instructed()
     assert (model, profile) == (ASTRA, "review")
-    operation, answer = _review(ops, session, model, profile)
+    with counts_the_occupancy():
+        operation, answer = _review(ops, session, model, profile)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
     # the child's own combination; the task keeps its pin for every other session (ADR-1027 section 6)
@@ -522,10 +525,11 @@ def test_an_attempt_without_a_preferred_model_has_no_fallback() -> None:
         def fetchone(self) -> Any:
             return self.row
 
-    plan: Any = SimpleNamespace(refused=UUID(int=1))
-    assert child_retry._fallback(Rows(None), plan) is None  # type: ignore[arg-type]
-    assert child_retry._fallback(Rows(("gpt-5.2-codex",)), plan) is None  # type: ignore[arg-type]
-    found = child_retry._fallback(Rows((ASTRA,)), plan)  # type: ignore[arg-type]
+    now = datetime(2026, 12, 27, tzinfo=UTC)
+    plan: Any = SimpleNamespace(refused=UUID(int=1), reviewer=None)
+    assert child_retry._fallback(Rows(None), plan, now) is None  # type: ignore[arg-type]
+    assert child_retry._fallback(Rows(("gpt-5.2-codex",)), plan, now) is None  # type: ignore[arg-type]
+    found = child_retry._fallback(Rows((ASTRA,)), plan, now)  # type: ignore[arg-type]
     assert found is not None
     assert (found.model, found.preferred, found.reason) == (FABLE, ASTRA, "no_device")
 
@@ -564,7 +568,10 @@ def test_a_review_child_of_a_task_that_read_production_logs_gets_its_attempt(
     )  # fmt: skip
     keys.bill.scene.sessions[child] = (task, desk.wg)
     desk.walk(child, "vm_assigning")
-    desk.transition(child, "failed", "capacity_exhausted")
+    at = format_time(now - timedelta(milliseconds=40))  # as `desk.transition` names it
+    refused = {"session_id": child, "state": "failed", "reason": "capacity_exhausted", "at": at}
+    with counts_the_occupancy():  # sent as the device sends it (`POST /v1/device/outbox`)
+        assert keys.status("session_transition", refused, keys.device) == ("ok", None)
     [(attempt, device)] = _attempts_of(keys, child)
     assert device == other.id
     assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", attempt) == [(CODEX,)]
@@ -658,9 +665,12 @@ def test_a_policy_that_does_not_load_gives_no_review_child(keys: Keys, monkeypat
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
 
 
-def test_a_task_of_the_second_program_takes_the_ordinary_path(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_task_of_the_second_program_stores_no_combination_for_its_reviewer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`review_child.decide` for a task pinned to the second program: its own subagents run that program already, so a
-    review request of the preferred model is an ordinary child of the task's pin - no own combination, no exception."""
+    review request of the preferred model runs on the task's pin (`Kept`) - no own combination -, on a device that opens
+    its access (`test_reviewer_devices`)."""
     _accepted(monkeypatch, accepted=True)
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server", "child.program")

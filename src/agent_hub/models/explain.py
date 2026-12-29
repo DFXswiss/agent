@@ -33,10 +33,10 @@ is the one the decision was made with and logged.
 
 A subscription is `{source, provider, subscription_id | label, eligible, reason, free_percent, measured_at,
 placements, rank, until}`: `provider` is its provider family as every list of subscriptions names it (ADR-1882 as
-amended on 2026-12-27), also of one listed without a name, null for a record that no longer exists (a token file and
-the own subscription are the first program's: only its step compares them); `free_percent` is its selection figure at
-the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded
-(`agent_hub.models.access.product`, the tighter week of Fable for a Fable session, a window the reading
+amended on 2026-12-27), also of one listed without a name, null for a record that no longer exists (the own
+subscription has the family the session's program is pinned to, a token file is `PROVIDER`'s); `free_percent` is its
+selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and
+unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable session, a window the reading
 does not report whole; null only without a reading or when the reading reports neither the 5-hour
 window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub had placed
 on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it was excluded
@@ -66,6 +66,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.access import order_key
 from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTIONS
 from agent_hub.subscriptions.shared import serving, usable_by
 from agent_hub.subscriptions.store import IS_SUBSCRIPTION, PROVIDER, provider_of
 
@@ -73,12 +74,21 @@ Connection = psycopg.Connection[Any]
 SHARED = "shared"
 FILE = "file"
 SUBSCRIPTION = "subscription"
+OWN = "own"
 FILE_PREFIX = "operator:"
 """The key of a token file in the decision log (`agent_hub.models.access`): `operator:<label>`."""
 LATEST = (
     "SELECT seq, trigger, kind, source, chosen, wait, reason, candidates, applied, decided_at"
     " FROM hub.access_decision WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
 )
+UNPINNED = SUBSCRIPTIONS[0].family
+"""The provider family of a session whose task names no program: the registry's first one."""
+PINNED_FAMILY = (
+    "SELECT COALESCE((SELECT sc.provider_family FROM hub.session_combination sc WHERE sc.session_id = s.id),"
+    " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id))"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The provider family of the session's program: its own combination before the task's; null without one."""
 RECORDS = (
     "SELECT c.id::text, c.kind, c.owner_id = %s FROM hub.credential c"
     f" WHERE c.id = ANY(%s::uuid[]) AND {IS_SUBSCRIPTION}"
@@ -96,9 +106,13 @@ class Shown:
     records: frozenset[str]
     files: bool
     providers: Mapping[str, str] = field(default_factory=dict)
+    own: str = UNPINNED
+    """The provider family of the owner's own subscription the decision looked at (`own_family`)."""
 
     def provider(self, key: str, source: str) -> str | None:
         """The provider family of a subscription (module docstring)."""
+        if source == OWN:
+            return self.own
         return self.providers.get(key) if source == SHARED else PROVIDER
 
     def named(self, key: str, source: str) -> dict[str, str]:
@@ -106,6 +120,13 @@ class Shown:
         if source == FILE:
             return {"label": key.removeprefix(FILE_PREFIX)} if self.files else {}
         return {"subscription_id": key} if key in self.records else {}
+
+
+def own_family(connection: Connection, session: UUID) -> str:
+    """The provider family of the own subscription a session can run on: the one its program is pinned to
+    (`PINNED_FAMILY`), without such a pin the family of a session that names no program."""
+    row = connection.execute(PINNED_FAMILY, (session,)).fetchone()
+    return row[0] if row is not None and row[0] in BY_FAMILY else UNPINNED
 
 
 def shown(
@@ -116,11 +137,12 @@ def shown(
     records: list[str],
     *,
     admin_on: bool = False,
+    own_provider: str = UNPINNED,
 ) -> Shown:
     """What `reader` may see by name of the subscriptions a decision for a session of `org` looked at (`records`:
     the record IDs among them). The labels of the token files for a member of an organization whose operator's pool
     served the decision - for an admin's private organization also one it is served for (ADR-1907, `serving`; `admin_on`
-    the switch `admin_private_accesses` of the request's configuration)."""
+    the switch `admin_private_accesses` of the request's configuration). `own_provider`: `own_family` of the session."""
     mine = {str(found.id) for found in member_orgs(connection, reader)}
     served = serving(connection, org, reader, on=admin_on) if str(org) in mine else []
     files = platform is not None and any(found in mine and platform.operator_subscribed(found) for found in served)
@@ -128,7 +150,7 @@ def shown(
     own = {record for record, _kind, owned in found if owned}
     usable = {str(item.id) for item in usable_by(connection, reader, platform)} if records else set()
     providers = {record: provider_of(kind) for record, kind, _owned in found}
-    return Shown(frozenset(own | (usable & set(records))), files, providers)
+    return Shown(frozenset(own | (usable & set(records))), files, providers, own_provider)
 
 
 def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
@@ -205,7 +227,9 @@ def decision(
         chosen = _unlisted(str(key), str(source))
     looked_at = others if chosen is None else [chosen, *others]
     records = [str(item["key"]) for item in looked_at if item["source"] == SHARED]
-    names = shown(connection, reader, org, platform, records, admin_on=admin_on)
+    own_listed = any(item["source"] == OWN for item in looked_at)
+    provider = own_family(connection, session) if own_listed else UNPINNED
+    names = shown(connection, reader, org, platform, records, admin_on=admin_on, own_provider=provider)
     # the others are in the order of the choice: the chosen one had the most free quota when none of them is before it
     rival = next((item for item in others if item["eligible"]), None)
     # only of a subscription the session runs on: one it waits on is used up or refuses its model, not the freest

@@ -51,11 +51,13 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - Since PR-3672 ([ADR-2880](../../docs/platform/adr/2880-the-token-use-per-hour-is-read-from-day-rows.md) point 10) such a page gets its figures.
   It is recognised by `partial=true` without `order`, which the current web client and agent tool never send; it is never answered with null figures.
   Its request gets `429 rate_limited` with `Retry-After` until an answer is made, which that page shows as its error until its next read a minute later.
+  Since PR-3797 the audit row of that `429` records the result `ok`: the hub accepted the read and ordered its figures, and the figures leave only through such durable rows.
   Its next read, with a new `until`, takes the newest made answer whose reads are on the disk (below) for the same user, route, organization, `since` and `minute` whose `until` lies at most 300 s from its own; that answer names its own `until` and is kept 300 s.
   Each read that takes an answer orders the figures of its own span for the next one, so from then on every read of the page draws bars.
   A request with `partial=true` and `order`, and every request without `partial`, is answered as before.
 - An agent tool from before this change sends neither `partial` nor `order`, so its request cannot be told from the first one of the current clients: it keeps reporting `response_invalid` until it is updated.
 - A made answer is handed out only once the audit rows of the reads that ordered it are on the disk ([ADR-063](../../docs/platform/adr/063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28); until then the answer is the pending one with `state` `working`, which every client of this change already reads.
   The hub knows that from a confirmation of its own, outside every request, and compares no position in the log, so an answer whose read row a crash of the database lost is never handed out: the next request orders the figures anew.
-  A failed order holds no figure, so its failure is answered at once, to one request; the next request orders the figures anew.
+  A failed order holds no figure, so its failure is answered at once, to one request, also of several at the same time; the next request orders the figures anew.
+  The same holds for the summary and for an ordered span of `GET /v1/me/subscriptions/usage` (SUB-USAGE-ORDER).
   A page that names no order and takes a failure orders nothing with it, so its next read orders its span and draws bars with its repetition.

@@ -1,10 +1,12 @@
-"""No test marked `timing` runs in no job (`platform-runner.yml`): the shards leave out every test marked `timing`
-(`-m "... and not timing"`), and the job `timing` collects only the files `plan` names (`scripts/affected_tests.py`
-`timing_files`, which finds them by the text of the mark, `TIMING_MARK`). A test whose mark that text misses -
-`@mark.timing` after `from pytest import mark`, `pytest.param(..., marks=pytest.mark.timing)`, an alias of the mark, a
-mark a conftest adds - would run nowhere and nothing would fail. So every collection compares pytest's own marker with
-the plan: a test that carries the marker `timing` in a file `timing_files` does not name stops the run, naming the test
-(`check`, called from `tests/platform/conftest.py` before the marker expression deselects anything).
+"""Every test marked `timing` is written so that a search of the files finds it. The measurement of the response times,
+the only run that uses these tests (ADR-3753), looks for the tests of an endpoint in the files `test_*.py` and takes
+those of a file whose text holds the mark first (`scripts/measure_response_time.py` `candidates`). So a test marked
+`timing` in another file (`*_test.py`, which pytest collects as well) or by a conftest is missed or ranked behind there,
+and nothing would fail. Every collection therefore compares pytest's own marker with the search `timing_files`
+(`scripts/affected_tests.py`), which knows the two forms the repository uses (`TIMING_MARK`) and no other, such as
+`@mark.timing` after `from pytest import mark`, `pytest.param(..., marks=pytest.mark.timing)` or an alias of the mark: a
+test that carries the marker `timing` in a file it does not name stops the run, naming the test (`check`, called from
+`tests/platform/conftest.py` before the marker expression deselects anything).
 
 Outside a measuring run of the response times every test marked `timing` is skipped (`skip_time_bounds`): a test of
 the software never judges a time bound (docs/a38.md, ADR-3753)."""
@@ -26,7 +28,7 @@ TESTS = "tests/platform"
 
 @cache
 def _plan() -> ModuleType:
-    """`scripts/affected_tests.py`, the plan of the CI jobs, loaded once (it is no package)."""
+    """`scripts/affected_tests.py`, which holds the search, loaded once (it is no package)."""
     spec = importlib.util.spec_from_file_location("affected_tests_for_timing_guard", SCRIPT)
     assert spec is not None
     assert spec.loader is not None
@@ -37,11 +39,11 @@ def _plan() -> ModuleType:
 
 
 def lost_timing_tests(items: Sequence[pytest.Item], root: Path) -> list[str]:
-    """The node IDs of the collected tests that carry the marker `timing` - however it was set - in a file the plan
-    of the job `timing` does not name for the repository `root`: the plan's own answer for the whole suite,
-    `timing_files(root, [TESTS])` as `plan` calls it for a manual run, never a question about one file (a file target is
-    taken as it is, the whole suite only by the names its search finds, so a `*_test.py` that pytest collects would
-    pass a question about itself and still run in no part). A test outside `tests/platform` is lost as well."""
+    """The node IDs of the collected tests that carry the marker `timing` - however it was set - in a file
+    `timing_files` does not name for the repository `root`: its answer for the whole suite (`[TESTS]`), never a question
+    about one file (a file target is taken as it is, the whole suite only by the names its search finds, so a
+    `*_test.py` that pytest collects would pass a question about itself). A test outside `tests/platform` is lost as
+    well."""
     marked: dict[Path, list[str]] = {}
     for item in items:
         if item.get_closest_marker("timing") is not None:
@@ -85,11 +87,11 @@ def skip_time_bounds(config: pytest.Config, items: Sequence[pytest.Item]) -> Non
 
 
 def check(config: pytest.Config, items: Sequence[pytest.Item]) -> None:
-    """Stop the collection when a test marked `timing` would run in no job (`lost_timing_tests`). The repository is
+    """Stop the collection when the search misses a test marked `timing` (`lost_timing_tests`). The repository is
     the directory two above the configuration's root (`tests/platform/pytest.ini`)."""
     lost = lost_timing_tests(items, Path(config.rootpath).resolve().parents[1])
     if lost:
         raise pytest.UsageError(
-            "tests marked `timing` that the job `timing` would not run (scripts/affected_tests.py timing_files does not"
-            " find their mark: write it as `@pytest.mark.timing` or as an item of `pytestmark`): " + ", ".join(lost)
+            "tests marked `timing` that scripts/affected_tests.py timing_files does not find (write the mark as"
+            " `@pytest.mark.timing` or as an item of `pytestmark`, in a file `test_*.py`): " + ", ".join(lost)
         )

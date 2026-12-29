@@ -26,7 +26,7 @@ import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
-import { deepLinkPath } from '../../core/pulls/deeplink';
+import { deepLinkPath, LIST_KEY } from '../../core/pulls/deeplink';
 import {
   loadReport,
   loadReviews,
@@ -47,7 +47,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
-import { LIST_KEY, REVIEWS_LIST } from './ReleaseSection';
+import { REVIEWS_LIST } from './ReleaseSection';
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/release';
 

@@ -1,0 +1,19 @@
+{
+  "part": "orgs",
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "private": false,
+      "owner_id": null
+    },
+    {
+      "org_id": "01930001-0000-7000-8000-000000000002",
+      "private": true,
+      "owner_id": "01930003-0000-7000-8000-000000000001"
+    }
+  ],
+  "built_at": "2026-12-25T11:00:00.000Z",
+  "outdated": false,
+  "next_before": "WyIwMTkzMDAwMS0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDIiXQ",
+  "total": 120
+}

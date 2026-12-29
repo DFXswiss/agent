@@ -1,5 +1,10 @@
-"""U-HUB-webhooks (timing, rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S2): the hook kinds keep the webhook route's
+"""U-HUB-webhooks (rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S2): the hook kinds keep the webhook route's
 statements and time, and every other statement S2 changed stays within 100 ms at production-like rows.
+
+In every test run, on a few deliveries and without a seed, since a count of statements needs none:
+`test_the_webhook_route_makes_the_same_statements_for_either_hook_kind` and
+`test_the_relay_makes_no_hand_off_statement_for_an_app_hook` assert the statements. The three tests below, marked
+`timing`, assert them again at production-like rows and hold the bound there (ADR-3753).
 
 `test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds`: `POST /v1/github/webhooks` at 400 hooks,
 20 of them active (`store.MAX_ACTIVE`; 2 `app` hooks), the signing hook the oldest active one, so it is compared last;
@@ -175,35 +180,23 @@ def measured(monkeypatch: pytest.MonkeyPatch, watch: Watch) -> tuple[timing.Timi
     return found, timer
 
 
-@pytest.mark.timing
-@pytest.mark.parametrize("app_bindings", [5_000, 50_000])
-def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
+def route_requests(
     watch: Watch,
-    owner: psycopg.Connection[Any],
-    migrated_db: HubDatabase,
-    monkeypatch: pytest.MonkeyPatch,
-    app_bindings: int,
-) -> None:
-    operator = admin(watch)
-    owner_hook = create(operator, "dfx-org", watch)
-    app_hook = create_app(operator)
-    org = bind(watch, BOUND)
-    hub = watch.hub
-    now = hub.clock()
-    values = {"now": now, "admin": UUID(operator.id), "app": APP_ID, "org": org}
-    seed(owner, HOOKS, values)
-    seed(owner, BINDINGS.format(v7=V7, total=app_bindings + OTHER_BINDINGS, app=app_bindings), values)
-    # the two signing hooks are the oldest active ones: every HMAC runs before theirs matches
-    owner.execute(
-        "UPDATE hub.github_hook SET created_at = %s WHERE id IN (%s, %s)",
-        (now.replace(year=now.year - 1), UUID(owner_hook["id"]), UUID(app_hook["id"])),
-    )
-    quiet(migrated_db, "hub.github_hook", "hub.credential", "hub.github_app")
-    found, timer = measured(monkeypatch, watch)
+    found: timing.Timings,
+    timer: Timer,
+    hooks: tuple[dict[str, Any], dict[str, Any]],
+    *,
+    warm: int,
+    deliveries: int,
+    refused: int,
+) -> dict[str, list[float]]:
+    """`deliveries` through each of `hooks` (the `owner` hook, the `app` hook) and `refused` of each refused kind, after
+    `warm` of every path: the statements per request are asserted, the duration of each request is returned."""
+    owner_hook, app_hook = hooks
 
     def post(body: bytes, headers: dict[str, str], status: int) -> float:
         before = len(timer.seen)
-        answer = hub.anon.post(PATH, content=body, headers=headers, extensions={"contract": False})
+        answer = watch.hub.anon.post(PATH, content=body, headers=headers, extensions={"contract": False})
         assert answer.status_code == status, answer.text
         assert len(timer.seen) == before + 1
         return timer.seen[-1]
@@ -223,7 +216,7 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         }
         return post(body, headers, 401)
 
-    for n in range(WARM):
+    for n in range(warm):
         deliver(app_push("warm-org", BOUND), app_hook, 200)
         deliver(app_push("dfx-org", None), owner_hook, 200)
         deliver(app_push("warm-org", 1), app_hook, 403)
@@ -231,10 +224,10 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
     relayed(watch)
     gc.collect()
     paths: dict[str, tuple[Callable[[int], float], int]] = {
-        "owner hook, its owner": (lambda n: deliver(app_push("dfx-org", None), owner_hook, 200), DELIVERIES),
-        "app hook, a bound installation": (lambda n: deliver(app_push("u-org", BOUND), app_hook, 200), DELIVERIES),
-        "app hook, an unbound installation": (lambda n: deliver(app_push("u-org", 1), app_hook, 403), REFUSED),
-        "forged, 1 MiB": (lambda n: forged(WARM + n), REFUSED),
+        "owner hook, its owner": (lambda n: deliver(app_push("dfx-org", None), owner_hook, 200), deliveries),
+        "app hook, a bound installation": (lambda n: deliver(app_push("u-org", BOUND), app_hook, 200), deliveries),
+        "app hook, an unbound installation": (lambda n: deliver(app_push("u-org", 1), app_hook, 403), refused),
+        "forged, 1 MiB": (lambda n: forged(warm + n), refused),
     }
     durations: dict[str, list[float]] = {}
     per_request: dict[str, float] = {}
@@ -244,7 +237,6 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         made = shapes(found, ROUTE) - start
         per_request[name] = sum(made.values()) / count
         print("statements per request", name, per_request[name], {text: n / count for text, n in made.items()})
-    print("plan", app_bindings, plan(owner, store.BOUND_LOCK, (APP_ID, BOUND)))
     # the hooks are read in autocommit (`routes._verified`): one statement. Then one transaction, its BEGIN and COMMIT
     # counted: the order's lock and the delivery stored with its count (`store.store_received`), the lock and the count
     # of an unbound installation, or a forged delivery's count alone. The two connections a request borrows add none:
@@ -255,7 +247,82 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         "app hook, an unbound installation": 5,
         "forged, 1 MiB": 4,
     }
+    return durations
+
+
+def test_the_webhook_route_makes_the_same_statements_for_either_hook_kind(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    operator = admin(watch)
+    hooks = (create(operator, "dfx-org", watch), create_app(operator))
+    bind(watch, BOUND)
+    found, timer = measured(monkeypatch, watch)
+    route_requests(watch, found, timer, hooks, warm=1, deliveries=2, refused=2)
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("app_bindings", [5_000, 50_000])
+def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    app_bindings: int,
+) -> None:
+    operator = admin(watch)
+    owner_hook = create(operator, "dfx-org", watch)
+    app_hook = create_app(operator)
+    org = bind(watch, BOUND)
+    now = watch.hub.clock()
+    values = {"now": now, "admin": UUID(operator.id), "app": APP_ID, "org": org}
+    seed(owner, HOOKS, values)
+    seed(owner, BINDINGS.format(v7=V7, total=app_bindings + OTHER_BINDINGS, app=app_bindings), values)
+    # the two signing hooks are the oldest active ones: every HMAC runs before theirs matches
+    owner.execute(
+        "UPDATE hub.github_hook SET created_at = %s WHERE id IN (%s, %s)",
+        (now.replace(year=now.year - 1), UUID(owner_hook["id"]), UUID(app_hook["id"])),
+    )
+    quiet(migrated_db, "hub.github_hook", "hub.credential", "hub.github_app")
+    found, timer = measured(monkeypatch, watch)
+    durations = route_requests(
+        watch, found, timer, (owner_hook, app_hook), warm=WARM, deliveries=DELIVERIES, refused=REFUSED
+    )
+    print("plan", app_bindings, plan(owner, store.BOUND_LOCK, (APP_ID, BOUND)))
     within(found, ROUTE, durations)
+
+
+def relay_statements(
+    watch: Watch, found: timing.Timings, hooks: tuple[dict[str, Any], dict[str, Any]], count: int
+) -> None:
+    """`count` deliveries relayed through each of `hooks` (the `owner` hook, the `app` hook): the statements per
+    delivery of the one kind are asserted against the other's."""
+    per_delivery: dict[str, float] = {}
+    kinds: tuple[tuple[str, Callable[[], dict[str, Any]], dict[str, Any]], ...] = (
+        ("owner hook", lambda: app_push("dfx-org", None), hooks[0]),
+        ("app hook", lambda: app_push("unhooked-org", BOUND), hooks[1]),
+    )
+    for name, payload, hook in kinds:
+        for _ in range(count):
+            delivery = gh.deliver("push", payload(), secret_of(hook))
+            answer = watch.hub.anon.post(PATH, content=delivery.body, headers=delivery.headers)
+            assert answer.status_code == 200, answer.text
+        start = shapes(found, "webhooks.relay")
+        with timing.attributed("webhooks.relay"):
+            assert relayed(watch) == count
+        made = shapes(found, "webhooks.relay") - start
+        per_delivery[name] = sum(made.values()) / count
+        print("relay statements per delivery", name, per_delivery[name], {t: n / count for t, n in made.items()})
+    # an `app` hook's delivery makes neither the hand-off's read of the listed repositories nor its savepoint and
+    # release, and one more: the count of the skipped hand-off
+    assert round(per_delivery["app hook"], 2) == round(per_delivery["owner hook"] - 3 + 1, 2)
+
+
+def test_the_relay_makes_no_hand_off_statement_for_an_app_hook(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    operator = admin(watch)
+    hooks = (create(operator, "dfx-org", watch), create_app(operator))
+    bind(watch, BOUND)
+    found, _timer = measured(monkeypatch, watch)
+    relay_statements(watch, found, hooks, 2)
 
 
 @pytest.mark.timing
@@ -263,33 +330,13 @@ def test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     operator = admin(watch)
-    owner_hook = create(operator, "dfx-org", watch)
-    app_hook = create_app(operator)
+    hooks = (create(operator, "dfx-org", watch), create_app(operator))
     bind(watch, BOUND)
-    now = watch.hub.clock()
-    seed(owner, STORED_ROWS, {"now": now})
+    seed(owner, STORED_ROWS, {"now": watch.hub.clock()})
     quiet(migrated_db, "hub.github_delivery_raw")
     found, _timer = measured(monkeypatch, watch)
-    per_delivery: dict[str, float] = {}
-    kinds: tuple[tuple[str, Callable[[], dict[str, Any]], dict[str, Any]], ...] = (
-        ("owner hook", lambda: app_push("dfx-org", None), owner_hook),
-        ("app hook", lambda: app_push("unhooked-org", BOUND), app_hook),
-    )
-    for name, payload, hook in kinds:
-        for _ in range(RELAYED):
-            delivery = gh.deliver("push", payload(), secret_of(hook))
-            answer = watch.hub.anon.post(PATH, content=delivery.body, headers=delivery.headers)
-            assert answer.status_code == 200, answer.text
-        start = shapes(found, "webhooks.relay")
-        with timing.attributed("webhooks.relay"):
-            assert relayed(watch) == RELAYED
-        made = shapes(found, "webhooks.relay") - start
-        per_delivery[name] = sum(made.values()) / RELAYED
-        print("relay statements per delivery", name, per_delivery[name], {t: n / RELAYED for t, n in made.items()})
+    relay_statements(watch, found, hooks, RELAYED)
     print("plan", plan(owner, store.NEXT_RAW, None))
-    # an `app` hook's delivery makes neither the hand-off's read of the listed repositories nor its savepoint and
-    # release, and one more: the count of the skipped hand-off
-    assert round(per_delivery["app hook"], 2) == round(per_delivery["owner hook"] - 3 + 1, 2)
     within(found, "webhooks.relay", {})
 
 

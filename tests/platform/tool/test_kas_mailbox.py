@@ -18,6 +18,7 @@ import pytest
 from agent_platform import credentials, creds, devicereq, kas, kas_mailbox
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
+from tests.platform.kind_cases import body_of, each_kind, own_mailboxes
 
 from .conftest import Tool
 from .fakes import mailboxes as mailbox_routes
@@ -502,6 +503,43 @@ def test_without_a_device_nothing_changes_at_the_provider(
     code, answer = tool.run(*TAKE, "--all-missing")
     assert code == 0, answer
     assert answer["subscriptions"][0]["reason"] == "no_match"
+
+
+@each_kind()
+def test_a_login_with_any_stored_mailbox_stops_no_other_takeover(
+    tool: Tool, hub: HubFake, account: User, kas_api: KasFake, subscription_kind: str
+) -> None:
+    """Such a record opens, so its mailbox is known to be in use and the match beside it is planned. One that opens but
+    that this version cannot write keeps its mail account's password: the new one could not be stored."""
+
+    def held(email: str, **more: Any) -> str:
+        content = {**body_of(subscription_kind), "token": "opaque-token", "email": email, **more}
+        return add(hub, account.id, sealed(hub, account, content, kind=subscription_kind))
+
+    device_for(tool, hub, account)
+    store_kas(tool)
+    ada, free = held("ada@example.org"), held("free@example.org")
+    later = held("later@example.org", use={"pool": False, "orgs": [], "added_later": 1})
+    boxed = [held(f"boxed{at}@example.org", mailbox=box) for at, box in enumerate(own_mailboxes().values())]
+    kas_api.accounts = [
+        mail_account("m0000001", "ada@example.org"),
+        mail_account("m0000002", "free@example.org", own_mailboxes()["provider-sign-in"]["email"]),
+        mail_account("m0000003", "later@example.org"),
+    ]
+    code, answer = tool.run(*TAKE, "--all-missing", "--dry-run")
+    assert code == 0, answer
+    rows = {row["subscription_id"]: (row["result"], row.get("reason")) for row in answer["subscriptions"]}
+    assert "unverifiable" not in answer
+    assert rows == {
+        ada: ("planned", None),
+        free: ("unchanged", "in_use"),
+        later: ("unchanged", "shown_only"),
+        **dict.fromkeys(boxed, ("unchanged", "mailbox_present")),
+    }
+    relay(hub).script["mailbox.check"] = [[(DONE, True)]]
+    code, answer = tool.run(*TAKE, "--all-missing", "--wait", "5")
+    assert code == 0, answer
+    assert set(kas_api.passwords) == {"m0000001"}
 
 
 # --- the KAS login itself ---

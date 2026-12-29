@@ -470,6 +470,27 @@ def test_a_resume_that_waits_for_the_hubs_next_order_is_tried_again(store_dsn: s
     run(store_dsn, body)
 
 
+def test_a_continuation_whose_device_has_no_room_stays_due(store_dsn: str) -> None:
+    """The VM of the suspended session finds no room (`capacity_exhausted`), and nothing of the hub follows this wake:
+    the session stays `suspended` and the retry due. Red before: the session failed, and its turn was never
+    continued."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, state_="suspended")
+        await failed(found, sid)
+        found.wall.now = T0 + FIRST
+        found.set_desired(state(listed(1, on_platform(2))))
+        found.kit.vms.error = RunnerError("capacity_exhausted", "memory")
+        await retry.run_once(found.deliverer)
+        assert (await found.stored(sid)).state == "suspended"
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + FIRST), None)  # still due
+        found.kit.vms.error = None  # room again
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("person", [False, True])
 def test_a_continuation_that_failed_after_the_resume_is_handed_once_the_session_is_idle(
     store_dsn: str, person: bool

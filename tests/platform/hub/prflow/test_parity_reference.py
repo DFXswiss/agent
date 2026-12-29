@@ -78,24 +78,33 @@ class Kept:
         elsewhere: Mapping[int, Set[str]] = MappingProxyType({}),
         named: int | None = None,
         moves: Mapping[tuple[UUID, int], Sequence[tuple[datetime | None, bool]]] = MappingProxyType({}),
+        linked: Mapping[tuple[UUID, int], datetime] = MappingProxyType({}),
     ) -> None:
         """`holders`: the pull requests of the task in the repository `UUID(int=1)` with the heads each had, `handed`:
         the one it handed back before the last of the `rows`, `elsewhere`: those in the repository `UUID(int=9)`,
-        `named`: the number the last row names, `moves`: when one of them came to its head or left it."""
-        self.moves = moves
+        `named`: the number the last row names, `moves`: when one of them came to its head or left it, `linked`: when
+        the task was linked to one of them, else long before."""
+        self.moves, self.linked = moves, linked
         self.rows, self.found = sorted(rows, key=lambda row: row[0]), list[Any]()
         self.holders, self.handed, self.named = {UUID(int=1): holders, UUID(int=9): elsewhere}, handed, named
 
     def execute(self, statement: str, params: Sequence[Any]) -> Kept:
         if statement == parity_store.LINKS:
-            self.found = [(n, _at(-(10**6)), repo, None) for repo, held in self.holders.items() for n in held]
+            every = [(repo, n) for repo, held in self.holders.items() for n in held]
+            self.found = [(n, self.linked.get((repo, n), _at(-(10**6))), repo, None) for repo, n in every]
         elif statement == parity_store.STOPS:
             self.found = [(_at(at),) for at, step, *_ in self.rows if step == "off"]
+        elif statement == parity_store.NEWEST_HEADS:
+            repo, numbers, _ = params
+            still = [n for n in numbers if (None, True) in self.moves.get((repo, n), ((None, True),))]
+            self.found = [(n, sha, None, None) for n in still for sha in sorted(self.holders[repo][n])]
         elif statement == parity_store.HOLDERS:
-            repo, numbers, heads, *_ = params
-            held = [(n, sha) for n in numbers for sha in heads if sha in self.holders[repo][n]]
-            now = [(n, sha, None, True) for n, sha in held if (repo, n) not in self.moves]
-            self.found = [*now, *((n, sha, *move) for n, sha in held for move in self.moves.get((repo, n), ()))]
+            repo, numbers = params[3], params[0]
+            held = [(n, sha, *move) for n in numbers for sha in self.holders[repo][n] for move in self._moved(repo, n)]
+            self.found = [
+                (n, at, UUID(int=k), None if came else sha, sha if came else None)
+                for k, (n, sha, at, came) in enumerate(held, 1)
+            ]
         else:
             assert statement == parity_store.JOBS
             kept: list[tuple[Any, ...]] = [(*row, None) for row in self.rows[:-1]]
@@ -105,6 +114,9 @@ class Kept:
             told = [(n, _at(row[0]), "coordinator", *row[1:]) for n, row in enumerate(kept, 1)]
             self.found = [row for row in reversed(told) if row[3] != "off" and -row[0] > params[0]]
         return self
+
+    def _moved(self, repo: UUID, number: int) -> list[tuple[datetime, bool]]:
+        return [(at, came) for at, came in self.moves.get((repo, number), ()) if at is not None]
 
     def fetchall(self) -> list[Any]:
         return self.found

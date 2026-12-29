@@ -14,7 +14,8 @@
 //   a span the hub has not computed yet is said above them (`RunnerPending`), as the hourly charts say theirs.
 //
 // Each panel reads its answer only while it is open, for the range in the address (`capacity_range`, `runners_range`),
-// so a link leads to the same chart; the open state is in the address as well (`capacity`, `runners`).
+// so a link leads to the same chart; the open state is in the address as well (`capacity`, `runners`). On the start page
+// `CapacityChart` follows the one period of that page instead (`period`, ADR-3861).
 import '../../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import { orgSection } from '../../../core/calm/collapse';
@@ -30,7 +31,7 @@ import {
   type RunnerUsage as RunnerUsageAnswer,
   type TotalMissing,
 } from '../../../core/monitoring/capacity';
-import { hasData } from '../../../core/monitoring/series';
+import { hasData, type Range } from '../../../core/monitoring/series';
 import { formatPercent } from '../../../core/monitoring/units';
 import type { RequestsContext } from '../../../core/requests/client';
 import { Disclosure } from '../../calm/Disclosure';
@@ -91,10 +92,19 @@ export function RangeRow({ testId, rangeKey }: { readonly testId: string; readon
   );
 }
 
-export function CapacityChart({ org }: { readonly org: string }) {
+export function CapacityChart({
+  org,
+  period,
+}: {
+  readonly org: string;
+  /** The period of a page that has one for everything on it (the start page, ADR-3861): the chart follows it and shows
+   *  no switch; absent, the chart has its own switch and its range in the address. */
+  readonly period?: Range;
+}) {
   const { t, locale } = useI18n();
   const units = useUnits();
-  const [range] = useRangeParam(CAPACITY_RANGE_KEY);
+  const [own] = useRangeParam(CAPACITY_RANGE_KEY);
+  const range = period ?? own;
   const read = useHubRead(loadCapacity, org, range.id);
   const chart = useMemo(
     () => (read.answer === null ? null : { capacity: read.answer, data: capacityChartData(read.answer) }),
@@ -104,7 +114,7 @@ export function CapacityChart({ org }: { readonly org: string }) {
   const missing = useTotalMissingText(chart?.capacity.totalMissing ?? null);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity" data-range={range.id}>
-      <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />
+      {period === undefined && <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />}
       <ReadState read={read} {...CAPACITY_READ} testId="monitoring.capacity" />
       {chart !== null && (
         <>

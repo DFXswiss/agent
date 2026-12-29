@@ -19,6 +19,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isUuid7 } from '../encoding/ids';
 import { RequestError, type RequestsContext } from '../requests/client';
+import { setGithubNotMoved } from '../store/slices/githubIdentities';
 import { KIND, loadGithub, openGithubBody } from './connection';
 
 /** At most this many workgroups (`contracts/credentials/github.json` `use.wgs`). */
@@ -82,9 +83,13 @@ async function writeRelease(context: RequestsContext, wgs: readonly string[]): P
   if (!(await releaseOnce(context, release)) && !(await releaseOnce(context, release))) refuse('version_conflict');
 }
 
-/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. */
+/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. A
+ *  release a change of the primary account left off is settled with it. */
 export async function releaseGithub(context: RequestsContext, wgs: readonly string[]): Promise<void> {
+  const generation = context.store.generation;
   await writeRelease(context, wgs);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation) setGithubNotMoved(context.store, null);
   await loadGithub(context);
 }
 

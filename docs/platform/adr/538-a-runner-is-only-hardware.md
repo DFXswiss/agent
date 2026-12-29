@@ -69,6 +69,9 @@ A further subscription of the operator with `use: pool` replaces it and serves a
 Section 5a says what the hub, the runner and the stored data do with the token files that are left.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): before a GitHub operation is handed over and before a GitHub token is minted for it, the hub decides that every repository it names is assigned to the task's workgroup; the central executor gets a token for exactly those repositories, and it decides nothing about them itself.
 Until the central executor runs the sessions' GitHub operations (P4 to P6), devices that hold the App's key go on minting tokens themselves after the hub's answer; the package RA-12 ends that, and RA-11 narrows the token of the controller of checks to the repository of its job.
+Amended 2026-12-28 (pull request #4027): the hub's feature switch `central_builds` is the one control of the image builds of section 4c, and the central executor's own setting for them is retired (section 4c points 9 and 12).
+Amended 2026-12-29 (pull request #4141): with that switch off the hub orders no new build and finishes every build that runs (section 4c point 12).
+Amended 2026-12-29 (pull request #4253): the renewals of further ChatGPT logins are handed over exactly like those of Claude ones, to an executor that announced `central.program_renewal` (section 7 step P2).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1028,12 +1031,12 @@ Until then they stay with the CI controller on the pool device, which takes no b
 
 - Release order: the hub first, then the runner devices (they announce `ci.central_build`), then the central executor.
 - Once the central path has published the first image of each rule, a registry token still held by a pool device is revoked at the registry and its file deleted (the strip check of [ci-controller.md](../runbooks/ci-controller.md)).
-- The executor announces `central.builds` only while its own setting of the builds is set and its archive channel is set up; the hub orders no build step without such an executor.
+- The executor announces `central.builds` only while its archive channel is set up; the hub orders no build step without such an executor (amended 2026-12-28, point 12: a setting of its own is no condition any more).
 - The hub's read App must be installed on the repository of every rule; a rule whose head it cannot read is shown with GitHub's error and builds nothing.
 - Nothing is built before the root signed a build rule; the records are the operator's steps, one per command, each with its way back.
 - Way back of a rule: `agent-hub platform build-rule --remove`; the hub starts no build of it any more, and the channel tag stays on the last image pushed.
 - Way back of the token or the key: a new version with `--remove`, and the token or the key revoked at the registry or at GitHub.
-- Way back of the whole step: the executor's setting of the builds removed; it stops announcing `central.builds`, the hub orders no step and no build VM any more, and the archive channel of section 4b stays as it is.
+- Way back of the whole step: the hub's feature switch `central_builds` off (amended 2026-12-28 and 2026-12-29, point 12); the hub orders no new build any more and finishes those that run, and the archive channel of section 4b stays as it is.
 - This step needs the archive channel of section 4b point 3 and the report `central_channel`; until both are built, no build is ordered.
 
 **10. The archive channel of the image builds (amendment of 2026-12-18, pull request #1632).**
@@ -1085,6 +1088,28 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - A head whose revision tag exists is `unchanged`: a recipe change builds only with a new `REVISION` (or `TAG` and `COMMIT`).
 - Residual (section 8): the SBOM and the scan come from the build VM on a runner device, whose host could forge them as it could forge the image itself; the signature names what the executor checked, not what a compromised device built.
 - Release order: the hub (migration `20261218133619_central_build_external`), the runner devices, the central executor; the operator's steps are central-executor.md sections 9 (step 6), 9a (the device's enrollment in the operator's per-device secrets repository) and 10, each with its way back.
+
+**12. One switch at the hub (amendment of 2026-12-28, pull request #4027).**
+
+- The hub's feature switch `central_builds` (`src/agent_hub/features.json`, [ADR-906](906-work-management.md) section 11) is the one control of the image builds of this section, branch rules and external rules alike; a pull request that changes its line switches them in an environment.
+- Reason: a setting in the runner configuration of the hub host is changed by hand on that host, is seen by nobody else and lets a device decide what the hub decides (rule E-76).
+- On: the builds run as points 1 to 11 describe.
+- Off: the hub orders no new build (amended 2026-12-29, below).
+- Off, everything else stays: the build rules and the central secrets are signed, stored and listed, and the executor reads the rules in `central.build_rules`, so an environment is prepared before its switch is on.
+- The executor's own setting of point 9 (`CENTRAL_BUILDS`) is retired: the runner reads it no more, accepts a left-over value on every device and names it once at its start (`config_ignored`, `decided_by_hub`), so an old configuration starts as before and nothing has to be changed on a host first.
+- The executor announces `central.builds` by its archive channel alone, which says what it can do and not what it shall do.
+
+Amendment of 2026-12-29 (pull request #4141): off ends the ordering and never a build that runs.
+
+- As #4027 built it, off also emptied `central.builds` and `central_builds`, closed the two report routes (`404`), stopped the whole job and left the builds out of the occupancy, so a build that ran at that moment was cut off.
+- Reason for the change: cutting it off lost work and left states nothing repaired.
+  A device could delete an image its executor still waited for, and the hub never listed the digest of an external image that was published while the switch went off.
+- Off, the job `centralbuilds.loop` reads no branch head, makes no build for one and starts no waiting build, which stays `waiting`.
+- Off, a build that runs already (`judge`, `fetch`, `placing`, `building`, `upload`, `publish`) is finished, as a newer head never cancels a running build (point 2).
+  Its losses, retries and placement are decided, its orders stand in the desired state, both report routes take its reports, its image is published, and it counts in the occupancy of its device ([ADR-1452](1452-all-work-symmetric-across-eligible-runners.md)).
+- With nothing running, the job only asks whether a build runs: one read of the rules and one of each rule's newest row.
+- On again, the next pass judges the current heads and starts the waiting builds.
+- In both positions the job also decides the kept builds while no rule is in force: a lost one is found, and a waiting one of a removed rule ends `superseded` once the switch is on.
 
 ### 5. Migration of existing data
 
@@ -1464,6 +1489,8 @@ path is removed only after every running session moved over by itself.
    head (a sender certified again with new keys, ADR-471, waits instead); the runner device is told `refused` once the
    newest copy of every executor is `refused`, and keeps its row while one copy is refused and another - of another
    executor or of the same executor's newer certification - is still open.
+   Since 2026-12-29 (pull request #4253) this holds for the further subscriptions of both programs.
+   An executor of a release before takes only Claude ones, so the hub stores a copy of a ChatGPT renewal only for an executor that announced `central.program_renewal` and answers `handed: false` while there is none.
    **Not yet,
     and where:** the platform key's spend and the DFX key issuer stay on
     the runner devices that hold these files until P3 imports them as records (the operator's token files stayed there likewise until 2026-12-27, section 5a); a client may still address a login or a

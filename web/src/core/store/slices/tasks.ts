@@ -83,6 +83,9 @@ export interface TaskRow {
   /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
    *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
   readonly combination?: unknown;
+  /** The organization whose subscriptions serve a hosted orchestrator that failed for want of a model access (ADR-371
+   *  section 1): only a login of one of them continues the task; absent for every other task and from an older hub. */
+  readonly serving_org_id?: string;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */
@@ -124,6 +127,8 @@ export interface SessionRow {
   readonly github_identity?: string | null;
   /** The model, its access and the version of Claude Code (the header of the tab "Claude Code"); absent from an older hub. */
   readonly model_id?: string | null;
+  /** The name of that model in the hub's model catalog (`labelledModel`); absent from an older hub. */
+  readonly model_label?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
   /** What is missing while the session waits or failed with `combination_unavailable` (ADR-1027 section 6:
@@ -180,7 +185,6 @@ export type ListStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 /** One task list (`listKey(wg, state)`): task IDs newest first (latest activity) and the cursor of the next page. */
 export interface TaskList {
-  /** The workgroup of the list, or `orgScope(org)`: every workgroup of an organization the reader reads. */
   readonly wg: string;
   readonly state: string | null;
   readonly ids: readonly string[];
@@ -284,16 +288,6 @@ export function isTransition(value: unknown): value is Transition {
 /** The key of the list of workgroup `wg` with the state filter `state` (null: all states). */
 export const listKey = (wg: string, state: string | null): string => `${wg} ${state ?? ''}`;
 
-const ORG_SCOPE = 'org:';
-
-/** The scope of the one list over every readable workgroup of an organization (`GET /v1/orgs/{org}/tasks`), in the
- *  place of a workgroup's ID. */
-export const orgScope = (org: string): string => `${ORG_SCOPE}${org}`;
-
-/** The organization of such a scope; null for a workgroup. */
-export const scopeOrg = (scope: string): string | null =>
-  scope.startsWith(ORG_SCOPE) ? scope.slice(ORG_SCOPE.length) : null;
-
 const emptyList = (wg: string, state: string | null): TaskList => ({
   wg,
   state,
@@ -364,12 +358,11 @@ function withRows(state: TasksState, rows: readonly TaskRow[]): Readonly<Record<
   return { ...state.tasks, ...Object.fromEntries(applied.map((row) => [row.task_id, row])) };
 }
 
-/** Places a changed task row into every loaded list of its workgroup, and of its organization, whose filter it matches
- *  (and out of the rest). */
+/** Places a changed task row into every loaded list of its workgroup whose filter it matches (and out of the rest). */
 function placeInLists(lists: TasksState['lists'], tasks: TasksState['tasks'], row: TaskRow): TasksState['lists'] {
   let next = lists;
   for (const [key, list] of Object.entries(lists)) {
-    if (list.wg !== row.wg_id && list.wg !== orgScope(row.org_id)) continue;
+    if (list.wg !== row.wg_id) continue;
     const present = list.ids.includes(row.task_id);
     // a list by overview or of "My tasks" keeps the rows it holds and takes no new one: the row does not say its
     // overview (ADR-108), and whose task it is the hub decides for the reader (`hubDecides`)

@@ -446,7 +446,7 @@ BEFORE: dict[str, Callable[[Readied], object]] = {
     "a person's hold": kept_fact("{draft_hold}", '"held"'),
     "a fact that did not read": kept_fact("{light_unread}", "true"),
     "a fork": kept_fact("{fork}", "true"),
-    "rows nobody judged": kept_fact("{light_alone}", '{"rows": "pending"}'),
+    "rows nobody judged": kept_fact("{heavy_rows}", '"pending"'),
 }
 AFTER: dict[str, Callable[[Readied], object]] = {
     "a check beside it": change_then_another,
@@ -588,10 +588,10 @@ def before_the_last_look(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], 
     """Something `happens` in the next build right before it looks whether the head moved (`AppRead.fresh`)."""
     plain, once = hubfacts.AppRead.fresh, [happens]
 
-    async def fresh(read: hubfacts.AppRead, path: str, params: Any = None) -> Any:
+    async def fresh(read: hubfacts.AppRead, path: str, params: Any = None, *, whole: bool = False) -> Any:
         if once:
             once.pop()()
-        return await plain(read, path, params)
+        return await plain(read, path, params, whole=whole)
 
     monkeypatch.setattr(hubfacts.AppRead, "fresh", fresh)
 

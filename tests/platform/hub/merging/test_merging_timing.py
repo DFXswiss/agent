@@ -170,11 +170,11 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         )
         fresh.append(ident)
 
-    def thaw() -> None:
+    def thaw(frozen: bool = False) -> None:
         owner.execute(
-            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, false, %s, %s)"
-            " ON CONFLICT (org_id) DO UPDATE SET frozen = false",
-            (org, scene_.admin.id, hub.clock()),
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
+            (org, frozen, scene_.admin.id, hub.clock()),
         )
 
     def ticked(call: Callable[[], Any]) -> Callable[[], Any]:
@@ -239,6 +239,9 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "PUT /v1/orgs/{org}/merge-freeze (unchanged)": ticked(  # after the freeze above: the same state again
             lambda: ok(admin.put(freeze_path, json={"frozen": True}))
         ),
+        # the thaw through the route, each call on a frozen organization, measured last: the newest successful answer
+        # of the route changes the state, so its row (`scripts/measure_response_time.py`) is never the unchanged path
+        "PUT /v1/orgs/{org}/merge-freeze (thaw)": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": False}))),
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
@@ -247,6 +250,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
         "PUT /v1/orgs/{org}/merge-freeze": thaw,
+        "PUT /v1/orgs/{org}/merge-freeze (thaw)": lambda: thaw(frozen=True),
     }
     return bench
 
@@ -283,7 +287,8 @@ VALUES (%(running)s, %(org)s, %(wg)s, 'dfxswiss/agent', 501, 'b-running', repeat
   %(running)s, 'v1', 'running-key', 'running', %(now)s, %(running)s, %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true}}'::jsonb, true, %(now)s, %(now)s,
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true, "heavy_rows": "success"}}'::jsonb, true,
+  %(now)s, %(now)s,
   md5(p.number::text) || repeat('0', 8)
   FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
   AND r.full_name = 'dfxswiss/agent';
@@ -406,6 +411,17 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._BLOCKERS_AT_HEAD,
             {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
         ),
+        # the kept fact whether the pinned head changes a workflow file against the pinned base, read right before each
+        # write, never before a dequeue (`executor.scoped`, ADR-1759 section 3), of a pull request of the core and of
+        # one outside it
+        "executor._WORKFLOWS_AT_HEAD": (
+            executor._WORKFLOWS_AT_HEAD,
+            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40, "base": "develop"},
+        ),
+        "executor._WORKFLOWS_OUTSIDE": (
+            executor._WORKFLOWS_OUTSIDE,
+            {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40, "base": "develop"},
+        ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
             executor._UPDATE.format(sets=executor.END_SETS),
@@ -439,7 +455,13 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         ),
         "automerge.store._HELD": (
             automerge_store._HELD,
-            (org, ["dfxswiss/wallet-api"] * 100, list(range(451, 551))),  # 451 to 500 held by `JOB_VOLUME`
+            {  # 451 to 500 held by `JOB_VOLUME`; the owner's requests of the same heads by `merge_request_owner_head`
+                "org": org,
+                "repos": ["dfxswiss/wallet-api"] * 100,
+                "numbers": list(range(451, 551)),
+                "heads": ["a" * 40] * 100,
+                "lasting": sorted(automerge_store.HEAD_REFUSALS),
+            },
         ),
     }
     measured: dict[str, list[float]] = {}

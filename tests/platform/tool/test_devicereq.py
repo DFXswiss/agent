@@ -6,20 +6,26 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from agent_hub.requests import purposes
 from agent_platform import devicereq
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.entries import entry_hash
+from agent_runner.subscription_kinds import BY_KIND
+from agent_runner.sync import ws
+from tests.platform.kind_cases import each_kind
 
 from .conftest import Tool, make_tool, pair_user, wait_for
 from .fakes.relay import opened, relay, respond
 from .fakes.subscriptions import state_of
-from .hubfake import HubFake, User, now_ms_text
+from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import assign_device, default_wg, private_org
 
 DEVICE_CODE = {
@@ -179,9 +185,10 @@ def test_flows_that_fail_or_wait(tool: Tool, hub: HubFake, account: User) -> Non
 
 def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, hub: HubFake, account: User) -> None:
     """Production 2026-12-07: the login went to a device without Claude Code and failed at once with
-    `login_cli_failed`. The tool sends it only to a device that can run it (`subscription_login`, as the web): a
-    device whose login program is missing is refused with the cause - also the one the tool assigns first to a user
-    without any device - and once the program is there the login goes to it."""
+    `login_cli_failed`. The tool sends it only to a device that can run it (`subscription_parallel`): a device whose
+    login program is missing is refused with the cause - also the one the tool assigns first to a user without any
+    device -, so is one that would store the login without the record's mailbox, and once the program is there and
+    takes the options the login goes to it."""
     state_of(hub).announce = True
     wg = default_wg(hub, account)
     device, seq = hub.certify_device()
@@ -195,7 +202,41 @@ def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, h
     named = tool.run("claude", "login", *LOGIN_EMAIL, "--device", device, "--wait", "5")[1]
     assert (named["error"], named["reason"]) == ("no_device", "login_cli_missing")
     state_of(hub).cli_missing.clear()
+    for argv in ((), ("--device", device)):
+        outdated = tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5", *argv)[1]
+        assert (outdated["error"], outdated["reason"]) == ("no_device", "device_outdated"), argv
+    assert not relay(hub).requests
+    state_of(hub).parallel.add(device)
+    # a runner that takes the options and still drops the stored name, note, use and mailbox (Review 1 of #4174)
+    state_of(hub).old_words.add(device)
+    for argv in ((), ("--device", device)):
+        older = tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5", *argv)[1]
+        assert (older["error"], older["reason"]) == ("no_device", "device_outdated"), argv
+    assert not relay(hub).requests
+    state_of(hub).old_words.clear()
     assert tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")[1]["step"] == "done"
+
+
+def test_a_login_that_needs_a_feature_goes_to_the_first_online_device_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The device the hub prefers for the purpose is passed over while it does not announce the feature."""
+    first, second, third = uuid7(), uuid7(), uuid7()
+    rows: list[Json] = [
+        {"device_id": first, "online": True, "can": ["request", "x"], "features": []},
+        {"device_id": second, "online": False, "can": ["x"], "features": ["new"]},
+        {"device_id": third, "online": True, "can": ["x"], "features": ["new"]},
+    ]
+    keys = (b"k" * 32, b"s" * 32)
+    monkeypatch.setattr(devicereq, "home_wg", lambda _account: None)
+    monkeypatch.setattr(devicereq, "for_purpose", lambda *_args, **_scope: (rows, first))
+    monkeypatch.setattr(devicereq, "device_keys", lambda _account, _device: keys)
+    account = cast(Any, None)
+    assert devicereq.serving_device(account, None, "x")[0] == first
+    assert devicereq.serving_device(account, None, "x", feature="new") == (third, keys, ["x"])
+    assert devicereq.serving_device(account, second, "x", feature="new")[0] == second  # named, it is still asked
+    rows[2]["online"] = False
+    with pytest.raises(PlatformError) as offline:
+        devicereq.serving_device(account, None, "x", feature="new")
+    assert offline.value.fields["reason"] == "device_offline"
 
 
 def test_a_manual_claude_login_names_its_address_before_anything_is_sent(
@@ -215,6 +256,7 @@ def test_a_manual_claude_login_names_its_address_before_anything_is_sent(
 def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).parallel.add(device)
     authorize = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
     relay(hub).script["claude.login"] = [[(authorize, False)], [({"step": "done", "email": "ada@example.com"}, True)]]
     seen = len(tool.opened())
@@ -235,7 +277,7 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     relay(hub).script["claude.login"] = [[(progress, False)], [({**authorize, "automation": "failed"}, False)]]
     automatic = tool.run("claude", "login", "--mode", "automatic", "--wait", "0")[1]
     assert (automatic["step"], automatic["stage"]) == ("progress", "browser_started")
-    assert opened(hub, automatic["request_id"]) == {"mode": "automatic"}
+    assert opened(hub, automatic["request_id"]) == {"mode": "automatic", "extended": True}
     fallback = tool.run("claude", "login", *LOGIN_EMAIL, "--device", device, "--wait", "5")[1]
     assert fallback["automation"] == "failed"
     relay(hub).script["claude.login"] = [[({"step": "done"}, True)], [({"step": "done", "email": "bad"}, True)]]
@@ -254,6 +296,43 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
 PROGRAM_AUTHORIZE = {"step": "authorize", "url": "https://auth.example.com/codex/device", "user_code": "ABCD-1234"}
 
 
+LOGIN_PURPOSES = {
+    "claude": (purposes.SUBSCRIPTION_LOGIN, "subscription_parallel", "subscription_screen"),
+    "openai": (devicereq.PROGRAM_LOGIN_PURPOSE, devicereq.PROGRAM_PARALLEL, devicereq.PROGRAM_SCREEN),
+}
+
+
+@each_kind()
+def test_a_device_without_the_login_program_of_a_kind_names_that_cause(
+    subscription_kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the runner itself announces (`agent_runner.sync.ws.features`) and the hub makes of it: a device that lacks
+    the login program of one kind alone serves none of its purposes and the refusal names the missing program, for every
+    kind; with the program it serves them, and an older device that announces nothing of it needs a newer release."""
+    from agent_runner import config  # noqa: PLC0415
+
+    programs = {"claude": tmp_path / "first", "openai": tmp_path / "second"}
+    for path in programs.values():
+        path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        path.chmod(0o755)
+    monkeypatch.setattr(config, "PROGRAM_LOGIN_ARGV", (str(programs["openai"]), "login"))
+    context = SimpleNamespace(config=SimpleNamespace(login_argv=(str(programs["claude"]), "setup-token")))
+    family = BY_KIND[subscription_kind].family
+
+    def reason(features: list[str], purpose: str) -> str:
+        served = purposes.can(features)
+        rows = [{"device_id": "a", "features": features, "can": served}]
+        return "" if purpose in served else devicereq.serving_reason(rows, purpose, None, None, serves=False)
+
+    whole = list(ws.features(context))
+    assert [reason(whole, purpose) for purpose in LOGIN_PURPOSES[family]] == ["", "", ""]
+    programs[family].unlink()
+    lacking = list(ws.features(context))
+    assert [reason(lacking, purpose) for purpose in LOGIN_PURPOSES[family]] == ["login_cli_missing"] * 3
+    older = [name for name in lacking if not name.startswith("login.") and name not in ws.LOGIN_FEATURES]
+    assert [reason(older, purpose) for purpose in LOGIN_PURPOSES[family]] == ["device_outdated"] * 3
+
+
 def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> None:
     """The second agent program's subscription login (`program.login`, the owner decision of 2026-12-14), only to a
     device that runs it (`program_login`: it announced `login.program`): the request names the kind of its
@@ -263,15 +342,27 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
     state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
     relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]]
-    # a device that runs only the first program's login is no choice - also when named, and not as missing its CLI
+    # an older device, which announces nothing of this login, is no choice - also when named, and needs a newer release
     for argv in ((), ("--device", device)):
         code, refused = tool.run("program", "login", "--wait", "5", *argv)
         assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
     state_of(hub).cli_missing.add(device)
-    assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "device_outdated"
+    assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "login_cli_missing"
     state_of(hub).cli_missing.clear()
-    assert not relay(hub).requests  # nothing was sent to the device
+    # a device that knows this login and lacks its program alone: the same cause, also when named
+    state_of(hub).options.add(device)
+    for argv in ((), ("--device", device)):
+        refused = tool.run("program", "login", "--wait", "5", *argv)[1]
+        assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing"), argv
+        assert "no login and no mailbox check of this subscription" in refused["next"]
+        assert "§1" in refused["next"]
+        assert "never Codex (§4, `program_login_cli`)" in refused["next"]
+    state_of(hub).options.clear()
     state_of(hub).programs.add(device)
+    # one without the options drops a mailbox of the stored login, also one this client never read
+    assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "device_outdated"
+    assert not relay(hub).requests  # nothing was sent to the device
+    state_of(hub).options.add(device)
     seen = len(tool.opened())
     code, started = tool.run("program", "login", "--wait", "5")
     assert code == 0, started
@@ -314,30 +405,65 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
     assert tool.run("program", "login", "--request", github)[1]["reason"] == "request_kind"
 
 
+@each_kind()
+def test_a_login_says_when_the_kept_use_leaves_the_own_sessions_out(
+    subscription_kind: str, tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Follow-up to #4174: a device keeps the record's use at a login, and no runner gives the own sessions a login
+    whose use does not name the user. So a login without an ID that ends well says it for either program, with what the
+    user does then; one without a use, or with one that names the user, says nothing. Without a use a name or a note
+    leaves the own sessions out of the first program's alone (`operator.serves_owner` of the runner)."""
+    hub.features = {"multi_agent": True}
+    state_of(hub).announce = True
+    org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    state_of(hub).options.add(device)
+    state_of(hub).parallel.add(device)
+    first = BY_KIND[subscription_kind].family == "claude"
+    command = ("claude", "login", *LOGIN_EMAIL) if first else ("program", "login")
+    login: Json = {"token": "t", "refresh_token": "r", "kind": "oauth_login", "email": "ada@example.com"}
+    if not first:
+        login["account_id"] = "acc"
+    uses: list[tuple[Json, bool]] = [
+        ({}, False),
+        ({"use": {"pool": False, "orgs": sorted([org, account.id])}}, False),
+        ({"use": {"pool": False, "orgs": [org]}}, True),
+        ({"use": {"pool": True, "orgs": []}}, True),
+        ({"use": {"pool": False, "orgs": []}}, True),
+        ({"name": "Seat"}, first),
+        ({"note": "reviews"}, first),
+        ({"name": "Seat", "use": {"pool": False, "orgs": [account.id]}}, False),
+    ]
+    for use, left_out in uses:
+        device_record(hub, account, device, subscription_kind, {**login, **use})
+        relay(hub).script[f"{command[0]}.login"] = [[({"step": "done"}, True)]]
+        code, done = tool.run(*command, "--wait", "5")
+        assert (code, done["step"]) == (0, "done"), done
+        assert done.get("own_sessions") is (False if left_out else None), use
+        assert ("chooses its use again" in (done.get("next") or "")) is left_out, use
+
+
 def test_a_program_login_by_hand_never_loses_the_mailbox_of_the_record(tool: Tool, hub: HubFake, account: User) -> None:
     """Review 2 of #3379, with runners of both versions: one that takes no options stores the login without the
-    record's mailbox, so it gets no login of such a record; one that takes them gets the same plain body."""
+    record's mailbox, so it gets no login of a stored record, whether this client read a mailbox in it or not; one that
+    takes them gets the same plain body."""
     hub.features = {"multi_agent": True}
     state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
     state_of(hub).programs.add(device)
-    relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]] * 2
+    relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]]
     box = {"imap_host": "h.example.com", "imap_port": 993, "imap_user": "u", "imap_password": "p"}
     login = {"token": "t", "refresh_token": "r", "account_id": "acc", "kind": "oauth_login"}
-    boxed = {**login, "mailbox": {**box, "email": "seat@example.com"}}
-    device_record(hub, account, device, "openai_subscription", boxed)
-    for argv in ((), ("--device", device)):
-        code, refused = tool.run("program", "login", "--wait", "5", *argv)
-        assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
+    for stored in (login, {**login, "mailbox": {**box, "email": "seat@example.com"}}):
+        device_record(hub, account, device, "openai_subscription", stored)
+        for argv in ((), ("--device", device)):
+            code, refused = tool.run("program", "login", "--wait", "5", *argv)
+            assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
     assert not relay(hub).requests
     state_of(hub).options.add(device)
     code, started = tool.run("program", "login", "--wait", "5")
     assert (code, started["step"]) == (0, "authorize")
     assert opened(hub, started["request_id"]) == {"kind": "openai_subscription"}
-    # without a mailbox the older runner takes the login as before
-    state_of(hub).options.clear()
-    device_record(hub, account, device, "openai_subscription", login)
-    assert tool.run("program", "login", "--wait", "5")[1]["step"] == "authorize"
 
 
 def test_program_login_only_on_a_hub_with_multi_agent(tool: Tool, hub: HubFake, account: User) -> None:

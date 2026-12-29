@@ -628,6 +628,29 @@ def test_a_measuring_run_of_the_volume_scenes_keeps_its_values_over_the_bound(tm
     assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,120.0,{at[:-1]}.000Z\n"
 
 
+def test_the_values_of_the_volume_scenes_change_only_in_the_order_a_row_is_replaced(tmp_path: Path) -> None:
+    """An older fast measurement at volume, or a fast one of the same time, leaves a newer slow value of
+    `volume-values.csv`, as the list leaves its row (`replaces`); a newer one takes it out, and a slower one of the same
+    time puts it in."""
+    path = tmp_path / "response-times.csv"
+    at, later = AT_VOLUME, "2026-12-27T11:00:00.000Z"
+    path.write_text(HEADER + f"GET /v1/me,250.0,{later},\n", encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(VALUES, encoding="utf-8")
+    volume = path.with_name(times.VOLUME_VALUES)
+    slow = f"{VALUES}GET /v1/me,250.0,{later}\n"
+    volume.write_text(slow, encoding="utf-8")
+    for older in (at, later):
+        times.update(path, [line(older, "GET", "/v1/me", "5.0")], {"GET /v1/me"}, keep=True, volume=True)
+        assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/me,250.0,{later},\n"
+        assert volume.read_text(encoding="utf-8") == slow
+    times.update(path, [line(later, "GET", "/v1/me", "300.0")], {"GET /v1/me"}, keep=True, volume=True)
+    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,300.0,{later}\n"
+    newest = "2026-12-27T12:00:00.000Z"
+    times.update(path, [line(newest, "GET", "/v1/me", "5.0")], {"GET /v1/me"}, keep=True, volume=True)
+    assert volume.read_text(encoding="utf-8") == VALUES
+    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/me,5.0,{newest},\n"
+
+
 def test_the_values_of_the_volume_scenes_are_in_form_and_over_the_bound() -> None:
     """Read by the script itself; one within the bound would keep nothing."""
     rows = times.volume_values(times.FILE)

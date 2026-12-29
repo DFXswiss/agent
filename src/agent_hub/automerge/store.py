@@ -40,6 +40,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   with the setting `on`, the working mode `auto_merge` or a class; an admin's merge order that covers the link lifts it.
   Its light checks are started and its red checks told as for any other, and its task is told once per head when nothing
   else holds it (`conditions.author_alone`).
+- **An owner's at once** (the owner's decision of 2026-12-28, `agent_hub.automerge.owners`): a pull request of a person
+  the organization names for it needs no class and no admin, and a protected path holds it no more; every other
+  condition, a link set `off`, a draft hold, the two holds, a link's conditions and the freeze hold it as any other.
 - **Every finished pull request** (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`): while it is on no link
   needs a class (`Conditions.self_merge`), the class stays in the audit as information, and a draft is marked ready at
   once, also while a session still works; the hub's own pass keeps that Ready as well (`agent_hub.automerge.hubdecide`).
@@ -208,7 +211,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import personwaits
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, reads, review_columns, selfmerge
+from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     NOT_ADMIN,
@@ -395,6 +398,11 @@ class State:
     """The attempt the hub handed to its merge executor (`_hand_over`, module docstring "Executed by the hub"): the
     link is handed while it equals the open `attempt` (`Link.handed`), read with the state and no statement of its
     own."""
+    untold: dict[str, Any] | None = None
+    """The notice of an outcome the hub took in its own pass (`hubdecide`, scope without a device), which nobody told
+    the task yet: the next report of a device that opens the link (`Report.unopened`) hands it over as its `tell` and
+    clears it (`_handed_tell`), so it reaches
+    the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -415,6 +423,7 @@ class State:
             self.detail,
             self.class_reason,
             self.handed,
+            self.untold,
         )
 
 
@@ -486,6 +495,13 @@ class Link:
         `OUTCOME_PENDING` in SQL)."""
         return self.state is not None and self.state.state == MERGING
 
+    @property
+    def untold_pending(self) -> bool:
+        """The hub took an outcome in its own pass whose notice no report handed over yet (`State.untold`): the link
+        stays assigned so the next report of the device tells the task (`_handed_tell`; `OUTCOME_PENDING` in SQL), only
+        while the task is open: a closed task is told nothing."""
+        return self.task_open and self.state is not None and self.state.untold is not None
+
 
 PULL_OFF = (
     "EXISTS (SELECT 1 FROM ("
@@ -509,7 +525,8 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed, "
+    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, a.handed,"
+    " a.untold, "
     + orders.COVERING.format(link="l", task="t")
     + ", "
     + PULL_OFF.format(link="l")
@@ -522,10 +539,14 @@ _LINKS = (
 )
 OUTCOME_PENDING = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_state a"
-    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag AND a.state = 'merging')"
+    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag"
+    " AND (a.state = 'merging' OR (a.untold IS NOT NULL"
+    " AND EXISTS (SELECT 1 FROM hub.task ut WHERE ut.id = {link}.task_id AND ut.state <> 'closed'))))"
 )
-"""`Link.outcome_pending` of the `hub.pr_link` row aliased `{link}`, for the watch's assignment and report
-(`agent_hub.contexts.watch`): a plain read without a lock."""
+"""`Link.outcome_pending` or `Link.untold_pending` of the `hub.pr_link` row aliased `{link}`, for the watch's
+assignment and report (`agent_hub.contexts.watch`): the link awaits a device's report for its auto-merge, the outcome of
+its attempt or, while its task is open, the hand-over of the notice of an outcome the hub took itself (`State.untold`;
+a closed task is told nothing, so its kept notice keeps no link assigned); a plain read without a lock."""
 
 
 def conditions_of(stored: dict[str, Any] | None) -> Conditions:
@@ -549,7 +570,8 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why, handed, merge_order, pull_off) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, handed, untold,
+     merge_order, pull_off) = row  # fmt: skip
     own = INHERIT if setting is None else cast(str, setting)
     return Link(
         merge_order=cast(UUID | None, merge_order),
@@ -588,6 +610,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             head_sha,
             why,
             handed,
+            untold,
         ),
         handed=attempt is not None and handed == attempt,
     )
@@ -691,7 +714,7 @@ def assignment(link: Link) -> dict[str, Any] | None:
     never an attempt (WP-29a, RG-04: the hub orders no device to merge), only the ID of a pending attempt a device was
     ordered before (`pending_attempt`), the merge account only while the workgroup holds nothing (module docstring,
     "Carried out")."""
-    if not (link.candidate or link.outcome_pending):
+    if not (link.candidate or link.outcome_pending or link.untold_pending):
         return None
     found: dict[str, Any] = {
         "identity_id": str(link.identity_id) if link.blocker is None else None,
@@ -767,6 +790,10 @@ class Report:
     """The `auto_merge` of a report item: the outcome of an attempt (the facts are the hub's own, `hubfacts`)."""
 
     attempt: Outcome | None
+    unopened: bool = False
+    """The device could not open the link (the item's reason `unopened`): it hands no `tell` of the answer to the
+    session (`agent_runner.github.watch.answered` takes tells only of the links it opened), so the report hands no kept
+    notice over and consumes none (`_handed_tell`, Review 2 of #3843)."""
 
 
 @dataclass(frozen=True)
@@ -801,8 +828,8 @@ class Decision:
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed FROM hub.auto_merge_state"
-        " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
+        " method, readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold"
+        " FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
     return None if row is None else State(*row)
@@ -876,6 +903,7 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
             readied=state.readied,
             told_key=state.told_key,
             ordered=state.ordered,
+            untold=state.untold,
         )
         return False
     if outcome.outcome == "refused" or outcome.code == UNCLEAR:
@@ -1038,20 +1066,28 @@ def _write(
         after = replace(after, class_reason=None)
     if after is None or (before is not None and before.values() == after.values()):
         return None if before is None else before.updated_at
-    *values, detail, why, handed = after.values()
+    *values, detail, why, handed, untold = after.values()
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
         " restarted, classed, dispatched, method, readied, told_key, ordered, head_sha, reason_detail, class_reason,"
-        " handed, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s)"
+        " handed, untold, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
         " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
         " told_key = EXCLUDED.told_key, ordered = EXCLUDED.ordered, head_sha = EXCLUDED.head_sha,"
         " reason_detail = EXCLUDED.reason_detail, class_reason = EXCLUDED.class_reason,"
-        " handed = EXCLUDED.handed, updated_at = EXCLUDED.updated_at",
-        (*key, *values, None if detail is None else Jsonb(detail), why, handed, now),
+        " handed = EXCLUDED.handed, untold = EXCLUDED.untold, updated_at = EXCLUDED.updated_at",
+        (
+            *key,
+            *values,
+            None if detail is None else Jsonb(detail),
+            why,
+            handed,
+            None if untold is None else Jsonb(untold),
+            now,
+        ),
     )
     return now
 
@@ -1252,7 +1288,7 @@ def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]
 
 _STATE_COLUMNS = (
     "state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched, method,"
-    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed"
+    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed, untold"
 )
 """The columns of `State`, in its order (`_locked`, `_locked_many`)."""
 _LOCKED_MANY = (
@@ -1309,13 +1345,17 @@ _EXECUTED = (
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
-HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
-"""The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own
-criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
-`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
-every other end of the hub's side (a new policy version, an assessment without fresh facts, `assessment_failed` with
-`facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and decided again, so
-`MAX_REFUSALS` bounds it."""
+HEAD_REFUSALS = (
+    frozenset({"github_refused", merging_policy.WORKFLOWS_REFUSED, "stale_head", "base_mismatch", "not_open"})
+    | merging_policy.HEAD_CRITERIA
+)
+"""The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
+workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
+`checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
+approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
+`assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
+decided again, so `MAX_REFUSALS` bounds it."""
 
 
 def _key_of(attempt: UUID) -> str:
@@ -1400,10 +1440,18 @@ def _writable(link: Link, memo: Prefetched) -> bool:
 
 
 _HELD = (
-    "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %s"
-    " AND state IN ('queued', 'running') AND (repo, number) IN (SELECT * FROM unnest(%s::text[], %s::int[]))"
+    "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " AND state IN ('queued', 'running')"
+    " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
+    " UNION ALL SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
+    " AND (repo, number, head_sha) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
-"""The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`)."""
+"""The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
+hub's request of an owner's pull request that no task linked (`agent_hub.automerge.unlinked`) of exactly the head the
+report has that merged, was cancelled or was refused for exactly the head (`HEAD_REFUSALS`, by
+`merge_request_owner_head`): then a link that appears later orders nothing for that head; a refusal that passes holds
+no link."""
 
 
 def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:
@@ -1413,9 +1461,16 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
     live = memo.held.get(link.org_id)
     if live is None:
         reported = (*memo.kept.values(), found)
-        pulls = sorted({(kept.repo.lower(), kept.number) for kept in reported if kept.in_scope})
+        pulls = sorted({(kept.repo.lower(), kept.number, kept.head_sha) for kept in reported if kept.in_scope})
         rows = connection.execute(
-            _HELD, (link.org_id, [repo for repo, _number in pulls], [number for _repo, number in pulls])
+            _HELD,
+            {
+                "org": link.org_id,
+                "repos": [repo for repo, _number, _head in pulls],
+                "numbers": [number for _repo, number, _head in pulls],
+                "heads": [head for _repo, _number, head in pulls],
+                "lasting": sorted(HEAD_REFUSALS),
+            },
         ).fetchall()
         live = {}
         for repo, number, wg, held_key in rows:
@@ -1639,8 +1694,8 @@ SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
 whether the link is decided by its class, the two holds of `agent_hub.automerge.holds`, whether the pull request comes
-from an admin and the setting of the merge (`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a
-miss decides the link in full."""
+from an admin or an owner (`agent_hub.automerge.owners`) and the setting of the merge
+(`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1653,7 +1708,17 @@ def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     # these change without a new build: a label, an earlier pull request that is merged, closed or reopened, a role and
     # the setting of the merge
     from_admin, follows = found.facts.get(admins.FROM_ADMIN) is True, found.facts.get(mergerules.KEY)
-    return (found.built_at, head, link.merge_order, link.by_class, from_admin, *holds.held(found.facts), follows)
+    from_owner = found.facts.get(owners.FROM_OWNER) is True
+    return (
+        found.built_at,
+        head,
+        link.merge_order,
+        link.by_class,
+        from_admin,
+        from_owner,
+        *holds.held(found.facts),
+        follows,
+    )
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:
@@ -1826,6 +1891,12 @@ def decide(
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
+    # the notice of an outcome the hub took itself: kept by its own pass, handed over by a report (`State.untold`); the
+    # link's view and audit read nothing of it, so `link` keeps its state. A device that could not open the link hands
+    # no tell to the session: its report is no hand-over and keeps the notice like the hub's own pass
+    tell = _handed_tell(
+        decision, tell, reported=scope.device is not None and not report.unopened, task_open=link.task_open
+    )
     if tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
         # what the task was told, so the same head and reason is told only once (`State.told_key`); a reason without
         # facts is told once per change of the reason instead (`_facts`)
@@ -1856,6 +1927,52 @@ def decide(
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]
+
+
+UNTOLD_EVENTS = frozenset({MERGED, STOPPED, "refused"})
+"""The outcomes whose notice the hub keeps when it takes them in its own pass (`State.untold`, `_handed_tell`)."""
+
+
+def _handed_tell(
+    decision: Decision, tell: dict[str, Any] | None, *, reported: bool, task_open: bool
+) -> dict[str, Any] | None:
+    """The tell of the decision once the notice of an outcome the hub took itself is accounted for (`State.untold`,
+    amendment of 2026-12-28 to ADR-695 section 10 point 9). The hub's own pass (`reported` false: no device), like the
+    report of a device that could not open the link (`Report.unopened`: it hands no tell to the session), has
+    nobody who tells the task: the notice of an outcome it took (`UNTOLD_EVENTS`) is kept with the state instead, a
+    newer one replacing a kept one of the same or a lower rank of `TELL_ORDER` (the task learns the newest outcome, a
+    `stopped` before the refusals that led to it). A device's report hands a kept notice over as its tell and clears
+    it, so it reaches the session exactly once: when the report has no tell of its own or only a waiting reason, which
+    is then told at the next report (its `told_key` is not set); a report with an outcome, a Ready or a failed Ready of
+    its own tells that one and keeps the notice for the next report, but drops it when its own outcome is of the same
+    or a higher rank. A closed task is told nothing, and its kept notice goes."""
+    state = decision.state
+    if state is None:
+        return tell
+    if not reported:
+        kept = state.untold
+        if (
+            tell is not None
+            and tell["event"] in UNTOLD_EVENTS
+            and (kept is None or TELL_ORDER.index(tell["event"]) <= TELL_ORDER.index(str(kept.get("event"))))
+        ):
+            decision.state = replace(state, untold=dict(tell))
+        return tell
+    untold = state.untold
+    if untold is None:
+        return tell
+    if not task_open:
+        decision.state = replace(state, untold=None)
+        return tell
+    if tell is not None and tell["event"] != WAITING_EVENT:
+        rank = TELL_ORDER.index(str(untold.get("event")))
+        if tell["event"] in UNTOLD_EVENTS and TELL_ORDER.index(tell["event"]) <= rank:
+            # the report's own outcome is newer and of the same or a higher rank: an old refusal is never told after
+            # a later merge
+            decision.state = replace(state, untold=None)
+        return tell
+    decision.state = replace(state, untold=None)
+    return dict(untold)
 
 
 def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Prefetched) -> bool:
@@ -2261,6 +2378,7 @@ def set_link(
             readied=current.readied,
             told_key=current.told_key,
             ordered=current.ordered,
+            untold=current.untold,
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)

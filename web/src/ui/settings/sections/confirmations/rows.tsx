@@ -2,8 +2,10 @@
 // "Confirmations" and its list page (`ConfirmationsScreen.tsx`) both show them: the requests of the user's agents - a
 // local agent or the hosted orchestrator -, each with the agent, the step in words, its target, the decisive fields of
 // its body (what is decided, for example whether a held message is allowed) and when it expires; the person confirms one
-// with the passkey (a fresh assertion, as before a further passkey) or declines it. The list is read page by page, newest
-// first, and again while it is open, so a request an agent just made appears without a reload.
+// with the passkey (a fresh assertion, as before a further passkey) or declines it. An act on GitHub (ADR-3819) shows
+// whole - what, where, the head, the base and every condition passed over -, and the confirmation seals and signs it
+// here, because an agent never signs for the person. The list is read page by page, newest first, and again while it is
+// open, so a request an agent just made appears without a reload.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import {
@@ -17,13 +19,18 @@ import {
 } from '../../../../core/account/stepConfirmations';
 import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
+import { sealAct } from '../../../../core/personacts/acts';
 import { NameWithId } from '../../../calm/NameWithId';
+import { ListFailed } from '../../../calm/ReadState';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { usePlacePages } from '../../../lists/PlacePages';
 import type { RowProps } from '../../../lists/WindowedList';
 import { knownPersonName } from '../../../names/names';
-import { usePagedList } from '../../../screens/members/usePagedList';
+import { AskedActView } from '../../../personacts/AskedActView';
+import { reasonText } from '../../../personacts/words';
+import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -66,6 +73,7 @@ export const confirmationAttributes = (item: ConfirmationItem) => ({
 export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
   const { row, agent, busy, onAct } = item;
   const { t, locale } = useI18n();
+  const pages = usePlacePages(row.act?.over ?? []);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const words = (step: StepConfirmation) => {
     const key = stepWords(step);
@@ -86,6 +94,7 @@ export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
         </NameWithId>
         <span className="break-all">· {row.target}</span>
       </p>
+      {row.act !== null && <AskedActView asked={row.act} pages={pages} />}
       {row.fields.length > 0 && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
           {row.fields.map(([name, value]) => (
@@ -110,7 +119,7 @@ export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
           type="button"
           className={PRIMARY}
           onClick={() => onAct(row, true)}
-          disabled={busy}
+          disabled={busy || !pages.all}
           data-testid="confirmations.confirm"
         >
           {t('confirmations.confirm')}
@@ -152,8 +161,16 @@ export function useConfirmations(limit: number, active = true) {
       setBusy(true);
       setNotice(null);
       try {
-        if (confirm) await confirmStep(request, credentials, row.id);
-        else await declineStep(request, row.id);
+        if (confirm) {
+          const place = { org: orgOf(row.target) };
+          const sealed = row.act === null ? null : await sealAct(app.tasks, place, row.act.order, row.act);
+          if (row.act !== null && sealed === null) {
+            setNotice(reasonText(t, 'no_device'));
+            setBusy(false);
+            return;
+          }
+          await confirmStep(request, credentials, row.id, sealed);
+        } else await declineStep(request, row.id);
         setNotice(confirm ? t('confirmations.confirmed') : t('confirmations.declined'));
       } catch (caught) {
         setNotice(caught instanceof CeremonyCancelled ? t('confirmations.cancelled') : error(errorCode(caught)).title);
@@ -163,7 +180,7 @@ export function useConfirmations(limit: number, active = true) {
     },
     [app, credentials, t, error, load],
   );
-  const { rows, code } = list;
+  const { rows } = list;
   const items = useMemo(
     () =>
       (rows ?? []).map((row): ConfirmationItem => ({
@@ -176,14 +193,25 @@ export function useConfirmations(limit: number, active = true) {
       })),
     [rows, agents, busy, act, t],
   );
-  return { list, items, notice: notice ?? (code === null ? null : error(code).title) };
+  return { list, items, notice };
 }
 
-/** What came of the last decision, or why the list could not be read. */
-export function ConfirmationsNotice({ text }: { readonly text: string | null }) {
-  return text === null ? null : (
-    <p role="status" className="text-sm text-gray-700" data-testid="confirmations.notice">
-      {text}
-    </p>
+/** What came of the last decision, and why the list could not be read, with "Try again". */
+export function ConfirmationsNotice({
+  text,
+  list,
+}: {
+  readonly text: string | null;
+  readonly list: PagedList<StepConfirmation>;
+}) {
+  return (
+    <>
+      {text !== null && (
+        <p role="status" className="text-sm text-gray-700" data-testid="confirmations.notice">
+          {text}
+        </p>
+      )}
+      <ListFailed code={list.code} reload={list.reload} testId="confirmations.failed" />
+    </>
   );
 }

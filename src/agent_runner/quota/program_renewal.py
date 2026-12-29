@@ -41,20 +41,23 @@ openai_subscription`:
    renewal write). As in `quota.renewal.flush`, every attempt opens the row's record and seals it again under the
    newest `CK` epoch this device holds (`_resealed`), so a key rotation since the renewal does not strand it; an
    `epoch_stale` refusal is tried again with the next seal. Written -> the row goes. `version_conflict` -> the
-   current record decides, as in `quota.renewal`: does it still hold the refresh token the renewal replaced (the
-   owner or a renewal changed another field), or was it refused meanwhile (`relogin: "renewal_refused"`, a renewal of
-   another device that lost the race), the new tokens are merged into it (its other fields win), sealed for its version
-   and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row, a primary one
+   current record decides, as in `quota.renewal` and by its rule (`renewal.follows`): is it still the login the renewal
+   was made of - it holds the refresh token the renewal replaced (the owner or a renewal changed another field), or it
+   is the mark `relogin: "renewal_refused"` that took the place of exactly the renewed version (another device lost the
+   race) -, the new tokens are merged into it (its other fields win), sealed for its version and kept for the next try;
+   otherwise a newer login or a logout won and the row goes. A gone record drops the row, a primary one
    as a further one only on proof, as in `quota.renewal`: after `forbidden` or `not_found` (for a primary
    one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a
    hub that serves the kind. A record the list names, a list that was not read, a hub below `program_records.API` (it
    lists no records of this kind), a transport error, any other refusal or a missing key keep the row for the next
-   tick, logged with the reason.
+   tick, logged with the reason. The row of a primary record that is a further one now goes on by its ID
+   (`quota.renewal`, step 8).
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` and the account's
    address as `email`, the one the token named before an older stored one (`_addressed`), but only while
    the current record still holds the refused refresh token and still is the same record; another one in its place is
-   left as it is, as in `quota.renewal`. Any other answer is tried again after `renewal.RETRY_S`.
+   left as it is, as in `quota.renewal`, and read at once, also when only the hub's refusal of the mark shows it
+   (`renewal.REPLACED`). Any other answer is tried again after `renewal.RETRY_S`.
 
 **The records by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). An organization and a person alike hold a
 primary record and further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the
@@ -101,9 +104,10 @@ A record whose token needs nothing and whose address nobody names is reported th
 (`need.with_address`, ADR-1892 section 6e), and one whose login never completed with `login_incomplete` instead of any
 other cause. A version the address round has not judged yet is reported after the next one (`need.waits`).
 
-Unlike the first program's further subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
-the central executor yet: this login's record is an owner record of the device's cache, whose central measurement the
-hub has not announced (an open point of PR-A/B).
+**Central measurement** (`central.renewals`, ADR-538 step P2). As the first program's: once the hub says the measurement
+runs centrally, a runner device hands every pending row of a further record to the central executors on every tick and
+writes it itself only when the hub says so; a central executor writes the rows handed to it (`quota.further` takes
+them for both programs) with its own ones. The row of a primary record is written here for both programs.
 """
 
 from __future__ import annotations
@@ -111,19 +115,21 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
 from psycopg.types.json import Jsonb
 
+from agent_runner.central import renewals as handed
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.credentials.subscriptions import Login
 from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE
 from agent_runner.login.program_login import claims as claims_of
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import claims, need, program_account, refusals, renewal
+from agent_runner.quota import claims, need, program_account, reading, refusals, renewal, replaced
 from agent_runner.quota.further import owners
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.program_quota import here
@@ -146,9 +152,6 @@ WATCH = "program"
 TOKEN_FIELDS = ("token", "refresh_token", "expires_at")
 LAST_TIME = 253_402_300_799
 """The last second of the year 9999, the latest time a record can name."""
-Version = tuple[str, int]
-"""One login: the record ID and the version. A primary record's slot names its owner, and another record may take its
-place at the same version."""
 
 
 @dataclass(frozen=True)
@@ -195,6 +198,15 @@ class Pending:
     @property
     def id(self) -> str:
         return _record_id(self.record)
+
+    @property
+    def owner(self) -> str:
+        return self.slot.owner
+
+    @property
+    def replaces(self) -> subscriptions.State:
+        """The record the renewal began with, the only one it replaces."""
+        return subscriptions.state_of(self.base_version, self.base_record)
 
     @property
     def writes(self) -> int:
@@ -245,8 +257,13 @@ async def pending_further(context: Any) -> list[Pending]:
         return [Pending(Slot(row[1], row[0]), int(row[2]), row[3], row[4]) for row in await cur.fetchall()]
 
 
-async def _keep(context: Any, item: Pending, *, instead_of: int | None = None) -> None:
-    """Store the row of the record, in the table of its slot (module docstring, step 3); `instead_of` as in
+async def _unfile(conn: Any, owner: str) -> None:
+    """The pending row of the owner's primary record goes."""
+    await conn.execute(renewal.UNFILE_PRIMARY, (owner, KIND))
+
+
+async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False) -> None:
+    """Store the row of the record, in the table of its slot (module docstring, step 3); `instead_of` and `moved` as in
     `quota.renewal._keep`."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
@@ -264,6 +281,8 @@ async def _keep(context: Any, item: Pending, *, instead_of: int | None = None) -
                 " base_version = EXCLUDED.base_version, base_record = EXCLUDED.base_record, record = EXCLUDED.record",
                 (item.slot.record, item.slot.owner, *values),
             )
+        if moved:
+            await _unfile(conn, item.slot.owner)
         if instead_of is not None:
             await refusals.moved(conn, item.id, instead_of, item.writes)
 
@@ -277,12 +296,19 @@ async def _drop(context: Any, item: Pending, reason: str, *, stands: int | None 
         elif reason != renewal.WRITTEN:
             await refusals.dropped(conn, item.id, item.writes)
         if slot.record is None:
-            await conn.execute(
-                "DELETE FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s", (slot.owner, KIND)
-            )
+            await _unfile(conn, slot.owner)
         else:
             await conn.execute("DELETE FROM runner.program_renewal WHERE id = %s", (slot.record,))
+    if slot.record is not None:
+        renewal.went(context, slot.record, reason)
     _line(context, f"program_pending_dropped {slot} reason={reason}")
+
+
+async def _waiting_for(context: Any, owner: str) -> dict[str, Pending]:
+    """The pending renewals of the owner's further records by ID, also one made while its record was the primary one
+    (`quota.renewal`, step 8)."""
+    rows = [*await pending_primaries(context, owner), *await pending_further(context)]
+    return {row.id: row for row in rows if row.slot.owner == owner}
 
 
 def _answer(response: httpx.Response) -> dict[str, Any]:
@@ -333,6 +359,12 @@ def _record_id(record: Mapping[str, Any]) -> str:
     return str(header["id"])
 
 
+def _login(record: Mapping[str, Any]) -> Login:
+    """The login a sealed record holds. A primary record's slot names its owner, and another record may take its place
+    at the same version, also under the same ID."""
+    return _record_id(record), int(record["header"]["version"]), record.get("sig")
+
+
 @dataclass
 class ProgramRenewer(OwnLogins):
     """The renewals of the second program's subscription logins on this device (module docstring)."""
@@ -356,6 +388,7 @@ class ProgramRenewer(OwnLogins):
     """Record ID -> the record as last read: the platform's own login of it starts from here."""
     mailboxes: dict[str, tuple[int, bool, float]] = field(default_factory=dict)
     logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
+    broken: dict[str, Ended] = field(default_factory=dict)
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     relogged: dict[str, int] = field(default_factory=dict)
     restored: dict[str, bool] = field(default_factory=dict)
@@ -363,17 +396,19 @@ class ProgramRenewer(OwnLogins):
     clock: Callable[[], float] = time.monotonic
     began: float = field(default_factory=time.monotonic)
     """The platform's own logins (`own_logins.OwnLogins`)."""
-    sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
-    """Record ID -> (version, the need last reported for it)."""
+    sent: dict[str, need.Told] = field(default_factory=dict)
+    """Record ID -> (version, the need last reported for it, when)."""
     readings: dict[str, tuple[int, bool]] = field(default_factory=dict)
     """Record ID -> (version, the usage endpoint refused it with a `401`) of its last settled reading
     (`usage_settled`)."""
     unread: dict[str, need.Need] = field(default_factory=dict)
     """Record ID -> what the monitoring names since readings of it tell nothing about its login (`usage_settled`)."""
-    tried: dict[str, Version] = field(default_factory=dict)
+    signed: replaced.Signed = field(default_factory=dict)
+    """The login last seen of each record (`replaced`); it stays while the record is gone."""
+    tried: dict[str, Login] = field(default_factory=dict)
     """`Slot.key` -> the login whose refresh token the failed renewal of `retry_at` used; without one it holds back
     every login of the slot (`quota.renewal.Renewer.tried`)."""
-    denied: dict[str, tuple[Version, float]] = field(default_factory=dict)
+    denied: dict[str, tuple[Login, float]] = field(default_factory=dict)
     """`Slot.key` -> (the login, its `retry_at`) that an answer of `renewal.REFUSALS` set."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = here
     """Whether this device reads the quota of the owners the hub names it for (`program_quota.here`)."""
@@ -387,6 +422,7 @@ class ProgramRenewer(OwnLogins):
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
+        reading.begin_round(self.context, now)
         if not accepted(desired):
             need.watch_for(self.context, WATCH).keep(set())
             return  # no write path: never rotate at the provider (module docstring)
@@ -396,8 +432,9 @@ class ProgramRenewer(OwnLogins):
         if self.unread and not self.central(self.context, desired):
             self.unread.clear()  # another installation reads the quota now
         if by_id:
+            central = handed.hands(self.context, desired)
             for waiting in await pending_further(self.context):
-                await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
+                await self._guarded(waiting.slot, now, self._settle(waiting, now, central))
         personal = program_records.api(desired, program_records.PERSONAL_API)
         named = owners(desired)
         seen: set[str] = set()
@@ -446,10 +483,12 @@ class ProgramRenewer(OwnLogins):
             for owner in [name for name in per_owner if name not in named]:
                 del per_owner[owner]
         need.watch_for(self.context, WATCH).keep(seen)
-        for record_id, (_version, task) in self.logins.items():
-            if record_id not in seen:
-                task.cancel()
-        kept: tuple[dict[str, Any], ...] = (
+        for record_id in {name for per_record in self._per_record() for name in per_record if name not in seen}:
+            self._drop(record_id)
+
+    def _per_record(self) -> tuple[dict[str, Any], ...]:
+        """Everything kept of a login by its record ID."""
+        return (
             self.reseal_after,
             self.facts,
             self.sent,
@@ -458,31 +497,51 @@ class ProgramRenewer(OwnLogins):
             self.items,
             self.mailboxes,
             self.logins,
+            self.broken,
             self.failed,
             self.relogged,
             self.restored,
         )
-        for per_record in kept:
-            for record_id in [name for name in per_record if name not in seen]:
-                del per_record[record_id]
+
+    def _drop(self, record_id: str) -> None:
+        """Forget what is kept of the record; an own login that still runs is cancelled."""
+        running = self.logins.get(record_id)
+        if running is not None:
+            running[1].cancel()
+        for per_record in self._per_record():
+            per_record.pop(record_id, None)
+
+    async def _seen(self, login: Login) -> None:
+        """The record holds `login` now: nothing known of a login before it under the same ID holds for it
+        (`replaced`)."""
+        if replaced.seen(self.signed, login):
+            self._drop(login[0])
+            await replaced.forget(self.context, login[0])
+            _line(self.context, f"program_stored_again id={login[0]}")
 
     async def renew(self, owner: str, now: float, *, force: bool = False) -> bool:
         """Renew the owner's primary login when it is due (module docstring); True when a new version was written."""
         slot = Slot(owner)
-        if self._waits(slot, now):
+        # the cached login is read only while a wait runs: one made for a login before it does not hold it back
+        if self._waits(slot, now) and self._waits(slot, now, await self._cached_login(owner)):
             return False
         waiting = await pending(self.context, owner)
         if waiting is not None:
             return await self._flush(waiting, now)
         return await self._renew(slot, now, force=force)
 
-    def _waits(self, slot: Slot | Step, now: float, login: Version | None = None) -> bool:
+    async def _cached_login(self, owner: str) -> Login | None:
+        """The login of the owner's cached primary record."""
+        async with store_session(self.context.pool) as conn:
+            return await cache.login_of(conn, owner, KIND)
+
+    def _waits(self, slot: Slot | Step, now: float, login: Login | None = None) -> bool:
         """A failed try holds the next one back; one at the token endpoint not for another `login` than it was for."""
         if now >= self.retry_at.get(slot.key, float("-inf")):
             return False
         return login is None or self.tried.get(slot.key, login) == login
 
-    def _hold(self, slot: Slot | Step, now: float, login: Version | None = None) -> None:
+    def _hold(self, slot: Slot | Step, now: float, login: Login | None = None) -> None:
         self.retry_at[slot.key] = now + renewal.RETRY_S
         if login is None:
             self.tried.pop(slot.key, None)
@@ -494,6 +553,12 @@ class ProgramRenewer(OwnLogins):
         one alone towards an older hub (`program_quota.ProgramQuotaPoller._held`)."""
         level = PRIMARY_READING_API if record_id == self.primary.get(owner) else READING_API
         return self.measures >= level
+
+    async def _settle(self, item: Pending, now: float, central: bool) -> None:
+        """Hand the row of a further record to the central executors, or write it here (module docstring). While the
+        row stands, nothing renews its record (`_further`, `_renew_now`)."""
+        if not (central and await handed.hand(self.context, self.desired, item, _drop)):
+            await self._flush_due(item, now)
 
     async def _flush_due(self, item: Pending, now: float) -> None:
         if not self._waits(item.slot, now):
@@ -507,10 +572,11 @@ class ProgramRenewer(OwnLogins):
         async with store_session(self.context.pool) as conn:
             items = [item for item in await subscriptions.cached_of(conn, owner, KIND) if not item.primary]
         self.further[owner] = [item.id for item in items]
-        waiting = {item.id for item in await pending_further(self.context)}
+        waiting = await _waiting_for(self.context, owner)
         for item in items:
             slot = Slot(owner, item.id)
-            if item.id not in waiting and not self._waits(slot, now, (item.id, item.version)):
+            await self._seen(item.login)
+            if item.id not in waiting and not self._waits(slot, now, item.login):
                 await self._guarded(slot, now, self._attend(slot, item, now))
 
     async def _attend(self, slot: Slot, item: subscriptions.Subscription, now: float) -> None:
@@ -540,17 +606,23 @@ class ProgramRenewer(OwnLogins):
         if known is not None and known[0] != version:
             del self.facts[record_id]
 
+    @staticmethod
+    def _login_judged(record: subscriptions.Subscription, version: int) -> Login:
+        """The login the facts of `version` are of. They may be of a newer version than the `record` last read: then
+        the version alone tells the login."""
+        return record.id, version, record.login[2] if record.version == version else None
+
     def _judged(
-        self, owner: str, record_id: str, known: tuple[int, need.Facts], token: need.Need | None, now: float
+        self, owner: str, login: Login, found: need.Facts, token: need.Need | None, now: float
     ) -> need.Need | None:
-        """What the record needs (`known`: its version and facts), marked for the monitoring (`need.Watch`): what its
+        """What the record needs (`login` with its facts `found`), marked for the monitoring (`need.Watch`): what its
         `token` needs (`_need`), else its address (`need.with_address`)."""
-        version, found = known
+        record_id, version, _sig = login
         refused = self.readings.get(record_id) == (version, True)
         unread = self.unread.get(record_id) if found.token else None
         measured = found.token and not refused and unread is None
         need.watch_for(self.context, WATCH).mark(record_id, token or unread, now, measured=measured)
-        return need.with_address(self.context, self.desired, (owner, record_id, version), token, found=found)
+        return need.with_address(self.context, self.desired, owner, login, token, found=found)
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
         """Report what each record of an owner needs, and log in again what the platform can (module docstring)."""
@@ -558,7 +630,9 @@ class ProgramRenewer(OwnLogins):
             known, record = self.facts.get(record_id), self.items.get(record_id)
             if known is None or record is None:
                 continue
-            if need.waits(self.context, self.desired, (owner, record_id, known[0])):
+            at = reading.current(self.context, now)
+            login = self._login_judged(record, known[0])
+            if need.waits(self.context, self.desired, owner, login):
                 continue
             await self.restore(record)
             # after a login that worked, `known` may still be the version before it: no second login in this round
@@ -567,21 +641,30 @@ class ProgramRenewer(OwnLogins):
             token = await self._need(record, found, now, refused=self.readings.get(record_id) == (version, True))
             if token is not None and token.blocker != unattended.MAILBOX_MISSING and not renewed:
                 self.start(record, now)
-            wanted = self._judged(owner, record_id, known, token, now)
-            before = self.sent.get(record_id)
-            if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
+            wanted = self._judged(owner, login, found, token, now)
+            if need.told(self.sent.get(record_id), version, wanted, now):
                 continue
             read = self.readings.get(record_id)
             settled = read is not None and read[0] == version
             if wanted is None and found.token and not settled and self._reads(owner, record_id):
                 continue  # only a settled reading of this version withdraws a need
+            if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
+                anew = await need.reread(self.context, record, now) if record.version == version else None
+                if anew is None:
+                    continue
+                if not anew[1].empty:  # another login under the same ID and version: judged at the next tick
+                    await self._seen(anew[0].login)
+                    self.items[record_id], self.facts[record_id] = anew[0], (version, anew[1])
+                    continue
+                record = anew[0]
             item: dict[str, Any] = {"owner_id": owner, "subscription_id": record_id, "unavailable": True}
-            item["fetched_at"] = time_text(now)
+            item["fetched_at"] = time_text(at)
+            item |= reading.copy_of(self.desired, record.record)
             if wanted is not None:
                 item["need"] = wanted.body()
-            if not await self._enqueue(item, version):
+            if not await self._enqueue(item, self._login_judged(record, version), primary=record.primary):
                 continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
-            self.sent[record_id] = (version, wanted)
+            self.sent[record_id] = (version, wanted, now)
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
 
@@ -596,20 +679,27 @@ class ProgramRenewer(OwnLogins):
 
     async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
-        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported; a
-        `403` names no need, keeps the one of a `401` for the same version and withdraws one of another version, also
-        after a restart (`refusals`); nothing towards a hub that keeps no need of these records by ID."""
+        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported, so
+        nothing of a refused login that was `REPLACED` meanwhile; a `403` names no need, keeps the one of a `401` for
+        the same version and withdraws one of another version, also after a restart (`refusals`); nothing towards a hub
+        that keeps no need of these records by ID."""
         if not self.by_id:
             return renewal.Outcome.SETTLED
+        await self._seen(item.login)
         watch = need.watch_for(self.context, WATCH)
         known = await refusals.known(self.context, item.id)
-        if refusal == 401 and self._renewable(item) and not await self._settles(item, known, now):
-            if await self._renew_now(item, now):
-                return renewal.Outcome.RENEWED
-            if self._postponed(item, now):
-                self.unread[item.id] = need.WAITING
-                watch.waits(item.id, now)
-                return renewal.Outcome.WAITS
+        renews = refusal == 401 and self._renewable(item) and not await self._settles(item, known, now)
+        if renews and await self._renew_now(item, now):
+            return renewal.Outcome.RENEWED
+        if refusal is not None and not await self._stands(item):
+            # replaced while it was read or renewed: what is known by now is of the login in its place, also under the
+            # same ID and version, and the refusal says nothing about that one
+            _line(self.context, f"program_answer_dropped id={item.id} status={refusal}")
+            return renewal.Outcome.REPLACED
+        if renews and self._postponed(item, now):
+            self.unread[item.id] = need.WAITING
+            watch.waits(item.id, now)
+            return renewal.Outcome.WAITS
         refused = refusal == 401 or (refusal == 403 and known.refused == item.version)
         await refusals.settled(self.context, item.id, item.version, now, refused=refused)
         if refusal == 403 and not refused:
@@ -621,16 +711,20 @@ class ProgramRenewer(OwnLogins):
         if refusal is None:
             self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
         else:
-            await self.login_refused(item, now)
+            await self.login_refused(item, now, known.renewed)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
         return renewal.Outcome.SETTLED
+
+    async def _stands(self, item: subscriptions.Subscription) -> bool:
+        """The record still holds the very login `item` (`subscriptions.stands`)."""
+        async with store_session(self.context.pool) as conn:
+            return await subscriptions.stands(conn, item.owner, item.login, primary=item.primary)
 
     async def _pending(self, item: subscriptions.Subscription) -> Pending | None:
         """The pending renewal of the record."""
         if item.primary:
             return await pending(self.context, item.owner)
-        found = [waiting for waiting in await pending_further(self.context) if waiting.id == item.id]
-        return found[0] if found else None
+        return (await _waiting_for(self.context, item.owner)).get(item.id)
 
     async def _settles(self, item: subscriptions.Subscription, known: refusals.Known, now: float) -> bool:
         """A `401` for this version settles that its login is refused, as `quota.renewal.Renewer.refused`."""
@@ -643,10 +737,10 @@ class ProgramRenewer(OwnLogins):
 
     def _postponed(self, item: subscriptions.Subscription, now: float) -> bool:
         """The renewal that just failed was not refused by the provider (`renewal.Renewer.waits`): it is tried again,
-        its new login is not written to the hub yet, or a newer login won. False as well for a login that turned out to
-        have no refresh token."""
-        slot, login = Slot(item.owner, None if item.primary else item.id), (item.id, item.version)
-        denied = self._waits(slot, now) and self.denied.get(slot.key) == (login, self.retry_at[slot.key])
+        or its new login is not written to the hub yet. False as well for a login that turned out to have no refresh
+        token."""
+        slot = Slot(item.owner, None if item.primary else item.id)
+        denied = self._waits(slot, now) and self.denied.get(slot.key) == (item.login, self.retry_at[slot.key])
         return not denied and self._renewable(item)
 
     async def _renew_now(self, item: subscriptions.Subscription, now: float) -> bool:
@@ -654,22 +748,21 @@ class ProgramRenewer(OwnLogins):
         its write the provider is not asked again: the primary record's is written now, a further one's with the next
         tick."""
         slot = Slot(item.owner, None if item.primary else item.id)
-        if self._waits(slot, now, (item.id, item.version)):
+        if self._waits(slot, now, item.login):
             return False
         waiting = await self._pending(item)
         if waiting is None:
-            return await self._renew(slot, now, refused=(item.id, item.version))
+            return await self._renew(slot, now, refused=item.login)
         return item.primary and await self._flush(waiting, now)
 
-    async def _enqueue(self, item: dict[str, Any], version: int) -> bool:
-        """One `quota` outbox item; False when it was judged of another `version` than the cached one: the item names
-        the record alone, so the hub would count it for the login that took the place of the judged one."""
+    async def _enqueue(self, item: dict[str, Any], login: Login, *, primary: bool) -> bool:
+        """One `quota` outbox item; False when it was judged of another `login` than the cached one: an older hub counts
+        it for the record it names, so for the login that took the place of the judged one."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
-        owner, record_id = str(item["owner_id"]), str(item["subscription_id"])
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, owner, record_id, version):
-                _line(self.context, f"program_need_dropped id={record_id}")
+            if not await subscriptions.stands(conn, str(item["owner_id"]), login, primary=primary):
+                _line(self.context, f"program_need_dropped id={login[0]}")
                 return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
@@ -686,13 +779,19 @@ class ProgramRenewer(OwnLogins):
             raise cache.CredentialUnavailable("refused", "primary")  # never written by its ID: the row is kept
         return found.record
 
-    async def _write(self, slot: Slot, sealed: Mapping[str, Any], version: int) -> int | None:
-        """Write `sealed` as the renewal of the record at `version`; None after a `version_conflict`."""
+    async def _write(
+        self, slot: Slot, sealed: Mapping[str, Any], replaced: subscriptions.State, *, renewed: bool = False
+    ) -> int | None:
+        """Write `sealed` as the renewal of exactly the record `replaced`; None after a `version_conflict`. `renewed`:
+        it holds the login the provider gave (`cache.send_expecting`), no mark of a refused renewal."""
+        version, sig = replaced
         if slot.record is None:
-            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version)
-        return await subscriptions.put_sealed(self.context, slot.owner, slot.record, version, sealed, kind=KIND)
+            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version, sig=sig, renewed=renewed)
+        return await subscriptions.put_sealed(
+            self.context, slot.owner, slot.record, version, sealed, sig=sig, kind=KIND, renewed=renewed
+        )
 
-    async def _renew(self, slot: Slot, now: float, *, force: bool = False, refused: Version | None = None) -> bool:
+    async def _renew(self, slot: Slot, now: float, *, force: bool = False, refused: Login | None = None) -> bool:
         """`refused`: the login a `401` was for; only that one is renewed before its time, no login that replaced it."""
         try:
             record = await self._fetch(slot)
@@ -700,6 +799,7 @@ class ProgramRenewer(OwnLogins):
                 if slot.record is None:
                     self.primary.pop(slot.owner, None)
                 return False
+            await self._seen(_login(record))
             self._replaced(_record_id(record), int(record["header"]["version"]))
             body = await cache.open_record(self.context, slot.owner, KIND, record)
         except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
@@ -715,7 +815,7 @@ class ProgramRenewer(OwnLogins):
             if slot.record is None:
                 self.items[record_id] = subscriptions.Subscription(record_id, slot.owner, True, version, record)
             expiry = renewal.expires(body)
-            force = force or refused == (_record_id(record), version)
+            force = force or refused == _login(record)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False
             return await self._exchange(slot, record, body, now, forced=force)
@@ -725,15 +825,16 @@ class ProgramRenewer(OwnLogins):
     async def _exchange(
         self, slot: Slot, record: Mapping[str, Any], body: dict[str, Any], now: float, *, forced: bool
     ) -> bool:
-        version = int(record["header"]["version"])
-        login, url = (_record_id(record), version), PROGRAM_TOKEN_URL
+        login, url = _login(record), PROGRAM_TOKEN_URL
+        version = login[1]
         try:
             seal = await cache.sealer(self.context, slot.owner, KIND, login[0], version=version)
         except cache.CredentialUnavailable as exc:
             _line(self.context, f"program_renew_failed {slot} stage=key reason={exc.reason}")
             self._hold(slot, now)
             return False
-        if not await claims.allowed(self.context, self.desired, owner=slot.owner, record_id=login[0], version=version):
+        grant = await claims.allowed(self.context, self.desired, owner=slot.owner, record_id=login[0], version=version)
+        if grant is None:
             self._hold(slot, now, login)  # a passing failure: nothing is known of the login
             return False
         request = {
@@ -763,19 +864,27 @@ class ProgramRenewer(OwnLogins):
                     await renewal.noted(self.context, item.id, item.writes, now)
                 return await self._flush(item, now)
             if status in (400, 401) and answer.get("error") == "invalid_grant":
-                return await self._refused(slot, login[0], body["refresh_token"], now)
+                marked = await self._refused(slot, login[0], body["refresh_token"], now)
+                await self._give_back(slot, login, grant)
+                return marked
             _line(self.context, f"program_renew_failed {slot} status={status}")
             self._hold(slot, now, login)
+            await self._give_back(slot, login, grant)
             if status in renewal.REFUSALS:
                 self.denied[slot.key] = (login, self.retry_at[slot.key])
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"program_renew_failed {slot} error={type(exc).__name__}")
             self._hold(slot, now, login)
+            await self._give_back(slot, login, grant)
             return False
         finally:
             request.clear()
             answer.clear()
+
+    async def _give_back(self, slot: Slot, login: Login, grant: claims.Grant) -> None:
+        record_id, version, _sig = login
+        await claims.give_back(self.context, grant, owner=slot.owner, record_id=record_id, version=version)
 
     async def _resealed(self, item: Pending) -> dict[str, Any]:
         """The pending record sealed again under the newest `CK` epoch this device holds, as `quota.renewal.flush`
@@ -796,7 +905,7 @@ class ProgramRenewer(OwnLogins):
             try:
                 sealed = await self._resealed(item)
                 try:
-                    stored = await self._write(slot, sealed, item.base_version)
+                    stored = await self._write(slot, sealed, item.replaces, renewed=True)
                 except cache.CredentialUnavailable as refused:
                     if refused.code != "epoch_stale":
                         raise
@@ -814,6 +923,9 @@ class ProgramRenewer(OwnLogins):
                     await _drop(self.context, item, "gone")
                     self.retry_at.pop(slot.key, None)
                     return False
+                if isinstance(detail, Pending):
+                    self.retry_at.pop(slot.key, None)
+                    return await self._flush(detail, now)
                 _line(self.context, f"program_pending_kept {slot} error={type(exc).__name__}{detail}")
                 self._hold(slot, now)
                 return False
@@ -824,26 +936,32 @@ class ProgramRenewer(OwnLogins):
         _line(self.context, f"program_pending_kept {slot} error=attempts")
         return False
 
-    async def _kept(self, item: Pending, exc: Exception) -> str | None:
+    async def _kept(self, item: Pending, exc: Exception) -> str | Pending | None:
         """None when the record a write failed for is provably gone (module docstring, step 4), else what the log line
         of the kept row says about it. A hub below `program_records.API` lists no records of this kind, so its list is
         not asked: it would prove nothing. The write of a primary record names no ID: when another record took its
-        place, the hub refuses it as `renewal.REPLACED`."""
+        place, the hub refuses it as `renewal.REPLACED`. The moved row of a primary record that is a further one now
+        (`quota.renewal`, step 8), which is written by its ID."""
         primary = item.slot.record is None
         asked = (*subscriptions.NOT_HELD, renewal.REPLACED) if primary else subscriptions.NOT_HELD
         if getattr(exc, "code", None) not in asked:
             return ""
         if not self.by_id:
             return f" record={subscriptions.UNPROVEN} reason=hub_api"
-        held = await subscriptions.held_at_hub(self.context, item.slot.owner, item.id, KIND)
+        held = await subscriptions.held_at_hub(self.context, item.slot.owner, item.id, KIND, primary=primary)
+        if held == subscriptions.FURTHER:
+            moved = replace(item, slot=Slot(item.slot.owner, item.id))
+            await _keep(self.context, moved, moved=True)
+            _line(self.context, f"program_pending_moved {moved.slot}")
+            await subscriptions.read_primary(self.context, item.slot.owner, item.base_record)
+            return moved
         return None if held is None else f" record={held}"
 
     async def _rebase(self, item: Pending) -> Pending | None:
         """After a `version_conflict`: the row merged into the current record (kept), or None (dropped) when the
-        current record no longer holds the refresh token the renewal replaced: a newer login won, or it holds the
-        renewed login already (an earlier write arrived, only its answer was lost), which only both tokens prove, as in
-        `quota.renewal._rebase`. A record another device marked
-        `renewal_refused` meanwhile holds none: that device lost the race, the renewal wins. A record the hub does not
+        current record is no longer the login the renewal was made of (`renewal.follows`): a newer login or a logout
+        won, or it holds the renewed login already (an earlier write arrived, only its answer was lost), which only both
+        tokens prove, as in `quota.renewal._rebase`. A record the hub does not
         answer is no proof that it is gone, and neither is another record in its place, which never takes these tokens:
         `_kept` decides."""
         slot = item.slot
@@ -852,16 +970,16 @@ class ProgramRenewer(OwnLogins):
             raise cache.CredentialUnavailable("refused", "not_found")
         if _record_id(current) != item.id:
             raise cache.CredentialUnavailable("refused", renewal.REPLACED)
-        base = await cache.open_record(self.context, slot.owner, KIND, item.base_record)
-        now_body = await cache.open_record(self.context, slot.owner, KIND, current)
-        new = await cache.open_record(self.context, slot.owner, KIND, item.record)
+        base, now_body, new = [
+            await cache.open_record(self.context, slot.owner, KIND, record)
+            for record in (item.base_record, current, item.record)
+        ]
         try:
             version = int(current["header"]["version"])
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
-            refused = now_body.get("relogin") == renewal.RELOGIN and "refresh_token" not in now_body
-            if now_body.get("refresh_token") != base.get("refresh_token") and not refused:
+            if not renewal.follows(base, item.base_version, now_body, version):
                 await _drop(self.context, item, "newer_login")
                 return None
             merged = {name: value for name, value in now_body.items() if name != "relogin"}
@@ -901,7 +1019,12 @@ class ProgramRenewer(OwnLogins):
                     self.context, slot.owner, KIND, _record_id(current), version=version, body=marked
                 )
                 marked.clear()
-                stored = await self._write(slot, sealed, version)
+                try:
+                    stored = await self._write(slot, sealed, subscriptions.state_of(version, current))
+                except cache.CredentialUnavailable as exc:
+                    if not (slot.record is None and exc.code == renewal.REPLACED):
+                        raise
+                    stored = None  # another record in its place: the next read caches it
             except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
                 _line(self.context, f"program_relogin_failed {slot} error={type(exc).__name__}")
                 self._hold(slot, now)

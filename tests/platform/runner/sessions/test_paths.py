@@ -88,7 +88,7 @@ def test_pool_path_then_running_path(rig: Rig, harness: Any) -> None:
         local = await found.stored(desired(1).session_id)
         assert local.vm_id == (await found.stored(desired(2).session_id)).vm_id
         transitions = await found.of_kind("session_transition")
-        assert transitions[1]["agent_version"] == "2.1.330"
+        assert transitions[2]["agent_version"] == "2.1.330"
 
     run(rig, harness, body)
 

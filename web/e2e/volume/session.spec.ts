@@ -41,7 +41,7 @@ test('route:/o/:org/t/:task/sessions/:session/record', async ({ volume }, info) 
   await openView(volume, info, {
     id: 'route:/o/:org/t/:task/sessions/:session/record',
     path: orgPath(volume.data, `/t/${volume.data.big_task}/sessions/${volume.data.big_session}/record`),
-    ready: (page) => page.getByTestId('browser.record.page.title'),
+    ready: (page) => page.getByTestId('browser.record.row').first(),
     primary: (page) => page.getByTestId('browser.record.page.back'),
     also: ['list:browser.record'],
   });

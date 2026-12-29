@@ -15,7 +15,7 @@ import { Info, InfoRow } from '../../calm/Info';
 import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { ResponsiveTable } from '../../calm/ResponsiveTable';
 import { wgProfilesPath } from './paths';
-import { profileAttributes, profileKey, ProfileMenu, useProfiles } from './profiles';
+import { profileAttributes, profileKey, ProfileMenu, ProfilesFailed, useProfiles } from './profiles';
 
 export function ProfilesSection({
   org,
@@ -28,8 +28,9 @@ export function ProfilesSection({
   readonly writer: boolean;
   readonly admin: boolean;
 }) {
-  const { t, error } = useI18n();
-  const { list, failed, save, remove } = useProfiles(org, wg, OVERVIEW_LIMIT);
+  const { t } = useI18n();
+  const profiles = useProfiles(org, wg, OVERVIEW_LIMIT);
+  const { list, save, remove } = profiles;
   const [name, setName] = useState('');
   const [operations, setOperations] = useState<readonly string[]>([]);
   const [reads, setReads] = useState<Reach>('all');
@@ -47,11 +48,7 @@ export function ProfilesSection({
       >
         <h2 className={CARD_TITLE}>{t('profiles.title')}</h2>
       </InfoRow>
-      {failed !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.profiles.error">
-          {error(failed).title}
-        </p>
-      )}
+      <ProfilesFailed profiles={profiles} />
       {/* the prototype's profiles table: name, where it is defined, what it reads, its operations, Delete in the menu */}
       {list !== null && list.profiles.length > 0 && (
         <Overview

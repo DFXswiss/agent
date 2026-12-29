@@ -38,6 +38,9 @@
 - `test_run_files` (ADR-2488): the limits of the result files of a test run and how long they are kept
   (`agent_hub.sessions.run_files.policy`); null while the switch `test_run_files` is off.
 
+- `transition_resets` (always true): this hub takes null for `model_id` and `agent_version` of a `session_transition`
+  as "none any more" (`agent_hub.sessions.transitions`); a device leaves the two fields out for a hub without it.
+
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
 - `review2_fallbacks` (ADR-1882 amendment of 2026-12-23): per task of the device's sessions whose Review 2 fell back to
@@ -198,7 +201,7 @@ from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, settings
 from agent_hub.sessions import (
     controls,
     prompts,
@@ -215,6 +218,8 @@ from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 LOGS_READ_OUTCOME = "ok"
 """The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
 or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
+TRANSITION_RESETS = "transition_resets"
+"""The field of the device state that says this hub takes null in a `session_transition` (module docstring)."""
 SETTING_MODEL = access.SETTING_MODEL
 """SQL over a session `s`: the model of its owner's setting for subagents the hub kept with a child (ADR-1032), the
 column the hub's decision reads (`agent_hub.models.access.DECIDED_MODEL`)."""
@@ -380,8 +385,11 @@ def _program(
     kind: str | None = None,
 ) -> None:
     """`program` of a session of a further agent program (module docstring; `agents.programs`, rule E-76): the hub's
-    model - `model_id_pref` and `model_required` follow it -, the family's allow-list for the access kind `kind` and the
-    tool lists. `models`: the models named for the session (`access.PROGRAM_MODELS`, `programs.session_model`)."""
+    model - `model_id_pref`, `model_required` and the model of `binding` follow it -, the family's allow-list for the
+    access kind `kind` and the tool lists. `models`: the models named for the session (`access.PROGRAM_MODELS`,
+    `programs.session_model`). The first report of a model access binds such a session as well (`transitions`), and a
+    runner takes the model of a listed binding before every other field (`agent_runner.sessions.desired.parse`): the
+    entry keeps the binding a runner of every version knows and names one model in all its fields."""
     if program is None or family is None or program not in programs.PROGRAM_TOOLS:
         return
     item["program"] = programs.state_entry(program, family, *models, kind=kind)
@@ -389,6 +397,23 @@ def _program(
     item.pop("model_required", None)
     if item["model_id_pref"] is not None:
         item["model_required"] = True
+    if "binding" in item:
+        item["binding"]["model_id"] = item["model_id_pref"]
+
+
+def _retired(item: dict[str, Any], row: tuple[Any, ...]) -> None:
+    """A model the provider retired is named to no device: `model_id_pref`, `model_required` and the model of `binding`
+    follow the access decision's rule (`access.running`), so the device starts and resumes the session on the model its
+    order was made for."""
+    known = settings.access()
+    catalog = None if known is None else known.catalog
+    model, required = access.running(catalog, (row[9], bool(row[19])), row[25], row[20])
+    if model != row[9]:
+        item["model_id_pref"] = model
+        if not required:
+            item.pop("model_required", None)
+    if row[20] is not None and row[21] is not None:
+        item["binding"]["model_id"] = access.running(catalog, (row[21], True), row[25], row[20])[0]
 
 
 def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
@@ -429,6 +454,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         item["model_required"] = True
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
+    _retired(item, row)
     item.update(_vm(row, pinned=row[1] in mains.pinned))
     if row[13]:
         item["task_closed"] = True
@@ -601,6 +627,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "withdrawn": [event for event in ids if event in withdrawn],
         },
         start_failures.RESTORE_REPORTS: True,
+        TRANSITION_RESETS: True,
     }
 
 
@@ -627,6 +654,7 @@ SECTION = Section(
         "delivered_prompt_event_ids",
         "prompt_queue",
         start_failures.RESTORE_REPORTS,
+        TRANSITION_RESETS,
     ),
     provide=provide,
 )

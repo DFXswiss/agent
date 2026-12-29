@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { binding } from '../../../src/core/sessions/binding';
 import type { SessionEntry } from '../../../src/core/store/slices/tasks';
+import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 
 const entry = (fields: Record<string, unknown>): SessionEntry =>
   ({
@@ -24,13 +25,20 @@ describe('binding', () => {
     expect(binding(entry({ binding: { family: 'openrouter', model_id: 'vendor/model-1' } }))).toEqual({
       family: 'openrouter',
       modelId: 'vendor/model-1',
+      label: undefined,
     });
     expect(binding(entry({ binding: { family: 'claude', model_id: null } }))).toEqual({
       family: 'claude',
       modelId: null,
+      label: null,
     });
     for (const family of ['openai', 'google'])
       expect(binding(entry({ binding: { family, model_id: 'model-2' } }))).toEqual({ family, modelId: 'model-2' });
+  });
+
+  it.each(SUBSCRIPTIONS)('carries the name the hub sends with a model of $family', ({ family }) => {
+    const found = binding(entry({ binding: { family, model_id: 'model-2', model_label: 'Model 2' } }));
+    expect(found).toEqual({ family, modelId: 'model-2', label: 'Model 2' });
   });
 
   it('ignores a malformed family or model', () => {

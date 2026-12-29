@@ -5,13 +5,26 @@ the feed would leave those figures behind for good, so it fails here until it mo
 
 A net, not a proof: it reads the string constants of each statement of every module of `agent_hub` (an assignment, a
 return or an expression, with its f-strings and concatenations) and finds `INSERT INTO hub.github_delivery` of exactly
-that table, not of `github_delivery_raw`, `github_delivery_count` or another table whose name begins alike."""
+that table, not of `github_delivery_raw`, `github_delivery_count` or another table whose name begins alike.
+
+The feed's read, `GET /v1/device/github-events`, answers in one statement of its own, with the answer develop's five
+statements gave (`test_the_feed_answers_in_one_statement`, on two pages of the feed and one read per position). Its
+response time at production's volume is measured by `test_github_events_feed_timing.py`, whose scene and reads it
+uses."""
 
 from __future__ import annotations
 
 import ast
 import re
 from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.webhooks import store
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_github_events_feed_timing import feed_scene, reads
 
 ROOT = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
 WRITER = "webhooks/store.py:RECORD"
@@ -80,3 +93,10 @@ def test_the_scan_finds_every_insert_into_the_feed_and_no_other_table(tmp_path: 
         encoding="utf-8",
     )
     assert feed_writers(tmp_path) == ["late.py:6", "late.py:8", "late.py:A", "late.py:C"]
+
+
+def test_the_feed_answers_in_one_statement(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    newest = feed_scene(watch, owner, 2 * store.FEED_LIMIT)
+    reads(watch, monkeypatch, newest, rounds=1, warm=1, calls=1)

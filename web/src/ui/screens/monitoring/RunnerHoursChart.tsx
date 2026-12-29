@@ -1,7 +1,8 @@
 // The hourly charts of the used device capacity (ADR-1291, 08-monitoring.md section 6.3a; feature
 // `start_device_capacity`), on the start page below "Net free over time" of the devices and on the monitoring page:
-// one range switch as on the capacity charts (the range in the address, `hours_range`), then two stacked bar charts of
-// the measured core-seconds per UTC hour, built like "Token use per hour" of a workspace
+// on the monitoring page one range switch as on the capacity charts (the range in the address, `hours_range`), on the
+// start page the one period of that page (`period`, ADR-3861), then two stacked bar charts of the measured core-seconds
+// per UTC hour, built like "Token use per hour" of a workspace
 // (`ui/subscriptions/WorkspaceHoursChart.tsx`):
 //
 // - "Per hour by person": one part per person (named from the organization's member list, oneself as "you"), at most
@@ -24,6 +25,7 @@ import {
   runnerHoursParts,
   type RunnerHours,
 } from '../../../core/monitoring/runner-hours';
+import type { Range } from '../../../core/monitoring/series';
 import { Info } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { Chart } from '../../charts/Chart';
@@ -100,10 +102,12 @@ function HoursBars({
   );
 }
 
-/** Both hourly charts of `org` with their range switch (module comment). */
-export function RunnerHoursChart({ org }: { readonly org: string }) {
+/** Both hourly charts of `org` with their range switch, or without it in the period of the page (`period`, as
+ *  `CapacityChart` takes it; module comment). */
+export function RunnerHoursChart({ org, period }: { readonly org: string; readonly period?: Range }) {
   const { t, locale } = useI18n();
-  const [range] = useRangeParam(HOURS_RANGE_KEY);
+  const [own] = useRangeParam(HOURS_RANGE_KEY);
+  const range = period ?? own;
   const read = useHubRead(loadRunnerHours, org, range.id);
   const name = useNames(org);
   const hours = read.answer;
@@ -111,7 +115,7 @@ export function RunnerHoursChart({ org }: { readonly org: string }) {
   const pending = hours !== null && hours.completeFrom !== first ? hours.completeFrom : null;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="monitoring.hours" data-range={range.id}>
-      <RangeRow testId="monitoring.hours.range" rangeKey={HOURS_RANGE_KEY} />
+      {period === undefined && <RangeRow testId="monitoring.hours.range" rangeKey={HOURS_RANGE_KEY} />}
       <ReadState read={read} {...HOURS_READ} testId="monitoring.hours" />
       {hours !== null && (
         <>

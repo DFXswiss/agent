@@ -12,8 +12,9 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.cistart import jobs, store
@@ -21,7 +22,8 @@ from agent_hub.coordinator import light, light_begun
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import CI_START_ACTION
-from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_end, device_open
+from tests.platform.hub.cistart.support import MANY, RECORD_ROW, REVIEW_ROW, device_end, device_open, estate, plan
+from tests.platform.hub.cistart.test_owed_timing import MINE, OWING
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
@@ -435,3 +437,32 @@ def test_the_failure_of_one_head_does_not_stop_the_next(
     monkeypatch.setattr(store, "order", failing)
     assert _pass(checkpoints) == 1
     assert desk.rows("SELECT number FROM hub.ci_start") == [(other,)]
+
+
+def test_many_owed_heads_get_their_starts_pass_by_pass(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Of 300 reviewed heads the light checks of every second one have begun (their status is pending) and those of
+    every fourth one ended before the review, so 150 are owed a start. A pass orders `PASS_LIMIT` of them, the next one
+    the rest, and one at rest none. The statements read the starts and the checks by their indexes, never whole."""
+    values = estate(checkpoints, owner) | {"checks": 5, "status": light.STATUS}
+    for statement in OWING:
+        owner.execute(statement, values)
+    monkeypatch.setattr(light, "PLATFORM", {MANY: ("checks", "format")})
+    now = checkpoints.outbox.hub.clock()
+    asked = jobs.params(now)
+    found = owner.execute(jobs.OWED[True], asked).fetchall()
+    assert len(found) == jobs.PASS_LIMIT
+    org, wg, repo, number, head = found[0]
+    one = {"org": org, "wg": wg, "repo": repo, "number": number, "head": head}
+    order = asked | one | {"ident": uuid4(), "checks": ["checks"], "at": now}
+    for query, parameters in ((jobs.OWED[True], asked), (jobs.ORDER[True], order)):
+        read = plan(owner, query, parameters)
+        assert "seq scan on ci_start" not in read, read
+        assert "seq scan on core_check" not in read, read
+    [(kept,)] = owner.execute(f"SELECT {MINE}", values).fetchall()
+    with transaction(checkpoints.outbox.hub.pool) as connection:
+        assert light_begun.has_begun(connection, kept, 2, now, records=True)
+    assert [_pass(checkpoints) for _index in range(3)] == [jobs.PASS_LIMIT, 150 - jobs.PASS_LIMIT, 0]
+    ordered = owner.execute("SELECT number FROM hub.ci_start WHERE actor_id IS NULL ORDER BY number").fetchall()
+    assert [number for (number,) in ordered] == list(range(1, 300, 2))

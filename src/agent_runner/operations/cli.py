@@ -2,15 +2,16 @@
 
 `drain` sets the drain marker in the runner store (`drain.py`) and waits up to `--wait` seconds (default
 `WAIT_S`, 0 = do not wait) until no operation is `executing` that a restart would end; from the marker on the daemon
-starts no executor, so the restart that follows ends none. The operations the next daemon takes up again
-(`drain.RESUMABLE`: test runs, a subagent's start and instruction) are neither waited for nor counted. Facts:
+starts no executor but that of a new test run (`drain.UNHELD`), so the restart that follows ends none. The operations
+the next daemon takes up again (`drain.RESUMABLE`: test runs, a subagent's start and instruction) are neither waited for
+nor counted. Facts:
 
     runner.operations.drain state=drained executing=0 waited_s=<n>
     runner.operations.drain state=busy executing=<n> waited_s=<n> types=<type>,<type> oldest_s=<n>
 
 `busy` (exit 1) means the wait ended while operations still executed: a restart now ends them with `timeout`. The
-marker stays set either way - also across the restart, so the new daemon executes nothing before the release saw it
-healthy - until `resume` removes it or it is older than `drain.MAX_DRAIN_S`:
+marker stays set either way - also across the restart, so the new daemon starts no held operation before the release saw
+it healthy - until `resume` removes it or it is older than `drain.MAX_DRAIN_S`:
 
     runner.operations.resume removed=yes|no
 
@@ -44,7 +45,10 @@ MAX_WAIT_S = 900
 def register(subparsers: Any) -> None:
     operations = subparsers.add_parser("operations", help="the operation pipeline of this device")
     actions = operations.add_subparsers(dest="operations_command", metavar="ACTION", required=True)
-    start = actions.add_parser("drain", help="start no new operation and wait for the running ones (before a restart)")
+    start = actions.add_parser(
+        "drain",
+        help="start no new operation but a test run and wait for the running ones a restart ends (before a restart)",
+    )
     start.add_argument(
         "--wait", type=_seconds, default=WAIT_S, help=f"seconds to wait (0-{MAX_WAIT_S}, default {WAIT_S})"
     )

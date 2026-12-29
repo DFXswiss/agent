@@ -1201,6 +1201,9 @@ class SessionManager:
         if repos:
             draftpr.known(self.context, data["task_id"], repos)
         self._starts[session.id] = start
+        # a worker that a reload or the start-up hook was still replacing when the session was suspended: this start
+        # has a worker of its own, and a prompt that waited with the old one would never run (`submit_codex`)
+        self._reloading.pop(session.id, None)
         self._emit("sandbox_ready", session.id)
 
     # -- start --------------------------------------------------------------------------------------------
@@ -1280,23 +1283,25 @@ class SessionManager:
 
     def start(self, session_id: str) -> bool:
         """Step 5 of 05 section 6.1; ``False`` when there is nothing to start (already started, ended)."""
-        with self._lock:
-            session = self.context.state.session(session_id)
-            if session is None:
-                raise SessionError("not_found")
-            start = self._starts.get(session_id)
-            if session.state != "sandbox_ready" or start is None:
-                return False
-            del self._starts[session_id]
-            self._register_prompt(session_id, start)
-            if start.agent != "claude":
-                if not self._launch_codex(session, start):
+        try:
+            with self._lock:
+                session = self.context.state.session(session_id)
+                if session is None:
+                    raise SessionError("not_found")
+                start = self._starts.get(session_id)
+                if session.state != "sandbox_ready" or start is None:
                     return False
-                emit = True
-            else:
-                emit = self._launch(session, start, first=True)
-            if not emit:
-                return False
+                del self._starts[session_id]
+                self._register_prompt(session_id, start)
+                if start.agent != "claude":
+                    launched = self._launch_codex(session, start)
+                else:
+                    launched = self._launch(session, start, first=True)
+                if not launched:
+                    return False
+        except BaseException:
+            self._not_replaced(session_id)  # one that is `agent_starting` already has no agent and no watcher
+            raise
         self._emit("agent_starting", session_id)
         if start.agent != "claude":
             with self._lock:
@@ -1357,13 +1362,17 @@ class SessionManager:
         if start.prompt is not None:
             running.queued.add(start.prompt[0])
         self._codex[session.id] = running
-        if running.terminal is not None:
-            # only now: the first look comes at once, and one that does not find this launch ends the watch for good
-            self._watch_in(running.terminal, partial(self._terminal_pass, session.id, running.terminal))
-        running.thread = threading.Thread(
-            target=self._codex_worker, args=(session.id, running), name="agent-guest-codex", daemon=True
-        )
-        running.thread.start()
+        try:
+            if running.terminal is not None:
+                # only now: the first look comes at once, and one that does not find this launch ends the watch for good
+                self._watch_in(running.terminal, partial(self._terminal_pass, session.id, running.terminal))
+            running.thread = threading.Thread(
+                target=self._codex_worker, args=(session.id, running), name="agent-guest-codex", daemon=True
+            )
+            running.thread.start()
+        except BaseException:
+            del self._codex[session.id]  # no worker runs: the caller ends the session (`_not_replaced`, `_give_up`)
+            raise
         return True
 
     def _open_terminal(self, session: Session, running: _CodexRunning) -> terminal_pane.SessionTerminal:
@@ -1979,14 +1988,7 @@ class SessionManager:
             ):
                 return False
             state = session.state
-            # its worker's end is no exit of the agent and emits nothing: it is no longer the session's worker
-            del self._codex[session_id]
-            self._reloading[session_id] = running
-            running.stop.set()
-            running.begin.set()
-            # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
-            running.handed.extend(_drain_and_end(running.prompts))
-            protocol = running.protocol
+            # first, as the first program's (`_rerun`): an error here leaves the session with its worker
             start = replace(
                 running.start,
                 token=new_token(),
@@ -1995,6 +1997,14 @@ class SessionManager:
                 prompt=None,
                 since=None,
             )
+            # its worker's end is no exit of the agent and emits nothing: it is no longer the session's worker
+            del self._codex[session_id]
+            self._reloading[session_id] = running
+            running.stop.set()
+            running.begin.set()
+            # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
+            running.handed.extend(_drain_and_end(running.prompts))
+            protocol = running.protocol
         try:
             if protocol is not None:
                 protocol.teardown()
@@ -2156,9 +2166,9 @@ class SessionManager:
 
     def _not_replaced(self, session_id: str, replaced: _CodexRunning | None = None) -> None:
         """The agent ended for a next run (``_rerun``, ``_reload_codex``, ``_resume_piped``: ``replaced`` is the worker
-        it had) that did not come, so no prompt is taken for one. A session that still counts as running has no agent
-        and nobody who watches it: it ends ``agent_exited`` - unless this control process ends itself, whose next one
-        finds the session (``reattach``)."""
+        it had) that did not come, or its first run did not (``start``), so no prompt is taken for one. A session that
+        still counts as running has no agent and nobody who watches it: it ends ``agent_exited`` - unless this control
+        process ends itself, whose next one finds the session (``reattach``)."""
         with self._lock:
             self._rerunning.discard(session_id)
             if replaced is not None:
@@ -2250,9 +2260,15 @@ class SessionManager:
     # -- end of the agent ---------------------------------------------------------------------------------
 
     def _start_watch(self, session_id: str, running: _Running) -> None:
-        """Watch a running agent (``_watch_pass``)."""
+        """Watch a running agent (``_watch_pass``). One that cannot be watched is not kept as the session's agent, so
+        the caller ends the session (``_not_replaced``, ``_give_up``)."""
         running.checked = self.monotonic()
-        self._watch_in(running, partial(self._watch_pass, session_id, running))
+        try:
+            self._watch_in(running, partial(self._watch_pass, session_id, running))
+        except BaseException:
+            running.stopped = True  # a look that still comes reports nothing (`_ended`)
+            self._running.pop(session_id, None)
+            raise
 
     def _watch_in(self, key: object, look: Callable[[], float | None]) -> None:
         """Run ``look`` as a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken whenever a
@@ -2630,7 +2646,8 @@ class SessionManager:
         )
 
     def _reattach(self, session_id: str) -> str | None:
-        """``reattach`` of one session: its action, None when there is nothing to do."""
+        """``reattach`` of one session: its action, or the state it ended in meanwhile; None when there is nothing to do
+        or a request took the session over."""
         action: str | None = None
         with self._lock:
             session = self.context.state.session(session_id)
@@ -2654,7 +2671,9 @@ class SessionManager:
             self.stop(session_id)
             return "stopped"
         if action == "resumed" and adopted is not None:
-            self._resume_piped(session, adopted)
+            if not self._resume_piped(session, adopted):
+                left = self.context.state.session(session_id)
+                action = left.state if left is not None and left.state in ENDED_STATES else None
         elif action == "failed":
             self._clear(session_id)
         return action
@@ -2754,32 +2773,36 @@ class SessionManager:
             self._retire(session_id, adopted)
             return False
 
-    def _resume_piped(self, session: Session, adopted: _CodexRunning) -> None:
+    def _resume_piped(self, session: Session, adopted: _CodexRunning) -> bool:
         """Go on with a session of the second program after a restart of the control process, like ``_reload_codex``:
         a new token and unit on the same thread, the state stays and nothing is journaled; the unit gets the rest of the
         runtime limit (``_Start.since``), at least the second in which systemd ends it by that limit. A turn that ran is
         continued: with its own text when the conversation does not hold it (``_unrecorded_turn``), else with
         ``RESTARTED_SENTENCE``. A prompt that waited comes again from the runner, as for the first program.
         ``adopted`` is the stand-in of the former process's worker; once it is no longer the session's, a stop or a new
-        start came in between, whose unit, pane and files are not touched."""
+        start came in between, whose unit, pane and files are not touched. ``False`` when the session did not go on
+        here."""
         if not self._stands_in(session.id, adopted):
-            return
+            return False
         self.system.stop_unit(unit.UNIT_PREFIX + session.id)
-        if not self._stands_in(session.id, adopted):  # the stop of the unit may have taken long
-            return
         # both read once the program is gone: it records no more
         resume = session.claude_session_id if self._codex_resumes(session) else None
         interrupted = None
         if session.state == "working":
             interrupted = self._unrecorded_turn(session) or harness.notice([RESTARTED_SENTENCE], [], []).text
-        else:
-            with contextlib.suppress(OSError):  # the next turn replaces it, and no other state reads it
-                Path(self._turn_file(session.id)).unlink(missing_ok=True)
-        self._close_pane(session.id)  # what the former process kept for its pane: the next one must not open it
+        with self._lock:  # with the look: a new start opens its pane and writes its turn under this lock
+            if not self._stands_in(session.id, adopted):  # the stop of the unit may have taken long
+                return False
+            if interrupted is None:
+                with contextlib.suppress(OSError):  # the next turn replaces it, and no other state reads it
+                    Path(self._turn_file(session.id)).unlink(missing_ok=True)
+            self._close_pane(session.id)  # what the former process kept for its pane: the next one must not open it
         self._emit("agent_ended", session.id)
         start = replace(adopted.start, resume=resume)
         if not self._launch_next(session.id, session.state, adopted, start, interrupted=interrupted):
             self._not_replaced(session.id, adopted)
+            return False
+        return True
 
     def _watch_again(self, session: Session) -> None:
         run = self._meta(session.id).get("run")

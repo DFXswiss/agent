@@ -355,9 +355,10 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
     if credit.deferred(env, session):
         return None  # a credit or model pause holds the session: the row stays due (module docstring)
     # a subagent is resumed by its own area only (`subagents.turns`); the continuation is a prompt of the platform, so a
-    # main session is `idle` once its agent is ready, also when the hand-over that follows fails
+    # main session is `idle` once its agent is ready, also when the hand-over that follows fails; a device without room
+    # leaves it `suspended` and the row due (`resume.NO_ROOM`)
     if session.state == "suspended" and (
-        session.depth > 0 or await deliverer.resumer.wake(session, reason=PLATFORM_WAKE) != RESUMED
+        session.depth > 0 or await deliverer.resumer.wake(session, reason=PLATFORM_WAKE, waits_for_room=True) != RESUMED
     ):
         return None
     return found[0], found[1]

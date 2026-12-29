@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LoginInput,
   loginDevices,
+  loginMode,
   type NoDeviceCause,
   orgLoginDevices,
   type Program,
@@ -81,7 +82,10 @@ function AccountCheck({
     return (
       <>
         <p role="alert" data-testid="sublogin.unchecked" data-code={check.code}>
-          {t('subscription-login.org.unchecked', { reason: refusal(check.code) })}
+          {/* an older hub refuses the way back alone: the check did find the account at another subscription */}
+          {check.code === 'signature_hub_outdated'
+            ? t('subscription-login.org.duplicate-kept')
+            : t('subscription-login.org.unchecked', { reason: refusal(check.code) })}
         </p>
         <button type="button" className={BUTTON} onClick={onCheck} data-testid="sublogin.check">
           {t('subscription-login.retry')}
@@ -142,15 +146,13 @@ export function SubscriptionLogin({
     if (phase.kind !== 'starting') return;
     let closed = false;
     const target = owner.current;
+    const { program, stored, plain, ownMailbox, mailbox } = first.current;
+    // a device that keeps the mailbox of a stored record, also of one that does not open here
+    const parallel = stored === true || plain === true || ownMailbox === true || mailbox !== undefined;
     const devices =
       target === undefined
-        ? loginDevices(app.tasks, first.current.program)
-        : orgLoginDevices(
-            app.tasks,
-            target,
-            first.current.ownMailbox === true || first.current.mailbox !== undefined,
-            first.current.program,
-          );
+        ? loginDevices(app.tasks, program, parallel)
+        : orgLoginDevices(app.tasks, target, parallel, program);
     devices
       .then(async (found) => {
         if (closed) return;
@@ -249,7 +251,14 @@ export function SubscriptionLogin({
         </button>
       )}
       {phase.kind === 'request' && (check === null || kept) && (
-        <LoginRequest program={input.program} prepared={phase.prepared} onDone={done} onRetry={retry} />
+        <LoginRequest
+          program={input.program}
+          prepared={phase.prepared}
+          // only an automatic login of a stored record is compared with the account it had
+          stored={input.stored === true && loginMode(input) === 'automatic'}
+          onDone={done}
+          onRetry={retry}
+        />
       )}
       {check !== null && (
         <AccountCheck check={check} program={input.program} onCheck={() => setCheck({ kind: 'checking' })} />

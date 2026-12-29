@@ -42,6 +42,15 @@ export function formatPercent(share: number, locale: Locale): string {
   return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(share);
 }
 
+/** A share 0…1 as percent with exactly one decimal (`38.0%`), for a figure whose last place carries meaning. */
+export function formatPercentFixed(share: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(share);
+}
+
 const DURATION_UNITS: readonly [string, number][] = [
   ['d', 86_400],
   ['h', 3600],

@@ -176,3 +176,36 @@ def test_two_concurrent_leads_of_one_target_give_exactly_one_holder(crew: Crew, 
             answers = list(threads.map(lead, holders))
         assert (answers.count("leads"), answers.count("led_by_other")) == (1, len(holders) - 1)
         crew.checkpoints.outbox.desk.execute("UPDATE hub.orchestrator_lead SET ended_at = %s", now)
+
+
+def test_an_answer_lists_five_hundred_leads_and_watched_tasks_and_says_what_it_cut(crew: Crew) -> None:
+    assert store.LIST_LIMIT == 500
+    desk, now = crew.checkpoints.outbox.desk, crew.hub.clock()
+
+    def add(first: int, last: int) -> None:
+        """Leads and watched tasks `first` to `last`: each further lead ends later, each further task is older."""
+        desk.execute(
+            "INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_name, since, until, way)"
+            " SELECT %s, 'own/repo#' || n, 'own/repo', n, 'hosted', %s::timestamptz,"
+            " %s::timestamptz + make_interval(mins => n), 'set' FROM generate_series(%s::int, %s) n",
+            crew.user,
+            now,
+            now,
+            first,
+            last,
+        )
+        desk.execute(
+            "INSERT INTO hub.orchestrator_watch (user_id, task_id, since)"
+            " SELECT %s, t.id, %s::timestamptz - make_interval(mins => t.n::int)"
+            " FROM unnest(%s::uuid[]) WITH ORDINALITY AS t(id, n)",
+            crew.user,
+            now - timedelta(minutes=first),
+            [uuid7() for _ in range(first, last + 1)],
+        )
+
+    add(1, 500)
+    whole = crew.main.read()
+    assert [lead["target"]["number"] for lead in whole["leads"]] == list(range(1, 501))
+    assert (whole["leads_cut"], len(whole["watched"]), whole["watched_cut"]) == (False, 500, False)
+    add(501, 501)
+    assert crew.main.read() == {**whole, "leads_cut": True, "watched_cut": True}

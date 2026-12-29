@@ -34,6 +34,7 @@ from tests.platform.hub.operations.test_review_records import (
     RECORDS_OFF,
     REPO,
     TYPE,
+    count_files,
     facts,
     refused,
     seed,
@@ -276,6 +277,14 @@ def test_a_visual_record_out_of_the_rules_is_refused_with_its_reason(
     assert told(ops.register(body).json()) == (*refused(reason)[:3], True)
     assert stored(ops) == []
     assert audited(ops) == [("operation.rejected", reason)]
+
+
+@in_addition
+def test_a_head_without_a_change_takes_no_visual_record(ops: Ops) -> None:
+    task, session = ops.session()
+    count_files(ops, seed(ops, task), 0, HEAD)
+    assert told(ops.register(visual_verdict(ops, session)).json()) == refused("no_change_yet")
+    assert stored(ops) == []
 
 
 @in_addition

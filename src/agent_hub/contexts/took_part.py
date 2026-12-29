@@ -19,6 +19,11 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
   under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of
   a task and every one a listed row names. `tasks_truncated` is false: what follows is said by `next_before`.
 - `link` stands on every page, because a link is an entry of its task too.
+- **Reviews:** a page does not hold every review, so the hub says what follows from all of them: `review` of a row with
+  the role `reviewed` is the number of its reviewing session within the task (a session's verdict and its comment are
+  one review), and `first_review_at` the time of the first review of the pull request, null without one. They are read
+  oldest first from the partial index `pr_involvement_reviewed`, at most `REVIEWS_READ` of each place; a review behind
+  that bound has no number, never a wrong one.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import UUID7_RE
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.models.names import label_sql
 
 Connection = psycopg.Connection[Any]
 Place = involvement.Place
@@ -45,6 +51,7 @@ PARTS_MAX = 1000
 ROWS_READ = 100
 ROWS_MAX = 10
 SESSIONS_MAX = 20
+REVIEWS_READ = 1000
 
 _OF_PLACE = "i.wg_id = p.wg_id AND i.epoch = p.epoch AND i.tag = p.tag"
 _PARTS = (
@@ -73,28 +80,43 @@ _ROWS = (
 read. One row of each part always comes (`nth`), without its columns when it was not chosen, so that a part whose rows
 are all left out still says how many there are (`found`)."""
 _SESSIONS = (
-    "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.early"
-    " FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
+    "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
+    f" {label_sql('s.model_id')}, s.early FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
     "(SELECT o.id, o.parent_session_id, o.depth, o.state, o.model_id, o.created_at, o.ended_at, true AS early"
     " FROM hub.session o WHERE o.task_id = t.id ORDER BY o.created_at, o.id LIMIT %s)"
     " UNION ALL SELECT n.id, n.parent_session_id, n.depth, n.state, n.model_id, n.created_at, n.ended_at, false"
     " FROM hub.session n WHERE n.id = ANY(%s::uuid[]) AND n.task_id = t.id) s"
 )
-"""The oldest sessions of each task and those the listed rows name (`early` false; a session may come twice)."""
+"""The oldest sessions of each task and those the listed rows name (`early` false; a session may come twice), each
+as `involvement._SESSIONS` names it."""
+_REVIEWS = (
+    "SELECT p.wg_id, p.epoch, p.tag, r.at, r.id, r.task_id, r.session_id"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag) CROSS JOIN LATERAL ("
+    f"SELECT i.at, i.id, i.task_id, i.session_id FROM hub.pr_involvement i WHERE {_OF_PLACE} AND i.role = 'reviewed'"
+    " ORDER BY i.at, i.id LIMIT %s) r"
+)
+"""The oldest reviews of every named place (`pr_involvement_reviewed`), at most `REVIEWS_READ + 1` each."""
 
 
 @dataclass(frozen=True)
 class Page:
     """One page: the answer of each place that has a link or a task of the page, the page's tasks in their order, the
-    cursor of the next page and the total (None: more than `PARTS_MAX` parts, not counted)."""
+    cursor of the next page, the total (None: more than `PARTS_MAX` parts, not counted) and the time of the first
+    review of the pull request (None: no review)."""
 
     answers: dict[Place, dict[str, Any]]
     tasks: list[UUID]
     next_before: str | None
     total: int | None
+    first_review_at: datetime | None
 
     def extra(self) -> dict[str, Any]:
-        return {"next_before": self.next_before, "total": self.total}
+        first = self.first_review_at
+        return {
+            "next_before": self.next_before,
+            "total": self.total,
+            "first_review_at": None if first is None else format_time(first),
+        }
 
 
 def _task_key(text: str) -> UUID:
@@ -126,7 +148,7 @@ def _sessions(
     early: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
     other: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
     for row in connection.execute(_SESSIONS, (list(tasks), SESSIONS_MAX + 1, list(named))).fetchall():
-        (early if row[8] else other)[row[0]].append(row)
+        (early if row[-1] else other)[row[0]].append(row)
     found: dict[UUID, tuple[list[dict[str, Any]], bool]] = {}
     for task in tasks:
         oldest = sorted(early[task], key=lambda row: (row[6], row[1]))
@@ -174,13 +196,42 @@ def _rows(
     return rows, {place for place, count in found.items() if count > len(rows[place])}
 
 
+def _reviews(connection: Connection, named: list[Place]) -> tuple[dict[tuple[UUID, UUID], int], datetime | None]:
+    """The number of each reviewing session within its task, by task and session, and the time of the first review
+    (module docstring, "Reviews")."""
+    read: dict[Place, list[tuple[datetime, UUID, UUID, UUID]]] = {}
+    for wg, epoch, tag, *review in connection.execute(
+        _REVIEWS, (*involvement.columns(named), REVIEWS_READ + 1)
+    ).fetchall():
+        read.setdefault((wg, epoch, tag), []).append((review[0], review[1], review[2], review[3]))
+    # behind the last review read of a place that has further ones an older review may be missing: no number from there
+    known = min((max(reviews)[:2] for reviews in read.values() if len(reviews) > REVIEWS_READ), default=None)
+    numbers: dict[tuple[UUID, UUID], int] = {}
+    counted: dict[UUID, int] = {}
+    ordered = sorted(review for reviews in read.values() for review in reviews)
+    for at, row, task, session in ordered:
+        if known is not None and (at, row) > known:
+            break
+        if (task, session) not in numbers:
+            counted[task] = counted.get(task, 0) + 1
+            numbers[(task, session)] = counted[task]
+    return numbers, ordered[0][0] if ordered else None
+
+
+def _row(row: tuple[Any, ...], numbers: Mapping[tuple[UUID, UUID], int]) -> dict[str, Any]:
+    """A listed row, a review with its number where it is known (`_reviews`)."""
+    shown = involvement.row_json(row)
+    number = numbers.get((row[1], row[2])) if row[4] == "reviewed" else None
+    return shown if number is None else {**shown, "review": number}
+
+
 def read(
     connection: Connection, wanted: Sequence[Place], page: paging.Window, *, now: datetime, online_seconds: int
 ) -> Page:
     """The page of the tasks of the named places (module docstring)."""
     named = list(dict.fromkeys(wanted))
     if not named:
-        return Page({}, [], None, 0)
+        return Page({}, [], None, 0, None)
     links = involvement.links(connection, named, now=now, online_seconds=online_seconds)
     parts = connection.execute(_PARTS, (*involvement.columns(named), PARTS_MAX + 1)).fetchall()
     order, places = _order(links, parts[:PARTS_MAX])
@@ -189,6 +240,7 @@ def read(
     listed, more = paging.cut(behind, page.limit)
     tasks = [task for _at, task in listed]
     rows, short = _rows(connection, [(place, task) for task in tasks for place in places.get(task, [])])
+    numbers, first_review = _reviews(connection, named)
     states = {
         row[0]: row
         for row in connection.execute(
@@ -211,7 +263,7 @@ def read(
             continue
         answers[place] = {
             "link": link,
-            "involved": [involvement.row_json(row) for row in rows.get(place, [])],
+            "involved": [_row(row, numbers) for row in rows.get(place, [])],
             "truncated": place in short,
             "tasks": [
                 {
@@ -226,4 +278,4 @@ def read(
             "tasks_truncated": False,
         }
     after = paging.encode_cursor(listed[-1][0], str(listed[-1][1])) if more else None
-    return Page(answers, tasks, after, total)
+    return Page(answers, tasks, after, total, first_review)

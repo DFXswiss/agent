@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the device's report that it refused a child for lack of
 capacity and the reschedule sweep answer within 100 ms each at the volume of `test_review_child_timing` (its fixture
-`estate`, an estimate of production's: no production row was read). Split from that file so each file stays within one
-part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`)."""
+`estate`, an estimate of production's: no production row was read). Split from that file so each file fits a
+run of its own."""
 
 from __future__ import annotations
 
