@@ -4134,7 +4134,6 @@ An entry under `models` opens no access: the second program's models are listed 
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
   The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at, account_ref?}` without `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
   `account_ref` names the account of the read login towards a hub with `subscriptions.api >= 11`, from the login's own account ID and address and without a request (`quota.program_account`);
-  beside it, for either program, `record_version` names the record version whose token was measured, towards a hub with `subscriptions.quota_version` (`quota.account.naming`);
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).

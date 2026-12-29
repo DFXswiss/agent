@@ -653,10 +653,6 @@ class QuotaBody(Strict):
     account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows, and with
     `family` only towards `subscriptions.api >= 11`."""
-    record_version: Annotated[int, Field(ge=1, le=MAX_INT4, strict=True)] | None = None
-    """The version of the record whose token was measured, only with `account_ref` and only towards a hub that announces
-    `subscriptions.quota_version` (ADR-081 section 8): the account is named for exactly that version; absent: an older
-    runner, whose reading is judged by its time (`agent_hub.subscriptions.accounts.NAME`)."""
     need: QuotaNeed | None = None
     """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
     family: Literal["openai"] | None = None
@@ -669,7 +665,7 @@ class QuotaBody(Strict):
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
         optional = ("subscription_id", "unavailable", "failure", "unopened", "limited", "account_ref", "need", "family")
-        _absent_not_null(self, (*optional, "record_version", "read_copy"))
+        _absent_not_null(self, (*optional, "read_copy"))
         named = self.subscription_id
         if self.read_copy is not None and named is not None and self.read_copy.id != named:
             raise ValueError("the copy that was read is one of the record the item names")
@@ -678,14 +674,12 @@ class QuotaBody(Strict):
                 raise ValueError("an unopened record names itself, its version and the time alone")
             return self
         if self.failure is not None:
-            others = (self.account_ref, self.record_version, self.limited, self.need, self.unavailable)
+            others = (self.account_ref, self.limited, self.need, self.unavailable)
             if "windows" in self.model_fields_set or any(value is not None for value in others):
                 raise ValueError("a failed measurement names only its cause")
             return self
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
-        if self.record_version is not None and self.account_ref is None:
-            raise ValueError("record_version names the record version of account_ref, and only that")
         if self.family is not None and (self.limited is not None or self.need is not None):
             raise ValueError("a reading of a family's login names no limit or need")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`

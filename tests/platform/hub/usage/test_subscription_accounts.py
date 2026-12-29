@@ -13,6 +13,7 @@ import pytest
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.outbox.bodies import QuotaBody
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -54,13 +55,13 @@ def _measure(
     subscription: str | None = None,
     seconds: float = -1,
     *,
-    version: int | None = None,
+    read: bytes | None = None,
 ) -> Any:
     body = {**meter.quota_body(owner.id, window("seven_day", 10), fetched=meter.time(seconds)), "account_ref": ref}
     if subscription is not None:
         body["subscription_id"] = subscription
-    if version is not None:
-        body["record_version"] = version
+    if read is not None:
+        body["read_copy"] = {"id": subscription or _primary(meter, owner), "sig": b64u_encode(read)}
     return meter.status("quota", body, meter.low)
 
 
@@ -124,25 +125,15 @@ def test_an_unavailable_quota_names_no_account() -> None:
         QuotaBody.model_validate(body)
 
 
-def test_a_version_is_named_only_beside_an_account(meter: Meter) -> None:
-    body = {**meter.quota_body(new_id(), window("seven_day", 10), fetched=meter.time(-1)), "record_version": 2}
-    with pytest.raises(ValidationError, match="record_version names the record version of account_ref"):
-        QuotaBody.model_validate(body)
-    assert QuotaBody.model_validate({**body, "account_ref": REF}).record_version == 2
-    for version in (0, "2", True):
-        with pytest.raises(ValidationError):
-            QuotaBody.model_validate({**body, "account_ref": REF, "record_version": version})
-
-
-def test_a_reading_names_the_account_of_the_version_it_measured_alone(meter: Meter) -> None:
-    """`quota.record_version`: a reading of a version the record does not have names nothing; one of the current version
-    names a record without a naming whatever the device's clock says, with the hub's time of the version."""
+def test_a_reading_names_the_account_of_the_copy_it_read_alone(meter: Meter) -> None:
+    """`quota.read_copy`: a reading of another copy than the stored one names nothing; one of the stored copy names a
+    record without a naming whatever the device's clock says, with the hub's time of the version."""
     admin = meter.scene.reader
     shared = _further(meter, admin, [meter.desk.org])
     named = "SELECT a.account_ref, a.seen_at = c.updated_at FROM hub.subscription_account a JOIN hub.credential c"
     named += " ON c.id = a.credential_id WHERE c.id = %s"
-    assert meter.state(meter.low)["subscriptions"]["quota_version"] is True
-    assert _measure(meter, admin, REF, shared, version=2) == ("ok", None)
+    [(stored,)] = meter.rows("SELECT sig FROM hub.credential WHERE id = %s", shared)
+    assert _measure(meter, admin, REF, shared, read=secrets.token_bytes(64)) == ("ok", None)
     assert meter.rows(named, shared) == []
-    assert _measure(meter, admin, REF, shared, seconds=-600, version=1) == ("ok", None)
+    assert _measure(meter, admin, REF, shared, seconds=-600, read=bytes(stored)) == ("ok", None)
     assert meter.rows(named, shared) == [(REF, True)]

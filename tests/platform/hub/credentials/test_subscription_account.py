@@ -145,16 +145,21 @@ def _measured(
     record: str | None,
     kind: str,
     *,
-    version: int | None = None,
+    read: bytes | None = None,
     ahead: float = 0,
     ref: str = REF,
 ) -> None:
-    """A device names `ref` as the account behind the record (None: the owner's primary one), with the version it
-    measured unless it is an older one, `ahead` seconds after the hub's time."""
+    """A device names `ref` as the account behind the record (None: the owner's primary one), with the
+    signature of the copy it read (`_sig`) unless it is an older one, `ahead` seconds after the hub's time."""
     at = desk.hub.clock() + timedelta(seconds=ahead)
     found = None if record is None else UUID(record)
     with storing(desk.hub.pool) as connection:
-        accounts.measured(connection, UUID(owner), found, ref, at, kind=kind, version=version)
+        accounts.measured(connection, UUID(owner), found, ref, at, kind=kind, read=read)
+
+
+def _sig(desk: Desk, record: object) -> bytes:
+    [(sig,)] = desk.world.rows("SELECT sig FROM hub.credential WHERE id = %s", record)
+    return bytes(sig)
 
 
 def _duplicates(desk: Desk, kind: str) -> list[UUID]:
@@ -195,23 +200,23 @@ def test_a_logged_out_subscription_of_an_organization_refuses_nobody(desk: Desk,
 
 
 @each_kind()
-def test_a_reading_that_names_its_version_counts_for_that_version_alone(desk: Desk, subscription_kind: str) -> None:
+def test_a_reading_that_names_its_copy_counts_for_that_copy_alone(desk: Desk, subscription_kind: str) -> None:
     """A last reading of the former token that comes long after the logout, or from a device whose clock is hours ahead,
-    names nothing of the logged-out version; one of the new login counts at once, also from a clock that is behind, but
-    not from one that is behind the record's creation."""
+    names nothing of the logged-out version nor of the login after it; one of the new login counts at once, also from a
+    clock that is hours behind."""
     stage, kind = _measured_record(desk, subscription_kind), subscription_kind
     admin, writer, org = stage.studio.scene.admin, stage.studio.scene.writer, stage.studio.org
+    former = _sig(desk, stage.record)
     assert stage.put(admin, stage.ours(admin, 2, relogin="logged_out"), 1).status_code == 200
-    _measured(desk, org, stage.record, kind, version=1, ahead=7200)
+    _measured(desk, org, stage.record, kind, read=former, ahead=7200)
     desk.hub.clock.advance(600)
-    _measured(desk, org, stage.record, kind, version=1)
+    _measured(desk, org, stage.record, kind, read=former)
     assert _upload(desk, writer, REF, kind).status_code == 200
     assert _duplicates(desk, kind) == []
     assert stage.put(admin, stage.ours(admin, 3), 2).status_code == 200
+    _measured(desk, org, stage.record, kind, read=former, ahead=7200)
     assert _duplicates(desk, kind) == []
-    _measured(desk, org, stage.record, kind, version=3, ahead=-7200)
-    assert _duplicates(desk, kind) == []
-    _measured(desk, org, stage.record, kind, version=3, ahead=-600)
+    _measured(desk, org, stage.record, kind, read=_sig(desk, stage.record), ahead=-7200)
     assert _duplicates(desk, kind) == [desk.uuid(writer)]
 
 
@@ -221,24 +226,24 @@ def test_a_late_reading_of_a_removed_login_names_nothing_of_the_one_stored_after
     desk: Desk, subscription_kind: str, *, version: int, ref: str | None
 ) -> None:
     """A reading of a primary login names no record, and a login stored after a removal starts at version 1 again: the
-    late one of the same version keeps the new login's naming, another account's as well as none. A reading of the new
-    login replaces it."""
+    late one of the same version keeps the new login's naming, another account's as well as none, also from a clock
+    that is ahead. A reading of the new login replaces it, also from a clock that is behind its creation."""
     writer, kind = desk.scene.writer, subscription_kind
     for number in range(1, version + 1):
         assert _upload(desk, writer, REF, kind, version=number).status_code == 200
-    desk.hub.clock.advance(60)
-    taken = desk.hub.clock()
-    desk.hub.clock.advance(60)
     removed = desk.stored(writer, kind)[0][0]
+    former = _sig(desk, removed)
+    desk.hub.clock.advance(60)
     assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 200
     for number in range(1, version + 1):
         assert _upload(desk, writer, ref, kind, version=number).status_code == 200
         desk.hub.clock.advance(1)
-    assert desk.stored(writer, kind)[0][0] != removed
-    late = (taken - desk.hub.clock()).total_seconds()
-    _measured(desk, writer.id, None, kind, version=version, ahead=late)
-    assert _named(desk, writer) == [(ref, "upload")]
-    _measured(desk, writer.id, None, kind, version=version, ref=THIRD)
+    stored = desk.stored(writer, kind)[0][0]
+    assert stored != removed
+    for ahead in (-30, 7200):
+        _measured(desk, writer.id, None, kind, read=former, ahead=ahead)
+        assert _named(desk, writer) == [(ref, "upload")]
+    _measured(desk, writer.id, None, kind, read=_sig(desk, stored), ref=THIRD, ahead=-7200)
     assert _named(desk, writer) == [(THIRD, "measured")]
 
 
@@ -250,24 +255,24 @@ def test_a_late_reading_of_a_removed_record_names_nothing_of_one_created_under_i
     stage, kind = Stage.of(desk, subscription_kind), subscription_kind
     admin = stage.studio.scene.admin
     stage.hold(admin)
-    taken = desk.hub.clock()
-    desk.hub.clock.advance(60)
+    former = _sig(desk, stage.record)
     assert admin.browser.delete(f"/v1/subscriptions/{stage.record}").status_code == 200
     assert stage.put(admin, stage.own(admin), 0).status_code == 200
-    _measured(desk, admin.id, stage.record, kind, version=1, ref=OTHER)
-    desk.hub.clock.advance(60)
-    _measured(desk, admin.id, stage.record, kind, version=1, ahead=(taken - desk.hub.clock()).total_seconds())
     named = "SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s"
+    _measured(desk, admin.id, stage.record, kind, read=former)
+    assert desk.world.rows(named, stage.record) == []
+    _measured(desk, admin.id, stage.record, kind, read=_sig(desk, stage.record), ref=OTHER)
+    _measured(desk, admin.id, stage.record, kind, read=former, ahead=7200)
     assert desk.world.rows(named, stage.record) == [(OTHER,)]
 
 
 @each_kind()
-def test_a_reading_that_names_its_version_replaces_a_naming_ahead_of_it(desk: Desk, subscription_kind: str) -> None:
+def test_a_reading_that_names_its_copy_replaces_a_naming_ahead_of_it(desk: Desk, subscription_kind: str) -> None:
     """The naming an older runner whose clock is ahead left does not keep the account of a newer version out."""
     stage = _measured_record(desk, subscription_kind)
     org, seen = stage.studio.org, "SELECT account_ref, seen_at FROM hub.subscription_account WHERE credential_id = %s"
     _measured(desk, org, stage.record, subscription_kind, ahead=7200)
-    _measured(desk, org, stage.record, subscription_kind, version=1, ref=OTHER)
+    _measured(desk, org, stage.record, subscription_kind, read=_sig(desk, stage.record), ref=OTHER)
     [(stored,)] = desk.world.rows("SELECT updated_at FROM hub.credential WHERE id = %s", stage.record)
     assert desk.world.rows(seen, stage.record) == [(OTHER, stored)]
 
@@ -396,13 +401,15 @@ def test_a_reading_of_the_former_version_beside_an_open_write_names_nothing(
         assert _upload(desk, desk.scene.writer, REF, kind).status_code == 200
         owner, record = desk.scene.writer.id, str(desk.stored(desk.scene.writer, kind)[0][0])
         desk.hub.clock.advance(60)
-    late = threading.Thread(target=lambda: _measured(desk, owner, record, kind, version=1))
+    former = _sig(desk, record)
+    late = threading.Thread(target=lambda: _measured(desk, owner, record, kind, read=former))
     ref = {"upload": OTHER, "token": None, "renewal": REF}[write]
     now = desk.hub.clock()
     with storing(desk.hub.pool) as connection:
         found = connection.execute("SELECT updated_at FROM hub.credential WHERE id = %s FOR UPDATE", (record,))
         [(stored_at,)] = found.fetchall()
-        connection.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", (now, record))
+        written = (secrets.token_bytes(64), now, record)
+        connection.execute("UPDATE hub.credential SET version = 2, sig = %s, updated_at = %s WHERE id = %s", written)
         if write == "renewal":
             accounts.login_renewed(connection, UUID(record), version=1, stored_at=stored_at, now=now)
         else:
@@ -423,14 +430,14 @@ def test_an_upload_waits_for_a_reading_at_the_record_and_holds_no_naming(desk: D
     assert _upload(desk, writer, REF, kind).status_code == 200
     record = desk.stored(writer, kind)[0][0]
     desk.hub.clock.advance(60)
-    answers: list[Any] = []
+    answers, stored = list[Any](), _sig(desk, record)
     upload = threading.Thread(target=lambda: answers.append(_upload(desk, writer, REF, kind, version=2)))
     with storing(desk.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.credential WHERE id = %s FOR SHARE", (record,))
         upload.start()
         until_waiting(desk.hub.pool, what="the upload (for the record)")
         connection.execute("SET LOCAL lock_timeout = '500ms'")  # below the time a deadlock is looked for
-        accounts.measured(connection, desk.uuid(writer), record, OTHER, desk.hub.clock(), kind=kind, version=1)
+        accounts.measured(connection, desk.uuid(writer), record, OTHER, desk.hub.clock(), kind=kind, read=stored)
     upload.join(30)
     assert [answer.status_code for answer in answers] == [200]
     assert _named(desk, writer) == [(REF, "upload")]

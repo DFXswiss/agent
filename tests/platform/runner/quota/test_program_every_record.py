@@ -124,13 +124,6 @@ def test_a_reading_names_the_account_only_towards_a_hub_that_takes_it(store_dsn:
         assert last[named]["account_ref"] not in (None, ref)
         assert last[unnamed]["unavailable"] is True
         assert "account_ref" not in last[unnamed]
-        assert all("record_version" not in item for item in await quota_items(env))
-        # a hub that takes the measured version beside the account
-        versioned = {**accounts, "subscriptions": {**accounts["subscriptions"], "quota_version": True}}
-        await found.tick(versioned, NOW + 3 * POLL_S)
-        versions = {item["subscription_id"]: item.get("record_version") for item in (await quota_items(env))[6:]}
-        assert versions[named] == 3
-        assert versions.get(unnamed) is None
 
     run(store_dsn, body)
 

@@ -72,8 +72,8 @@ the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-
 
 A windows report of either program may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured
 token, kept for the named subscription or, without `subscription_id`, for the owner's primary record of the program
-(`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
-the next measurement.
+(`agent_hub.subscriptions.accounts.measured`), so a duplicate own subscription is recognised at the next measurement.
+With `read_copy` it is named only while the record is still that copy; without one the newer naming wins.
 A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
 
 With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outcomes`) the measurement gave no reading:
@@ -284,11 +284,17 @@ def _queue_frames(pending: dict[UUID, tuple[UUID, UUID]]) -> None:
     frames.queue(pending)
 
 
+def _read_copy(body: QuotaBody) -> tuple[UUID, bytes] | None:
+    """The ID and the signature of the record the device read, None for an older runner."""
+    return None if body.read_copy is None else (UUID(body.read_copy.id), b64u_decode(body.read_copy.sig))
+
+
 def _name_account(item: ItemContext, body: QuotaBody, record: UUID | None, fetched: datetime, *, kind: str) -> None:
-    """The account the reading names, for the record version it measured (`agent_hub.subscriptions.accounts.NAME`)."""
+    """The account the reading names, for the very record it read (`agent_hub.subscriptions.accounts.NAME`)."""
     assert body.account_ref is not None
-    owner, version = UUID(body.owner_id), body.record_version
-    accounts.measured(item.connection, owner, record, body.account_ref, fetched, kind=kind, version=version)
+    owner, copy = UUID(body.owner_id), _read_copy(body)
+    sig = None if copy is None else copy[1]
+    accounts.measured(item.connection, owner, record, body.account_ref, fetched, kind=kind, read=sig)
 
 
 def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
@@ -306,14 +312,13 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
 
 def _of_former(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
     """A report about the record before the stored one (module docstring)."""
-    read = body.read_copy
     return outcomes.of_former(
         item.connection,
         owner=UUID(body.owner_id),
         kind=kind_of(body.family),
         record=subscription,
         at=fetched,
-        read=None if read is None else (UUID(read.id), b64u_decode(read.sig)),
+        read=_read_copy(body),
         account=body.account_ref,
     )
 

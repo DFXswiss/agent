@@ -16,8 +16,7 @@ record that does not name it itself (`credentials.addresses`, `quota.addresses`;
 
 The quota pollers (`quota.subscription`, `quota.further`) read the reference once per record version, after a
 successful reading, and send it with the windows (`quota.account_ref`) only to a hub whose device state carries
-`subscriptions.api >= 3` (`api`); an older hub would refuse the field. Beside it they and the second program's poller
-(`quota.program_quota`) name the record version they measured (`naming`), to a hub that takes it (`takes_version`).
+`subscriptions.api >= 3` (`api`); an older hub would refuse the field.
 """
 
 from __future__ import annotations
@@ -44,18 +43,6 @@ def api(desired: Mapping[str, Any] | None) -> bool:
     found = None if desired is None else desired.get("subscriptions")
     version = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(version, int) and not isinstance(version, bool) and version >= API
-
-
-def takes_version(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `quota.record_version` beside `account_ref` (`subscriptions.quota_version` of the device state)."""
-    found = None if desired is None else desired.get("subscriptions")
-    return isinstance(found, Mapping) and found.get("quota_version") is True
-
-
-def naming(desired: Mapping[str, Any] | None, ref: str, version: int) -> dict[str, Any]:
-    """The fields of a reading that name its account: `ref`, and the version of the record whose token was measured for
-    a hub that takes it, so a late reading of a replaced login never names the account of the new version."""
-    return {"account_ref": ref, **({"record_version": version} if takes_version(desired) else {})}
 
 
 def profile_url(usage_url: str) -> str:

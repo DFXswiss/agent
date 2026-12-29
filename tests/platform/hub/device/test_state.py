@@ -97,7 +97,6 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "admin_private": True,
         "usage_unknown": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
-        "quota_version": True,  # `quota.record_version` beside `account_ref`, whatever the switches
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
     },

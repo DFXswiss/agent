@@ -41,7 +41,7 @@ record that is due - every `openai_subscription` record of an owner is measured 
   version earlier, above), and its cause is told to the hub (`quota.outcome`).
 - **whose account**: the reading names the login's account (`account_ref`, `quota.program_account.ref_of`: read from the
   opened record, no request of its own) only towards a hub of `ACCOUNT_API`, as `quota.account` does for the first
-  program, and with it the version of the read record (`account.naming`);
+  program;
 - **need**: every reading that settled - windows, a refusal, or a login that cannot be read - is handed to the renewal
   of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
@@ -70,7 +70,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, outcome, program_account, unopened
+from agent_runner.quota import outcome, program_account, unopened
 from agent_runner.quota import reading as read_of
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
@@ -379,7 +379,7 @@ class ProgramQuotaPoller:
         try:
             async with subscriptions.opened(self.context, item) as body:
                 token = provision.owner_secret(KIND, body)
-                owner_account = provision.owner_account(KIND, body)
+                account = provision.owner_account(KIND, body)
                 state.ref = program_account.ref_of(body)
         except cache.CredentialUnavailable as exc:
             told = (item.version, self.told)  # told again once the hub takes the cause
@@ -395,12 +395,12 @@ class ProgramQuotaPoller:
         unopened.opened(self.context, item.id, item.version)
         if self._another(item, state):
             state.read, state.sig, state.failures = item.version, item.record.get("sig"), 0
-        if token is None or owner_account is None:
+        if token is None or account is None:
             state.failures = None  # settled: such a login is not read
             self.line(f"program_login_unreadable owner={item.owner} id={item.id}")
             await self.gave_none(item, outcome.NO_LOGIN, now)
             return None
-        return Login(token, owner_account)
+        return Login(token, account)
 
     def _again(self, item: Subscription, state: RecordState, now: float) -> None:
         """After a passing failure: the first reading of a version is tried again after `EARLY_RETRY_S`, bounded; any
@@ -470,7 +470,7 @@ class ProgramQuotaPoller:
             return
         state.settled_at, state.failures = now, None
         if self.accounts and state.ref is not None:
-            reading.update(account.naming(self.desired, state.ref, item.version))
+            reading["account_ref"] = state.ref
         at = time_text(read_of.at(self.context, now))
         if await self.enqueue(item, {**reading, "windows": windows, "fetched_at": at}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")

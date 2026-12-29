@@ -23,17 +23,17 @@ Such a naming counts only while it belongs to the record's current version (`NAM
 a sealed record still holds a login, and a record that was logged out keeps its use and the name of its former account,
 which no device measures any more. So it blocks nobody's own login of that account, whichever program it is of. After a
 write that may have changed the login the record counts again with the next measurement of the new version, which the
-device takes at once; from an older runner, which does not name the version it measured, with the next one at least
-`SETTLED` later. Until then an own login stored before is no duplicate either. A renewal by a device, a transfer
+device takes at once; from an older runner, which does not name the copy it read, with the next one at least `SETTLED`
+later. Until then an own login stored before is no duplicate either. A renewal by a device, a transfer
 (`login_renewed`) and a key rotation (`logins_kept`) keep the login and carry the naming on.
 
 - `refuse_duplicate(connection, user, ref, kind)`: `409 subscription_duplicate_account` when `ref` is an organization's
   subscription for the user (the upload of `PUT /v1/me/credentials/{kind}`).
 - `uploaded(connection, owner, ref, now, kind)`: the naming of the user's primary record after such an upload (None: the
   client named no account).
-- `measured(connection, owner, subscription, ref, at, kind, version)`: the naming of a measuring device
-  (`quota.account_ref`, `quota.record_version`): the record `subscription` of the owner, or the owner's primary record
-  when it is None; a record that is gone or has another version now is left alone (`NAME`).
+- `measured(connection, owner, subscription, ref, at, kind, read)`: the naming of a measuring device
+  (`quota.account_ref`, `quota.read_copy`): the record `subscription` of the owner, or the owner's primary record when
+  it is None; a record that is gone or is not the copy the device read any more is left alone (`NAME`).
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
   a duplicate.
 - `substitutes(owner, kind)`: the records that make the owner's own one a duplicate. Whoever gives a session its access
@@ -66,9 +66,9 @@ FIRST = walk_kinds()[0]
 """The kind a caller means that names none: the one the walk of the access decision reads."""
 
 SETTLED = "interval '1 minute'"
-"""How long after a new version of a record a reading that does not name its version (an older runner) may still come
-from the token of the former one: a device reads the changed record at its next pass, every 30 seconds. Such a reading
-names no account of the new version (`NAME`)."""
+"""How long after a new version of a record a reading that does not name the copy it read (an older runner) may still
+come from the token of the former one: a device reads the changed record at its next pass, every 30 seconds. Such a
+reading names no account of the new version (`NAME`)."""
 NAMED_NOW = "(hc.version = 1 OR h.seen_at >= hc.updated_at)"
 """SQL over a naming `h` of the record `hc`: it names the login of the record's current version. A first version was
 never logged out, so every naming is of its login, also one by a device whose clock is behind the hub's."""
@@ -108,17 +108,15 @@ its primary mark (`substitutes`)."""
 NAME = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
     " SELECT c.id, c.owner_id, %(ref)s,"
-    " CASE WHEN %(version)s::integer IS NULL THEN %(at)s::timestamptz ELSE c.updated_at END, %(source)s"
+    " CASE WHEN %(read)s::bytea IS NULL THEN %(at)s::timestamptz ELSE c.updated_at END, %(source)s"
     " FROM hub.credential c WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s"
     " AND ((%(id)s::uuid IS NULL AND c.is_primary) OR c.id = %(id)s::uuid)"
-    " AND CASE WHEN %(version)s::integer IS NULL"
+    " AND CASE WHEN %(read)s::bytea IS NULL"
     f" THEN c.version = 1 OR NOT {RELEASABLE.format(c='c')} OR %(at)s::timestamptz >= c.updated_at + {SETTLED}"
-    " ELSE c.version = %(version)s::integer END FOR SHARE OF c"
+    " ELSE c.sig = %(read)s::bytea END FOR SHARE OF c"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
     " source = EXCLUDED.source"
-    " WHERE (hub.subscription_account.seen_at <= %(at)s::timestamptz OR (%(version)s::integer IS NOT NULL"
-    " AND EXISTS (SELECT 1 FROM hub.credential made WHERE made.id = EXCLUDED.credential_id"
-    " AND made.created_at <= %(at)s::timestamptz)))"
+    " WHERE (%(read)s::bytea IS NOT NULL OR hub.subscription_account.seen_at <= EXCLUDED.seen_at)"
     " AND NOT (hub.subscription_account.source = 'upload'"
     " AND hub.subscription_account.account_ref IS NOT DISTINCT FROM EXCLUDED.account_ref"
     " AND EXISTS (SELECT 1 FROM hub.credential own WHERE own.id = EXCLUDED.credential_id"
@@ -127,18 +125,15 @@ NAME = (
 """A measurement that names the account an upload named already leaves that naming as it is while the record is a
 person's primary one (`same` reads it); one that names another account replaces it, the newer time winning. A primary
 record that moved to an organization is named by its measurements as every other one (`NAMED_NOW`).
-A reading that names the record version it measured counts for exactly that version: one of another version names
-nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next write that may change the
-login. A login that is removed and stored again starts at version 1 again, and a reading of a primary one names no
-record: so one taken before the stored record was created replaces no naming, unless it is newer than that naming. A
-device whose clock is behind the hub's therefore replaces the naming of a new record only once its clock has passed the
-record's creation; it sends the account with every reading. Of a reading without the version (an older runner) only the
-device's time is known: for a record that can be an organization's subscription it names nothing within `SETTLED` of a
-new version; the newer one wins.
-The record is held for share, so a reading beside a write of the record waits for it and is judged by the version it
-left. The record's row comes before its naming's row, here and in every write (`hold`). One deletion takes them the
-other way round: that of an unfinished registration (`agent_hub.auth.jobs.USER_ROWS`), which removes the namings of the
-user first and the records after them."""
+A reading that names the copy it read (`quota.read_copy`) counts for exactly that copy, whatever its device's clock
+says: every stored version has a signature of its own, also the first one of a login removed and stored again. One of
+another copy names nothing, and `seen_at` is the hub's time of the version, so the naming ends with the next write that
+may change the login. Of a reading without a copy (an older runner) only the device's time is known: for a record that
+can be an organization's subscription it names nothing within `SETTLED` of a new version; the newer one wins.
+The record is held for share, so a reading beside a write of the record waits for it and is judged by the copy it left.
+The record's row comes before its naming's row, here and in every write (`hold`). One deletion takes them the other way
+round: that of an unfinished registration (`agent_hub.auth.jobs.USER_ROWS`), which removes the namings of the user
+first and the records after them."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str, kind: str = FIRST) -> bool:
@@ -237,11 +232,11 @@ def measured(
     at: datetime,
     *,
     kind: str = FIRST,
-    version: int | None = None,
+    read: bytes | None = None,
 ) -> None:
-    """The naming of a record by the device that measured it (module docstring); `version`: the record version it
-    measured, None for an older runner, which names none."""
-    _name(connection, owner, subscription, ref=ref, at=at, source="measured", kind=kind, version=version)
+    """The naming of a record by the device that measured it (module docstring); `read`: the signature of the
+    record it read, None for an older runner, which names none."""
+    _name(connection, owner, subscription, ref=ref, at=at, source="measured", kind=kind, read=read)
 
 
 SAME = (

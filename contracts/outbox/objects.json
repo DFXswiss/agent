@@ -553,12 +553,6 @@
               "pattern": "^[0-9a-f]{64}$",
               "description": "HOT-39, ADR-081 section 8: the account behind the measured token, compared only with accounts of the same program. Without family the hex SHA-256 of claude-account: and the lower-case account UUID of the provider's profile endpoint, only towards a hub with subscriptions.api >= 3. With family openai (ADR-1882, amendment of 2026-12-27) the hex SHA-256 of openai-account:, the login's account ID, a colon and its lower-case address, only towards a hub with subscriptions.api >= 11; absent when the login names no account or no address"
             },
-            "record_version": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2147483647,
-              "description": "contract change PR-3711, ADR-081 section 8: the version of the subscription record whose token was measured, only beside account_ref: the hub names the account for exactly that version and drops the naming of any other one; absent from an older runner, whose naming the hub judges by fetched_at; only towards a hub with subscriptions.quota_version"
-            },
             "need": {
               "$ref": "#/$defs/quota_need"
             },
