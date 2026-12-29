@@ -441,17 +441,17 @@ describe('the list page of the confirmations', () => {
     expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.declined'));
   });
 
-  it('reads on at the end of the list and shows a request of both pages once', async () => {
-    const all = many(105);
+  it('reads on at the end of the list and shows every request of both pages once', async () => {
+    // the hub's order: of the same expiry the larger ID first, and a page begins behind the last row of the one before
+    const all = many(105).reverse();
     let reads = 0;
     const calls = mountSection(
       {
         'GET /v1/me/step-confirmations': () => {
           reads += 1;
-          // the last request of the first page moved to the second one while the reader scrolled
           return reads === 1
             ? { confirmations: all.slice(0, 100), cut: true, next_before: 'next', total: 105 }
-            : { confirmations: all.slice(99), cut: false, next_before: null, total: 105 };
+            : { confirmations: all.slice(100), cut: false, next_before: null, total: 105 };
         },
       },
       null,
@@ -465,6 +465,9 @@ describe('the list page of the confirmations', () => {
     }
     readOn('confirmations.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('confirmations.item')).toHaveLength(105));
+    expect(screen.getAllByTestId('confirmations.item').map((item) => item.dataset.confirmation)).toEqual(
+      all.map((row) => row.confirmation_id),
+    );
     expect(calls.map(([, target]) => target)).toContain('/v1/me/step-confirmations?before=next&limit=100');
   });
 

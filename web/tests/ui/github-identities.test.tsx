@@ -34,7 +34,6 @@ import { BODY, company, COMPANY, type IdentityHub, own, OWN, SECOND, sealed, wor
 import { explained } from './explained';
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
-import { readOn } from './reach';
 
 type World = { t: CredWorld; hub: IdentityHub };
 
@@ -454,22 +453,18 @@ describe('own accounts in the settings', () => {
     expect(screen.getByTestId('github.accounts.remove.dialog')).toHaveTextContent('octo-11');
   });
 
-  it('reads a further page of the accounts at the end of the page of all of them', async () => {
+  it('shows as many accounts as the hub lets a person have, all of one answer', async () => {
     const { t, hub } = await setup();
-    const ids = many(27);
+    const ids = many(20);
     for (const [n, id] of ids.entries())
       own(hub, id, await sealed(t, { id, body: { ...BODY, login: `octo-${String(n).padStart(2, '0')}` } }));
     settings(t, '/settings/connections/github');
-    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(25));
-    readOn('github.accounts.all.rows');
-    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(27));
-    // every account once, whichever page named it
-    expect(new Set(screen.getAllByTestId('github.accounts.item').map((item) => item.dataset.identity))).toEqual(
-      new Set(ids),
-    );
-    expect(t.client.of('GET /v1/me/github-identities').map(({ target }) => target)).toContain(
-      `/v1/me/github-identities?owner=${t.me.id}&before=25&limit=25`,
-    );
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(20));
+    expect(screen.getAllByTestId('github.accounts.item').map((item) => item.dataset.identity)).toEqual(ids);
+    // a page holds more than the 20 accounts, so the search and the order cover them all and none is read later
+    const reads = t.client.of('GET /v1/me/github-identities').map(({ target }) => target);
+    expect(reads).toContain(`/v1/me/github-identities?owner=${t.me.id}&limit=25`);
+    expect(reads.filter((target) => target.includes('before='))).toEqual([]);
   });
 
   it('keeps the account being connected again among the ten when a later read moves it behind them', async () => {
