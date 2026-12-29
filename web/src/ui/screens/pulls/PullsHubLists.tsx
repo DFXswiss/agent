@@ -145,7 +145,7 @@ function LinkListPage({
   /** The list's own part of the query; the person, the age and the page's size are added here. */
   readonly query: Pick<LinkQuery, 'obligations' | 'unknown' | 'sort' | 'kept' | 'auto'>;
   readonly title: string;
-  readonly info?: string;
+  readonly info: string;
   readonly empty: string;
   readonly own?: readonly FilterDef[];
   readonly sorts: readonly SortDef<LinkEntry>[];
@@ -175,13 +175,11 @@ function LinkListPage({
   return (
     <FullListPage<LinkEntry>
       title={title}
-      {...(info !== undefined && {
-        info: (
-          <Info topic={title} testId={`pulls.${page}.info`}>
-            {info}
-          </Info>
-        ),
-      })}
+      info={
+        <Info topic={title} testId={`pulls.${page}.info`}>
+          {info}
+        </Info>
+      }
       back={back}
       intro={
         <Intro scope={scope} page={page} links={links} locked={locked}>

@@ -770,6 +770,13 @@ describe('the list pages of a workgroup (switch on)', () => {
       expect(screen.queryByTestId('pulls.link.open'), name).toBeNull();
       cleanup();
     }
+    // who may only read the workgroup links nothing
+    const other = await second(t);
+    await t.world.batch(t.ada, [{ type: 'grant', subject: t.me.id, wg: other, access: 'read' }]);
+    setLog(t.store, t.org, t.world.log!);
+    mount(t, ROUTES, `/o/${t.org}/w/${other}/pulls/all`);
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.link.open')).toBeNull();
   });
 
   it('asks for one person on the list page, which shows no numbers per person, and keeps the total beside a search', async () => {
