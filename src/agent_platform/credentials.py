@@ -721,11 +721,11 @@ def _put(
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
     put = {"record": sealed, "expected_version": version, **extra}
     try:
-        answer = sublist.put_known(account, f"/v1/me/credentials/{kind}", put)
+        answer = sublist.put_over(account, f"/v1/me/credentials/{kind}", put)
     except PlatformError as error:
         subaddresses.explain_required(error)
         raise
-    if kind in subaddresses.KINDS:  # the organizations beyond the ones a single write names
+    if kind in subaddresses.KINDS:  # the organizations this write did not name
         opened = (version + 1, str(sealed["sig"]))
         subaddresses.store_beyond(account, record_id, opened, subaddresses.body_address(kind, body), extra)
     return {"stored": True, "version": answer.get("version")}

@@ -1051,10 +1051,15 @@ The agent tool opens the person's own records before it creates one from the log
 The name, the note, the use and the mailbox stay.
 `connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
-A record that names no address gets the login's, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
-The tool stores it sealed for the person and all the person's organizations before it replaces the record, in as many requests as that takes, each bound to the version and the signature of the record it read.
+A record that names no address gets one with the login, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+It is the address the provider named for the token, else the one the hub keeps beside the record, else the local login's, which may be the one of another account (amendment of 2026-12-29, from Review 2 of #4243).
+Until the login is stored the tool writes over no address the hub keeps: when the address stays, it only adds the missing ones, each request bound to the version and the signature of the record it read.
 The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
-A write by the kind and a move back to a person have to bring the address, so the tool stores it for the organizations beyond the first 50 right after it (`addresses_incomplete` when that fails; `agent-platform subscriptions addresses` stores the ones still due).
+Another address goes with the write of the login itself, so a refused login leaves every stored address as it was.
+That write, a write by the kind and a move back to a person bring the address, so the tool stores it for the organizations beyond the first 50 right after it.
+What the hub still names due of the record then, whatever kept it from the organization, is `addresses_incomplete` with those organizations; `agent-platform subscriptions addresses` stores them.
+This holds below 50 organizations as well, for one whose member key is missing or whose log cannot be read (amendment of 2026-12-29, from Review 1 of #4258).
+A move back of several subscriptions names the organizations and the cause for each of them, and the items that failed.
 A record whose body names no address is known by the one the hub keeps beside it, and only while it is the record the hub kept that one for.
 The list names a version and no signature, so the tool reads the list after the record and the record once more after the list, and compares again from the start when the signature changed.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
@@ -1292,11 +1297,17 @@ It also found that a login was taken back although the record it was compared wi
    The first program's login without an ID stays as it is: its record holds a setup token and no mailbox.
    This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
 5. **An older hub** refuses a field it does not know and changes nothing.
-   The caller then writes again without it, held by the version alone as before.
-   The agent tool no longer leaves out `expected_sig` in a write by the record's ID or in a move (amendment of 2026-12-29, from Review 2 of #4201): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
-   Such a hub stores nothing then, and the tool answers `signature_hub_outdated`: the hub must be updated first.
-   A write by the kind still goes without the field, because the hub refuses a record with another ID than the stored one there.
+   The agent tool and the web then write again without `same_login` and `compared` alone, because the signature protects the record without them.
+   They never leave out `expected_sig`, in a write over a stored record by its ID or by its kind and in a move (amendment of 2026-12-29, from Review 2 of #4201 for the tool, #4248 for the web): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
+   A hub that does not know `expected_sig` stores nothing then, and both end with `signature_hub_outdated`: the hub must be updated first.
+   A write by the kind needs it too (from Review 1 of #4243): the hub refuses a record with another ID there, but takes one created again under the same ID and version.
+   Only a runner still writes again without `expected_sig` at such a hub, held by the version alone as before (`cache.send_expecting`).
+   So at such a hub a person's own logins cannot be changed or logged out until it is updated; a first login, over no stored record, names no signature and is stored as before.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
+6. **The agent tool repeats a refused write only over a later version of the record it read** (amendment of 2026-12-29, from Review 2 of #4243).
+   After `version_conflict` it opens the ID again, and what lies there may be a record created again for another account, which a repeated logout or move would then change.
+   A later version is one of a higher version with the same login, or with the same address and no two different accounts, as a renewal leaves it.
+   Anything else ends a change as `subscription_replaced` and the item of a move as `failed` with that reason, so the job never moves it later either.
 
 ### The platform logs every primary record in again (2026-12-29)
 
@@ -1375,7 +1386,7 @@ The owner ordered that no difference between the kinds remains.
    A device of the person that has not announced `subscriptions.own_words` counts only where its runner misreads the record: a primary record of the first program with a name, a note or a use, which it takes for a further one.
    The hub cannot read the sealed body, so the client says whether it holds one of them (`own_words`).
    Without the word an outdated device counts for both programs, as before: an older client names the empty use of a record that is only measured as well, and an older runner would give that login to the own sessions.
-   No runner misread the second program's record, so its devices are not asked; before, an outdated device took either program's login away from the own sessions.
+   No runner misread the second program's record, so its devices are not asked when the client says the word; before, an outdated device took either program's login away from the own sessions.
    No runner serves the own sessions from a further record yet, so the answer names it when they have no login of the kind afterwards (`own_sessions` false), and the web and the agent tool tell the person.
    The marks of a used-up quota and the newest reading that the hub keeps under the owner of a primary record go with it: to its ID when it leaves (`store.carry`), back to the owner when it returns as the primary one (`store.carry_back`).
    Without them the organization's sessions were placed on a used-up login.

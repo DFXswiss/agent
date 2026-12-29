@@ -8,7 +8,7 @@ ADR-027 section 2: additive, on top of [SUBSCRIPTION-LOGINS-CONTINUE](SUBSCRIPTI
 - `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` takes the optional field `own_words`: whether the sealed body holds a name, a note or a use.
   It goes only with `record` (`400 request_invalid`, pointer `/own_words`).
 - A record that comes back to a person is a further one because of an outdated device when the item does not say `own_words`, and for a `claude_subscription` record also when it says `true`.
-  An `openai_subscription` record asks no device any more: no runner misread its primary record.
+  An `openai_subscription` record whose item says `own_words` asks no device any more: no runner misread its primary record.
 - The answer has the optional field `own_sessions` with the one value `false`: the record came back as a further one and the person holds no other login of its kind, so the person's own sessions have none.
 
 ## Compatibility

@@ -531,14 +531,19 @@ def test_a_logout_says_so_where_the_hub_knows_it(kind: str) -> None:
     assert account.bodies == [{**kept, "same_login": True}, kept]
 
 
+@pytest.mark.parametrize("own_kind", [None, CLAUDE_KIND, PROGRAM_KIND])
 @pytest.mark.parametrize("unknown", [("compared", "expected_sig"), ("compared",)])
-def test_a_write_over_one_state_alone_never_goes_without_the_signature(unknown: tuple[str, ...]) -> None:
+def test_a_write_over_one_state_alone_never_goes_without_the_signature(
+    unknown: tuple[str, ...], own_kind: str | None
+) -> None:
     """A hub that compares the signature but no other record still compares it; one that does not compare the signature
-    either could replace another record of the same ID and version, so nothing is asked of it without."""
+    either could replace another record of the same ID and version, so nothing is asked of it without, by the record's
+    ID as by its kind."""
     signed = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c"}
     put = {**signed, "compared": {"id": RECORD, "version": 1, "sig": "d"}}
-    account = at({("PUT", BY_ID): {"version": 4}})
-    assert sublist.store(account, RECORD, put) == {"version": 4}
+    path = ("PUT", BY_ID if own_kind is None else f"/v1/me/credentials/{own_kind}")
+    account = at({path: {"version": 4}})
+    assert sublist.store(account, RECORD, put, own_kind=own_kind) == {"version": 4}
     assert account.bodies == [put]
 
     class Before(Account):
@@ -548,14 +553,14 @@ def test_a_write_over_one_state_alone_never_goes_without_the_signature(unknown: 
                 raise refused("request_invalid", {"pointers": [""]})
             return answer
 
-    older = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
+    older = cast(Any, Before({path: {"version": 4}}))
     if "expected_sig" in unknown:
         with pytest.raises(PlatformError) as outdated:
-            sublist.store(older, RECORD, put)
+            sublist.store(older, RECORD, put, own_kind=own_kind)
         assert outdated.value.fields == {"reason": sublist.SIGNATURE_OUTDATED}
         assert ("hub_refused", sublist.SIGNATURE_OUTDATED) in NEXT_FOR_REASON
     else:
-        assert sublist.store(older, RECORD, put) == {"version": 4}
+        assert sublist.store(older, RECORD, put, own_kind=own_kind) == {"version": 4}
     assert older.bodies == [put, signed]
 
 

@@ -351,8 +351,9 @@ export async function manageWorld(options: ManageOptions = {}) {
     // back at a person a record is a further one unless the item says that its use names nobody
     const { use } = sent.body as { use?: { pool: boolean; orgs: string[] } };
     const chosen = target_ === me && !(use?.pool === false && use.orgs.length === 0);
-    // an older runner misreads a primary record of the first provider with words of its owner
-    const misread = target_ === me && !program && devices.older && words !== false;
+    // an older runner misreads a primary record of the first provider with words of its owner; without `own_words` the
+    // hub counts the device for both
+    const misread = target_ === me && devices.older && words !== false && (!program || words === undefined);
     const held = of(target_, program).some(([, item]) => item.primary);
     hub.rows.set(subscription!, {
       // an organization holds a primary record of the second provider alone (`ORG_PRIMARY_KINDS`)

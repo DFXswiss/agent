@@ -28,7 +28,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details, ignores, review_columns
+from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -46,8 +46,22 @@ READ_AUDIT = "read.workgroup.merge_conditions"
 PULL = (
     "SELECT r.id, r.org_id, p.state, p.base, p.head_sha,"
     " CASE WHEN p.mergeable_current THEN p.mergeable END, p.read_at, p.created_at,"
-    " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_build_object('approvals', f.facts -> 'approvals',"
-    " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at,"
+    # what the view shows of the kept facts and what `hubfacts.fresh` reads of them (the state of the rows, the mark of
+    # the judged evidence and whether the repository owes it); a key the facts lack stays absent
+    " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_strip_nulls(jsonb_build_object('approvals',"
+    " f.facts -> 'approvals', 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details', '"
+    + check_rules.ROWS
+    + "', f.facts -> '"
+    + check_rules.ROWS
+    + "', '"
+    + hubfacts.EVIDENCE_CHECK
+    + "', f.facts -> '"
+    + hubfacts.EVIDENCE_CHECK
+    + "')) || jsonb_build_object('"
+    + mergerules.NOTICE_OWED
+    + "', "
+    + mergerules.owes_notice("f.repo_id")
+    + ") END, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
     " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false),"
     " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
