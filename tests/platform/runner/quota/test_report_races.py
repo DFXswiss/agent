@@ -22,7 +22,7 @@ from agent_runner.quota.renewal import RETRY_S as PAUSE_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sync.runtime import SyncRuntime
 
-from ..credentials.kit import ALICE
+from ..credentials.kit import ALICE, WALL
 from .test_addresses import AddressHub, state_of
 from .test_login_refusals import DENIED, EDITED, OWN_LOGIN, login_ticks, own_login, own_logins, ticks
 from .test_need import MAILBOX, settled
@@ -78,7 +78,7 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
         assert ("windows" in first, "need" in first) == (answer == "windows", answer == "401")
         async with session(scene.env.pool) as conn:
             newest = scene.hub.served[scene.id].record["sig"]
-            assert await subscriptions.stands(conn, owner, (scene.id, version, newest))
+            assert await subscriptions.stands(conn, owner, (scene.id, version, newest), primary=scene.primary)
         await scene.tick(NOW + 1)
         assert provider.reads == ["access-0", "access-new"]
 
@@ -207,11 +207,55 @@ def test_a_failure_that_ended_before_its_report_is_stored_is_not_sent(
         if why == "refused":
             await unopened.refused(context, desired, {owner}, NOW)
         else:
-            await unopened.failed(context, desired, owner=owner, login=login, now=NOW)
+            await unopened.failed(context, desired, owner=owner, login=login, primary=scene.primary, now=NOW)
         assert (await reported(scene), failing, cache.refused(context)) == ([], {}, {})
         assert scene.hub.served[scene.id].record["header"]["version"] == 3  # the report was due
 
     run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("version", [3, 2, 1], ids=["next-version", "same-version", "lower-version"])
+@pytest.mark.parametrize("primary", [True, False], ids=["owner-read", "id-read"])
+def test_a_copy_that_is_behind_lets_no_report_about_the_former_login_through(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, version: int, primary: bool
+) -> None:
+    """A primary record is cached under its owner and by its ID. Only the owner's copy is replaced right before the
+    report is stored: the other one still holds the login that failed, whichever of the two was read."""
+    stores = session
+
+    async def body(scene: Scene, _provider: Provider) -> None:
+        context, desired = scene.env.context, {"subscriptions": {"api": scene.api, "renewal_claims": True}}
+        scene.store_login(login_of(PRIMARY, "1"), 2, epoch=2)
+        await scene.notice()
+        await subscriptions.fetch(context, scene.id)
+        login = (scene.id, *state_of(scene.hub, scene.id))
+        failing = unopened._failing(context)
+
+        async def report() -> list[Any]:
+            failing[scene.id] = unopened.Failing(login[1:], NOW - unopened.AFTER_S)
+            await unopened.failed(context, desired, owner=ALICE, login=login, primary=primary, now=NOW)
+            return await reported(scene)
+
+        @contextlib.asynccontextmanager
+        async def meanwhile(pool: Any) -> AsyncIterator[Any]:
+            new = login_of(PRIMARY, "new")
+            scene.hub.add(new, owner=ALICE, primary=True, version=version, record_id=scene.id, ts=WALL + 1)
+            await scene.notice()
+            async with stores(pool) as conn:
+                yield conn
+
+        with monkeypatch.context() as patch:
+            patch.setattr(unopened, "store_session", meanwhile)
+            assert (await report(), failing) == ([], {})
+        async with session(scene.env.pool) as conn:
+            copy = await subscriptions.cached(conn, scene.id)
+            assert copy is not None
+            assert copy.login == login  # the copy by ID alone would have let it through
+        await subscriptions.fetch(context, scene.id)
+        login = (scene.id, *state_of(scene.hub, scene.id))
+        assert [item["unopened"] for item in await report()] == [version]  # both hold it: the report was due
+
+    run(store_dsn, PRIMARY, ALICE, body)
 
 
 @EVERY_LOGIN

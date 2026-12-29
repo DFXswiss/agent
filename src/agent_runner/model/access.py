@@ -176,6 +176,17 @@ class Stamp:
     ADR-1882 amendment). Read by `record_present` - a resume delivers it only while this very record is cached, never
     a record of the same kind cached after its purge (Review 2 of #2365) - and by `model.served.record_of`, which names
     it to the guest for the usage of the requests it serves. None for every other access."""
+    login: str | None = field(default=None, compare=False, repr=False)
+    """The digest of the token of a released record of a further program's family (`ordered._program_resolved`): the
+    record may be removed and stored again with another login at the same version (`unchanged`). None: not known."""
+
+
+def unchanged(known: Stamp | None, stamp: Stamp) -> bool:
+    """The gateway that holds `known` needs no delivery of `stamp`: the same provisioning, and not known to be of
+    another login (`Stamp.login`)."""
+    if known is None or known != stamp:
+        return False
+    return known.login is None or stamp.login is None or known.login == stamp.login
 
 
 @dataclass

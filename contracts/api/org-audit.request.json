@@ -39,7 +39,7 @@
     "total": {
       "type": "string",
       "const": "true",
-      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; not with `before` or `target` (LISTS-ADMIN)"
+      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; when the time of a request that searches more than 100 workgroups ends before they are found, the page may be partial, even without a row, without `total` and with `next_before` set; not with `before` or `target` (LISTS-ADMIN)"
     },
     "from": {
       "$ref": "../common.json#/$defs/time",

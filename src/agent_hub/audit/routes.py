@@ -20,7 +20,7 @@ from uuid import UUID
 
 from fastapi import Query
 
-from agent_hub.audit import query, verification
+from agent_hub.audit import bound, query, verification
 from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import tally
@@ -55,6 +55,7 @@ def _list(
             before=before,
             limit=limit,
             window=window,
+            key=bound.derive(context.config.signing_key),
             paged=paged,
             counted_task=counted_task,
         )

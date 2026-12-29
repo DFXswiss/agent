@@ -136,9 +136,9 @@ def test_a_login_stored_again_under_the_same_version_gets_its_own_renewal(
         scene.store_login(login_of(kind, "new"), 1)
         await scene.notice()
         async with scene.env.pool.connection() as conn:
-            assert not await subscriptions.stands(conn, owner, (scene.id, 1, former))
+            assert not await subscriptions.stands(conn, owner, (scene.id, 1, former), primary=scene.primary)
             stored = (scene.id, 1, scene.hub.served[scene.id].record["sig"])
-            assert await subscriptions.stands(conn, owner, stored)
+            assert await subscriptions.stands(conn, owner, stored, primary=scene.primary)
         await scene.tick(NOW + 1)  # within the wait of the refused renewal
         assert (provider.reads[-1], provider.asked) == ("access-new", 2)
         await scene.tick(NOW + 2)
