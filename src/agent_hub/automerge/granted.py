@@ -148,7 +148,7 @@ def step(connection: Any, values: dict[str, Any], after: dict[str, Any] | None) 
 
 
 def decide_again(pool: Any, grants: Mapping[str, datetime]) -> Run:
-    """Clear the facts key of every state that waits with the facts of its last attempt, refused for the missing
+    """Clear the facts key of every state that waits with the key its last attempt left, refused for the missing
     permission `workflows` in a repository of an account of `grants` (its login, any case) before the time `grants`
     names for it, the verification that shows the grant (module docstring), probing at most `PER_STATEMENT` refused
     requests per statement, each in a transaction of its own; the states changed and whether a link of such a refusal

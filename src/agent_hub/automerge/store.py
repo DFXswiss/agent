@@ -966,7 +966,10 @@ def _facts(
     waited = (state.head_key, state.reason, state.class_reason)
     renewed = facts.head_key != state.head_key
     if renewed:
-        state = replace(state, head_key=facts.head_key, refusals=0)
+        # a new head: no refusal of the old one counts, and the placeholder of a refusal for the missing permission
+        # `workflows` (the same for every head) goes with it, so the new head is never kept waiting by it
+        kept = None if state.facts_key == LACKING_FACTS else state.facts_key
+        state = replace(state, head_key=facts.head_key, refusals=0, facts_key=kept)
     state = replace(state, head_sha=facts.head_sha, class_reason=None)  # the head in the clear for orders and notices
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:

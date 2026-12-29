@@ -44,7 +44,7 @@ from agent_hub.jobs import runner as job_runner
 from agent_hub.merging import policy
 from agent_hub.merging.requests import EXECUTE_JOB
 from agent_hub.pulls import told
-from tests.platform.hub.automerge.test_decision import facts, ready
+from tests.platform.hub.automerge.test_decision import decided, facts, merge_item, ready
 from tests.platform.hub.automerge.test_executor_handover import core_repo
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests, state_of
 from tests.platform.hub.contexts.support import Checkpoints
@@ -401,6 +401,24 @@ def test_new_facts_of_the_same_head_order_nothing_while_the_permission_is_missin
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED)]
     assert refusals_audited(checkpoints) == 1
     assert verified(checkpoints, "write", at(checkpoints, 5)) == [hubdecide.JOB]
+    ordered_again(checkpoints)
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
+
+
+def test_a_new_head_after_the_refusal_is_ordered_once_its_conditions_hold(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4187 at 947e4d6d: head A is refused for the missing permission `workflows`; head B, without a
+    workflow file, first misses a condition (changes requested), then meets every one: B is ordered, without a grant.
+    Red at 947e4d6d: the first report of B kept the placeholder `store.LACKING_FACTS` with B's head key, so at the next
+    report B was no new head and waited `refused` for ever."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    head_b = {hubfacts.WORKFLOWS: False, "head_key": "N" * 42 + "A"}
+    # a device's report decides B and keeps its waiting (the hub's own pass keeps only an order, `hubdecide`)
+    decided(checkpoints, merge_item(facts(**head_b, facts_key="B" * 42 + "A", changes_requested=True)))
+    assert state_of(checkpoints)[1] not in (None, "refused")  # B decided: it waits for the missing condition
+    assert requests(checkpoints) == 1
+    finished(checkpoints, facts(**head_b, facts_key="C" * 42 + "A"))
+    hubdecide.TRIED.clear()
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 
