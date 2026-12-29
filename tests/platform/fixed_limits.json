@@ -6633,7 +6633,8 @@
    "/properties/scope_seq/maximum": "integer"
   },
   "contracts/audit/pr.merge_request.json": {
-   "/properties/attempts/maximum": "retry"
+   "/properties/attempts/maximum": "retry",
+   "/properties/github_status/maximum": "external"
   },
   "contracts/api/org-board-velocity.response.json": {
    "/properties/report/properties/next_before/anyOf/0/maximum": "integer",

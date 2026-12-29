@@ -3426,6 +3426,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
             "attempts": [{"type": "integer", "minimum": 0, "maximum": 10}],
+            "github_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
+            "github_cause": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "workflows",
+                        "queue",
+                        "draft",
+                        "head_moved",
+                        "base_moved",
+                        "review_required",
+                        "required_check",
+                        "merge_method",
+                        "not_mergeable",
+                        "forbidden",
+                        "not_found",
+                        "silent",
+                        "other",
+                    ],
+                }
+            ],
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
     },

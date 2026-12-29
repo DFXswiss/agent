@@ -50,6 +50,7 @@ A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5)
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -346,11 +347,14 @@ def audit(
     now: datetime,
     actor: UUID | None,
     result: str = "ok",
+    said: Mapping[str, int | str] | None = None,
 ) -> None:
-    """One `pr.merge_request` row: the request, its origin, its state after `event`, the reason and the attempt. No
-    repository or branch name (02-data-model.md section 2.9): the request's record names them. Kept for one append of
-    all of a pr-watch report's rows inside `audit.chain.held` (`agent_hub.contexts.watch.report`, whose hand-overs and
-    stops come here), appended at once everywhere else (`audit.chain.hold`)."""
+    """One `pr.merge_request` row: the request, its origin, its state after `event`, the reason and the attempt, and
+    after a refusal of GitHub its HTTP status and the class of its reason (`said`: `github_status`, `github_cause`,
+    `merging.executor.said`), never its text. No repository or branch name (02-data-model.md section 2.9): the request's
+    record names them. Kept for one append of all of a pr-watch report's rows inside `audit.chain.held`
+    (`agent_hub.contexts.watch.report`, whose hand-overs and stops come here), appended at once everywhere else
+    (`audit.chain.hold`)."""
     found = view(row)
     hold(
         connection,
@@ -370,6 +374,7 @@ def audit(
                 "state": found["state"],
                 "reason": found["reason"],
                 "attempts": found["attempts"],
+                **(said or {}),
             },
         ),
     )
