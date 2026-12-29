@@ -2343,8 +2343,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
    status is posted again.
    Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
-   request by that result, so every other last word on the context gives way to it.
-   Once it is dropped, or its pull request left the commit to another open one, the other one's status is posted again.
+   request by that result while the check is heavy.
+   Until GitHub took it, the other pull requests post on that context only what is new, and every other last word is held.
+   Once it is dropped, or its pull request left the commit to another open one, the status of the other followed pull
+   request is posted again, else the held last words, else `error` "superseded by a changed .agent/ci.json on the base".
    Its link is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
