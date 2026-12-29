@@ -21,6 +21,7 @@
 // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
+import { hubPullPath } from '../pulls/address';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import {
@@ -101,8 +102,7 @@ export async function loadTarget(
   repo: string,
   number: number,
 ): Promise<MergeTarget> {
-  const [owner, name] = repo.split('/') as [string, string];
-  const row = await context.client.request('GET', `/v1/orgs/${enc(org)}/pulls/${enc(owner)}/${enc(name)}/${number}`);
+  const row = await context.client.request('GET', hubPullPath(org, repo, number));
   if (
     !isRecord(row) ||
     typeof row.repo !== 'string' ||

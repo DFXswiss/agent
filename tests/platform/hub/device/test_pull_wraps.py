@@ -31,6 +31,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.test_pull_epochs import Epochs
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.sessions.test_routing_indexes import _vacuum
 
 EXTRA_WGS = 3
 
@@ -253,7 +254,9 @@ def test_the_read_of_the_wraps_touches_only_the_index_entries_of_the_views_scope
         admin.execute("SET LOCAL session_replication_role = replica")
         admin.execute(WRAPS)
     with migrated_db.admin() as admin:
-        admin.execute("VACUUM ANALYZE hub.key_wrap")
+        # until every page is all-visible: while an older snapshot is open in the database, one vacuum marks none, and
+        # the planner then rightly reads this small table as a whole
+        _vacuum(admin, "hub.key_wrap")
         [(device,)] = admin.execute("SELECT md5('recipient-1')::uuid::text").fetchall()
         scopes = admin.execute(
             "SELECT CASE WHEN s = 0 THEN 'org' ELSE 'wg' END, md5('scope-' || s)::uuid::text"

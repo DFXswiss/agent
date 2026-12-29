@@ -5,11 +5,13 @@ import { useCallback, useState } from 'react';
 import { type AgentHalf, loadAgentPage } from '../../../../core/agents/list';
 import { exactTime, relativeTime } from '../../../../core/calm/time';
 import '../../../../core/i18n/lazy/agents';
-import type { AgentEntry } from '../../../../core/store/slices/agents';
+import { activeOrchestrators, type AgentEntry } from '../../../../core/store/slices/agents';
+import type { Store, StoreState } from '../../../../core/store/store';
 import { RowMenu } from '../../../calm/RowMenu';
 import { StateLabel } from '../../../calm/StateLabel';
 import type { Tone } from '../../../calm/tone';
 import { useNow } from '../../../countdown/useNow';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { usePagedList } from '../../../screens/members/usePagedList';
 import { useAppEnv } from '../../../shell/context';
@@ -39,9 +41,24 @@ export const agentAttributes = (entry: AgentEntry) => ({
   'data-kind': kindOf(entry),
 });
 
-/** The agents of `half` (null: all) newest first, `limit` a page; read again whenever `version` changes. */
-export function useAgentPages(half: AgentHalf | null, version: unknown, limit?: number) {
+/** The IDs of the user's live agents as the client last loaded the whole list (the shell's banner, a disconnect); null
+ *  before that. */
+const liveAgents = ({ agents }: StoreState): string | null =>
+  agents.entries && activeOrchestrators(agents.entries).map(agentKey).join();
+
+/** How often the live agents have changed since they are known. The first load is no change: the page reads by itself. */
+function useLiveChanges(store: Store): number {
+  const live = useStore(liveAgents, store);
+  const [seen, setSeen] = useState({ live, changes: 0 });
+  if (live !== seen.live) setSeen({ live, changes: seen.live === null ? 0 : seen.changes + 1 });
+  return seen.changes;
+}
+
+/** The agents of `half` (null: all) newest first, `limit` a page; read again whenever `version` changes, and when the
+ *  live agents changed elsewhere in the client ("Disconnect" of the shell's banner, a new agent). */
+export function useAgentPages(half: AgentHalf | null, version: number, limit?: number) {
   const { app } = useAppEnv();
+  const changes = useLiveChanges(app.store);
   // the hub says it on every page: whether any live agent holds a copy of the account key
   const [liveHeld, setLiveHeld] = useState(false);
   const read = useCallback(
@@ -52,7 +69,7 @@ export function useAgentPages(half: AgentHalf | null, version: unknown, limit?: 
     },
     [app, half, limit],
   );
-  return { ...usePagedList(read, agentKey, version), liveHeld };
+  return { ...usePagedList(read, agentKey, `${version}/${changes}`), liveHeld };
 }
 
 /** A time of the table relative to now (the design's lists); `exact` the local date and time for its title. */

@@ -1,6 +1,7 @@
-"""The volume of the timing tests of LISTS-TOOK-PART and LISTS-CI-RUNS, written straight into the tables: tasks cloned
-from one the API created, a pull request many of them took part in many times among the rows of other pull requests, and
-the CI runs of one task among the events of others."""
+"""The volume of the timing tests of LISTS-TOOK-PART, LISTS-TOOK-PART-MADE and LISTS-CI-RUNS, written straight into the
+tables: tasks cloned from one the API created, a pull request many of them took part in many times among the rows of
+other pull requests, one with more reviews under each of several key epochs than the hub numbers, and the CI runs of one
+task among the events of others."""
 
 from __future__ import annotations
 
@@ -24,7 +25,10 @@ FULL_EVENTS = 12
 FULL_PIECES, PIECES = 282, 12
 """The sealed bytes of an event in pieces of 32: with the largest failure tail (8 KiB) about 9000, else about 400. They
 are hashes, because sealed bytes cannot be compressed."""
-COUNTED_TAG, LARGE_TAG = "C" * 42 + "A", "L" * 42 + "A"
+COUNTED_TAG, LARGE_TAG, REVIEWED_TAG = "C" * 42 + "A", "L" * 42 + "A", "R" * 42 + "A"
+REVIEW_EPOCHS, REVIEWS, REVIEWING = 5, 1200, 20
+"""The pull request of many reviews: under each of its epochs `REVIEWS` of them, by the first sessions of `REVIEWING`
+tasks, more than the hub reads of one tag (`agent_hub.contexts.took_part.REVIEWS_READ`)."""
 
 V7: LiteralString = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 _TASKS: LiteralString = (
@@ -48,6 +52,14 @@ _ROWS: LiteralString = (
     " (ARRAY['read', 'read', 'pushed', 'reviewed'])[1 + n %% 4], repeat('S', 378) || 'Q',"
     " s.created_at + (n * %s + (t.g * 7919) %% %s) * interval '1 second', s.created_at"
     " FROM hub.task s, generate_series(1, %s) n, generate_series(1, %s) t(g) WHERE s.id = %s"
+)
+_REVIEWS: LiteralString = (
+    "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+    f" SELECT {V7}, s.wg_id, e, %s, ('0193b000-0000-7000-8000-' || lpad(to_hex(1 + n %% %s), 12, '0'))::uuid,"
+    " ('0193b001-0000-7000-8000-' || lpad(to_hex((1 + n %% %s) * 1000 + 1 + n %% %s), 12, '0'))::uuid,"
+    " CASE WHEN n = 0 THEN 'created' ELSE 'reviewed' END, repeat('S', 378) || 'Q',"
+    " s.created_at + (n * %s + e) * interval '1 second', s.created_at"
+    " FROM hub.task s, generate_series(1, %s) e, generate_series(0, %s) n WHERE s.id = %s"
 )
 _OTHERS: LiteralString = (
     "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
@@ -75,12 +87,15 @@ _EVENTS: LiteralString = (
 
 def took_part(connection: Connection, source: str) -> None:
     """`TASKS` tasks with their sessions; two pull requests they took part in `ROWS_PER_TASK` times each, by turns, so
-    that the rows of one task lie all over the table; and `OTHER_ROWS` rows of other pull requests."""
+    that the rows of one task lie all over the table; the pull request of many reviews (`REVIEWED_TAG`); and
+    `OTHER_ROWS` rows of other pull requests."""
     connection.execute(_TASKS, (TASKS, source))
     connection.execute(_SESSIONS, (SESSIONS_PER_TASK, TASKS, source))
     connection.execute(_OTHERS, (TASKS, TASKS, OTHER_ROWS, source))
     for tag, tasks in ((COUNTED_TAG, COUNTED), (LARGE_TAG, TASKS)):
         connection.execute(_ROWS, (tag, SESSIONS_PER_TASK, tasks, tasks, ROWS_PER_TASK, tasks, source))
+    values = (REVIEWED_TAG, REVIEWING, REVIEWING, SESSIONS_PER_TASK, REVIEW_EPOCHS, REVIEW_EPOCHS, REVIEWS, source)
+    connection.execute(_REVIEWS, values)
 
 
 def ci_events(connection: Connection, source: str, device: str | UUID) -> None:

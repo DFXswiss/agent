@@ -22,6 +22,8 @@
   "decision.blockers": "Still missing",
   "decision.blockers.all.title": "What {name} still misses",
   "decision.blockers.all.search": "Search reasons",
+  "decision.blockers.all.sort.given": "In the order of the decision",
+  "decision.blockers.all.sort.name": "Alphabetical",
   "decision.blockers.none": "The stored decision names nothing that is missing.",
   "decision.blocker.other": "a reason this page does not know yet: {code}",
   "decision.blocker.frozen": "merges are paused in this organization right now",

@@ -444,8 +444,8 @@
     "work_vm_anywhere": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },

@@ -6,8 +6,12 @@
     ["resets_at", "timestamp with time zone"],
     ["severity", "text"],
     ["fetched_at", "timestamp with time zone"],
-    ["device_id", "uuid"]
+    ["device_id", "uuid"],
+    ["whole_at", "timestamp with time zone"]
   ],
   "primary_key": ["owner_id", "window"],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": ["whole_at: the newest complete reading of the owner (migration 20261229114500_quota_whole_at)"]
+  }
 }

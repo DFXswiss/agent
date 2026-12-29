@@ -26,6 +26,7 @@ import {
   right,
   run,
   runsRoute,
+  shortActs,
   unreadPage,
   withExecutor,
   withProof,
@@ -260,7 +261,7 @@ describe('a pull request whose repository the hub does not keep', () => {
     });
     t.client.on(pullsRoute(t), () => (page = unreadPage()));
     expect(await screen.findByTestId('acts.outside')).toHaveTextContent('reads the pull request and your right');
-    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([PULL]);
+    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([{ ...PULL, conditions: 10 }]);
     expect(screen.queryByTestId('acts.offered')).toBeNull();
     const merge = { act: 'merge', refusal: null, conditions: ['draft', 'github_unread'] };
     page = actsPage({ draft: true, acts: [merge], outside: outside() });
@@ -294,6 +295,29 @@ describe('a pull request whose repository the hub does not keep', () => {
     t.client.on(pullsRoute(t), () => unreadPage({ outcome: 'unknown', waiting: false }));
     await waitFor(() => expect(reads(t)).toBeGreaterThan(0));
     await waitFor(() => expect(screen.queryByTestId('acts')).toBeNull());
+  });
+
+  it('says once that no account is connected, whatever the number of organizations', async () => {
+    // red on the old state: every organization had a card of its own that said the same of the person
+    const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
+    const bare = { ...unreadPage(), right: unknown };
+    const second = `/v1/orgs/${SECOND}/person-acts`;
+    const before = (world: TaskWorld) => world.client.on(`GET ${second}`, () => bare);
+    for (const orgs of [1, 2]) {
+      const t = await shown(bare, { orgs, account: null, before });
+      expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+      await waitFor(() => expect(t.client.of(`GET ${second}`)).toHaveLength(orgs - 1));
+      await act(async () => undefined);
+      expect(screen.getAllByTestId('acts')).toHaveLength(1);
+      expect(screen.getByTestId('acts')).toHaveTextContent('No GitHub account of yours is connected');
+      expect(screen.getByTestId('acts')).not.toHaveAttribute('data-org');
+      expect(screen.queryByTestId('acts.outside')).toBeNull();
+      cleanup();
+    }
+    // the card of an organization that keeps the pull request says it, so no other one does
+    const t = await shown(actsPage({ right: unknown, acts: [] }), { orgs: 2, account: null, before });
+    await waitFor(() => expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org));
+    expect(screen.getAllByTestId('acts.connect')).toHaveLength(1);
   });
 
   it('names the way that works for every act on a pull request into a release base', async () => {
@@ -744,23 +768,48 @@ describe('an act', () => {
   });
 
   it('shows the first ten conditions an act passed over, and all of them on their list page', async () => {
-    const over = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
-    const t = await shown(actsPage({ newest: [actRow(SECOND, { passed_over: over })] }));
+    // the hub's order is not that of the words
+    const over = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${11 - at}`);
+    const page = actsPage({ newest: [actRow(SECOND, { passed_over: over })] });
+    const answered: { newest: unknown[] }[] = [];
+    const t = await shown(null, {
+      before: (world) =>
+        world.client.on(`GET ${actsRoute(world)}`, (_body, target) => {
+          answered.push(shortActs(page, target));
+          return answered.at(-1);
+        }),
+    });
     fireEvent.click(await screen.findByTestId('acts.row.passed.toggle'));
     expect(screen.getByTestId('acts.row.conditions')).toHaveAttribute('data-count', '12');
     expect(screen.getAllByTestId('acts.row.conditions.item')).toHaveLength(10);
     expect(screen.queryByTestId('acts.row.conditions.next')).toBeNull();
+    // the preview reads ten and the exact number, never the whole list
+    const targets = () => t.client.of(`GET ${actsRoute(t)}`).map((call) => call.target);
+    const whole = `${actsRoute(t)}?repo=DFXswiss%2Fagent&number=2274`;
+    expect(new Set(targets())).toEqual(new Set([`${whole}&conditions=10`]));
+    for (const { newest } of answered)
+      expect(newest).toMatchObject([{ passed_over: over.slice(0, 10), passed_over_total: 12 }]);
     const all = screen.getByTestId('acts.row.conditions.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     const to = `/github/${PULL.repo}/pull/${PULL.number}/all?list=passed&org=${t.org}&act=${ACT_ID}`;
     expect(all).toHaveAttribute('href', to);
     cleanup();
     const routes = [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }];
-    mount(t, routes, to);
+    const short = targets().length;
+    const { router } = mount(t, routes, to);
     await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    expect(new Set(targets().slice(short))).toEqual(new Set([whole]));
+    // in the hub's order, or by the words; the address keeps the choice
+    const codes = () => screen.getAllByTestId('acts.condition').map((row) => row.dataset.code);
+    expect(codes()).toEqual(over);
+    fireEvent.change(screen.getByTestId('acts.passed.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(codes()).toEqual([...over].sort()));
+    expect(new URLSearchParams(router.state.location.search).get('sort')).toBe('name');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'job-11' } });
-    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(1));
-    expect(screen.getByTestId('acts.condition')).toHaveAttribute('data-code', over[11]);
+    await waitFor(() => expect(codes()).toEqual(['failed: platform / job-11']));
+    cleanup();
+    mount(t, routes, `${to}&sort=name`);
+    await waitFor(() => expect(codes()).toEqual([...over].sort()));
     cleanup();
     // an act that is no longer among the newest, and an address that names none, which reads nothing
     mount(t, routes, to.replace(ACT_ID, SECOND));

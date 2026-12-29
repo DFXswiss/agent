@@ -107,6 +107,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import PUT_ATTEMPTS, CredentialUnavailable, RecordRefused
 from agent_runner.credentials.subscriptions import Login, Subscription
+from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import claims, refusals
@@ -749,7 +750,9 @@ def _renewed(current: Subscription, body: Mapping[str, Any], fields: Mapping[str
 def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:
     """The token fields of a `200` answer, None without a usable access or refresh token. The provider has rotated the
     refresh token by then, so secondary fields never discard the answer: an `expires_in` out of form counts as
-    `DEFAULT_EXPIRES_IN`, scopes out of form are left out (the record keeps its own)."""
+    `DEFAULT_EXPIRES_IN`, scopes out of form are left out. More than a login may name (`login.full_login.MAX_SCOPES`,
+    the contract's limit) are out of form as a whole, as at the login: a cut list could miss a scope the login needs.
+    Without scopes the record keeps its own."""
     token, refresh, expires_in = answer.get("access_token"), answer.get("refresh_token"), answer.get("expires_in")
     if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
         return None
@@ -764,6 +767,6 @@ def _fields(answer: Mapping[str, Any], now: float) -> dict[str, Any] | None:
     scope = answer.get("scope")
     items = scope.split() if isinstance(scope, str) else []
     scopes = sorted({item for item in items if SCOPE_RE.fullmatch(item)})
-    if scopes:
+    if scopes and len(items) <= MAX_SCOPES:
         found["scopes"] = scopes
     return found

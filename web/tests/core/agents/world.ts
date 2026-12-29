@@ -19,6 +19,24 @@ export const OTHER = '01a1ee56-5e00-79bc-ad68-1fafbfc5d917';
 
 export type Handler = (method: string, target: string, body: unknown) => unknown;
 
+/** The hub's answer to `GET /v1/me/agents`: every agent, or one page of a half (`state`, `before`, `limit`). */
+export function answerOf(all: readonly unknown[], target: string) {
+  const query = new URL(target, 'https://hub.example').searchParams;
+  if (query.size === 0) return { agents: all };
+  const live = ({ state }: { readonly state: string }) => state === 'active' || state === 'confirmed';
+  const agents = all as readonly { readonly state: string; readonly held_identity?: boolean }[];
+  const half = query.get('state');
+  const listed = half === null ? agents : agents.filter((agent) => live(agent) === (half === 'live'));
+  const from = Number(query.get('before') ?? 0);
+  const to = from + Number(query.get('limit'));
+  return {
+    agents: listed.slice(from, to),
+    next_before: to < listed.length ? String(to) : null,
+    total: listed.length,
+    live_held: agents.some((agent) => live(agent) && agent.held_identity === true),
+  };
+}
+
 export async function agentWorld(handler: Handler = () => ({})) {
   const store = createStore();
   const identity = await Identity.generate();

@@ -463,7 +463,11 @@ Who may read the task reads the page; nobody else.
 - **An outdated head keeps no CI capacity, also across a restart** (owner rule of 2026-12-10): the controller writes
   its ledger `<spool>/open-heads.json` (mode 0600, the controller's account) after every poll and tick when it changed:
   every head with an open check (repository, number, head SHA, digest of the definition, each open check's name with
-  the runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet.
+  the runner's check ID once it started, the link of its statuses, and in `unsure` the queued checks whose start got no
+  answer) and every cancel the runner has not taken yet.
+  `left` keeps for two hours the last run of each check of a head or definition the controller left (key, attempt, end
+  and when), so a check of a head that is pushed back goes on under the right key; `served` of an entry of `starts`
+  names the checks that began afresh while the hub had not confirmed the start's end, so it starts them no second time.
   A
   restarted controller logs `ci.ledger_loaded heads=<n> cancels=<n> dropped=<n>`, sends the cancels again and decides on
   each head of the ledger with the next complete list of its repository's open pull requests: a newer head cancels its
@@ -839,9 +843,9 @@ ended is not started again, also when the runner no longer knows its key: the re
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
 digest.
 A light check that ended under a later key than its first (a run again after an infrastructure fault) - a
-`success`, a `failure` or a final `error` - is restored from the ledger's `ended` as ended with its status and starts
+`success`, a `failure` or a final `error` - or ended `cancelled` under any key, is restored from the ledger's `ended` as ended with its status and starts
 nothing, also when the runner no longer keeps its key: a success after a retry stays a success.
-A new command runs such a light check again only after an `error`, as within one run of the controller.
+A new command runs such a light check again only after an `error` or a `cancelled`, as within one run of the controller.
 The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.
@@ -851,7 +855,7 @@ requires only `agent/ci` in its GitHub branch protection does not see that `agen
 To run the heavy check again, post the command again: after a restart a new command runs it again whatever its end
 (the escape hatch of #889 - its red status otherwise keeps blocking the merge), under its next key (the ledger's
 `ended` keeps the key and end of every run of a heavy or ordered check), so the runner never joins the old end.
-Without a new command nothing runs again: a light check that ended for good (a success after a retry, a final `error`) is
+Without a new command nothing runs again: a light check that ended for good (a success after a retry, a final `error`, a `cancelled`) is
 restored as ended with its status.
 A command for another head applies once
 that head is the head again, as above.

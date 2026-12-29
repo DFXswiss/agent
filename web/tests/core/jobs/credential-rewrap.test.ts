@@ -42,6 +42,7 @@ import { setProfile, setSession } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor, idOf, seed as seedOf, T0, World } from '../log/world';
 import { ITEM as VAULT_ITEM, VaultHub } from '../vault/vault-hub';
+import { LATER_FIELDS, MAILBOX_FORMS } from '../credentials/mailbox-forms';
 import {
   API_KEY,
   credWorld,
@@ -437,6 +438,27 @@ describe('rotateCredentialKey', () => {
     const key = await unwrapKey(t.me.identity.kem, slot, mine.wrap as string);
     const [record] = rotation!.records;
     expect(parseJson(await openCredential(key, record!, t.me.identity.sigPublic()))).toEqual(LOGIN_TOKEN);
+  });
+
+  it.each([
+    ['claude_subscription', SUBSCRIPTION],
+    ['openai_subscription', PROGRAM_LOGIN],
+  ] as const)('re-encrypts what a %s holds beside its contract unchanged', async (kind, login) => {
+    const wide = [...MAILBOX_FORMS.map(({ mailbox }) => ({ mailbox })), ...LATER_FIELDS.map((one) => one.extra)];
+    for (const extra of wide) {
+      const t = await credWorld();
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      await seed(t, kind, { ...login, ...extra });
+      await unassign(t);
+      t.clock.now = T0 + 3600_000;
+      expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', records: 1 });
+      const [rotation] = t.hub.rotations;
+      const mine = rotation!.wraps.find((wrap) => wrap.recipient_id === t.me.id)!;
+      const slot = { scope: 'cred', scope_id: t.me.id, epoch: 2, recipient: t.me.id };
+      const key = await unwrapKey(t.me.identity.kem, slot, mine.wrap as string);
+      const opened = await openCredential(key, rotation!.records[0]!, t.me.identity.sigPublic());
+      expect(parseJson(opened)).toEqual({ ...login, ...extra });
+    }
   });
 
   it.each([

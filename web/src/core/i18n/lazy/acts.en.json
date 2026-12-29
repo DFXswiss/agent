@@ -56,6 +56,8 @@
   "passed": "Open conditions passed over: {count}",
   "passed.all.title": "Open conditions passed over in {name}",
   "passed.all.search": "Search conditions",
+  "passed.all.sort.given": "In the order of the act",
+  "passed.all.sort.name": "Alphabetical",
   "passed.none": "This act passed over nothing, or it is no longer among the newest ten.",
   "state.waiting": "Being written",
   "state.done": "Written on GitHub",

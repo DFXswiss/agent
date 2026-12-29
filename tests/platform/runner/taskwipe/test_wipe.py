@@ -262,6 +262,9 @@ NOT_PER_TASK = {
     "vm_cordon": "a workgroup VM closed for new sessions",
     "vm_replace_request": "an operator's replacement of a workgroup VM",
     "workgroup_settings": "a workgroup's settings",
+    # 20261227132219_workvm_placement_end: a placement without a VM row
+    "workvm_placement_end": "the end of a placement the hub has not taken yet, keyed by the placement, no session or"
+    " task; the row goes once the hub took it",
     "task_wipe": "the wipe's own row, deleted in the transaction that deletes the task's last rows",
 }
 

@@ -192,12 +192,13 @@ describe('own accounts in the settings', () => {
     settings(t);
     await screen.findAllByTestId('github.accounts.item');
     const lists = () => t.client.of('GET /v1/me/github-identities').map(({ target }) => target);
-    const whole = () => lists().filter((target) => !target.includes('?')).length;
-    const [before, read] = [whole(), lists().length];
+    const read = lists().length;
     fireEvent.click(screen.getByTestId('github.accounts.make-primary'));
     await waitFor(() => expect(lists().length).toBeGreaterThan(read));
     expect(t.store.getState().githubIdentities).toMatchObject({ status: 'unknown', changes: 1 });
-    expect(whole()).toBe(before);
+    // each one the first ten of the person's own accounts, never another bound
+    const shown = `/v1/me/github-identities?owner=${t.me.id}&limit=10`;
+    expect(new Set(lists().slice(read))).toEqual(new Set([shown]));
   });
 
   it('keeps a sign-in opened while "make primary" of another account runs, with its draft', async () => {
@@ -272,6 +273,45 @@ describe('own accounts in the settings', () => {
     expect(alert).toHaveTextContent('did not become primary');
     expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
   });
+
+  it.each(['a release that did not follow', 'a refusal', 'a change'])(
+    'keeps nothing of "make primary" that ends after a sign-out: %s',
+    async (end) => {
+      const { t, hub } = await setup();
+      const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });
+      own(hub, OWN, primary, { primary: true });
+      own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+      let stored: unknown = primary;
+      let puts = 0;
+      let settle!: () => void;
+      const held = new Promise<void>((resolve) => (settle = resolve));
+      t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+      t.client.on('PUT /v1/me/credentials/github', async (body) => {
+        puts += 1;
+        stored = (body as { record: unknown }).record;
+        if (puts === 1) return { version: 2 };
+        // the release given to the new primary record, or given back
+        await held;
+        if (end === 'a release that did not follow') throw new HubError('forbidden', 403);
+        return { version: 3 };
+      });
+      t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => {
+        if (end === 'a refusal') throw new HubError('forbidden', 403);
+        return {};
+      });
+      settings(t);
+      const items = await screen.findAllByTestId('github.accounts.item');
+      fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+      await waitFor(() => expect(puts).toBe(2));
+      act(() => t.store.reset());
+      await act(async () => {
+        settle();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(t.store.getState().githubIdentities).toMatchObject({ notMoved: null, changes: 0 });
+      expect(screen.queryByTestId('github.accounts.failed')).toBeNull();
+    },
+  );
 
   it("lists only the user's own accounts, never a company account of the organization", async () => {
     const { t, hub } = await setup();

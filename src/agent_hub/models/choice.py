@@ -51,7 +51,7 @@
   among those accesses, else null) and `selectable` (`available` or `quota_used_up`: a person may choose the model, a
   used-up one runs once its quota is free again).
   `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
-  "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
+  "My subscriptions" for the own subscription (its primary reading, the windows that stand with its
   latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the
   DFX access (`agent_hub.models.quotas`) and of `subscription_quota` for the shared subscriptions; nothing here is a
   list of its own.
@@ -300,7 +300,7 @@ def _own(
     # (`org_models`, `_own_refused`, as a new start sees it: `access.own_step`): it offers nothing
     if not held:
         return _entry("subscription", available=False, reason=NO_ACCESS)
-    # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
+    # the windows "My subscriptions" shows: never one the newest complete reading left out
     reading = (
         reading_of(connection, user, user, primary=True)
         if program is None

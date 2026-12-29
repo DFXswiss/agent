@@ -32,8 +32,8 @@ const ownLogin = (entries: readonly CredentialEntry[], kind: SubscriptionKind): 
 export const loginEmail = (entries: readonly CredentialEntry[], kind: SubscriptionKind): string | null =>
   ownLogin(entries, kind)?.email ?? null;
 
-/** The state of the own login of `kind` at `now` (Unix ms); `mailbox`: its opened record holds a mailbox of its own;
- *  `unused`: its stored use leaves the own sessions out. */
+/** The state of the own login of `kind` at `now` (Unix ms); `mailbox`: its opened record holds a mailbox of its own that
+ *  a device can sign in with (`mailboxSignsIn`); `unused`: its stored use leaves the own sessions out. */
 export function loginState(
   entries: readonly CredentialEntry[],
   kind: SubscriptionKind,

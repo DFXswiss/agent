@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner takes a VM the hub placed on it for a session's ordinary work VM and refuses it vm_size_invalid above one core while the one-core rule is on, also the test VM of a test.run, and holds it to the default limit of work VMs; since #4329 the hub's size holds there, so the hub places on or for no older runner (KEPT_DISK_VERSION)"}

@@ -307,12 +307,14 @@ def login_with(kind: str, **words: Any) -> dict[str, Any]:
 
 def told(hub: HubFake, user: User, kind: str, *, own: bool, version: int = 2) -> dict[str, Any]:
     """The whole answer to a token entered by hand whose record serves the own sessions (`own`) or not, the same for
-    every provider but for its kind."""
+    every provider but for its kind. A token over the login of `login_with`, which renews itself, says that it replaced
+    one; a first version replaced none."""
     record_id = hub.credentials[(user.id, kind)]["record"]["header"]["id"]
     serves = {"use": "own_sessions", "next": f"agent-platform subscriptions use --id {record_id} --org <org_id>"}
     left_out = {"own_sessions": False, "next": credentials.CHOOSE_USE}
     said = {"stored": True, "version": version, "kind": kind, "subscription_id": record_id, "email": "seat@example.com"}
-    return {"ok": True, **said, **(serves if own else left_out)}
+    replaced = {"replaced": "oauth_login"} if version > 1 else {}
+    return {"ok": True, **said, **replaced, **(serves if own else left_out)}
 
 
 OTHERS = {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}
@@ -510,6 +512,10 @@ def test_a_token_entered_by_hand_goes_into_the_own_record_of_its_account(
     said = {"stored": True, "version": 2, "kind": subscription_kind, "email": "seat@example.com"}
     expected = {**said, **credentials.whom(held, words.get("use", NOBODY))}
     assert (code, answer | expected) == (0, answer), answer
+    # its use leaves the own sessions out: a login of their own comes before the command for an organization
+    assert (answer["own_sessions"], "replaced" in answer) == (False, False)
+    assert answer["next"].startswith(credentials.OWN_LOGIN)
+    assert answer["next"].endswith(f"agent-platform subscriptions use --id {held} --org <org_id>")
     assert further_body(hub, account, held) == {**new, **words}
     assert version_of(hub, other) == 1
     assert (account.id, subscription_kind) not in hub.credentials
@@ -565,13 +571,190 @@ def test_of_two_own_records_of_the_account_one_takes_the_token(  # noqa: PLR0917
     assert (account.id, subscription_kind) not in hub.credentials
 
 
+ANY = "any"
+PRIMARY = "primary"
+SAME_ADDRESS: dict[str, tuple[list[tuple[str, str]], str, object, object]] = {
+    # the further records of one address as (whose login, whose use), the new token, and the record that takes it: where
+    # tokens name their account ID, and where none does. "a" and "b" are account IDs, "opaque" names none.
+    "exact-before-opaque": ([("opaque", "pool"), ("b", "nobody")], "b", 1, PRIMARY),
+    "exact-before-other-account": ([("a", "pool"), ("b", "nobody")], "b", 1, PRIMARY),
+    "exact-and-released": ([("b", "pool"), ("opaque", "nobody")], "b", 0, PRIMARY),
+    "exact-twice": ([("b", "pool"), ("b", "nobody")], "b", 1, PRIMARY),
+    "opaque-pool-or-nobody": ([("opaque", "pool"), ("opaque", "nobody")], "b", PRIMARY, PRIMARY),
+    "opaque-others-or-nobody": ([("opaque", "others"), ("opaque", "nobody")], "b", PRIMARY, PRIMARY),
+    "opaque-own-or-nobody": ([("opaque", "own"), ("opaque", "nobody")], "opaque", PRIMARY, PRIMARY),
+    "opaque-twice-alike": ([("opaque", "nobody"), ("opaque", "nobody")], "b", ANY, ANY),
+    "opaque-pool": ([("opaque", "pool")], "b", PRIMARY, 0),
+    "opaque-others": ([("opaque", "others")], "b", PRIMARY, 0),
+    "opaque-own": ([("opaque", "own")], "b", 0, 0),
+    "opaque-nobody": ([("opaque", "nobody")], "b", 0, 0),
+    "both-opaque-pool": ([("opaque", "pool")], "opaque", 0, 0),
+    "two-accounts": ([("a", "nobody"), ("b", "nobody")], "opaque", PRIMARY, ANY),
+    "account-pool": ([("b", "pool")], "opaque", PRIMARY, 0),
+    "account-nobody": ([("b", "nobody")], "opaque", 0, 0),
+}
+
+
 @each_kind()
-def test_a_full_login_alone_of_its_account_takes_the_token(
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("case", SAME_ADDRESS)
+def test_the_address_alone_gives_a_login_to_nobody_new(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, turned: bool, subscription_kind: str
+) -> None:
+    """Review 2 of #4309: the exact account comes before the address alone, which decides nothing between records of
+    different accounts or uses, nor for a released record of which one side alone names the account. Then the token
+    becomes the primary login, as without a further record. The order of the list changes nothing."""
+    records, new, naming, nameless = SAME_ADDRESS[case]
+
+    def login_of(whose: str, mark: str) -> dict[str, Any]:
+        login = pasted(subscription_kind, mark, seat=f"test-account-{whose}")
+        return login if whose != "opaque" else {**login, "token": f"opaque-{mark}", "email": "seat@example.com"}
+
+    uses = [json.loads(json.dumps(KEPT_WORDS[use]).replace('"own"', json.dumps(account.id))) for _whose, use in records]
+    bodies = [{**login_of(records[at][0], str(at)), **use} for at, use in enumerate(uses)]
+    order = list(range(len(bodies)))
+    ids = {at: further(hub, account, subscription_kind, bodies[at]) for at in (order[::-1] if turned else order)}
+    login = login_of(new, "new")
+    code, answer = paste(tool, subscription_kind, login["token"])
+    assert (code, answer["stored"]) == (0, True), answer
+    names = program_account.account_of(pasted(subscription_kind)) is not None
+    taker = naming if names else nameless
+    written = [at for at, record_id in ids.items() if version_of(hub, record_id) == 2]
+    if taker == PRIMARY:
+        assert (written, answer["use"]) == ([], "own_sessions")
+        assert primary_of(hub, account, subscription_kind) == login
+        assert answer["subscription_id"] not in ids.values()
+    else:
+        [at] = written
+        assert taker in {ANY, at}
+        assert answer["subscription_id"] == ids[at]
+        assert further_body(hub, account, ids[at]) == {**login, **uses[at]}
+        assert (account.id, subscription_kind) not in hub.credentials
+    for at, record_id in ids.items():
+        assert at in written or further_body(hub, account, record_id) == bodies[at]
+
+
+@each_kind()
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("case", ["alone", "same-account", "same-token"])
+def test_a_released_record_needs_more_than_the_address_while_an_account_is_unknown(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, use: str, turned: bool, subscription_kind: str
+) -> None:
+    """Review 1 of #4321, finding 3: an own record that does not open may be the one of the token, so a released one
+    of the address takes it only with the same token or account ID. Only the second program's token names an account
+    ID, so the same account alone is no more than the address for the first one."""
+    new = pasted(subscription_kind)
+    if case != "same-account":  # neither side names an account ID
+        new = {**new, "token": "opaque-new", "email": "seat@example.com"}
+    old = {**new, "token": "opaque-old"} if case == "alone" else new
+    if case == "same-account":
+        old = pasted(subscription_kind, "old")
+    body = {**old, **KEPT_WORDS[use]}
+    closed = pasted(subscription_kind, "closed")
+    first, second = (closed, body) if turned else (body, closed)
+    ids = [further(hub, account, subscription_kind, item) for item in (first, second)]
+    held, shut = ids[::-1] if turned else ids
+    records = state_of(hub).records
+    records[shut]["record"] = {**records[shut]["record"], "sig": records[held]["record"]["sig"]}  # it does not open
+    code, answer = paste(tool, subscription_kind, new["token"])
+    assert (code, answer["stored"]) == (0, True), answer
+    named = case == "same-token" or (case == "same-account" and program_account.account_of(new) is not None)
+    if named or use == "nobody":
+        assert (answer["subscription_id"], version_of(hub, held)) == (held, 2)
+        assert (account.id, subscription_kind) not in hub.credentials
+    else:
+        assert version_of(hub, held) == 1
+        assert primary_of(hub, account, subscription_kind) == new
+
+
+@each_kind()
+@pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
+@pytest.mark.parametrize("own", [True, False])
+def test_a_full_login_alone_of_its_account_takes_the_token(  # noqa: PLR0917 - the cases
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    own: bool,
+    due: bool,
+    subscription_kind: str,
+) -> None:
+    """The answer names that the login it replaced renewed itself, and whom the record serves, also when an organization
+    did not get the address yet."""
+    acme, key = team(tool, "Acme"), subaddresses.Opener.key
+    use = {"pool": False, "orgs": [account.id]} if own else OTHERS
+    login = {**full_login(subscription_kind), "use": use}
+    if due:
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+        # the same token in a record that names no address, as each provider's form leaves it out
+        nameless = {"email": None} if "email" in body_of(subscription_kind) else {}
+        login = {**{name: value for name, value in login.items() if name != "email"}, "token": STORED_TOKEN, **nameless}
+    held = further(hub, account, subscription_kind, login)
+    token = STORED_TOKEN if due else pasted(subscription_kind)["token"]
+    code, answer = paste(tool, subscription_kind, token)
+    body = further_body(hub, account, held)
+    assert (body["token"], body["use"], "refresh_token" in body) == (token, use, False)
+    shown = {"pool": False, "own": True, "orgs": []} if own else use
+    expected = {"stored": True, "version": 2, "replaced": "oauth_login", **credentials.whom(held, shown)}
+    if due:
+        assert (code, answer["reason"]) == (1, "addresses_incomplete")
+        assert "subscriptions addresses" in answer["next"]
+        expected["next"] = answer["next"]
+    assert answer | expected == answer
+    assert ("own_sessions" in answer, code) == (not own, int(due))
+
+
+@each_kind()
+@pytest.mark.parametrize("primary", [True, False])
+def test_only_a_login_that_renewed_itself_is_named_as_replaced(
+    tool: Tool, hub: HubFake, account: User, primary: bool, subscription_kind: str
+) -> None:
+    """A login the provider refused to renew holds no refresh token any more, so nothing is lost with it."""
+    ended = {**full_login(subscription_kind), "relogin": "renewal_refused"}
+    del ended["token"], ended["refresh_token"]
+    if primary:
+        seal(hub, account, subscription_kind, ended)
+    else:
+        further(hub, account, subscription_kind, ended)
+    code, answer = paste(tool, subscription_kind, pasted(subscription_kind)["token"])
+    assert (code, answer["stored"], answer["version"], "replaced" in answer) == (0, True, 2, False), answer
+
+
+@each_kind()
+def test_the_replaced_login_is_the_one_of_the_last_attempt(
     tool: Tool, hub: HubFake, account: User, subscription_kind: str
 ) -> None:
-    held, new = further(hub, account, subscription_kind, full_login(subscription_kind)), pasted(subscription_kind)
-    assert paste(tool, subscription_kind, new["token"])[1]["subscription_id"] == held
-    assert further_body(hub, account, held) == new
+    """Another device logs in between the read and the write: the token replaced its full login, not the pasted one the
+    first attempt read."""
+    slot = (account.id, subscription_kind)
+    seal(hub, account, subscription_kind, pasted(subscription_kind, "old"))
+    record_id = hub.credentials[slot]["record"]["header"]["id"]
+    attempts: list[Any] = []
+
+    def conflict(body: Any, _request: Any) -> tuple[int, Any] | None:
+        attempts.append(body)
+        if len(attempts) > 1:
+            return None
+        header = new_header(
+            id=record_id,
+            owner=account.id,
+            kind=subscription_kind,
+            version=2,
+            epoch=1,
+            author=account.id,
+            ts=now_ms_text(),
+        )
+        changed = body_json(full_login(subscription_kind))
+        record = seal_credential(account.cred_keys[1], header, changed, account.identity.sig)
+        hub.credentials[slot] = {"record": record, "version": 2}
+        return 409, {"error": "version_conflict"}
+
+    hub.hooks[("PUT", f"/v1/me/credentials/{subscription_kind}")] = conflict
+    code, answer = paste(tool, subscription_kind, pasted(subscription_kind)["token"])
+    assert (code, answer["version"], answer.get("replaced"), len(attempts)) == (0, 3, "oauth_login", 2), answer
 
 
 @each_kind()

@@ -100,6 +100,8 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
       searchPlaceholder={t('pulls.involved.all.search')}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
+      // the last page read, and still more: the oldest epochs are left out, which the notes say
+      incomplete={pages.some((page) => page.next === null && page.more)}
       loading={read.loading}
       failed={read.failed}
       onLoadMore={read.loadMore}

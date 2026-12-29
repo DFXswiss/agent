@@ -132,6 +132,20 @@ describe('the list', () => {
     }
   });
 
+  it("names the hub's number of the starts, and none when the answer has no valid one", async () => {
+    const client = new FakeClient();
+    for (const [answered, total] of [
+      [12, 12],
+      [10_001, 10_001],
+      [undefined, null],
+      ['12', null],
+    ] as const) {
+      const counted = answered === undefined ? {} : { total: answered };
+      client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start()], cut: true, ...counted }));
+      expect((await listStarts(context(client), WG, 'dfxswiss/agent', 42, 5)).total).toBe(total);
+    }
+  });
+
   it('reads a start the hub ordered itself, which has no actor', async () => {
     const client = new FakeClient();
     client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ actor_id: null })], cut: false }));

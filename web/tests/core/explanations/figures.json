@@ -246,6 +246,8 @@
     "subscription-login.refusal.in_use": "error",
     "subscription-login.refusal.no_address": "error",
     "subscription-login.refusal.not_moved_by_you": "error",
+    "subscription-login.refusal.newer_record": "error",
+    "subscription-login.refusal.not_written_whole": "error",
     "subscription-login.refusal.org_key_missing": "error",
     "subscription-login.refusal.org_readers_unknown": "error",
     "subscription-login.refusal.own_words_device_outdated": "error",

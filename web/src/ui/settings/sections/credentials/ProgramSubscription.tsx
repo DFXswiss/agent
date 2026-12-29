@@ -7,8 +7,8 @@
 // expiry beside it, and one that does not is not taken; a long-lived token of the first one names none, so its address is
 // a required field. A saved token keeps the use of the login it replaces, so the page says when that one leaves the own
 // sessions out, as after a login on a device: by the body the save sealed (`storeCredential`), whatever a later read of
-// the records brings. Its name, its note and a move to an organization are on "Manage subscriptions", as for every
-// subscription (PR-3381).
+// the records brings. In the same way it says when the token took the place of a login that renewed itself. Its name, its
+// note and a move to an organization are on "Manage subscriptions", as for every subscription (PR-3381).
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { tokenAddress } from '../../../../core/credentials/address';
 import {
@@ -154,6 +154,11 @@ export function ProgramSubscription({
       {saved !== null && (
         <p role="status" data-testid={`${testId}.saved`}>
           {t('credentials.program-subscription.saved')}
+        </p>
+      )}
+      {saved?.replacedLogin === true && (
+        <p role="status" data-testid={`${testId}.replaced`}>
+          {t('credentials.program-subscription.replaced')}
         </p>
       )}
       {saved !== null && !saved.ownSessions && !said && (

@@ -214,10 +214,55 @@ describe('ciRuns', () => {
     for (const status of ['unverifiable', 'locked', 'pending']) expect(known(body(), { status })).toBe(false);
     expect(known({ ...body(), command: 'x' })).toBe(false);
     expect(known(body({ sha: 'b'.repeat(40) }))).toBe(false);
-    // an event without a readable header names no run
-    const broken = { ...entry(body(), { status: 'unverifiable' }), event: { header: null } } as unknown as EventEntry;
-    const none = { ...entry(body(), { status: 'unverifiable' }), event: null } as unknown as EventEntry;
-    expect(ciRuns([entry(body()), broken, none], [], WG, TASK)[0]!.known).toBe(true);
+  });
+
+  it('knows no run while an event without a usable run could belong to it', () => {
+    const passed = [entry(body()), entry(body(), { ref: NEXT })];
+    const states = (held: readonly EventEntry[], live: readonly EventEntry[]) =>
+      ciRuns(held, live, WG, TASK).map(({ known, checking }) => ({ known, checking }));
+    const unread = Array.from({ length: 2 }, () => ({ known: false, checking: false }));
+    const reading = Array.from({ length: 2 }, () => ({ known: false, checking: true }));
+    const cut = (event: unknown, status = 'unverifiable') =>
+      ({ ...entry(null, { status }), event, header: null }) as unknown as EventEntry;
+    const named = { kind: CI_CHECK_KIND, task: TASK, author: DEVICE };
+    const lost = [
+      null,
+      { header: null },
+      { header: {} },
+      { header: named },
+      { header: { ...named, ref: 'not-a-run' } },
+      { header: { ...named, ref: null } },
+      { header: { ...named, task: null, ref: RUN } },
+      { header: { ...named, kind: 7, ref: RUN } },
+    ];
+    for (const event of lost) {
+      const store = createStore();
+      putEvents(store, WG, [cut(event)]);
+      // both among the events of the hub's list and as one the live channel adds
+      expect(states([...passed, cut(event)], []), JSON.stringify(event)).toEqual(unread);
+      expect(states(passed, selectCiEntries(WG, TASK)(store.getState())), JSON.stringify(event)).toEqual(unread);
+      expect(states([...passed, cut(event, 'pending')], [])).toEqual(reading);
+      expect(states([...passed, cut(event, 'pending'), cut(event)], [])).toEqual(unread);
+    }
+    // a verified one that names no run is left out, so it takes the state away as well
+    expect(states([...passed, entry(body({ state: 'failed' }), { ref: 'not-a-run' })], [])).toEqual(unread);
+    // the hub's list holds only events of this task: one whose unproven header says otherwise may still be a check of it
+    const other = { status: 'unverifiable', task: '0190f000-0000-7000-8000-000000000002' };
+    expect(states([...passed, entry(null, other)], [])).toEqual(unread);
+  });
+
+  it('takes nothing from the store that names another kind or task', () => {
+    const store = createStore();
+    const other = { task: '0190f000-0000-7000-8000-000000000002' };
+    putEvents(store, WG, [
+      ...['unverifiable', 'pending', 'verified'].flatMap((status) => [
+        entry(null, { ...other, status }),
+        entry(null, { kind: 'test.run', status }),
+      ]),
+      { ...entry(null, { status: 'unverifiable' }), event: { header: { kind: 'test.run' } } } as unknown as EventEntry,
+      { ...entry(null, { status: 'unverifiable' }), event: { header: other } } as unknown as EventEntry,
+    ]);
+    expect(selectCiEntries(WG, TASK)(store.getState())).toEqual([]);
   });
 
   it('takes an event that did not verify from the store too, and says while one is still being checked', () => {
