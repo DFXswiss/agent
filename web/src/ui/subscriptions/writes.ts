@@ -559,8 +559,8 @@ export class Writes {
   }
 
   /** What it starts from once a write found the hub to hold `use`. */
-  useStart(use: SubscriptionUse): UseStart {
-    return { use, doubt: NO_DOUBT, round: this.saves.moved.length, outdated: () => false };
+  useStart(use: SubscriptionUse): Omit<UseStart, 'outdated'> {
+    return { use, doubt: NO_DOUBT, round: this.saves.moved.length };
   }
 
   /** Whether nobody knows if the hub stored the use of the write that failed with `error`. */

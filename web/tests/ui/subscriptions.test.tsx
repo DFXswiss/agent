@@ -4,7 +4,7 @@
 // of every figure, the redirect when locked –, its refresh and the guard. The rows come from the fake hub routes of
 // KOR-69 and are opened like in the browser (`loadSubscriptions`); every figure comes from the fake `GET
 // /v1/me/subscriptions/summary` and the page must show exactly that value – it computes none of its own (2026-12-04).
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -21,6 +21,7 @@ import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { needsUnlock } from '../../src/ui/shell/guard';
+import { useRead } from '../../src/ui/subscriptions/useRead';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { receive } from '../../src/core/store/slices/notifications';
 import { BOTH, device, features, PARALLEL } from './device-requests';
@@ -627,6 +628,27 @@ describe('the refresh', () => {
     });
     expect(screen.queryByTestId('subscriptions.page')).toBeNull();
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe('a repeated read whose right changes', () => {
+  it('drops what an earlier right read, also once the reader has the right back, and what comes in late', () => {
+    const { result, rerender } = renderHook(({ right }) => useRead<string>(right), { initialProps: { right: true } });
+    const first = result.current.begin();
+    act(() => first.answer(() => 'first'));
+    const second = result.current.begin();
+    act(() => second.refuse('unavailable'));
+    expect(result.current.read).toMatchObject({ value: 'first', failed: true, error: 'unavailable' });
+    for (const right of [false, true]) {
+      rerender({ right });
+      expect(result.current.read).toMatchObject({ right, value: null, failed: false, error: null });
+      act(() => second.answer(() => 'late'));
+      act(() => second.refuse('late'));
+      expect(result.current.read).toMatchObject({ right, value: null, failed: false, error: null });
+    }
+    const third = result.current.begin();
+    act(() => third.answer(() => 'third'));
+    expect(result.current.read).toMatchObject({ value: 'third', failed: false, error: null });
   });
 });
 

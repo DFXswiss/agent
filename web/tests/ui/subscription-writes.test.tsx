@@ -8,8 +8,9 @@
 // later, and "a save that waits is settled when it is sent" has one test for each write that can wait while its card is
 // replaced or the subscription is logged out, removed or moved. "what a save of name and note writes" has every
 // combination of what the person, an own save, somebody else and a later read did. The form "Use" is locked while it is saved and says when there are too many organizations.
-import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Labels, MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
@@ -17,9 +18,10 @@ import { setIdentity } from '../../src/core/store/slices/me';
 import { setPhase } from '../../src/core/store/slices/session';
 import { nextInOrder } from '../../src/core/subscriptions/order';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
+import { useFocusReturn } from '../../src/ui/subscriptions/focusReturn';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
-import { OWN, Writes } from '../../src/ui/subscriptions/writes';
+import { OWN, useWrites, Writes } from '../../src/ui/subscriptions/writes';
 import {
   fill,
   manageDevices,
@@ -1490,7 +1492,148 @@ describe('after the browser is unlocked with other keys', () => {
   });
 });
 
+describe('the writes themselves when the keys change', () => {
+  /** What each shown part got as the writes of the subscription, by its name. */
+  const got = new Map<string, Writes>();
+  function Shown({ name }: { readonly name: string }) {
+    const { writes, failures } = useWrites(SEAT, undefined);
+    got.set(name, writes);
+    return <p data-testid={name}>{failures.map(({ code }) => code).join()}</p>;
+  }
+  /** The parts `names` on a page; `show` shows others. */
+  const parts = async (...names: readonly string[]) => {
+    const { t } = await manageWorld();
+    let show: (next: readonly string[]) => void = () => undefined;
+    function Parts() {
+      const [shown, setShown] = useState(names);
+      show = setShown;
+      return shown.map((name) => <Shown key={name} name={name} />);
+    }
+    got.clear();
+    const other = (await actor('another one')).identity;
+    return {
+      t,
+      open: () => mount(t, [{ path: '/s', element: <Parts /> }], '/s'),
+      show: (...next: readonly string[]) => show(next),
+      unlock: () => setIdentity(t.store, other),
+    };
+  };
+  /** A request whose answer is there right before the keys change; `begun` once it was sent. */
+  const answeredBefore = <T,>(unlock: () => void, answer: T) => {
+    let give: () => void = () => undefined;
+    const request = new Promise<T>((resolve) => (give = () => resolve(answer)));
+    void request.then(unlock);
+    const send = vi.fn(() => request);
+    return { send, begun: () => waitFor(() => expect(send).toHaveBeenCalledOnce()), give: () => give() };
+  };
+  const held = { name: 'Held', note: '' };
+  const item: Subscription = {
+    id: SEAT,
+    provider: 'claude',
+    primary: false,
+    status: 'logged_in',
+    code: null,
+    name: held.name,
+    note: null,
+    email: 'seat@example.com',
+    use: { pool: false, orgs: [] },
+    reading: null,
+    failure: null,
+    mailbox: null,
+  };
+
+  it('keep no label whose answer came right before', async () => {
+    const s = await parts('card');
+    s.open();
+    const writes = got.get('card')!;
+    const { send, begun, give } = answeredBefore(s.unlock, undefined);
+    const saved = writes.saveLabels(s.t.context, { name: 'Typed' }, send);
+    await begun();
+    await flush(async () => {
+      give();
+      await saved;
+    });
+    expect(got.get('card')).not.toBe(writes);
+    expect(writes.startLabels(item).values).toEqual(held);
+    expect(writes.settled()).toBe(true);
+  });
+
+  it('keep no use whose answer came right before', async () => {
+    const s = await parts('card');
+    s.open();
+    const writes = got.get('card')!;
+    const stored = { pool: true, orgs: [A] };
+    const { send, begun, give } = answeredBefore(s.unlock, stored);
+    const saved = writes.chooseUse(s.t.context, { pool: true, orgs: [] }, send);
+    await begun();
+    await flush(async () => {
+      give();
+      // the form that sent it still gets its result
+      expect(await saved).toEqual(stored);
+    });
+    expect(got.get('card')).not.toBe(writes);
+    expect(writes.useNow({ pool: false, orgs: [] }, 0).use).toEqual({ pool: false, orgs: [] });
+  });
+
+  it('are the same for every card shown since, also for one that was drawn before they ended', async () => {
+    const s = await parts('before');
+    const first = s.t.store.getState().me.identity;
+    // told of the change before the writes are, as it listens since before the first of them
+    const stop = s.t.store.subscribe(() => {
+      if (s.t.store.getState().me.identity === first) return;
+      stop();
+      flushSync(() => s.show('before', 'early'));
+    });
+    s.open();
+    const ended = got.get('before');
+    flush(s.unlock);
+    const early = got.get('early')!;
+    expect(early).not.toBe(ended);
+    flush(() => s.show('before', 'early', 'late'));
+    expect(got.get('late')).toBe(early);
+    flush(() => early.failed('logout', new HubError('forbidden', 403)));
+    for (const name of ['before', 'early', 'late']) expect(screen.getByTestId(name)).toHaveTextContent(/^forbidden$/);
+  });
+
+  it('tell a failure that is no error as one without an answer, at the time it is told', async () => {
+    const s = await parts('card');
+    s.open();
+    const writes = got.get('card')!;
+    const before = nextInOrder();
+    const failure = await writes.atOnce(s.t.context, () => Promise.reject('gone')).catch((error: unknown) => error);
+    expect(failure).toBe('gone');
+    flush(() => writes.failed('logout', failure));
+    expect(screen.getByTestId('card')).toHaveTextContent(/^unavailable$/);
+    expect(writes.outcome().failures).toEqual([{ code: 'unavailable', what: 'logout', at: expect.any(Number) }]);
+    expect(writes.outcome().failures[0]!.at).toBeGreaterThan(before);
+  });
+});
+
 describe('the focus after a save that failed', () => {
+  it('waits for the form to be open again, also when it is drawn before that', () => {
+    let form: { readonly lock: (locked: boolean) => void; readonly draw: () => void; readonly hold: () => () => void };
+    function Form() {
+      const [locked, lock] = useState(false);
+      const [drawn, setDrawn] = useState(0);
+      form = { lock, draw: () => setDrawn(drawn + 1), hold: useFocusReturn() };
+      return <input disabled={locked} data-drawn={drawn} data-testid="field" />;
+    }
+    render(<Form />);
+    const field = screen.getByTestId('field');
+    flush(() => field.focus());
+    const giveBack = form!.hold();
+    flush(() => form.lock(true));
+    loseFocus();
+    flush(() => {
+      giveBack();
+      form.draw();
+    });
+    expect(field).toHaveAttribute('data-drawn', '1');
+    expect(document.body).toHaveFocus();
+    flush(() => form.lock(false));
+    expect(field).toHaveFocus();
+  });
+
   it.each(LABELLED)('is back in the field it was sent from ($provider)', async ({ id }) => {
     const w = await page();
     const read = await holdRead(w, id);
@@ -1761,6 +1904,67 @@ describe('the form "Use"', () => {
     fireEvent.click(found.getByTestId('subuse.save'));
     await found.findByTestId('subuse.saved');
     expect(await w.opened(subscription)).toMatchObject({ use: { pool: false, orgs: [w.t.org] } });
+  });
+
+  it.each(FURTHER)(
+    'opens with the use of a record that does not say when it was read, then with what was saved since ($provider)',
+    async (one) => {
+      const w = await manageWorld();
+      const orgs = [w.t.org];
+      await store(w, one, orgs);
+      const item: Subscription = {
+        id: one.id,
+        provider: one.provider,
+        primary: false,
+        status: 'logged_in',
+        code: null,
+        name: 'Shared',
+        note: null,
+        email: 'shared@example.com',
+        use: { pool: false, orgs },
+        reading: null,
+        failure: null,
+        mailbox: null,
+      };
+      mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => undefined} /> }], '/s');
+      const found = await act(one.id, 'use');
+      expect(found.getByTestId('subuse.shared')).toBeChecked();
+      expect(found.getByTestId(`subuse.org.${w.t.org}`)).toBeChecked();
+      fireEvent.click(found.getByTestId('subuse.measure'));
+      fireEvent.click(found.getByTestId('subuse.save'));
+      await found.findByTestId('subuse.saved');
+      expect(await w.opened(one.id)).toMatchObject({ use: { pool: false, orgs: [] } });
+      fireEvent.click(found.getByTestId('subcard.use.close'));
+      // the card still shows the record of before
+      await act(one.id, 'use');
+      expect(found.getByTestId('subuse.measure')).toBeChecked();
+      expect(found.queryByTestId('subuse.doubt')).toBeNull();
+    },
+  );
+
+  it.each(FURTHER)('opens without a choice for the one of the own sessions ($provider)', async (one) => {
+    const w = await manageWorld();
+    const item: Subscription = {
+      id: one.id,
+      provider: one.provider,
+      primary: true,
+      status: 'logged_in',
+      code: null,
+      name: null,
+      note: null,
+      email: 'own@example.com',
+      use: null,
+      reading: null,
+      failure: null,
+      mailbox: null,
+      readAt: nextInOrder(),
+    };
+    mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => undefined} /> }], '/s');
+    const found = await act(one.id, 'use');
+    expect(found.getByTestId('subuse.own')).toBeVisible();
+    expect(found.getByTestId('subuse.measure')).not.toBeChecked();
+    expect(found.getByTestId('subuse.shared')).not.toBeChecked();
+    expect(found.getByTestId('subuse.save')).toBeDisabled();
   });
 
   const TOO_MANY = {
