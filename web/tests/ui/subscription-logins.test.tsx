@@ -391,7 +391,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
   });
 
-  it('shows the primary and an unverifiable subscription without actions', async () => {
+  it('shows the primary subscription with every action and an unverifiable one with its removal alone', async () => {
     const other = '0190f000-0000-7000-8000-0000000000c7';
     await page({
       seed: async (hub) => {
@@ -403,11 +403,11 @@ describe('SubscriptionCard', () => {
     // titled with the address of its account (owner order of 2026-12-23), "own sessions" its second line
     expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
-    expect(within(primary).queryByTestId('subcard.login')).toBeNull();
-    // its use is the one change here, everything else is changed on "Model access", where the card leads
+    // changed here like every other one; a token is entered by hand on "Model access", where the card leads
     fireEvent.click(within(primary).getByTestId('subcard.actions.more'));
     const offered = within(primary).getAllByRole('menuitem');
-    expect(offered.map((item) => item.textContent)).toEqual(['Use']);
+    const all = ['Log in again', 'Name and note', 'Use', 'Mailbox', 'Log out', 'Remove'];
+    expect(offered.map((item) => item.textContent)).toEqual(all);
     expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
       'href',
       '/subscriptions/access#settings-credentials',
@@ -452,6 +452,13 @@ describe('SubscriptionCard', () => {
     expect(within(card).getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${A}$`));
     expect(card).not.toHaveTextContent('team@example.com');
     expect(card).not.toHaveTextContent(/e-mail unknown/i);
+    // its login by hand names the address of its account, which is entered on "Model access"
+    expect(within(card).queryByTestId('subcard.login')).toBeNull();
+    expect(within(card).getByTestId('subcard.access')).toHaveTextContent('Log in now');
+    expect(within(card).getByTestId('subcard.access')).toHaveAttribute(
+      'href',
+      '/subscriptions/access?renew=1#settings-credentials',
+    );
     const spare = await screen.findByTestId(`subcard.${other}`);
     expect(within(spare).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(spare).getByTestId('subcard.detail')).toHaveTextContent(/^Spare$/);

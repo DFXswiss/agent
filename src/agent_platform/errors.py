@@ -386,6 +386,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
         "again with `--email <address>`, the address the account signs in with. Nothing was sent."
     ),
+    ("invalid_argument", "token_expiry"): (
+        "A token of a Claude subscription names no expiry: run the command again without `--expires-at`. Nothing was "
+        "sent."
+    ),
     ("invalid_argument", "login_unnamed"): (
         "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "
         "subscription is stored without it: sign Claude Code in again (`claude`, then `/login`), then run the command "
@@ -474,6 +478,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The device's runner keeps only one ChatGPT subscription per owner, so nothing was sent "
         "to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
+    ),
+    ("hub_refused", "device_outdated"): (
+        "One of your devices runs an older version that would lose the name, note or mailbox of this subscription, or "
+        "cannot log it in, so nothing was changed or sent: run the command again once the platform updated that "
+        "device (`agent-platform device list`)."
     ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "

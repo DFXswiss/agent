@@ -157,6 +157,7 @@
   "refusal.program_exists": "You already have a login of this provider. Try again in a few minutes.",
   "refusal.program_further_off": "The organization already has a subscription of this provider, or this one has a name or a note; further ones are not switched on here yet.",
   "refusal.program_device_outdated": "No device that can be reached stores a further subscription of this provider yet. Try again after their next release.",
+  "refusal.device_outdated": "One of your devices still runs an older version that would lose this change, so nothing was saved. Try again after its next update.",
   "refusal.first_program_full": "The limit of 200 subscriptions of this provider is reached. Remove one first.",
   "refusal.second_program_full": "The limit of 200 subscriptions of this provider is reached. Remove one first.",
   "refusal.transfer_pending": "Another move of this subscription is not finished. The person who started it finishes it, or it ends by itself after an hour.",

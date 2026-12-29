@@ -939,6 +939,25 @@ def test_an_own_record_removed_meanwhile_is_compared_again(
     assert stored_body(hub, account)["token"] == TOKEN + "b"
 
 
+def test_a_primary_record_stored_meanwhile_is_not_written_over(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first comparison found no primary record: one that is there at the next was never the one this login was
+    meant for, so nothing is written over it (`credentials.ReadFirst`, shared by the comparisons)."""
+    held = _own(hub, account)
+    other = {"token": "other-" + "o" * 30, "email": "other@example.com", "kind": "login_token"}
+
+    def write() -> None:
+        if state_of(hub).records.pop(held, None) is not None:
+            seal(hub, account, claude.KIND, other)
+
+    _meanwhile(monkeypatch, write)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    code, document = tool.run("claude", "sync")
+    assert (code, document["error"], document["hub_error"]) == (1, "hub_refused", "version_conflict")
+    assert stored_body(hub, account) == other
+
+
 def test_an_own_record_that_keeps_changing_ends_with_the_conflict(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

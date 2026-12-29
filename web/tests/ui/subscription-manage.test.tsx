@@ -216,18 +216,13 @@ const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) 
 };
 
 describe.each([
-  { provider: 'claude', shown: 'Claude', renew: '1' },
-  { provider: 'openai', shown: 'ChatGPT', renew: 'openai' },
-])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown, renew }) => {
+  { provider: 'claude', shown: 'Claude' },
+  { provider: 'openai', shown: 'ChatGPT' },
+])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown }) => {
   it.each([
-    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
-    {
-      refused: true,
-      state: 'Login needed',
-      link: 'Log in now',
-      to: `/subscriptions/access?renew=${renew}#settings-credentials`,
-    },
-  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
+    { refused: false, state: 'Logged in' },
+    { refused: true, state: 'Login needed' },
+  ])('is a counted row with its provider and every action: $state', async ({ refused, state }) => {
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
@@ -236,23 +231,49 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // the link to "Model access"; of the first provider's the use alone is changed here
-    const actions = provider === 'openai';
-    expect(own.getByTestId('subcard.access')).toHaveTextContent(actions ? 'Model access' : link);
-    expect(own.getByTestId('subcard.access')).toHaveAttribute(
-      'href',
-      actions ? '/subscriptions/access#settings-credentials' : to,
-    );
+    // a token is entered by hand on "Model access", everything else is done here
+    expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
+    expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
     fireEvent.click(own.getByTestId('subcard.actions.more'));
-    expect(own.getByTestId('subcard.use')).toBeVisible();
-    expect(own.queryByTestId('subcard.edit') !== null).toBe(actions);
-    expect(own.queryByTestId('subcard.remove') !== null).toBe(actions);
-    if (actions && refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    for (const action of ['edit', 'use', 'mailbox.open', 'logout', 'remove'])
+      expect(own.getByTestId(`subcard.${action}`)).toBeVisible();
+    expect(own.getByTestId('subcard.login')).toHaveTextContent(refused ? 'Log in now' : 'Log in again');
     expect(document.body.innerHTML).not.toContain('not-real');
     // a further one is changed here
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();
+  });
+
+  it('gets its name and note here and is logged out and removed, and stays the one of the own sessions', async () => {
+    const { t, hub } = await page('/subscriptions/manage', ownSessions(provider, false));
+    await counted(2);
+    const written = () => t.client.calls.filter(({ method }) => method === 'PUT').map(({ target }) => target);
+    const form = choose(0, 'edit');
+    fireEvent.change(form.getByTestId('subcard.name'), { target: { value: 'Mine' } });
+    fireEvent.change(form.getByTestId('subcard.note'), { target: { value: 'for reviews' } });
+    // a device that would lose the words: nothing is stored, and the card says why in a sentence
+    hub.failPut.push(new HubError('conflict', 409, { reason: 'device_outdated' }));
+    fireEvent.click(form.getByTestId('subcard.save'));
+    const failed = await form.findByTestId('subcard.failed');
+    expect(failed).toHaveTextContent('One of your devices still runs an older version that would lose this change');
+    expect('name' in (await hub.opened(id(0)))).toBe(false);
+    if (form.queryByTestId('subcard.save') === null) choose(0, 'edit');
+    fireEvent.change(form.getByTestId('subcard.name'), { target: { value: 'Mine' } });
+    fireEvent.change(form.getByTestId('subcard.note'), { target: { value: 'for reviews' } });
+    fireEvent.click(form.getByTestId('subcard.save'));
+    await waitFor(async () =>
+      expect(await hub.opened(id(0))).toMatchObject({ name: 'Mine', note: 'for reviews', email: 'own@example.com' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    await counted(2);
+    choose(0, 'logout');
+    await waitFor(async () => expect('token' in (await hub.opened(id(0)))).toBe(false));
+    expect(hub.rows.get(id(0))!.primary).toBe(true);
+    expect(new Set(written())).toEqual(new Set([`/v1/me/credentials/${provider}_subscription`]));
+    await counted(2);
+    fireEvent.click(choose(0, 'remove').getByTestId('subcard.remove.yes'));
+    await waitFor(() => expect(hub.rows.has(id(0))).toBe(false));
   });
 
   it('gets its use here, and is a subscription like any other after it', async () => {
@@ -650,19 +671,22 @@ describe('Manage subscriptions: while the list is read', () => {
     await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1)]));
   });
 
-  it('shows an own login that does not verify as "Not verifiable", also while the hub names its need', async () => {
-    await page('/subscriptions/manage', async (hub) => {
-      await ownSessions('openai', true)(hub);
-      hub.rows.get(id(0))!.owner = ORG;
-    });
-    const own = within(await screen.findByTestId(`subcard.${id(0)}`));
-    await counted(2);
-    expect(own.getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
-    // the hub names the need of the row, whatever the browser says of its record
-    expect(figure('waiting')).toHaveTextContent(/1$/);
-    expect(own.getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${id(0)}$`));
-    expect(own.queryByTestId('subcard.login')).toBeNull();
-  });
+  it.each(PROVIDERS)(
+    'shows an own login that does not verify as "Not verifiable" ($provider)',
+    async ({ provider }) => {
+      await page('/subscriptions/manage', async (hub) => {
+        await ownSessions(provider, true)(hub);
+        hub.rows.get(id(0))!.owner = ORG;
+      });
+      const own = within(await screen.findByTestId(`subcard.${id(0)}`));
+      await counted(2);
+      expect(own.getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
+      // the hub names the need of the row, whatever the browser says of its record
+      expect(figure('waiting')).toHaveTextContent(/1$/);
+      expect(own.getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${id(0)}$`));
+      expect(own.queryByTestId('subcard.login')).toBeNull();
+    },
+  );
 });
 
 describe('Manage subscriptions: the full list', () => {

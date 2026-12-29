@@ -542,6 +542,34 @@ describe('changes', () => {
     expect((await hub.opened(A)).name).toBe('Team');
   });
 
+  it.each(KINDS)('of a $kind that serves the own sessions are written by its kind and leave it there', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({}), { kind, primary: true });
+    const written = () => t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body);
+    await labelSubscription(t.context, A, { name: 'Mine', note: 'for reviews' });
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', note: 'for reviews' });
+    // the owner's words alone: no new login, no use, and only over the record that was opened
+    expect(written()).toEqual([expect.objectContaining({ same_login: true, expected_sig: expect.any(String) })]);
+    expect(written()[0]).not.toHaveProperty('use');
+    expect(written()[0]).not.toHaveProperty('address');
+    await logoutSubscription(t.context, A);
+    expect(await hub.opened(A)).toEqual({ ...one.out, name: 'Mine', note: 'for reviews' });
+    // a changed login brings the address of its account again
+    expect(written()[1]).toHaveProperty('address');
+    expect(written()[1]).not.toHaveProperty('same_login');
+    expect([hub.rows.get(A)!.primary, t.client.of(`PUT /v1/subscriptions/${A}`)]).toEqual([true, []]);
+  });
+
+  it.each(KINDS)('of a $kind that an older device would lose are refused, with nothing stored', async (one) => {
+    const { t, hub } = await world();
+    await hub.add(A, one.login({}), { kind: one.kind, primary: true });
+    hub.failPut = [new HubError('conflict', 409, { reason: 'device_outdated' })];
+    const refused = labelSubscription(t.context, A, { name: 'Mine' });
+    await expect(refused).rejects.toMatchObject({ code: 'conflict', detail: { reason: 'device_outdated' } });
+    expect('name' in (await hub.opened(A))).toBe(false);
+  });
+
   it("seals no change the contract of the record's program refuses", async () => {
     const { t, hub } = await world();
     await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });
@@ -627,18 +655,13 @@ describe('changes', () => {
     expect(after.scopes).toEqual(['user:profile']);
   });
 
-  it('refuses bad input, the primary record and gone records, and retries one concurrent write', async () => {
+  it('refuses bad input and gone records, and retries one concurrent write', async () => {
     const { t, hub } = await world();
     await hub.add(A, body());
-    await hub.add(B, body(), { primary: true });
     expect(() => labelSubscription(t.context, A, { name: '' })).toThrow();
     expect(() => labelSubscription(t.context, A, { note: 'n'.repeat(501) })).toThrow();
     const bad = setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: ['x'] });
     await expect(bad).rejects.toMatchObject({ code: 'invalid_argument' });
-    await expect(labelSubscription(t.context, B, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
-    await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = false;
     await expect(labelSubscription(t.context, C, { name: 'x' })).rejects.toMatchObject({ code: 'not_found' });
     hub.failPut = [new HubError('version_conflict', 409)];
     await labelSubscription(t.context, A, { name: 'Again' });

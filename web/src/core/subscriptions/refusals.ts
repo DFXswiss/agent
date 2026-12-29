@@ -22,6 +22,8 @@ export const REFUSALS = [
   'program_further_off',
   /** The chosen device cannot store a subscription of the second provider by its ID yet. */
   'program_device_outdated',
+  /** A device of the user would lose a name, a note or a mailbox of the primary record, so the hub stores none. */
+  'device_outdated',
   'first_program_full',
   'second_program_full',
   /** Another unfinished move holds the subscription. */
@@ -60,6 +62,7 @@ function refusal(error: unknown): Refusal | null {
   if (error.code === 'size_exceeded' && (reason === 'first_program_full' || reason === 'second_program_full'))
     return reason;
   if (error.code === 'request_invalid' && reason === ADDRESS_REQUIRED) return ADDRESS_REQUIRED;
+  if (reason === 'device_outdated') return reason;
   if (error.code === 'conflict' && reason === 'in_use') return 'in_use';
   if (error.code === 'conflict' && reason === 'duplicate') return 'transfer_pending';
   return null;

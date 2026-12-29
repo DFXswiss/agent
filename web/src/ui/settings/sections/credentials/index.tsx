@@ -1,7 +1,7 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
 // and "Delete"), the API keys, the Claude and the ChatGPT subscription (`ProgramSubscription.tsx`), both with the same
-// login (`ProgramLogin.tsx`: relay or mailbox automation), and the mailbox of the automation. A finished login closes
-// and names the address it connected. For an expired subscription token the one control of the login reads "Log in
+// login (`ProgramLogin.tsx`: relay or mailbox automation) and a field for a token entered by hand, and the mailbox of
+// the automation. A finished login closes and names the address it connected. For an expired subscription token the one control of the login reads "Log in
 // again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once, `?renew=openai` (`RENEW_OPENAI`) the ChatGPT one.
 // All records are encrypted and opened in the browser
 // under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
@@ -175,17 +175,16 @@ export function CredentialsSection() {
       />
       <OrgKasLogins round={kasRound} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
-      <div className="flex flex-col gap-2" data-testid="claude">
-        <h3 className="font-semibold">{t('credentials.claude.title')}</h3>
-        {login('claude', claude, stored('mailbox'))}
-      </div>
+      <ProgramSubscription provider="claude" stored={claude.stored} onSaved={load}>
+        {login('claude', claude, stored('mailbox') || claude.mailbox)}
+      </ProgramSubscription>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
       {multiAgent && (
         // the second agent program's API key and subscription login: records under `CK` in the same list and flow as
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription stored={openai.stored} onSaved={load}>
+          <ProgramSubscription provider="openai" stored={openai.stored} onSaved={load}>
             {/* its device takes the mailbox its own record holds as well */}
             {login('openai', openai, stored('mailbox') || openai.mailbox)}
           </ProgramSubscription>

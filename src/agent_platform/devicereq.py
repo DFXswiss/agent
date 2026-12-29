@@ -100,6 +100,9 @@ LOGIN_CLI_MISSING = "login.cli_missing"
 PROGRAM_LOGIN_FEATURE, PROGRAM_OPTIONS_FEATURE = "login.program", "login.program_options"
 """The features of a device that runs the second program's login, and of every runner that knows it: the latter
 without the former says that a login program is missing there (`agent_runner.sync.ws.PROGRAM_LOGIN`)."""
+PRIMARY_OPTIONS_FEATURE = "login.primary_options"
+"""The feature of a device that logs the first provider's primary record in by its ID and keeps its name, note and
+mailbox; an older one refuses such a login."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
@@ -462,19 +465,34 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
     return found
 
 
+def _announcing(
+    rows: list[dict[str, Any]], preferred: str | None, purpose: str, feature: str
+) -> tuple[list[dict[str, Any]], str | None]:
+    """`for_purpose` for a request only a device that announces `feature` takes: any other row cannot serve `purpose`,
+    and without the hub's preferred one the first online row in the hub's order is taken."""
+    left = [
+        row if feature in _features(row) else {**row, "can": [name for name in row["can"] if name != purpose]}
+        for row in rows
+    ]
+    able = [str(row.get("device_id")) for row in left if purpose in row["can"] and row.get("online") is True]
+    return left, preferred if preferred in able else next(iter(able), None)
+
+
 def serving_device(
-    account: Account, device: str | None, purpose: str, *, assign: bool = False
+    account: Account, device: str | None, purpose: str, *, assign: bool = False, feature: str | None = None
 ) -> tuple[str, Keys, list[str]]:
     """The named device when it can serve `purpose`, else the one the hub prefers for it (the default workgroup
     first, online only), with its keys from the verified logs and the purposes it `can` serve. With `assign` and
-    without any device one is assigned to the default workgroup first (as `choose_device`). Without one: `no_device`
-    with `reason` (`serving_reason`)."""
+    without any device one is assigned to the default workgroup first (as `choose_device`); with `feature` only one
+    that announces it counts (`_announcing`). Without one: `no_device` with `reason` (`serving_reason`)."""
     home = home_wg(account)
     rows, preferred = for_purpose(account, purpose, wg=home)
     if assign and device is None and not rows and home is not None:
         print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
         device_assign(account, home)
         rows, preferred = for_purpose(account, purpose, wg=home)
+    if feature is not None:
+        rows, preferred = _announcing(rows, preferred, purpose, feature)
     able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`for_purpose`)
     chosen = preferred if device is None else uuid_argument(device)
     serves = chosen is not None and purpose in able.get(chosen, [])

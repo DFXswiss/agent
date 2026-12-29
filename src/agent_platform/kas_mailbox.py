@@ -404,9 +404,7 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
         answer = subscriptions.fetch(account, record_id)
     except PlatformError as error:
         return {"result": "failed", "reason": "reread_failed", "error": error.code, "password_replaced": False}
-    if answer is None or not subscriptions.managed(answer):
-        return changed
-    if answer.get("owner_id") != (account.user_id if org is None else org):
+    if answer is None or answer.get("owner_id") != (account.user_id if org is None else org):
         return changed  # compared before any key of the record's owner is read
     try:
         owner, keys = subscriptions.owner_keys(account, answer)

@@ -20,7 +20,7 @@ import {
   removeById,
   sealedRecords,
   writeById,
-  writeSecond,
+  writeOwn,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -361,8 +361,8 @@ describe('a write at a hub of any age', () => {
   const guarded: [string, string, Write, number][] = [
     ['the ID with every field', ID, (at) => writeById(at, 'p', written, true, { ...seen, compared }), 3],
     ['the ID with the signature alone', ID, (at) => writeById(at, 'p', written, false, seen), 1],
-    ['the kind for the words', KIND, (at) => writeSecond(at, 'k', written, 's', true), 2],
-    ['the kind for a logout', KIND, (at) => writeSecond(at, 'k', written, 's', false), 1],
+    ['the kind for the words', KIND, (at) => writeOwn(at, 'k', written, 's', true), 2],
+    ['the kind for a logout', KIND, (at) => writeOwn(at, 'k', written, 's', false), 1],
   ];
   it.each(guarded)('never replaces a record created again meanwhile: by %s', async (_what, path, write, asks) => {
     // the hub knows none of the fields; after its first refusal the record is another login of the same version

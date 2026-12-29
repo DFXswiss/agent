@@ -293,11 +293,11 @@ export async function writeById(
   await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
 }
 
-/** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on,
+/** Writes a new version of the user's own login of either provider by its `kind`, the one route the hub takes it on,
  *  only over the record with the signature `sig`, as `writeById`: a hub that does not compare it stores nothing.
  *  By the kind the hub takes every new version for a new login unless the write says `same_login` (only the owner's
  *  words changed). */
-export async function writeSecond(
+export async function writeOwn(
   context: RequestsContext,
   kind: string,
   body: Readonly<Record<string, unknown>>,

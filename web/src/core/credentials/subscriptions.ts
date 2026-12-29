@@ -27,18 +27,18 @@
 //   same ID.
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
-//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
-//   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
+//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of either provider is written by its
+//   kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
-//   what the person changed, onto the use the record holds then) build on it. Of the first provider's primary record
-//   the use alone is changed here (else `invalid_argument`). A primary record of either provider whose use is set is
-//   written by its ID with that use, and the hub ends its mark: it is a subscription like any other from then on
-//   (ADR-1882, amendment of 2026-12-28).
+//   what the person changed, onto the use the record holds then) build on it. A name, a note or a mailbox that an older
+//   device of the user would lose is refused by the hub (`device_outdated`). A primary record of either provider whose
+//   use is set is written by its ID with that use, and the hub ends its mark: it is a subscription like any other from
+//   then on (ADR-1882, amendment of 2026-12-28).
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
 //   new one is stored by the device that ran its complete login, with the address the account itself names, never a
 //   typed one. A new use brings the address sealed for the organizations it is released to; a changed login of the
-//   user's primary record of the second provider (a logout) brings the account's address again, because the hub takes
+//   user's primary record of either provider (a logout) brings the account's address again, because the hub takes
 //   it for a new login; every other change keeps the stored ones. Without an address, or without the key of such an
 //   organization, nothing is sent (`address_required`, `address_key_missing`). A record from before whose body names
 //   none is written with the stored one; one without any is in no list (`holdsNone`).
@@ -119,7 +119,7 @@ import {
   readById,
   removeById,
   writeById,
-  writeSecond,
+  writeOwn,
 } from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
@@ -772,8 +772,8 @@ export interface LoginInput {
   /** The login replaces a stored record: only a parallel device takes it, because an older one stores the login without
    *  the mailbox that record holds, also one that is set meanwhile or that does not open here. */
   readonly stored?: boolean;
-  /** The owner's primary record of the second program, logged in without its ID (`subscriptionId` is then not sent); the
-   *  device keeps what a person's one holds. It is stored, so the same holds. */
+  /** The owner's primary record, logged in without its ID (`subscriptionId` is then not sent); the device keeps what it
+   *  holds. It is stored, so the same holds. An organization's one of the first program is always named by its ID. */
   readonly plain?: boolean;
 }
 
@@ -845,18 +845,22 @@ export async function startSubscriptionLogin(
   const needs = own || input.account !== undefined || input.stored === true || input.plain === true;
   if (needs && !parallel) refuse('no_device_available');
   if (input.program === 'openai') return startSecondLogin(context, device, { ...input, mode }, parallel, org);
-  const body: Record<string, unknown> = { mode, subscription_id: input.subscriptionId };
+  const plain = input.plain === true && org === undefined;
+  // the relay of a login that names no record names the account's address, which nothing else does (ADR-1892 section 6e)
+  if (plain && mode === 'manual' && trimmed(input.email) === undefined) refuse(ADDRESS_REQUIRED);
+  const body: Record<string, unknown> = { mode, ...(!plain && { subscription_id: input.subscriptionId }) };
   if (parallel) body.extended = true;
   // only an automatic login has a sandbox with a screen, and only `extended` waits for a person there
   if (parallel && mode === 'automatic' && input.screen === true) body.vnc = true;
   for (const field of ['name', 'note', 'email'] as const) {
     const value = trimmed(input[field]);
-    if (value !== undefined && (field !== 'email' || mode === 'automatic')) body[field] = value;
+    if (value !== undefined && (field !== 'email' || mode === (plain ? 'manual' : 'automatic'))) body[field] = value;
   }
   if (mode === 'automatic' && input.account !== undefined) body.account = accountBody(input.account);
   if (input.mailbox !== undefined) body.mailbox = { ...input.mailbox };
   const request = { device, kind: 'claude.login' as const, body, ...(org !== undefined && { org }) };
-  const prepared = await prepareRequest(context, parallel ? { ...request, slot: input.subscriptionId } : request);
+  const slotted = parallel && !plain;
+  const prepared = await prepareRequest(context, slotted ? { ...request, slot: input.subscriptionId } : request);
   await submitRequest(context, prepared);
   return prepared;
 }
@@ -1086,7 +1090,6 @@ async function changeOnce(
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
   const primary = (answer as Record<string, unknown>).primary !== false && !released;
-  if (provider === 'claude' && primary) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
   const owner = org ?? userId;
@@ -1108,11 +1111,11 @@ async function changeOnce(
   const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
-  // the user's primary record of the second provider: a changed login is a new one to the hub (`writeSecond`)
-  const second = org === undefined && primary;
+  // the user's primary record of either provider: a changed login is a new one to the hub (`writeOwn`)
+  const own = org === undefined && primary;
   const same = loginOf(body) === login;
   const addresses =
-    second && !same
+    own && !same
       ? await addressFields(state, { id, owner, epoch: latest.epoch, key: latest.key }, email, [], ownOrgs(state))
       : await orgAddresses(state, id, email, added, kept);
   const header = newHeader({
@@ -1129,7 +1132,7 @@ async function changeOnce(
   try {
     // only over the record that was opened: one deleted and created again may have its ID and its version
     const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
-    if (second) await writeSecond(context, kindOfProvider(provider), put, sig, same);
+    if (own) await writeOwn(context, kindOfProvider(provider), put, sig, same);
     else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, { version, sig, ...compared(only) });
     return true;
   } catch (error) {

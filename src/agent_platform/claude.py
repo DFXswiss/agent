@@ -88,7 +88,7 @@ import httpx
 
 from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
-from agent_platform.credentials import Guard, is_email, put_record
+from agent_platform.credentials import Guard, ReadFirst, is_email, put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
@@ -531,9 +531,10 @@ def store(
             raise _Skipped(OWN_UNREADABLE)
         return {} if ref is None else {"account_ref": ref}
 
+    first = ReadFirst()  # every comparison writes over the one record the first of them read
     for _attempt in range(COMPARISONS):
         try:
-            result = put_record(account, kind, body, guard, fields, new_id=fresh)
+            result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first)
         except _Skipped as skipped:
             return {"stored": False, "reason": skipped.reason, "email": None}
         except _Moved:
@@ -773,15 +774,24 @@ async def _run_setup_token(program: str, environ: Mapping[str, str], cwd: Path, 
         process.kill()
 
 
-def setup_token(account: Account, environ: Mapping[str, str], home: Home, email: str | None) -> dict[str, Any]:
-    """`claude setup-token --email <address>`: nothing names the account of such a token (module docstring), so the
-    address is asked for before the program starts."""
+def store_token(
+    account: Account, environ: Mapping[str, str], email: str | None, token: Callable[[], str]
+) -> dict[str, Any]:
+    """Store a long-lived token, made here (`setup_token`) or entered by hand (`credentials set-subscription`): nothing
+    names the account of such a token (module docstring), so `email` is asked for before `token` gets it."""
     if email is None or not is_email(email):
         raise PlatformError("invalid_argument", reason="email_required" if email is None else "email")
-    program = claude_program(environ)
-    print("agent-platform: `claude setup-token` opens a page; the user clicks Authorize there", file=sys.stderr)
-    home.ensure_dir()
-    token = asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
-    body = {"token": token, "email": email, "kind": SETUP_TOKEN}
-    result = store(account, body, environ, replace=True, given=email)
-    return {**result, "kind": SETUP_TOKEN}
+    body = {"token": token(), "email": email, "kind": SETUP_TOKEN}
+    return store(account, body, environ, replace=True, given=email)
+
+
+def setup_token(account: Account, environ: Mapping[str, str], home: Home, email: str | None) -> dict[str, Any]:
+    """`claude setup-token --email <address>` (`store_token`)."""
+
+    def made() -> str:
+        program = claude_program(environ)
+        print("agent-platform: `claude setup-token` opens a page; the user clicks Authorize there", file=sys.stderr)
+        home.ensure_dir()
+        return asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
+
+    return {**store_token(account, environ, email, made), "kind": SETUP_TOKEN}

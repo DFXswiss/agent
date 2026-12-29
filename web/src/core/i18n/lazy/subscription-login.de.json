@@ -157,6 +157,7 @@
   "refusal.program_exists": "Du hast schon eine Anmeldung dieses Anbieters. Versuche es in ein paar Minuten noch einmal.",
   "refusal.program_further_off": "Die Organisation hat schon ein Abo dieses Anbieters, oder dieses hat eine Bezeichnung oder eine Notiz; weitere sind hier noch nicht eingeschaltet.",
   "refusal.program_device_outdated": "Kein erreichbares Gerät kann schon ein weiteres Abo dieses Anbieters speichern. Versuche es nach ihrem nächsten Release erneut.",
+  "refusal.device_outdated": "Eines deiner Geräte läuft noch mit einer älteren Version, die diese Änderung verlieren würde, deshalb wurde nichts gespeichert. Versuche es nach seinem nächsten Update erneut.",
   "refusal.first_program_full": "Die Grenze von 200 Abos dieses Anbieters ist erreicht. Entferne zuerst eines.",
   "refusal.second_program_full": "Die Grenze von 200 Abos dieses Anbieters ist erreicht. Entferne zuerst eines.",
   "refusal.transfer_pending": "Eine andere Verschiebung dieses Abos ist nicht abgeschlossen. Wer sie gestartet hat, schliesst sie ab, oder sie endet nach einer Stunde von selbst.",

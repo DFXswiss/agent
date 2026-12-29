@@ -1928,6 +1928,7 @@ agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family claude --email me@example.com  # the long-lived token of `claude setup-token`; it names no address, so --email is required
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -2861,10 +2862,9 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
-The primary one (`own sessions`, written by `claude login` and `claude
-connect`) serves your user's own sessions.
+`use` and `mailbox` take any of them the same way, also your user's primary one of either provider.
+The primary one (`own sessions`) serves your user's own sessions; it is written by `claude login`, `claude connect` and `program login` and by `login --id`.
+A name, a note, a mailbox or a login by ID of the primary Claude one needs devices that keep such fields: while one of yours is older, the answer is `device_outdated`, and `claude login --email <address>` still logs it in there.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
@@ -2878,8 +2878,7 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one only a missing address gives a login command as `next`: log it in with
-`claude login --email <address>`, the one of ChatGPT with `program login`.
+For the primary one `next` names the same command as for every other: `subscriptions login --id <id>`.
 A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
 A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
 So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.

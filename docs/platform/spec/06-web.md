@@ -5246,9 +5246,12 @@ measured).
 Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
-The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
-Of the Claude one the use alone is changed here, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
+The line of the subscription of the person's own sessions, of either provider, has the same actions and the link "Model access" to the page where a token is entered by hand.
+Its login is the plain one, without its ID, which every device takes that keeps what the record holds; one by hand of a Claude subscription names the address of its record.
+A record from before that holds no address and no mailbox has no login on its line: the link then reads "Log in now" when one is needed, and the address is entered on "Model access".
+The hub stores a name, a note or a mailbox of the Claude one only when every device that opens the person's records keeps them (`login.primary_options`, 05-runner.md); else nothing is saved and the line says that one of the devices must be updated first (`device_outdated`).
 "Remove" asks for confirmation as before.
+A move between the person and an organization is the same for both providers: a login that is renewed within the next minutes does not move, and one that comes back is the one of the own sessions again only while the person has none and its use names nobody.
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
@@ -5361,6 +5364,8 @@ German addresses the person as "du" and says "Session".
   new subscription and of the agent tool's login), never one whose login program is missing (it announced
   `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
   when a device of the user announced it.
+  Alternatively its long-lived token (`claude setup-token`) is pasted (password type) with the address of its account, a required field, because this token does not name it; the (i) of that field says so.
+  The browser stores it as `setup_token`, without an expiry, in the same form as the token of a ChatGPT login (`ProgramSubscription.tsx`).
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
@@ -5380,7 +5385,7 @@ German addresses the person as "du" and says "Session".
   A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
-  Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
+  Both keep the name, the note and the use of the record they replace (PR-3381), and so does a pasted Claude token; the address of a pasted token replaces the stored one.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).

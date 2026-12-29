@@ -14,7 +14,7 @@ tool's.
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
   `subscriptions` - each `id` (the hub's key), `provider` and `name` as in `accounts`, and `next`, the command that
   logs it in again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none
-  for one the platform renews, the primary record or a shared one; `preview_lines`: every line of the
+  for one the platform renews or a shared one; `preview_lines`: every line of the
   category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the
   category's two lists hold every line's items, each with its `provider`, and its line names each provider,
   `_per_line`), with every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or
@@ -417,7 +417,7 @@ def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dic
     item of `subscriptions[]`, or for a key not there (the hub sends none) as a verified record: by the tool's entry
     of it (its address, else its ID); and `next` exactly when that entry has the login command as `next`
     (`login_command`) - the list's rule decides alone, so no entry (a shared one, an unlisted key), an entry without
-    `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
+    `next` (a renewed one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
     found: Json = {"id": key, "provider": _provider(item, entries), **_named_fields(item, entries)}
     # only the own records of `subscriptions list` are entries: a shared one never is
