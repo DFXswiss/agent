@@ -3486,6 +3486,7 @@ The other task of a link row that the browser has not loaded is looked up once p
   that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
   Others see that the owner was asked.
   A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
+  For a hosted orchestrator that an organization serves (`serving_org_id` of the task row, 03-api.md) the card says instead that none of that organization's subscriptions gives it access now, and its button "Show the subscriptions" leads to `/subscriptions`, as no login of the owner continues it.
   An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
   The situation view's button for `model_access_missing` (§4.0) names the same access as the card.
   The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
@@ -4229,6 +4230,8 @@ Until the setting names a task no run can start, and the page says so.
   The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
   `waits_for` and `earlier_open` name what the pull request waits for (ADR-695, addendum of 2026-12-25).
   A pull request of no admin (`not_admin`) is no blocker of the stored decision, whose verdict is then `person`; the card of its link names the reason.
+  A merge owner's pull request (ADR-695, addendum of 2026-12-28) has neither `not_admin` nor `protected_path`; the decision tree names the fact `from_owner` (`merge.tree.found.from_owner`) and a merge request the hub ordered for one without a link the origin `owner` (`merge.origin.owner`).
+  The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
   The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
   Ten blockers stand on the page at a time; with more, "Back" and "Next" turn the pages in the same place (`ui/lists/PlacePages.tsx`), because the blockers belong to the decision they stand below and have no page of their own.

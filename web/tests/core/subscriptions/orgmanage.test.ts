@@ -326,9 +326,10 @@ describe('changing a managed subscription', () => {
     // both in one write
     await labelManaged(w.t.context, second, { name: ' Renamed ', note: '' });
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
-    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
+    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID; the write says
+    // that the login is the stored one
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
-      [P2, ['expected_sig', 'expected_version', 'record']],
+      [P2, ['expected_sig', 'expected_version', 'record', 'same_login']],
     ]);
     expect(w.owner(P2)).toBe('org');
     // logged out: the owner's words and the address stay, nothing a device could use or renew

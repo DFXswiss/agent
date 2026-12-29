@@ -21,6 +21,7 @@ from agent_hub.coordinator import jobs, machine, store
 from agent_hub.coordinator.machine import Order, Review, State
 from agent_hub.prflow import parity, parity_led, parity_waits
 from agent_hub.prflow.parity_waits import (
+    EVER,
     FORBIDS,
     LIGHT_RED,
     OFF,
@@ -29,6 +30,7 @@ from agent_hub.prflow.parity_waits import (
     REVIEW_2_FLAWED,
     UNREAD,
     Drive,
+    Link,
     Row,
     Standing,
     together,
@@ -346,7 +348,7 @@ def test_each_task_counts_for_the_time_the_hub_led_its_own_workgroup() -> None:
     assert parity_waits.together((_unled(first), second)).waited("review_1", HEAD, NOW, NOW + 60 * MINUTE) is None
     rows = [parity_waits.Row(NOW, "observe", "turn_open")]
     led = ((NOW, None),)
-    assert [one.led for one in Drive.of(rows, 7, (HEAD,), ((7, NOW, None),), led=led).stood] == [led]
+    assert [one.led for one in Drive.of(rows, 7, (HEAD,), (Link(7, NOW),), led=led).stood] == [led]
 
 
 @pytest.mark.parametrize("kind", WANTS)
@@ -466,11 +468,21 @@ def test_a_pass_of_the_coordinator_is_twice_its_interval() -> None:
 LINKED = ((7, -90),)
 
 
-def _of(*rows: tuple[float, str, dict[str, Any]], links: Sequence[tuple[float, ...]] = LINKED, **more: Any) -> Drive:
-    """`links`: number, since when, and since when another task could drive it."""
+def _link(*link: float | None) -> Link:
+    number, linked, *more = link
+    assert number is not None
+    assert linked is not None
+    rival, closed, reopened, *_ = (*(None if at is None else NOW + at * MINUTE for at in more), None, None, None)
+    return Link(int(number), NOW + linked * MINUTE, rival, closed, reopened)
+
+
+def _of(
+    *rows: tuple[float, str, dict[str, Any]], links: Sequence[tuple[float | None, ...]] = LINKED, **more: Any
+) -> Drive:
+    """`links`: number, since when, since when another task could drive it, and when it was closed for good."""
     named = {"handed_back": {"number": 7}}  # a hand-back names its pull request
     kept = [Row(NOW + minutes * MINUTE, name, **{**named.get(name, {}), **fields}) for minutes, name, fields in rows]
-    named_links = [(int(n), NOW + at * MINUTE, NOW + o[0] * MINUTE if o else None) for n, at, *o in links]
+    named_links = [_link(*link) for link in links]
     return Drive.of(kept, 7, (HEAD,), named_links, **more)
 
 
@@ -544,7 +556,8 @@ def test_a_row_without_a_number_is_of_the_newest_pull_request() -> None:
 SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[float, ...], ...], int | None]] = {
     # rows, links, and whose the job of the last row is; None: nobody knows it
     "the newest one had the head": ([(5, "review_1", JOB)], ((7, -90), (8, -80)), 8),
-    "the newer one was linked only later": ([(5, "review_1", JOB)], ((7, -90), (8, 6)), 7),
+    "the newer one was linked only later": ([(5, "review_1", JOB)], ((7, -90), (8, 7.5)), 7),
+    "the newer one was linked while the pass went": ([(5, "review_1", JOB)], ((7, -90), (8, 6)), None),
     "another task could drive the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80, -70)), None),
     "the newest one was handed back": (
         [(4, "handed_back", {"number": 8}), (5, "review_1", JOB)],
@@ -562,6 +575,17 @@ SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[flo
         ((7, -90), (8, -80)),
         7,
     ),
+    # so the lower one, which the task had taken again, is its newest one: it has the job, or the other one is back
+    "the newest one was handed back after the lower one was taken again": (
+        [
+            (1, "handed_back", {"number": 7}),
+            (2, "observe", {"number": 7}),
+            (3, "handed_back", {"number": 8}),
+            (5, "review_1", JOB),
+        ],
+        ((7, -90), (8, -80)),
+        None,
+    ),
     "a number says it": ([(5, "review_1", {**JOB, "number": 7})], ((7, -90), (8, -80)), 7),
     # the newest one of the task, which had another head: one of the two others had this one's
     "neither is the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80), (9, -70)), None),
@@ -573,7 +597,7 @@ def test_whose_a_row_is_that_names_a_shared_head_is_the_same_for_each_that_had_i
     """Before, each pull request with the head took the job and the wait after it for its own."""
     rows, links, owner = SHARED[name]
     kept = [Row(NOW + at * MINUTE, step, **more) for at, step, more in rows]
-    linked = [(int(n), NOW + at * MINUTE, NOW + o[0] * MINUTE if o else None) for n, at, *o in links]
+    linked = [_link(*link) for link in links]
     job = ("review_1", HEAD, NOW + 5 * MINUTE)
     for number, other in ((7, 8), (8, 7)):
         drive = Drive.of(kept, number, (HEAD,), linked, beside={HEAD: {other}})
@@ -584,6 +608,87 @@ def test_whose_a_row_is_that_names_a_shared_head_is_the_same_for_each_that_had_i
         assert (last is not None and last.step == UNREAD) is (owner is None)
         gave = parity_waits.gave([drive], "review_1", HEAD, NOW, NOW + 9 * MINUTE)
         assert gave is (None if owner is None else owner == number)
+
+
+def test_a_lower_pull_request_is_the_newest_again_once_the_higher_one_is_handed_back() -> None:
+    drive = _of(
+        (1, "handed_back", {"number": 7}),
+        (2, "observe", {"number": 7}),
+        (3, "handed_back", {"number": 8}),
+        (4, "checks", {}),
+        links=((7, -90), (8, -80)),
+    )
+    assert _told(drive) == [(1, "handed_back", None), (2, "observe", None), (4, "checks", None)]
+
+
+def test_a_pull_request_handed_back_a_second_time_can_be_the_one_taken_again() -> None:
+    """Both are handed back in the end, and the last row names neither a number nor a head."""
+    told = (("handed_back", 6), ("observe", 6), ("handed_back", 6), ("handed_back", 7), ("observe", None))
+    rows = [Row(NOW + at * MINUTE, step, number=number) for at, (step, number) in enumerate(told, 1)]
+    links = [_link(number, -90) for number in (6, 7)]
+    for number in (6, 7):
+        last = Drive.of(rows, number, (HEAD,), links).at(NOW + 5 * MINUTE)
+        assert last is not None, number
+        assert last.step == UNREAD, number
+
+
+@pytest.mark.parametrize("closed_first", [True, False])
+def test_a_close_is_of_the_one_of_two_with_one_number_that_was_closed(closed_first: bool) -> None:
+    """Review 2 at 7344f3d9 of #3903: the task was linked to both at the same time, and each took the close."""
+    rows = [Row(NOW + 3 * MINUTE, "closed")]
+    for own_closed in (True, False):
+        links = [_link(7, -90, None, 2)._replace(own=own_closed), _link(7, -90)._replace(own=not own_closed)]
+        drive = Drive.of(rows, 7, (HEAD,), links if closed_first else links[::-1], since=NOW - 90 * MINUTE)
+        assert _told(drive) == ([(3, "closed", None)] if own_closed else []), own_closed
+
+
+def test_the_heads_of_those_with_one_number_are_read_once_for_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at 7344f3d9 of #3903: 100 repositories with a #7 share one history, which was read for each."""
+    read: list[object] = []
+    had = parity_waits._had
+
+    def counted(times: Sequence[parity_waits.Time] | None, row: Row) -> bool:
+        read.append(times)
+        return had(times, row)
+
+    monkeypatch.setattr(parity_waits, "_had", counted)
+    others = [_link(7, index / 100 - 80) for index in range(100)]
+    links = [_link(7, -90)._replace(own=True), *others, _link(8, -90)]
+    times = {(HEAD, None): [(EVER, None)], (HEAD, 7): [(EVER, None)], (HEAD, 8): [(NOW + 60 * MINUTE, None)]}
+    rows = [Row(NOW + 5 * MINUTE, "review_1", None, "review_1", HEAD)]
+    drive = Drive.of(rows, 7, (HEAD,), links, beside={HEAD: {7, 8}}, times=times)
+    assert len(read) == 3
+    assert (drive.jobs, len(drive.unclear)) == ((), 1)
+
+
+@pytest.mark.parametrize(("number", "owner"), [(None, None), (8, 8)])
+def test_a_row_ends_the_hand_back_of_the_one_pull_request_it_names_alone(number: int | None, owner: int | None) -> None:
+    """Both were handed back and the job at 3 took #7 again. Whether #8 is back as well when #7 has come to its head, no
+    row without a number says."""
+    rows = [
+        Row(NOW + MINUTE, "handed_back", number=7),
+        Row(NOW + 2 * MINUTE, "handed_back", number=8),
+        Row(NOW + 3 * MINUTE, "review_1", None, "review_1", OTHER),
+        Row(NOW + 15 * MINUTE, "review_1", None, "review_1", HEAD, number),
+    ]
+    links = [_link(7, -90), _link(8, -80)]
+    came = {7: [(NOW + 10 * MINUTE, None)], 8: [(EVER, None)]}
+    first, last = ("review_1", OTHER, NOW + 3 * MINUTE), ("review_1", HEAD, NOW + 15 * MINUTE)
+    for own, other, heads in ((7, 8, (OTHER, HEAD)), (8, 7, (HEAD,))):
+        times = {(HEAD, None): came[own], (HEAD, other): came[other]}
+        drive = Drive.of(rows, own, heads, links, beside={HEAD: {other}}, times=times)
+        before = (first,) if own == 7 else ()
+        assert drive.jobs == (*before, *((last,) if own == owner else ())), own
+        assert drive.unclear == ((last,) if owner is None else ()), own
+
+
+def test_a_hand_back_from_before_the_link_of_a_double_is_of_the_first_one() -> None:
+    """The task was linked to a pull request of another repository with the same number only at 5: that one is its
+    newest one, and the first one was handed back."""
+    links = ((6, -90), (7, -90), (7, 5))
+    rows: tuple[tuple[float, str, dict[str, Any]], ...] = ((0, "handed_back", {}), (10, "observe", {}))
+    assert _told(_of(*rows, links=links, since=NOW + 5 * MINUTE)) == [(10, "observe", None)]
+    assert _told(_of(*rows, links=links, since=NOW - 90 * MINUTE)) == [(0, "handed_back", None)]
 
 
 def test_a_job_no_session_got_yet_is_told_once() -> None:
@@ -601,7 +706,9 @@ BACK: tuple[float, str, dict[str, Any]] = (10, "handed_back", {})
         # the task has no other pull request, or its other one is closed
         ([BACK, (20, "observe", {}), (30, "checks", {})], LINKED, 20),
         ([BACK, (15, "start", {}), (20, "observe", {})], LINKED, 20),
-        ([BACK, (12, "closed", {}), (20, "observe", {})], ((3, -90), *LINKED), 20),
+        ([BACK, (12, "closed", {}), (20, "observe", {})], ((3, -90, None, 11), *LINKED), 20),
+        # it is not, or it was closed itself: until the row of that came
+        ([BACK, (12, "closed", {}), (20, "observe", {})], ((3, -90), *LINKED), None),
         # its other one goes on: until a row says who the newest one is again
         ([BACK, (12, "observe", {}), (20, "checks", {})], ((3, -90), *LINKED), None),
         ([BACK, (12, "observe", {}), (20, "review_1", JOB), (21, "review_1", {})], ((3, -90), *LINKED), 20),
@@ -745,7 +852,9 @@ def test_a_conflict_job_holds_the_head_until_github_reports_it_clean() -> None:
         # a number says it itself
         ([(20, "observe", {"number": 7})], ((7, -90), (9, 5, 10)), [(20, "observe")]),
         # the other task's link comes after the row
-        ([(20, "observe", {})], ((7, -90, 21), (3, -90)), [(20, "observe")]),
+        ([(20, "observe", {})], ((7, -90, 22.1), (3, -90)), [(20, "observe")]),
+        # or in the pass of the row
+        ([(20, "observe", {})], ((7, -90, 21), (3, -90)), [(20, UNREAD)]),
     ],
 )
 def test_a_row_without_a_number_is_unknown_where_another_task_could_drive_the_newest_one(

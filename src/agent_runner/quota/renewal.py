@@ -71,16 +71,18 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    it. As its write names no ID, another record in its place shows in three ways: the hub refuses the write
    (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
    older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
-   old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
-   is measured and renewed. Without a row the read of step 1 shows it as `OLDER`, with the same proof (`_recreated`);
-   a login this device does not renew is replaced with the next list of its owner (`subscriptions.sync_owner`). A row
-   whose owner the hub no longer names this device for is written as well (`pending_primaries`), as the second
-   program's.
+   old record its row goes (one it names without the mark is step 8), and in both cases the new record takes the place
+   of the old one in the cache whatever its version, so it is measured and renewed. Without a row the read of step 1
+   shows it as `OLDER`, with the same proof (`_recreated`); a login this device does not renew is replaced with the next
+   list of its owner (`subscriptions.sync_owner`). A row whose owner the hub no longer names this device for is
+   written as well (`pending_primaries`), as the second program's.
 8. **The primary record becomes a further one** when its owner chooses its use (ADR-1882), also while a renewal of it
    waits or is under way. Its write by the owner finds no such record then, and the list names the ID without the mark
    (`subscriptions.FURTHER`): the row moves to the table of the further records (`_further`) and is written by its ID
    at once, by step 4, over the login it was made of alone. Until it moved it counts as the pending renewal of that ID
    (`Renewer.pending_of`), so the replaced refresh token is not sent a second time. The second program's rows alike.
+   Another primary record of the owner, also one at a lower version, takes the former one's place in the cache at the
+   same time (`subscriptions.read_primary`), whether the moved row is written or waits.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -393,8 +395,12 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     if asks:
         held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=item.primary)
         if held == subscriptions.FURTHER:
-            return await flush(context, await _further(context, item))
-        if held is None and (not item.primary or await _replaced(context, item.owner, item.id)):
+            moved = await _further(context, item)
+            await subscriptions.read_primary(context, item.owner, item.base_record)
+            return await flush(context, moved)
+        if held is None and (
+            not item.primary or await subscriptions.read_primary(context, item.owner, item.base_record)
+        ):
             await _end(context, item, "gone")
             return True
         detail += f" record={held or 'gone'}"
@@ -402,23 +408,16 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     return False
 
 
-async def _replaced(context: Any, owner: str, record_id: str) -> bool:
-    """The owner's primary record is read anew, now that `record_id` is provably gone (module docstring, step 7); False
-    when it was not read: the next try does it, and a pending row stays until then."""
-    try:
-        await cache.fetch(context, owner, subscriptions.KIND, gone=record_id)
-    except (HubRefusal, HubTransportError, RecordRefused):
-        return False
-    return True
-
-
 async def _recreated(context: Any, item: Subscription, exc: Exception) -> bool:
-    """The read of a primary record failed because another one was stored in its place at a lower version, and the new
-    one is cached now: this device missed the `404` between them, and no pending row asks for the proof."""
+    """The read of a primary record failed because another one stands in its place at a lower version, and the new
+    one is cached now: this device missed the `404` between them, and no pending row asks for the proof. The former one
+    is gone or a further record of its owner now."""
     if not (item.primary and isinstance(exc, RecordRefused) and exc.code == OLDER):
         return False
-    held = await subscriptions.held_at_hub(context, item.owner, item.id)
-    return held is None and await _replaced(context, item.owner, item.id)
+    held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=True)
+    if held not in (None, subscriptions.FURTHER):
+        return False
+    return await subscriptions.read_primary(context, item.owner, item.record)
 
 
 def follows(base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int) -> bool:
@@ -567,9 +566,10 @@ class Renewer:
             _line(self.context, f"renew_failed id={current.id} stage=key reason={exc.reason}")
             self._hold(current.id, now)
             return False
-        if not await claims.allowed(
+        grant = await claims.allowed(
             self.context, self.desired, owner=current.owner, record_id=current.id, version=current.version
-        ):
+        )
+        if grant is None:
             self._hold(current.id, now, current.version)  # a passing failure: nothing is known of the login
             return False
         config = self.context.config
@@ -605,27 +605,28 @@ class Renewer:
                 return await self._flush(item, now)
             if status in (400, 401) and answer.get("error") == "invalid_grant":
                 marked = await self._refused(current, body["refresh_token"], now)
-                await self._give_back(current)  # a mark that was not written leaves the refusal to the next device
+                # a mark that was not written leaves the refusal to the next device
+                await self._give_back(current, grant)
                 return marked
             _line(self.context, f"renew_failed id={current.id} status={status}")
             self._hold(current.id, now, current.version)
-            await self._give_back(current)
+            await self._give_back(current, grant)
             if status in REFUSALS:
                 self.denied[current.id] = (current.version, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
             self._hold(current.id, now, current.version)
-            await self._give_back(current)
+            await self._give_back(current, grant)
             return False
         finally:
             request.clear()
             answer.clear()
             fields.clear()
 
-    async def _give_back(self, current: Subscription) -> None:
+    async def _give_back(self, current: Subscription, grant: claims.Grant) -> None:
         owner, version = current.owner, current.version
-        await claims.give_back(self.context, self.desired, owner=owner, record_id=current.id, version=version)
+        await claims.give_back(self.context, grant, owner=owner, record_id=current.id, version=version)
 
     async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
         """The new token to this device's sessions on the record first (module docstring, step 3a), with its end

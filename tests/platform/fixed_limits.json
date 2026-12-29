@@ -2893,7 +2893,15 @@
    "ASKED_LIMIT": "size",
    "SCAN_LIMIT": "size",
    "TRIED_MAX": "size",
-   "TRIED_PULLS_MAX": "size"
+   "TRIED_PULLS_MAX": "size",
+   "UNLINKED_ASKED_LIMIT": "size"
+  },
+  "src/agent_hub/automerge/owners.py": {
+   "OWNERS_MAX": "setting"
+  },
+  "src/agent_hub/automerge/unlinked.py": {
+   "LEFT_MAX": "size",
+   "TOLD_MAX": "size"
   },
   "src/agent_hub/coordinator/carry.py": {
    "MAX_FILES": "external"
@@ -6491,6 +6499,12 @@
   "contracts/api/org-merge-rules.response.json": {
    "/properties/repos/maxItems": "answer",
    "/properties/rules/maxItems": "setting"
+  },
+  "contracts/api/org-merge-owners-put.response.json": {
+   "/properties/owners/maxItems": "setting"
+  },
+  "contracts/api/org-merge-owners.response.json": {
+   "/properties/owners/maxItems": "setting"
   },
   "contracts/api/org-release-branches-put.request.json": {
    "/properties/branches/maxItems": "setting"

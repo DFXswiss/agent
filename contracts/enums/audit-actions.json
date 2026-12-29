@@ -2278,6 +2278,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.merge_owners",
+      "group": "read"
+    },
+    {
       "action": "read.org.pull_records",
       "group": "read"
     },
@@ -2303,6 +2307,10 @@
     },
     {
       "action": "org.release_branches",
+      "group": "org"
+    },
+    {
+      "action": "org.merge_owner",
       "group": "org"
     },
     {

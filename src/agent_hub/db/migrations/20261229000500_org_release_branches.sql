@@ -1,5 +1,5 @@
 -- 20261229000500_org_release_branches: The release branches of an organization, a setting in place of a constant (ADR-3800, amendment of 2026-12-29)
--- requires: 20261227153000_audit_wait_pr_watch
+-- requires: 20261228161500_org_merge_owner
 --
 -- `hub.org_release_branches` names the branches of an organization whose workflow runs a session never re-runs outside
 -- the pull requests of its own task, in lower case: the hub's check H4d reads it with every registration. An
@@ -12,7 +12,7 @@
 --
 -- The check of `hub.audit_read_wait` also admits the setting's audit row and the write log's rows of its route, which
 -- wait for the audit lock like those of the merge rules (`agent_hub.audit.readwait`). The rest is the check of
--- 20261227153000_audit_wait_pr_watch; it stays `NOT VALID` as before, so no stored row is read.
+-- 20261228161500_org_merge_owner; it stays `NOT VALID` as before, so no stored row is read.
 --
 -- Additive: the previous hub code neither reads nor writes the table and keeps its constant.
 
@@ -39,6 +39,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
       'org.pull_overview',
       'org.unique_name',
       'org.merge_rule',
+      'org.merge_owner',
       'org.release_branches',
       'github.installation',
       'github.head_read_installation',
@@ -54,6 +55,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
             '/v1/orgs/{{org}}/pull-overview',
             '/v1/orgs/{{org}}/unique-name',
             '/v1/orgs/{{org}}/merge-rules',
+            '/v1/orgs/{{org}}/merge-owners',
             '/v1/orgs/{{org}}/release-branches',
             '/v1/github-identities/{{id}}/installation',
             '/v1/github-identities/{{id}}/head-read-installation'

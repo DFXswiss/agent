@@ -37,14 +37,15 @@ A chained first row is the very row the read would have appended at once (`at` t
 and detail); a chained repeat row is the row the sweeper would have appended, with `first_seq` in place of
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
-Six write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
+Seven write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
 V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, `20261226234000_org_unique_name`, ADR-2813,
-`20261227044500_audit_wait_installation`, ADR-1191 V52, `20261227090552_core_merge_rule`, ADR-1153, and
-`20261229000500_org_release_branches`, ADR-3800):
+`20261227044500_audit_wait_installation`, ADR-1191 V52, `20261227090552_core_merge_rule`, ADR-1153,
+`20261228161500_org_merge_owner`, ADR-695, and `20261229000500_org_release_branches`, ADR-3800):
 `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of
 `PUT /v1/github-identities/{id}/head-read-installation`, `github.installation` of
 `PUT /v1/github-identities/{id}/installation`, `org.unique_name` of `PUT /v1/orgs/{org}/unique-name`,
-`org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules` and `org.release_branches` of
+`org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules`, `org.merge_owner` of `PUT /v1/orgs/{org}/merge-owners`
+(locked by the row of one person, or by the organization's lock of a first save) and `org.release_branches` of
 `PUT /v1/orgs/{org}/release-branches`: the actions of `ORDERED`, each written with `record` in the
 route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
 records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
@@ -169,6 +170,7 @@ ORDERED = (
     "github.installation",
     "org.unique_name",
     "org.merge_rule",
+    "org.merge_owner",
     "org.release_branches",
 )
 """The actions of the write routes that write their row with `record` (module docstring)."""
@@ -185,6 +187,9 @@ UNIQUE_NAME_ROUTE = ("PUT", "/v1/orgs/{org}/unique-name")
 """The route of `org.unique_name` (ADR-2813), which takes the same way as `ROUTE`."""
 MERGE_RULE_ROUTE = ("PUT", "/v1/orgs/{org}/merge-rules")
 """The route of `org.merge_rule` (ADR-1153, amendment of 2026-12-26, migration `20261227090552_core_merge_rule`), which
+takes the same way as `ROUTE`."""
+MERGE_OWNER_ROUTE = ("PUT", "/v1/orgs/{org}/merge-owners")
+"""The route of `org.merge_owner` (ADR-695, addendum of 2026-12-28, migration `20261228161500_org_merge_owner`), which
 takes the same way as `ROUTE`."""
 RELEASE_BRANCHES_ROUTE = ("PUT", "/v1/orgs/{org}/release-branches")
 """The route of `org.release_branches` (ADR-3800, migration `20261229000500_org_release_branches`), which takes the same
@@ -246,6 +251,7 @@ ROUTES = (
     INSTALLATION_ROUTE,
     UNIQUE_NAME_ROUTE,
     MERGE_RULE_ROUTE,
+    MERGE_OWNER_ROUTE,
     RELEASE_BRANCHES_ROUTE,
     *LAUNCHER_ROUTES,
     *CI_PLACEMENT_ROUTES,
