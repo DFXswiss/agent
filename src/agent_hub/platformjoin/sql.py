@@ -20,7 +20,4 @@ def not_excluded(org: str, device: str) -> str:
     """A condition on the same expressions: the device is none that joined the organization by itself while the
     organization has no platform access. Every verifier leaves such a device out (`PlatformState.excluded`), so the hub
     neither places anything on it nor shows it as a device of the organization, although its assignment still stands."""
-    return (
-        f"NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = {org})"
-        f" AND {self_joined(org, device)})"
-    )
+    return f"NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = {org}) AND {self_joined(org, device)})"

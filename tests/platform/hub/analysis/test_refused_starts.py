@@ -49,18 +49,18 @@ def reads(world: World, fleet: Fleet) -> Reads:
     return Reads.build(world, fleet)
 
 
-def _read(scene: Moves, view: str, *, reader: Actor | None = None, **query: str) -> dict[str, Any]:
+def _read(scene: Moves, view: str, *, reader: Actor | None = None) -> dict[str, Any]:
     """A view as `reader` (default the session's device) reads it, one second after what was written before: a period
     ends before now, and the test's clock stands still, so a start of this instant would never be listed."""
     scene.desk.hub.clock.advance(1)
     path = f"/v1/device/workgroups/{scene.desk.wg}/operations"
-    answer = scene.fleet.client(reader or scene.short).get(path, params={"view": view, **query})
+    answer = scene.fleet.client(reader or scene.short).get(path, params={"view": view})
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
 
 
-def _starts(scene: Moves, **query: str) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = _read(scene, "refused_starts", **query)["refused_starts"]
+def _starts(scene: Moves) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = _read(scene, "refused_starts")["refused_starts"]
     return found
 
 
