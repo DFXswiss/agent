@@ -1378,6 +1378,13 @@ class Estate:
                 " 'claude-opus-5-5', 'orchestrator', ARRAY['coordinator'], %s, %s)",
                 (org, writer.id, now),
             ),
+            (
+                # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695, addendum
+                # of 2026-12-28)
+                "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, writer.id, writer.id, now, now),
+            ),
             # the organization's unique name and a former one (ADR-2813)
             (
                 "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
