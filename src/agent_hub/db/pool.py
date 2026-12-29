@@ -223,7 +223,9 @@ COLD_READS: tuple[LiteralString, ...] = tuple(
 statement of the hub needs. `hub.task` has the most indexes and triggers of them, so with an empty page cache its plan
 alone read as much from the disk as the statement it relieves (V16.PR4284 of the hub call inventory). The six reads
 before it take that in parts: the rows of the catalogs, each counted by a column no index holds so that the row is read,
-and the files of the table's indexes, which a plan opens as well. None of them waits for the lock of a table."""
+and the files of the table's indexes, which a plan opens as well. None of them waits for the lock of a table; those of
+the files may wait for the lock of an index. The third scans the whole of `pg_attribute`, which grows with the schema:
+the plans read most of its pages anyway."""
 
 
 def warm_part(offset: int) -> LiteralString:
@@ -255,13 +257,19 @@ cold: its first statement on this connection builds its caches as without the wa
 block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
 
 
-def configure_cold(connection: psycopg.Connection[Any]) -> None:
+def configure_cold(connection: psycopg.Connection[Any], wanted: Callable[[], bool]) -> None:
     """`configure`, then `COLD_READS`: a connection the served hub lends without the warm-up (`agent_hub.db.opener`).
     After a restart of the database's machine its first statement otherwise also reads from the disk what every
-    statement needs of the system catalogs (up to 109.2 ms, V16.PR4260 of the hub call inventory). A table whose lock
-    is not granted within `WARM_LOCK_TIMEOUT` is passed over, as in the warm-up."""
+    statement needs of the system catalogs (up to 109.2 ms, V16.PR4260 of the hub call inventory). A lock not granted
+    within `WARM_LOCK_TIMEOUT` ends its read alone, as in the warm-up.
+
+    No read begins while `wanted` says that a borrower waits: the connections open one after the other, so each read
+    delays every borrower that waits, and with six requests at once some went over 100 ms (V16.PR4284). The first
+    statement of such a borrower reads the rest of the catalogs itself."""
     configure(connection)
     for read in COLD_READS:
+        if wanted():
+            return
         with suppress(psycopg.errors.LockNotAvailable):
             _session(connection, read)
 

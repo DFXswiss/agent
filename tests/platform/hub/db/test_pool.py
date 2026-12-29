@@ -447,7 +447,7 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
             sent.clear()
             with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
                 patch.setattr(pool_module, "TimedCursor", Cursor)
-                pool_module.configure_cold(connection)
+                pool_module.configure_cold(connection, lambda: False)
                 assert sent == [pool_module.SESSION, *pool_module.COLD_READS]
                 assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
                 assert not connection.autocommit
@@ -458,6 +458,12 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
                 for read in read_alone:  # also while the table is locked: only the two plans need its lock
                     pool_module._session(connection, read)
         holder.rollback()
+    with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
+        patch.setattr(pool_module, "TimedCursor", Cursor)
+        for before in (0, 2):  # a borrower waits at once, or from the third read on: no read begins any more
+            sent.clear()
+            pool_module.configure_cold(connection, lambda before=before: len(sent) > before)  # type: ignore[misc]
+            assert sent == [pool_module.SESSION, *pool_module.COLD_READS][: before + 1]
     pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
     try:
         assert pool.opener is not None

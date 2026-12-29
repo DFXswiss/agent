@@ -10,10 +10,11 @@ others, and after an outage of eight seconds for up to seven seconds more. `Open
 - It opens one connection at a time. While the database does not answer it tries again every `RETRY_SECONDS`; then it
   opens the others one after the other, with a pause of `PAUSE_SECONDS` in which the requests get the processor, or
   without one while a borrower waits.
-- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up, after eight small
-  reads of the system catalogs (`agent_hub.db.pool.configure_cold`). The connections opened before the hub serves, and
-  later those that replace one that reached its age, are warmed. The latter also get the preparation their lane was
-  given (`Lane.prepare`, `agent_hub.device.rehearsal`), so no request does it.
+- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up. While nobody waits it
+  gets eight small reads of the system catalogs first (`agent_hub.db.pool.configure_cold`), which end at the first
+  borrower that waits. The connections opened before the hub serves, and later those that replace one that reached its
+  age, are warmed. The latter also get the preparation their lane was given (`Lane.prepare`,
+  `agent_hub.device.rehearsal`), so no request does it.
 
 The pools stay psycopg_pool's: they decide how many connections there are and ask for each one. They ask through the
 connection class (`ServedConnection.connect`), which waits here for its turn. All of it is the public interface of
@@ -97,10 +98,13 @@ class ServedConnection(TimedConnection):
 
 
 class Opener:
-    """The thread of the module docstring. `warm` and `cold` set up a new connection with and without the warm-up. The
-    hub calls `serve` once its pools are open and `stop` before it closes them."""
+    """The thread of the module docstring. `warm` and `cold` set up a new connection with and without the warm-up;
+    `cold` also gets a function that says whether a borrower waits. The hub calls `serve` once its pools are open and
+    `stop` before it closes them."""
 
-    def __init__(self, *, warm: Callable[[Connection], None], cold: Callable[[Connection], None]) -> None:
+    def __init__(
+        self, *, warm: Callable[[Connection], None], cold: Callable[[Connection, Callable[[], bool]], None]
+    ) -> None:
         self.warm = warm
         self.cold = cold
         self.lanes: list[Lane] = []
@@ -190,13 +194,20 @@ class Opener:
             return asking[0] if asking else None
         return min(asking, key=lambda lane: (-lane.waiting, lane.stat("pool_available")))
 
+    def _wanted(self) -> bool:
+        """Whether a borrower of any lane waits: this one thread opens the connections of all of them."""
+        return any(lane.waiting for lane in self.lanes)
+
     def _open(self, lane: Lane) -> None:
         connect, answer = lane.asked[0]
         cold = self.serving and (lane.broken > 0 or lane.waiting > 0)
         connection: Connection | None = None
         try:
             connection = connect()
-            (self.cold if cold else self.warm)(connection)
+            if cold:
+                self.cold(connection, self._wanted)
+            else:
+                self.warm(connection)
             if lane.prepare is not None and not cold:
                 lane.prepare(connection)
         except Exception as error:

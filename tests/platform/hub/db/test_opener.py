@@ -254,7 +254,10 @@ Alone = SimpleNamespace
 def alone() -> Iterator[Alone]:
     """An opener that serves, with two lanes of pools that only count."""
     used: list[str] = []
-    opener = Opener(warm=lambda _: used.append("warm"), cold=lambda _: used.append("cold"))
+    opener = Opener(
+        warm=lambda _: used.append("warm"),
+        cold=lambda _, wanted: used.append("cold, a borrower waits" if wanted() else "cold"),
+    )
     pools = [_Pool(), _Pool()]
     for pool in pools:
         opener.lane().pool = cast(ConnectionPool[Any], pool)
@@ -300,7 +303,7 @@ def test_the_openings_leave_a_pause_unless_a_borrower_waits(alone: Alone) -> Non
     alone.pools[0].stats["requests_waiting"] = 1
     times = _times(alone, 8)
     assert times[-1] - times[0] < 7 * opener_module.PAUSE_SECONDS
-    assert alone.used == ["cold"] * 8  # a borrower that waits is not kept by the warm-up
+    assert alone.used == ["cold, a borrower waits"] * 8  # it is not kept by the warm-up
 
 
 def test_the_next_connection_goes_where_a_borrower_waits_then_where_the_fewest_are_idle(alone: Alone) -> None:
