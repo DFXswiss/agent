@@ -15,7 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import claude, orgs
+from agent_platform import claude, orgs, subscriptions
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -835,11 +835,72 @@ def test_diagnose_judges_an_own_record_that_is_not_the_primary_one(
     user's access."""
     hub.devices[account.id] = [{"device_id": "d", "online": True}]
     tool.run("settings", "set", "--model-access", "subscription")
-    _own(hub, account, {**OWN, **changed})
+    held = _own(hub, account, {**OWN, **changed})
     findings = tool.run("diagnose")[1]["findings"]
     assert [item["reason"] for item in findings] == ([] if reason is None else [reason])
+    assert [item.get("subscription_ids") for item in findings] == [
+        [held] if found == "claude_unused" else None for found in ([] if reason is None else [reason])
+    ]
     if reason == "claude_unused":
         assert "agent-platform subscriptions use --id <id> --org <org_id>" in findings[0]["next"]
+
+
+def test_diagnose_names_an_unused_login_the_list_leaves_out(tool: Tool, hub: HubFake, account: User) -> None:
+    """Review 2 of #4243, finding 6: `subscriptions list` may not show the record, so the finding names its ID; an
+    expired one beside it is none of them."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    _own(hub, account, {**OWN, "expires_at": OVER})
+    held = _own(hub, account, {**OWN, "use": None})
+    entry = {"id": held, "kind": "claude_subscription", "version": 1, "address": None, "owner_due": True}
+    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": []}]
+    state_of(hub).unlisted.add(held)
+    [finding] = tool.run("diagnose")[1]["findings"]
+    assert (finding["reason"], finding["subscription_ids"]) == ("claude_unused", [held])
+    assert "`subscription_ids`" in finding["next"]
+
+
+@each_kind()
+@pytest.mark.parametrize("replaced", [0, 1, 2])
+def test_a_release_the_hub_mirrors_counts_only_for_the_opened_record(  # noqa: PLR0917
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    subscription_kind: str,
+    replaced: int,
+) -> None:
+    """Review 2 of #4243, finding 4: the use of a record deleted and created again after the list was read, before it is
+    opened (1) or right after it (2), is not the one of the new record; `status` and `diagnose` name nobody then."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    content = {**body_of(subscription_kind), "use": None}
+    held, found = _own(hub, account, content, subscription_kind), state_of(hub)
+    first = found.records[held]["record"]
+    unsealed = {name: value for name, value in content.items() if value is not None}
+    again = sealed(hub, account, unsealed, kind=subscription_kind, record_id=held)
+    fetches: list[int] = []
+    fetch = subscriptions.fetch
+
+    def fetched(*args: Any) -> Any:
+        fetches.append(len(fetches) + 1)
+        if len(fetches) == replaced:
+            found.records[held]["record"] = again
+            found.uses.clear()
+        return fetch(*args)
+
+    monkeypatch.setattr(subscriptions, "fetch", fetched)
+
+    def asked(command: str) -> dict[str, Any]:
+        fetches.clear()
+        found.records[held]["record"] = first
+        found.uses[held] = dict(SERVING)
+        return tool.run(command)[1]
+
+    [row] = [item for item in asked("status")["credentials"] if item["kind"] == subscription_kind]
+    assert row["use"] == ({"pool": False, "orgs": []} if replaced else SERVING)
+    reasons = [item["reason"] for item in asked("diagnose")["findings"]]
+    assert reasons == ([f"{BY_KIND[subscription_kind].family}_unused"] if replaced else [])
 
 
 def test_diagnose_takes_any_own_record_that_serves(tool: Tool, hub: HubFake, account: User) -> None:

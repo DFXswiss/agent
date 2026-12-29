@@ -19,7 +19,9 @@ of 2026-12-26), never a constant of the code.
   repository once (`noticing`), and a pull request into another base of a repository with such a rule passes that
   check. Without a row it is false, a save that does not name it leaves it as it is, and `main` never has it. The
   migration that added it seeded the one repository whose workflow the judgement implements, so the judgement holds
-  from the first start.
+  from the first start. Every deciding statement reads the flag as it is now (`NOTICE_OWED`): kept facts of such a
+  repository without the current mark of the judged evidence decide nothing (`hubfacts.evidence_owed`, ADR-3826,
+  second amendment of 2026-12-29).
 - For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
   the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
   `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back.
@@ -121,6 +123,40 @@ NOTICING: LiteralString = (
 """The three readers of one repository's rules that a build enforces, each by the primary key's organization and
 repository and the flag, without a bound (`STORED_MAX`): a bound cut by the order of the bases could leave out a rule
 that holds."""
+NOTICE_OWED = "notice_owed"
+"""The fact a deciding statement adds to kept facts as it reads them (`owes_notice`, `holds.FACTS`): whether a rule of
+the repository, of any base, has the hub judge the database change notice now. Every build of such a repository judges
+it (`noticing` names the bases, `hubfacts.build` marks its facts), so kept facts without the current mark of the
+judged evidence are of a build before the rule or of a hub before the mark (`hubfacts.evidence_owed`). No part of the
+facts key (`hubfacts.UNKEYED`)."""
+
+
+def owes_notice(repo_id: LiteralString) -> LiteralString:
+    """Whether a rule of the repository with the ID `repo_id` (a column of the statement, null without kept facts) has
+    the hub judge the database change notice (`NOTICE_OWED`). The subquery does not depend on the row: PostgreSQL reads
+    the few rules of the notice and their repositories once per statement and probes the set for each row (a hashed
+    subplan), as `NOTICED` and `NAMED` do. A subquery per row made the reader of the links of the largest report
+    (`hubfacts.kept_many`, whose lateral join computes the facts of every link of a pull request before it keeps the
+    newest) exceed the 100 ms of a statement (ADR-1191)."""
+    return (
+        f"COALESCE({repo_id} IN (SELECT nr.id FROM hub.core_merge_rule nm JOIN hub.core_repo nr"
+        " ON nr.org_id = nm.org_id AND lower(nr.full_name) = nm.repo WHERE nm.database_notice), false)"
+    )
+
+
+NOTICED: LiteralString = (
+    "COALESCE((r.org_id, lower(r.full_name)) IN (SELECT nm.org_id, nm.repo FROM hub.core_merge_rule nm"
+    " WHERE nm.database_notice), false)"
+)
+"""`owes_notice` for the repository `r` (its row of `hub.core_repo`) in a statement over many pull requests: the few
+rules are read once per statement, as `NAMED` reads them (`hubfacts._OWED`)."""
+
+
+def with_notice(facts: LiteralString, repo_id: LiteralString) -> LiteralString:
+    """The kept `facts` (a column of the statement, null without kept facts) with `NOTICE_OWED` as it is now."""
+    return f"({facts} || jsonb_build_object('{NOTICE_OWED}', " + owes_notice(repo_id) + "))"
+
+
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, repair_ignores, verified_rows, database_notice, set_by, set_at,"
     " count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s ORDER BY repo, base LIMIT %s"

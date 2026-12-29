@@ -7,8 +7,9 @@
   with `list=one` the records of both providers in one shape (PR-3381), without it the first provider's in the answer of
   before; with `older` the hub is one before that form: it refuses the parameter (`400 request_invalid`) and serves the
   second provider's record by its kind alone (`/v1/me/credentials/{kind}`);
-- `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
-  `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
+- `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the fields
+  `same_login` and `expected_sig`, which it does not know, and points at the body (`400 request_invalid`,
+  `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, also one of `unlisted`, which the list leaves out, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
@@ -124,6 +125,8 @@ class Subscriptions:
     """Record ID -> the `need` the list names (SUB-NEED)."""
     failures: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `failure` of a record without a reading (ADR-1892 section 6d)."""
+    uses: dict[str, Json] = field(default_factory=dict)
+    """Record ID -> the mirrored `use` the list names of it; a record without one names nobody."""
     own_addresses: list[Json] | None = None
     """`own_addresses` of `GET /v1/me/subscriptions`, sent as it is; None leaves it out (an older hub)."""
     unlisted: set[str] = field(default_factory=set)
@@ -240,6 +243,7 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
             "created_at": changed,
             "updated_at": changed,
             "reading": reading,
+            "use": found.uses.get(record["header"]["id"], onelist.SHAPE["use"]),
             "failure": found.failures.get(record["header"]["id"]),
             "duplicate": record["header"]["id"] in found.duplicates,
             "need": found.needs.get(record["header"]["id"]),
@@ -378,6 +382,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     def kind_put(request: Request, body: Json, kind: str) -> tuple[int, Any]:
         found.kind_puts.append(body)
         if found.older and body.keys() & {"same_login", "expected_sig"}:
+            if "expected_sig" in body:
+                found.refused_field()
             return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
         hub.address_rule = not found.older
         return original_kind_put(request, body, kind)

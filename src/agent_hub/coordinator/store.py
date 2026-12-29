@@ -88,7 +88,7 @@ import psycopg
 
 from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
-from agent_hub.automerge import check_details, hubfacts, ignores, reads
+from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
@@ -249,8 +249,11 @@ _PULLS = (
     " p.mergeable,"
     " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current, false),"
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
-    # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
-    " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`), the facts with
+    # whether a rule of the notice selects the repository now (`mergerules.NOTICE_OWED`, `hubfacts.evidence_owed`)
+    " f.head_sha, "
+    + mergerules.with_notice("f.facts", "f.repo_id")
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head, p.review_decision,"
     # what the machine decides on without a fresh read of GitHub (machine docstring, point 4a)
     " coalesce(p.mergeable_head_sha = p.head_sha, false),"

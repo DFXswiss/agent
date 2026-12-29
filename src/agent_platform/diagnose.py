@@ -10,11 +10,12 @@ A task without a named program runs on a subscription of any registered provider
 every one (`subscriptions.own_records`) and has a finding only while none of them can be used: a record can that serves
 a session, by its use or as the one of the own sessions, with a login that has not expired. Otherwise each provider with
 a stored record is named with the state closest to that (`STATES`), and every provider while the user stored none;
-`unused` is a login whose record is only measured. That is no check of one organization: a record may serve another one
-than the task's. A missing, expired, unreadable or unused login (`LOGIN_REASONS`) is no finding while the user's setting
-`fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
-when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
-none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
+`unused` is a login whose record is only measured, and its finding names those records (`subscription_ids`). That is no
+check of one organization: a record may serve another one than the task's. A missing, expired, unreadable or unused
+login (`LOGIN_REASONS`) is no finding while the user's setting `fallback.own_to_dfx` is on (ADR-081 section 1: a task
+of the preference `auto` or `subscription` then uses DFX access when the own access cannot be used; read with
+`agent_platform.modelaccess.fallback_body`, defaults when the hub sends none). A missing API key stays one: an explicit
+`api_key` preference has no fallback (ADR-081 section 1).
 
 A running task whose newest session (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than
 `STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
@@ -71,9 +72,8 @@ REASONS: dict[str, str] = {
         "<address>`)."
     ),
     "claude_unused": (
-        "The Claude login is stored in a subscription that is only measured, so no session uses it. `agent-platform"
-        " subscriptions list` names its ID; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to"
-        " an organization."
+        "The Claude login is stored in a subscription that is only measured, so no session uses it. `subscription_ids`"
+        " names it; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to an organization."
     ),
     "openai_missing": (
         "Run `agent-platform program login`, or store the token of your ChatGPT login (`agent-platform credentials"
@@ -85,9 +85,8 @@ REASONS: dict[str, str] = {
     ),
     "openai_unreadable": "Store the ChatGPT login again (`agent-platform program login`).",
     "openai_unused": (
-        "The ChatGPT login is stored in a subscription that is only measured, so no session uses it. `agent-platform"
-        " subscriptions list` names its ID; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to"
-        " an organization."
+        "The ChatGPT login is stored in a subscription that is only measured, so no session uses it. `subscription_ids`"
+        " names it; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to an organization."
     ),
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
@@ -346,11 +345,13 @@ def _state(body: dict[str, Any] | None, *, serves: bool) -> str | None:
     return None if serves else UNUSED
 
 
-def _logins(account: Account) -> list[dict[str, str]]:
-    """The findings of the own subscription logins (module docstring), none while one of them works."""
+def _logins(account: Account) -> list[dict[str, Any]]:
+    """The findings of the own subscription logins (module docstring), none while one of them works. An unused one names
+    its records (`subscription_ids`), since `subscriptions list` leaves out one before its first measurement."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     states = {entry.family: MISSING for entry in SUBSCRIPTIONS}
+    unused: dict[str, list[str]] = {entry.family: [] for entry in SUBSCRIPTIONS}
     for record in subscriptions.own_records(account, BY_KIND):
         state = _state(record.login(), serves=record.serves())
         record.clear()
@@ -358,11 +359,19 @@ def _logins(account: Account) -> list[dict[str, str]]:
             return []
         family = BY_KIND[record.kind].family
         states[family] = min(states[family], state, key=STATES.index)
+        if state == UNUSED:
+            unused[family].append(record.id)
     stored = {family: state for family, state in states.items() if state != MISSING}
-    return [finding("credentials", f"{family}_{state}") for family, state in (stored or states).items()]
+    return [
+        {
+            **finding("credentials", f"{family}_{state}"),
+            **({"subscription_ids": sorted(unused[family])} if state == UNUSED else {}),
+        }
+        for family, state in (stored or states).items()
+    ]
 
 
-def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, str]]:
+def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, Any]]:
     """The findings of the model access the user's setting walks; the own records are opened only when it needs
     them."""
     keyed = bool(API_KEY_KINDS & kinds)
