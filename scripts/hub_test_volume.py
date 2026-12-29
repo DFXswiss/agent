@@ -841,8 +841,7 @@ class Seeder:
         lap("children, watchers, work logs, topics, automation rules and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
-        self.community(founder, counts["community_messages"])
-        self.community_mutes(founder, members[: counts["community_mutes"]])
+        self.community(founder, counts["community_messages"], members[: counts["community_mutes"]])
         lap("community")
         return {
             "org": org.id,
@@ -2728,8 +2727,9 @@ class Seeder:
         for part in chunks(bodies, 500):
             self.director.append(*part)
 
-    def community(self, founder: Actor, count: int) -> None:
-        """`count` community messages of the founder over the last 20 days, sealed under the community key.
+    def community(self, founder: Actor, count: int, muted: Sequence[Actor] = ()) -> None:
+        """`count` community messages of the founder over the last 20 days, sealed under the community key, and the
+        members `muted`.
 
         No other member of a lane holds the key (decisions/HOT-21.md; `community_mutes`): the founder creates epoch 1
         with its self-wrap (14-community.md section 4.2, the first member) and holds the key, so it hands the key to
@@ -2766,6 +2766,7 @@ class Seeder:
             with self.pool.connection() as connection, connection.transaction():
                 for at, message in part:
                     community_store.post(connection, user, message, at)
+        self.community_mutes(founder, muted)
 
     def community_mutes(self, founder: Actor, members: Sequence[Actor]) -> None:
         """The members `members` join the community and are muted by the founder, one an hour up to now; they hold no
