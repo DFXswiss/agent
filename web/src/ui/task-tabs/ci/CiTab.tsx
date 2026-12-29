@@ -67,6 +67,16 @@ const RING: Readonly<Record<CiState, RingKind>> = {
 
 type Load = { readonly status: 'loading' | 'ready' | 'failed'; readonly code: string | null };
 
+/** What is known of a run: every one of its events was read and verified (`whole`), they are being read, or they could
+ *  not be read. Only a whole run has a state: a check that is missing may have failed. */
+export type Reading = 'whole' | 'reading' | 'unread';
+
+/** The run and task pages say with this word that a run has no state yet, in place of the state. */
+export function useReadingWord(): (reading: Exclude<Reading, 'whole'>) => string {
+  const { t } = useI18n();
+  return (reading) => t(`ci.run.state.${reading}`);
+}
+
 /** The state of a check with its reason, exit code and test counts (the cell "State" of the card table). */
 function CheckState({ check }: { readonly check: CiCheck }) {
   const { t } = useI18n();
@@ -240,13 +250,15 @@ function FailureTail({ tail, checkId }: { readonly tail: string; readonly checkI
 /** A run with where it stands: `org` for the page of its checks, `tab` the path of the task page that holds the tab. */
 export interface RunItem {
   readonly run: CiRun;
+  readonly reading: Reading;
   readonly org: string;
   readonly tab: string;
 }
 
-function RunView({ run, org, tab, single }: RunItem & { readonly single: boolean }) {
+function RunView({ run, reading, org, tab, single }: RunItem & { readonly single: boolean }) {
   const { t } = useI18n();
-  const state = runState(run);
+  const word = useReadingWord();
+  const state = reading === 'whole' ? runState(run) : reading;
   return (
     <section
       // one run alone is a card of its own, in a list its row has the frame
@@ -259,7 +271,11 @@ function RunView({ run, org, tab, single }: RunItem & { readonly single: boolean
         <span className="min-w-0 font-semibold text-gray-900 [overflow-wrap:anywhere]" data-testid="ci.run.head">
           {t('ci.run.head', { repo: run.repo, number: run.number, sha: run.sha.slice(0, 12) })}
         </span>
-        <StateLabel label={t(`ci.run.state.${state}`)} ring={RING[state]} testId="ci.run.state" />
+        {state === 'reading' || state === 'unread' ? (
+          <StateLabel label={word(state)} tone={state === 'unread' ? 'warn' : 'neutral'} testId="ci.run.state" wrap />
+        ) : (
+          <StateLabel label={t(`ci.run.state.${state}`)} ring={RING[state]} testId="ci.run.state" />
+        )}
         <span className="text-xs text-gray-500">{t('ci.run.queued')}</span>
         <EventTime at={parseTime(run.queued_at)} />
         {!single && (
@@ -339,11 +355,16 @@ export function useCiRuns(orgId: string, taskId: string) {
   if (rows !== null && newest > (rows[0]?.run ?? '') && newest !== begun) setBegun(newest);
   const runs = useMemo(() => {
     const byId = new Map(known.map((run) => [run.run, run]));
-    return (rows ?? []).flatMap(({ run }) => byId.get(run) ?? []);
+    return (rows ?? []).flatMap(({ run: id, whole }) => {
+      const run = byId.get(id);
+      return run === undefined ? [] : [{ run, reading: whole && run.known ? ('whole' as const) : ('unread' as const) }];
+    });
   }, [rows, known]);
   const status = code !== null && !list.paging.failed ? 'failed' : rows === null ? 'loading' : 'ready';
   const load: Load = { status, code };
-  return { load, runs, total: list.total, paging: list.paging, again: list.reload };
+  // the hub names runs and none of those read can be opened here
+  const unreadable = status === 'ready' && runs.length === 0 && (rows!.length > 0 || (list.total ?? 0) > 0);
+  return { load, runs, unreadable, total: list.total, paging: list.paging, again: list.reload };
 }
 
 /** One run of a task by its ID, null while nobody knows it; `id` null: the address names none. */
@@ -352,18 +373,16 @@ export function useCiRun(orgId: string, taskId: string, id: string | null) {
   const [attempt, setAttempt] = useState(0);
   // the outcome of the read of `key`; another key (task, run, attempt) is loading until its read ends
   const key = `${wg ?? ''} ${id ?? ''} ${attempt}`;
-  const [loaded, setLoaded] = useState<Load & { readonly key: string; readonly held: readonly EventEntry[] }>({
-    key: '',
-    status: 'loading',
-    code: null,
-    held: [],
-  });
+  const [loaded, setLoaded] = useState<
+    Load & { readonly key: string; readonly held: readonly EventEntry[]; readonly whole: boolean }
+  >({ key: '', status: 'loading', code: null, held: [], whole: false });
   useEffect(() => {
     if (wg === undefined || id === null) return undefined;
     let shown = true;
     readCiRun(app.tasks, orgId, wg, taskId, id).then(
-      (held) => shown && setLoaded({ key, status: 'ready', code: null, held }),
-      (failure: unknown) => shown && setLoaded({ key, status: 'failed', code: requestErrorCode(failure), held: [] }),
+      ({ entries, whole }) => shown && setLoaded({ key, status: 'ready', code: null, held: entries, whole }),
+      (failure: unknown) =>
+        shown && setLoaded({ key, status: 'failed', code: requestErrorCode(failure), held: [], whole: false }),
     );
     return () => {
       shown = false;
@@ -375,7 +394,10 @@ export function useCiRun(orgId: string, taskId: string, id: string | null) {
     () => ciRuns(current?.held ?? [], live, wg ?? '', taskId).find((found) => found.run === id) ?? null,
     [current, live, wg, taskId, id],
   );
-  return { load, run, again: () => setAttempt((count) => count + 1) };
+  // until the read ended, the run holds only what the live channel and the store happen to have
+  const reading: Reading =
+    load.status === 'loading' ? 'reading' : current?.whole === true && run?.known === true ? 'whole' : 'unread';
+  return { load, run, reading, again: () => setAttempt((count) => count + 1) };
 }
 
 /** What stands in place of the runs: their failed read with "Try again", that they load, or `none`. */
@@ -424,24 +446,25 @@ function TabFrame({ status, children }: { readonly status: Load['status']; reado
 /** The ten newest runs with the hub's number of them all. */
 function NewestRuns({ orgId, taskId, tab }: { readonly orgId: string; readonly taskId: string; readonly tab: string }) {
   const { t } = useI18n();
-  const { load, runs, total, paging, again } = useCiRuns(orgId, taskId);
-  const items = runs.map((run): RunItem => ({ run, org: orgId, tab }));
+  const { load, runs, unreadable, total, paging, again } = useCiRuns(orgId, taskId);
+  const items = runs.map((item): RunItem => ({ ...item, org: orgId, tab }));
   return (
     <TabFrame status={load.status}>
       {items.length > 0 && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
-      {items.length === 0 ? (
-        <CiNothing load={load} again={again} none={t('ci.empty')} />
-      ) : (
-        <Overview
-          total={total}
-          bound={RUNS_COUNTED}
-          more={paging.hasMore}
-          allTo={ciPath(orgId, taskId)}
-          testId="ci.runs.overview"
-        >
+      {/* the link to every run stands also when none of the newest can be opened here: older ones may */}
+      <Overview
+        total={total}
+        bound={RUNS_COUNTED}
+        more={paging.hasMore}
+        allTo={ciPath(orgId, taskId)}
+        testId="ci.runs.overview"
+      >
+        {items.length === 0 ? (
+          <CiNothing load={load} again={again} none={t(unreadable ? 'ci.unreadable' : 'ci.empty')} />
+        ) : (
           <OverviewList items={items} getKey={runKey} Row={RunRow} label={t('ci.title')} testId="ci.runs" />
-        </Overview>
-      )}
+        )}
+      </Overview>
     </TabFrame>
   );
 }
@@ -459,7 +482,7 @@ function OneRun({
   readonly id: string;
 }) {
   const { t } = useI18n();
-  const { load, run, again } = useCiRun(orgId, taskId, id);
+  const { load, run, reading, again } = useCiRun(orgId, taskId, id);
   return (
     <TabFrame status={load.status}>
       <Link to={{ pathname: tab, search: '?tab=ci' }} className={`${LINK} self-start text-sm`} data-testid="ci.all">
@@ -469,7 +492,7 @@ function OneRun({
       {run === null ? (
         <CiNothing load={load} again={again} none={t('ci.run.missing')} />
       ) : (
-        <RunView run={run} org={orgId} tab={tab} single />
+        <RunView run={run} reading={reading} org={orgId} tab={tab} single />
       )}
     </TabFrame>
   );

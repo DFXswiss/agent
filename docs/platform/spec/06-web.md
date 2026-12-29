@@ -4170,6 +4170,9 @@ Until the setting names a task no run can start, and the page says so.
   The verified, decrypted events are what the page shows (`core/ci/checks.ts`); the live channel adds later states, and a run that begins meanwhile has the list read again.
   A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
+  A run shows its state only once every one of its events was read and verified, since a check that is missing may have failed.
+  Until then the page says "Being read…" / "Wird gelesen …" in its place (`data-state="reading"`).
+  After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4182,6 +4185,7 @@ Until the setting names a task no run can start, and the page says so.
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
 - **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
+  The link stands also when none of the ten newest runs can be opened here: older ones may (`ci.unreadable`).
   That page reads ten runs at a time by the hub's cursor while scrolling, in the hub's one order, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
@@ -4190,7 +4194,8 @@ Until the setting names a task no run can start, and the page says so.
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
-  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`).
+  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
+  `ci.checks.reading` (`data-state`: `reading`, `unread`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 

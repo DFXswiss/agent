@@ -203,6 +203,23 @@ describe('ciRuns', () => {
     ]);
   });
 
+  it('knows a run only while every event of it could be read and belongs to it', () => {
+    const known = (value: unknown, options: Parameters<typeof entry>[1] = {}) =>
+      ciRuns([entry(body()), entry(value, options)], [], WG, TASK).find((run) => run.run === RUN)!.known;
+    expect(known(body({ check: 'lint' }))).toBe(true);
+    // an event of another run, task or kind says nothing of this one
+    expect(known(body(), { ref: NEXT, status: 'unverifiable' })).toBe(true);
+    expect(known(null, { task: '0190f000-0000-7000-8000-000000000002' })).toBe(true);
+    // one that did not verify or cannot be opened, a body off the contract, one of another head
+    for (const status of ['unverifiable', 'locked', 'pending']) expect(known(body(), { status })).toBe(false);
+    expect(known({ ...body(), command: 'x' })).toBe(false);
+    expect(known(body({ sha: 'b'.repeat(40) }))).toBe(false);
+    // an event without a readable header names no run
+    const broken = { ...entry(body(), { status: 'unverifiable' }), event: { header: null } } as unknown as EventEntry;
+    const none = { ...entry(body(), { status: 'unverifiable' }), event: null } as unknown as EventEntry;
+    expect(ciRuns([entry(body()), broken, none], [], WG, TASK)[0]!.known).toBe(true);
+  });
+
   it('names the newest run of the same head in every older one (a restarted controller)', () => {
     const store = createStore();
     const third = '0190f000-0000-7000-8000-00000000e003';
@@ -230,6 +247,7 @@ describe('ciRuns', () => {
     const [run] = runsOf(store.getState());
     expect(run!.checks.map((check) => check.check)).toEqual(names.slice(0, CHECKS_MAX));
     expect(run!.checks[0]!.state).toBe('passed');
+    expect(run!.known).toBe(false); // the check left out may have failed
   });
 
   it('never lets a run of another device replace one: both stay', () => {

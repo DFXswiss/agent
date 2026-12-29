@@ -6,7 +6,9 @@
 //   required, no other field); anything else is null and is left out (never rendered);
 // - `ciRuns`: the runs among the events a view holds (`runs.ts` reads them) and those of the store (`selectCiEntries`;
 //   the live channel adds the later ones), each with the latest valid body per check in scope order, newest run first;
-//   a body that names another head than the run's first one is left out (a run is one head); an older run of the
+//   a body that names another head than the run's first one is left out (a run is one head); a run with an event that
+//   is left out, for this reason or because it does not verify or follow the contract, is not `known`: the event may be
+//   the one of a failed check, so the page names no state of the run; an older run of the
 //   same head by the same device (a restarted controller follows the head again under a new run) names the newest
 //   one (`replaced_by`);
 // - `ciFailed` / `runState`: whether a check is red and the state of a whole run (red as soon as one check is red,
@@ -30,6 +32,7 @@ import {
   time,
 } from '../chat/shape';
 import type { TestSummary } from '../chat/testrun';
+import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 
@@ -150,6 +153,8 @@ export interface CiRun {
   readonly queued_at: string;
   /** The latest body of each check, in the order the checks were first reported. */
   readonly checks: readonly CiCheck[];
+  /** Every event of the run that is held could be read (module comment); false: a check may have another state. */
+  readonly known: boolean;
   /**
    * The newest run of the same head by the same device when this one is older: a restarted CI controller follows a
    * head again under a new run and never ends the old one (ADR-691), so only the newest run of a head counts. A run of
@@ -173,6 +178,12 @@ export function runState(run: Pick<CiRun, 'checks'>): RunState {
 /** The checks of one run at most: the limit of `.agent/ci.json` (16-ci-runners.md section 18.1); more are left out. */
 export const CHECKS_MAX = 20;
 
+/** The run a held event names, by its header as received: also of an event that did not verify. */
+function rawRun(entry: EventEntry): unknown {
+  const header = isRecord(entry.event) ? entry.event.header : null;
+  return isRecord(header) ? header.ref : null;
+}
+
 const sameHead = (a: CiCheck, b: Pick<CiRun, 'repo' | 'number' | 'sha'>) =>
   a.repo === b.repo && a.number === b.number && a.sha === b.sha;
 
@@ -187,17 +198,26 @@ export function ciRuns(
   const bySeq = new Map([...held, ...live].map((entry) => [entry.scopeSeq, entry]));
   const entries = [...bySeq.values()].sort((a, b) => a.scopeSeq - b.scopeSeq);
   const runs = new Map<string, { head: CiCheck; author: string; checks: Map<string, CiCheck> }>();
+  const partly = new Set<unknown>();
   for (const entry of entries) {
-    if (entry.status !== 'verified' || entry.header!.kind !== CI_CHECK_KIND || entry.header!.task !== task) continue;
+    if (entry.status !== 'verified') {
+      partly.add(rawRun(entry));
+      continue;
+    }
+    if (entry.header!.kind !== CI_CHECK_KIND || entry.header!.task !== task) continue;
     const ref = entry.header!.ref as string;
+    if (!isUuid7(ref)) continue;
     const body = parseCiCheck(entry.body);
-    if (body === null || !isUuid7(ref)) continue;
+    if (body === null) {
+      partly.add(ref);
+      continue;
+    }
     const known = runs.get(ref);
     if (known === undefined) {
       runs.set(ref, { head: body, author: entry.header!.author as string, checks: new Map([[body.check, body]]) });
     } else if (sameHead(body, known.head) && (known.checks.has(body.check) || known.checks.size < CHECKS_MAX)) {
       known.checks.set(body.check, body);
-    }
+    } else partly.add(ref);
   }
   const sorted = [...runs.entries()]
     .map(([run, { head, author, checks }]) => ({ run, head, author, checks: [...checks.values()] }))
@@ -217,6 +237,7 @@ export function ciRuns(
       sha: head.sha,
       queued_at: head.queued_at,
       checks,
+      known: !partly.has(run),
       replaced_by: first ?? null,
     };
   });

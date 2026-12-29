@@ -13,6 +13,7 @@ import {
   botLogin,
   enabledWorkgroups,
   fetchIdentity,
+  forgetIdentities,
   type GithubIdentity,
   identityName,
   listIdentities,
@@ -31,6 +32,7 @@ import {
 } from '../../../src/core/github/identities';
 import choicesFixture from '../../../../contracts/fixtures/api/github-identities-list.response/valid/choices.json';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { setGithubNotMoved } from '../../../src/core/store/slices/githubIdentities';
 import { putTasks } from '../../../src/core/store/slices/tasks';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { signCert } from '../../../src/core/crypto/agent';
@@ -363,6 +365,31 @@ describe('loadIdentities', () => {
     company(hub, COMPANY);
     await loadIdentities(t.context);
     expect(t.store.getState().githubIdentities.identities[0]!.app).toBeNull();
+  });
+
+  it('is forgotten after a change without a request, together with the answer of a load that began before it', async () => {
+    const { t, hub } = await world();
+    company(hub, COMPANY);
+    await loadIdentities(t.context);
+    const notMoved = { wgs: [t.wg], promoted: true };
+    setGithubNotMoved(t.store, notMoved);
+    const earlier = loadIdentities(t.context);
+    forgetIdentities(t.context);
+    const asked = t.client.of('GET /v1/me/github-identities').length;
+    await earlier;
+    expect(t.store.getState().githubIdentities).toMatchObject({
+      status: 'unknown',
+      identities: [],
+      changes: 1,
+      notMoved,
+    });
+    expect(t.client.of('GET /v1/me/github-identities')).toHaveLength(asked);
+    await loadIdentities(t.context);
+    expect(t.store.getState().githubIdentities).toMatchObject({ status: 'ready', changes: 1 });
+    // before any load there is nothing in flight
+    const fresh = await world();
+    forgetIdentities(fresh.t.context);
+    expect(fresh.t.store.getState().githubIdentities).toMatchObject({ status: 'unknown', changes: 1 });
   });
 });
 
