@@ -26,12 +26,12 @@ from agent_hub.credentials import eligibility
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
-from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, MULTI_AGENT, Switches
 from agent_hub.models import limits
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Capacity, NoPlacement, Placement, choose
 from agent_hub.sessions import child_retry, recovery
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, opening, verdict
 from agent_hub.workgroups.read import device_window, org_devices
 from agent_runner.model import orders
 from tests.platform.hub.device.support import org_device_scene
@@ -39,6 +39,9 @@ from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.scheduler.test_core import NOW, A, B, dev
 from tests.platform.hub.scheduler.test_health import attempt_of, counts, device_actor, other, place
 from tests.platform.hub.tasks.support import Desk
+
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
 
 PROGRAM = combinations.Combination(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
 """The second agent program's subscription."""
@@ -707,11 +710,13 @@ def test_an_own_subscription_that_serves_no_session_bars_nothing(two: Desk, walk
 
 @WALKS
 def test_an_own_subscription_of_an_account_released_for_the_organization_bars_nothing(
-    two: Desk, walk: reach.Walk
+    two: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The rule of a duplicate account (`accounts.own_duplicate`), the same for both agent programs: the own
-    subscription gives way to the released one of the same account, without a setting. A person's released record of
-    the second program counts only once a device opens it; until then the own one serves and bars."""
+    """The rule of a duplicate account (`agent_hub.subscriptions.opening`), the same for both agent programs: the own
+    subscription gives way to the released one of the same account, without a setting, on the devices that open that
+    one. For a person's released record of the second program those are the ones that announced the feature; on the
+    others the own one serves and bars."""
+    _verified(monkeypatch)
     writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
     record = released(two, two.org, walk.own_kind)
     own_record(two, writer, walk.own_kind)
@@ -723,15 +728,57 @@ def test_an_own_subscription_of_an_account_released_for_the_organization_bars_no
         assert offered_to(two, walk) == own_of(walk, writer)
         features(two, PROGRAM_PERSONAL, other_device)
     found = offered_to(two, walk)
-    assert ([item for item, _owner in found.released], found.own) == ([record], None)
-    assert lacking(two, found) == (set() if walk.program is None else {device})
+    assert [item for item, _owner in found.released] == [record]
+    if walk.program is None:
+        assert (found.own, found.given_up) == (None, frozenset())  # it gives way on both devices
+        assert lacking(two, found) == set()
+        return
+    assert (found.own, found.given_up) == (writer, frozenset({other_device}))
+    assert found.served == {device: frozenset(), other_device: frozenset({record})}
+    assert lacking(two, found) == set()
+    # each device is judged by the one that serves there: a refusal of the other one changes nothing
+    refuse(two, record, device, version=1)
+    refuse(two, own_key(walk, writer), other_device)
+    assert lacking(two, offered_to(two, walk)) == set()
+    refuse(two, own_key(walk, writer), device)
+    assert lacking(two, offered_to(two, walk)) == {device}
+
+
+@WALKS
+def test_an_own_subscription_stays_where_no_device_opens_the_credentials_of_the_releasing_member(
+    two: Desk, walk: reach.Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3707: both devices announced the feature, but none opens the key of the member who released the
+    record of the same account, so the own one serves and bars on both, as the access decision walks it."""
+    _verified(monkeypatch)
+    writer, devices = two.scene.writer.id, [two.scene.device.id, two.scene.other_device.id]
+    record = released(two, two.org, walk.own_kind)
+    own_record(two, writer, walk.own_kind)
+    features(two, PROGRAM_PERSONAL, *devices)
+    with two.hub.pool.connection() as connection:
+        for named in (UUID(record), None):
+            accounts.measured(connection, UUID(writer), named, "a" * 64, two.hub.clock(), kind=walk.own_kind)
+    monkeypatch.setattr(opening, "owners_by_device", lambda _connection, _devices, _owners: {})
+    found = offered_to(two, walk)
+    assert found == own_of(walk, writer)
+    assert lacking(two, found) == set()
+
+
+def _verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's verdict verifies every record: the ones of these scenes carry no signature."""
+    monkeypatch.setattr(
+        verdict,
+        "of_records",
+        lambda _connection, records, _platform, **_kinds: {record: verdict.VERIFIED for record, _owner in records},
+    )
 
 
 def test_an_own_login_of_an_account_the_organization_holds_bars_until_a_device_opens_the_further_record(
-    two: Desk,
+    two: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A further record of the organization counts as the duplicate only once a device announced
-    `model.program_records`: before, the own login is all the session has, whatever else the device opens."""
+    """A further record of the organization counts as the duplicate only on a device that announced
+    `model.program_records`: elsewhere the own login is all the session has, whatever else the device opens."""
+    _verified(monkeypatch)
     writer, devices = two.scene.writer.id, [two.scene.device.id, two.scene.other_device.id]
     holds_key(two, two.org, *devices)
     record = program_record(two, two.org, "org", primary=False)
@@ -744,7 +791,11 @@ def test_an_own_login_of_an_account_the_organization_holds_bars_until_a_device_o
     assert offered_to(two, SECOND) == own_of(SECOND, writer)
     features(two, PROGRAM_RECORDS, devices[1])
     found = offered_to(two, SECOND)
-    assert ([item for item, _owner in found.released], found.own) == ([record], None)
+    assert ([item for item, _owner in found.released], found.own) == ([record], writer)
+    assert found.given_up == {devices[1]}
+    features(two, PROGRAM_RECORDS, devices[0])
+    found = offered_to(two, SECOND)
+    assert ([item for item, _owner in found.released], found.own, found.given_up) == ([record], None, frozenset())
 
 
 @WALKS
@@ -926,6 +977,81 @@ def test_the_reach_is_judged_alike_for_both_programs_in_every_organization(
     assert judged() == ([True, True], device)
 
 
+@WALKS
+def test_a_required_model_is_asked_of_the_catalog_of_the_first_program_alone(bound: Desk, walk: reach.Walk) -> None:
+    """The rule of the decision (`access.Reader.serves`): a model a person chose that the catalog does not allow on a
+    subscription is served by none, so no device is left out for one; a role model the hub chose is a preference and
+    changes nothing. The catalog names no model of the second program and bars none of its subscriptions."""
+    writer, catalog = bound.scene.writer.id, bound.hub.config.model_catalog
+    model = next(name for name in catalog.allowed["platform"] if name not in catalog.allowed["subscription"])
+    by_default(bound, walk)
+    own_record(bound, writer, walk.own_kind)
+    task, _session = bound.started()
+    refuse(bound, own_key(walk, writer), bound.scene.device.id)
+
+    def judged() -> list[bool]:
+        with bound.hub.pool.connection() as connection:
+            found = load.with_reach(connection, both_devices(bound), bound.wg, writer, task=task, now=bound.hub.clock())
+        return [item.reaches for item in found]
+
+    assert judged() == [False, True]
+    chosen = "UPDATE hub.task SET model_id = %s, model_by_role = %s WHERE id = %s"
+    bound.execute(chosen, model, True, task)
+    assert judged() == [False, True]
+    bound.execute(chosen, model, False, task)
+    assert judged() == ([True, True] if walk.program is None else [False, True])
+
+
+def test_an_own_api_key_bars_whatever_model_it_serves(two: Desk) -> None:
+    """The owner of an own access belongs to `own` even when the required model needs another one (`access.walk`): a key
+    whose catalog does not allow the model opens nothing for the session and still bars the organization's
+    subscriptions until it may cross. Where only the key serves the model, the subscriptions open nothing."""
+    writer = two.scene.writer.id
+    subscribed = reach.Walk(reach.AUTO, allowed=frozenset({reach.SUBSCRIPTION}))
+    keyed = reach.Walk(reach.AUTO, allowed=frozenset({reach.API_KEY}))
+    record = released(two, two.org)
+    assert [item for item, _owner in offered_to(two, subscribed).released] == [record]
+    assert offered_to(two, keyed) == reach.Subscriptions((), None)
+    own_record(two, writer, reach.OWN_API_KEY)
+    assert offered_to(two, subscribed) == reach.Subscriptions((), None)
+    assert offered_to(two, keyed) == reach.Subscriptions((), None, writer)
+    crossing(two)
+    allowed = offered_to(two, subscribed)
+    assert ([item for item, _owner in allowed.released], allowed.api_key) == ([record], None)
+    assert offered_to(two, keyed) == reach.Subscriptions((), None, writer)
+    assert [walk.reaches() for walk in (subscribed, keyed, replace(keyed, allowed=frozenset()))] == [True, True, False]
+
+
+@pytest.mark.parametrize(
+    ("family", "setting", "expected"),
+    [
+        ("claude", "auto", reach.Walk(reach.AUTO)),
+        ("claude", "platform", reach.Walk(reach.AUTO)),
+        ("openrouter", "auto", reach.Walk(reach.PLATFORM, allowed=frozenset())),
+        ("openrouter", "subscription", reach.Walk(reach.PLATFORM, allowed=frozenset())),
+    ],
+)
+def test_a_bound_session_walks_the_steps_of_its_family_alone(
+    bound: Desk, family: str, setting: str, expected: reach.Walk
+) -> None:
+    """The steps the decision walks for a session bound to a provider family (`access.plan`), whatever its owner prefers
+    now: one bound to DFX access needs no subscription. Without a pin, so the owner's setting is the preference."""
+    writer = bound.scene.writer.id
+    task, session = bound.started()
+    bound.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, locale, updated_at) VALUES (%s, %s, 'en', %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access",
+        writer, setting, bound.hub.clock(),
+    )  # fmt: skip
+    bound.execute("UPDATE hub.session SET bound_family = %s, bound_model_id = NULL WHERE id = %s", family, session)
+    settings.bind(replace(bound.hub.config, features=Switches("local", frozenset(FEATURES) - {MULTI_AGENT})))
+    with bound.hub.pool.connection() as connection:
+        found = reach.walked(connection, task, writer, session)
+        assert reach.walked(connection, task, writer) == reach.Walk(setting)
+    assert found == expected
+    assert found.reaches() is (family == "claude")
+
+
 def test_a_further_record_of_the_second_program_counts_only_where_the_runner_opens_it(two: Desk) -> None:
     """The decision walks an organization's further records of the second program only on a device whose runner
     announced `model.program_records` (`Facts.takes_further`), its primary one on every device: so does the
@@ -957,6 +1083,8 @@ def test_a_session_with_its_own_combination_is_judged_by_it(
     writer, device, other_device = bound.scene.writer.id, bound.scene.device.id, bound.scene.other_device.id
     for item in (FIRST, SECOND):
         own_record(bound, writer, item.own_kind)
+    assert PROGRAM.runtime_feature is not None
+    features(bound, PROGRAM.runtime_feature, device, other_device)
     bound.offline(bound.scene.device)
     bound.offline(bound.scene.other_device)
     task, session = bound.started()

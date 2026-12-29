@@ -3,7 +3,7 @@
 // its newest proposal and the approval as the hub counted it, read when the page opens and on "Read again"; the overview
 // (`useReleaseOverview`); and the gesture with its delivery. A signed approval the hub has not taken yet, the keys passed
 // over and the checks the person confirmed live in the memory of the page alone, never in the address.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { findTarget } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
@@ -48,6 +48,7 @@ import { RequestError, requestErrorCode } from '../../core/requests/client';
 import { useFreshReload } from '../hooks/useFreshReload';
 import { useStore } from '../hooks/useStore';
 import { useOwnAccount } from '../personacts/useOwnAccount';
+import { useProof } from '../personacts/useProof';
 import { useAppEnv } from '../shell/context';
 import { useCanary } from './CanaryStep';
 import { type ReleaseRead, useReleaseGrant } from './ReleaseCard';
@@ -131,7 +132,12 @@ export function useReleaseRight(
   number: number,
   on: boolean,
   own: boolean,
-): ReleaseRead & { readonly held: boolean | null; readonly rights: Rights } {
+): ReleaseRead & {
+  readonly held: boolean | null;
+  readonly rights: Rights;
+  /** GitHub did not confirm the connected account as the person's, so the rollout stays closed to them. */
+  readonly unproven: boolean;
+} {
   const { app } = useAppEnv();
   const grant = useReleaseGrant(wg, on);
   // a failed read of the grant is said as such
@@ -143,6 +149,7 @@ export function useReleaseRight(
     readonly merges: boolean;
     readonly code: string | null;
     readonly waits?: boolean;
+    readonly unproven?: boolean;
   } | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -153,7 +160,8 @@ export function useReleaseRight(
         const refusal = overview.own === null ? 'none' : overview.own.refusal;
         const held = refusal === null || refusal === 'request_ordered';
         const waits = refusal !== null && WAITING.includes(refusal);
-        if (live) setFound({ held, merges: overview.own?.act === 'merge', code: null, waits });
+        const unproven = refusal === 'account_unconfirmed';
+        if (live) setFound({ held, merges: overview.own?.act === 'merge', code: null, waits, unproven });
       },
       (error: unknown) => {
         // a failed read ends no wait: the next one may answer
@@ -177,10 +185,14 @@ export function useReleaseRight(
     setRound((before) => before + 1);
     again();
   }, [again]);
+  // the rollout of a release merged on GitHub takes an account GitHub confirmed (ADR-3819); without one the person
+  // connected themselves there is nothing to ask GitHub
+  const place = useMemo(() => ({ wg }), [wg]);
   const connected = account?.connected === true;
-  if (!asks) return { ...grant, rights: { granted: grant.held === true, connected }, reload };
+  const unproven = useProof(asks && connected && found?.unproven === true, place, reload);
+  if (!asks) return { ...grant, rights: { granted: grant.held === true, connected }, unproven, reload };
   const held = found?.held === true && found.merges ? (account?.connected ?? null) : (found?.held ?? null);
-  return { held, code: found?.code ?? null, rights: { granted: false, connected }, reload };
+  return { held, code: found?.code ?? null, rights: { granted: false, connected }, unproven, reload };
 }
 
 /** What the page knows of the request it offers. */

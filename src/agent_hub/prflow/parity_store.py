@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple, cast
@@ -66,7 +66,7 @@ ACTION = "pr.parity"
 BEGUN = "begun"
 COMPARED = "compared"
 FAILED = "failed"
-RULES = 3
+RULES = 6
 """The number of the rules a day is compared by, higher with every change that can change a result: a day of the last
 `BACK` days with a lower number, or none, is compared again."""
 INTERVAL_SECONDS = 900.0
@@ -205,18 +205,29 @@ index `core_pull_task_task`: each with the time of its first link, its repositor
 task that ever had the mode, by the index `core_pull_task_pull`. Until then the task drove it alone; from
 then on `coordinator.store.SOLE` chose one of them by what no row keeps (the responsible task, the mode, a hand-back, a
 closed task as they were then), so nobody takes today's answer for that time."""
-HOLDERS = (
-    "SELECT p.number, p.head_sha, NULL::timestamptz, true FROM hub.core_pull p WHERE p.repo_id = %s"
-    " AND p.number = ANY(%s::integer[]) AND p.head_sha = ANY(%s::text[])"
-    " UNION SELECT c.number, v.sha, c.at, v.came FROM hub.core_pull_change c"
-    " CROSS JOIN LATERAL (VALUES (c.from_value, false), (c.to_value, true)) v (sha, came) WHERE c.repo_id = %s"
-    " AND c.number = ANY(%s::integer[]) AND c.kind = 'head' AND v.sha = ANY(%s::text[]) LIMIT %s"
+NEWEST_HEADS = (
+    "SELECT p.number, p.head_sha, CASE WHEN p.state <> 'open' THEN p.closed_at END,"
+    " (SELECT max(c.at) FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    "   AND c.kind = 'reopened') FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = ANY(%s::integer[]) LIMIT %s"
 )
-"""Which of the pull requests of the task had one of the heads, now (without a time) or by a kept change of theirs to it
-(true) or away from it (false) at its time, by the key of the repository and number and the index
-`core_pull_change_head`: a row of the coordinator without a number names a head alone, and only one of those that had it
-then can be meant (`parity_waits._owner`). Asked for each repository in which the task has one, since no row names the
-repository."""
+"""The head each of the pull requests of the task has now, when it was closed or merged, where it is, and when it was
+reopened last, by the key of the repository and number and one probe of the index `core_pull_change_cycle` each: a
+row of the coordinator that tells of a close without a number is of one that was closed by then
+(`parity_waits._Whose`)."""
+HOLDERS = (
+    "SELECT c.number, c.at, c.id, c.from_value, c.to_value"
+    " FROM unnest(%s::integer[], %s::timestamptz[], %s::uuid[]) n (number, at, id) CROSS JOIN LATERAL"
+    " (SELECT k.number, k.at, k.id, k.from_value, k.to_value FROM hub.core_pull_change k WHERE k.repo_id = %s"
+    " AND k.number = n.number AND k.kind = 'head' AND (k.at, k.id) > (n.at, n.id) ORDER BY k.at, k.id LIMIT %s) c"
+    " LIMIT %s"
+)
+"""A page of the changes of the head of the pull requests of the task, for each those after a position of its own, by
+the index `core_pull_change_head`: a row of the coordinator without a number names a head alone, and only one of those
+that had it then can be meant (`parity_waits._Whose`). Read for each repository in which the task has one, since no row
+names the repository. No condition stands behind the index, so a page never reads more changes than it returns, whether
+one of them is of a head in question or not (`_beside`)."""
+MOVES = 10 * ROWS
+"""The most changes of the head the comparison reads of the pull requests of a task."""
 FIXES = (
     "SELECT f.head_sha, f.ordered_at FROM hub.pr_fix f WHERE f.pull_id = %s AND f.text IS NOT NULL"
     " ORDER BY f.ordered_at LIMIT %s"
@@ -257,8 +268,8 @@ MERGED = (
     " AND m.state = 'merged' LIMIT %s"
 )
 STATEMENTS = (
-    REPOS, EARLIER, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, STOPS, LINKS, HOLDERS, FIXES,
-    MIRRORED, UNSETTLED, RUNS, OTHERS, MERGED, *parity_led.STATEMENTS,
+    REPOS, EARLIER, OPEN, ENDED, PULL, INTENTS, STATUSES, CHANGES, REVIEWS, TASKS, JOBS, STOPS, LINKS, NEWEST_HEADS,
+    HOLDERS, FIXES, MIRRORED, UNSETTLED, RUNS, OTHERS, MERGED, *parity_led.STATEMENTS,
 )  # fmt: skip
 """Every statement of the comparison; `tests/platform/hub/prflow/test_parity_timing.py` times each."""
 
@@ -449,8 +460,14 @@ def _driven(
     linked = min((link[1] for link in links if (link[2], link[0]) == pull), default=None)
     if linked is None:
         return parity_waits.Drive()
-    newest = [(int(link[0]), link[1], link[3]) for link in links]
-    beside, times = _beside(connection, pull, links, heads) if len(links) > 1 else ({}, {})
+    # of the only one every row is that names no other number
+    beside, times, closes = _beside(connection, pull, links if len(links) > 1 else ())
+    newest = [
+        parity_waits.Link(
+            int(number), at, rival, *closes.get((repo, int(number)), (None, None)), own=(repo, number) == pull
+        )
+        for number, at, repo, rival in links
+    ]
     begin = max(since, linked) - parity_waits.PASS
     stops = [parity_waits.Row(row[0], parity_waits.OFF) for row in connection.execute(STOPS, (task, ROWS, task))]
     rows: list[Any] = []
@@ -469,34 +486,67 @@ def _driven(
             kept.sort(key=lambda row: row.at)
             whole = whole or linked >= since
             drive = parity_waits.Drive.of(
-                kept, pull[1], heads, newest, whole=whole, led=led, beside=beside, times=times
+                kept, pull[1], heads, newest, whole=whole, led=led, beside=beside, times=times, since=linked
             )
             ends = whole or drive.at(begin) is not None or before > BEFORE_PAGES
     return drive
 
 
+Ends = dict[tuple[UUID, int], tuple[datetime | None, datetime | None]]
+"""When a pull request was closed for good, and when it was reopened last (`parity_waits.Link`)."""
+
+
 def _beside(
-    connection: Any, pull: tuple[UUID, int], links: Iterable[Sequence[Any]], heads: Iterable[str]
-) -> tuple[dict[str, set[int]], dict[tuple[str, int | None], list[parity_waits.Time]]]:
-    """The other pull requests of the task that had each of the `heads` of `pull`, and when each did, it itself under
-    None (`parity_waits.Drive.of`)."""
+    connection: Any, pull: tuple[UUID, int], links: Iterable[Sequence[Any]]
+) -> tuple[dict[str, set[int]], dict[tuple[str, int | None], list[parity_waits.Time]], Ends]:
+    """The other pull requests of the task than `pull` that had each head, and when each did, it itself under None
+    (`parity_waits.Drive.of`), and when each of all was closed and reopened. Every head of theirs counts, also one
+    `pull` never had: whose the row before was says which of them the task still drives. `TooMany` where their heads
+    changed more than `MOVES` times."""
     beside: dict[str, set[int]] = {}
     times: dict[tuple[str, int | None], list[parity_waits.Time]] = {}
-    numbers: dict[UUID, list[int]] = {}
+    ends: Ends = {}
+    numbers: dict[UUID, set[int]] = {}
     for number, _, repo, _ in links:
-        numbers.setdefault(repo, []).append(int(number))
+        numbers.setdefault(repo, set()).add(int(number))
+    count = 0
     for repo, every in numbers.items():
         for start in range(0, len(every), PLACES):
-            of = (repo, sorted(every)[start : start + PLACES], sorted(heads))
-            moves: dict[tuple[int, str], list[tuple[datetime | None, bool]]] = {}
-            for number, sha, at, came in _all(connection, HOLDERS, (*of, *of)):
-                moves.setdefault((int(number), str(sha)), []).append((at, bool(came)))
+            part = sorted(every)[start : start + PLACES]
+            moves: dict[tuple[int, str], set[tuple[datetime | None, bool]]] = {}
+            for number, sha, ended, reopened in _all(connection, NEWEST_HEADS, (repo, part)):
+                moves[int(number), str(sha)] = {(None, True)}
+                ends[repo, int(number)] = ended, reopened
+            for number, at, old, new in _moves(connection, repo, part, MOVES - count):
+                count += 1
+                for sha, came in ((old, False), (new, True)):
+                    if sha is not None:
+                        moves.setdefault((number, str(sha)), set()).add((at, came))
             for (number, sha), kept in moves.items():
                 own = (repo, number) == pull
                 times.setdefault((sha, None if own else number), []).extend(parity_waits.times_at(kept))
                 if not own:
                     beside.setdefault(sha, set()).add(number)
-    return beside, times
+    return beside, times, ends
+
+
+def _moves(
+    connection: Any, repo: UUID, numbers: Iterable[int], most: int
+) -> Iterator[tuple[int, datetime, str | None, str | None]]:
+    """Every change of the head of the pull requests, page by page (`HOLDERS`); `TooMany` where there are more than
+    `most`."""
+    after = {number: (parity.EVER, UUID(int=0)) for number in numbers}
+    whole = False
+    while not whole:
+        ats, idents = zip(*after.values(), strict=True)
+        page = connection.execute(HOLDERS, ([*after], [*ats], [*idents], repo, ROWS, ROWS)).fetchall()
+        most -= len(page)
+        if most < 0:
+            raise TooMany
+        for number, at, ident, old, new in page:
+            after[int(number)] = max(after[int(number)], (at, ident))
+            yield int(number), at, old, new
+        whole = len(page) < ROWS
 
 
 def read(

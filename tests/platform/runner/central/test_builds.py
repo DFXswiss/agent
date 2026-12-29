@@ -289,6 +289,8 @@ def _image(tmp_path: Path) -> tuple[int, str]:
 def test_publish(tmp_path: Path) -> None:
     reads, registry = Reads(), Registry()
     found = steps(tmp_path, reads, registry)
+    assert run(found, order("publish", state="upload")) == ("error", "image_missing")  # the spool dropped the build
+    found.spool.head(BUILD_ID).write_bytes(b"head")
     assert run(found, order("publish", state="upload")) == (builds.WAITING, None)  # still uploading
     assert run(found, order("publish", state="publish")) == ("error", "image_missing")
     size, sha = _image(tmp_path)
@@ -392,6 +394,7 @@ def test_a_pass_during_the_upload_waits_for_the_last_part(tmp_path: Path) -> Non
     """A pass while the archive is still arriving finds only its part file: it waits and reports nothing."""
     found = steps(tmp_path, Reads(), Registry())
     spool = builds.Spool(tmp_path)
+    spool.head(BUILD_ID).write_bytes(b"head")
 
     def arriving() -> Iterator[bytes]:
         yield b"ab"

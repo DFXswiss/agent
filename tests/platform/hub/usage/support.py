@@ -17,7 +17,9 @@ from typing import Any
 import httpx
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.subscription_kinds import BY_KIND
 from agent_hub.subscriptions import jobs
+from agent_hub.subscriptions.reported import by_owner
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -86,6 +88,17 @@ class Meter:
 
     def usage(self, session: str, device: Actor | None = None, **delta: int) -> tuple[str, str | None]:
         return self.status("usage", usage_body(session, **delta), device)
+
+    @property
+    def family(self) -> str | None:
+        """The family a reading and a limit key of an own subscription of `kind` name; none for the kind whose reading
+        is kept with its owner."""
+        return None if by_owner(self.kind, True) else BY_KIND[self.kind].family
+
+    @property
+    def named(self) -> Json:
+        """`family` as a field of a `quota` item, nothing where the item names none."""
+        return {} if self.family is None else {"family": self.family}
 
     def quota_body(self, owner: str, *windows: Json, fetched: str | None = None) -> Json:
         return {"owner_id": owner, "windows": list(windows), "fetched_at": fetched or self.outbox.now(-1)}

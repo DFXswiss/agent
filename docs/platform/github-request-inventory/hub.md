@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-116 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-117 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -108,6 +108,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
 - Amended on 2026-12-26: #2810 adds one caller to E2, the job `workflowruns.send` (`agent_hub.workflowruns.sender.Sender`, role `coordinator`, operations `actions.dispatch` and `actions.runs`).
   It sends H-111 or H-112 once per request a user's agent stored (contracts/changes/WORKFLOW-RUNS.md), at most `LIMIT` 20 per pass every 5 s, and reads nothing at GitHub; no new exit.
+- Amended on 2026-12-28: with #3800 the job `workflowruns.send` also re-runs a run in a repository the hub does not coordinate, by H-112 and with no further request; it reads nothing there.
 - Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
   For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
   The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
@@ -273,7 +274,7 @@ One row per distinct call site: one endpoint in one function.
 | H-103 | src/agent_hub/automerge/rules/migrations.py | `_released` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
 | H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 5 per head; within the shared budget (note 11) | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
 | H-105 | src/agent_hub/pulls/review_carry.py | `Reads.parents`, `Reads.only_lists` | REST | `GET …/git/commits/{sha}`; with one parent also `GET …/commits/{sha}` | Comparison of a new head with the reviewed one (ADR-2930), pass `pulls.read` | ≤ 2 per commit since, ≤ `MAX_STEPS` 20 commits | Reader, core bucket (note 1) | Parents and files of the branch's commits | Per commit, immutable |
-| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare`, `Reads.removed` | REST | `GET …/compare/{base branch or commit}...{sha}` | The same comparison | Four per merge, one per CSV commit or Markdown file the base dropped, one without a merge | Reader, core bucket (note 1) | Merge bases, own patches | Per merge, immutable |
+| H-106 | src/agent_hub/pulls/review_carry.py | `Reads.compare`, `Reads.removed` | REST | `GET …/compare/{base branch or commit}...{sha}` | The same comparison | Four per merge, one per CSV commit or Markdown file the base dropped, one without a merge, one per proven head | Reader, core bucket (note 1) | Merge bases, own patches | Per merge, immutable |
 | H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text`, `Reads._blob` | REST | `GET …/contents/{path}?ref={sha}`; over 1 MB also `GET …/git/blobs/{sha}` | The same comparison, for a file whose text decides, never a CSV file | ≤ 6 per file, twice over 1 MB; one per `.gitattributes` text | Reader, core bucket (note 1) | Whether a change has one place or a conflict | Per commit, immutable |
 | H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at the commits of a merge or a CSV commit | The same comparison | One per 50 files (`FILES_PER_QUERY`) of each, and per 50 `.gitattributes` of a merge | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
@@ -284,6 +285,7 @@ One row per distinct call site: one endpoint in one function.
 | H-114 | src/agent_hub/measuring/sources.py | `SourceReader.link` | REST | `GET /repos/{o}/{r}/tarball/{sha}`, redirect not followed | `measuring.source` 5 s, a VM that waits (#3205) | Once per repository and group of waiting VMs | DFX Agent App `measuring.source` | The download links the VM gets | Seconds: a link ends after minutes |
 | H-115 | src/agent_hub/automerge/hubfacts.py | `AppRead.merge_settings` | GraphQL | `repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }` | Facts build, only when H-52 names no merge setting (a token without contents write, #3336) | Once per repository and `standing.STANDS_S` 300 s | Reader, graphql bucket | Fact `merge_methods` | Hours |
 | H-116 | src/agent_hub/personacts/rights.py | `read` | REST | `GET /repos/{o}/{r}/collaborators?per_page=100&page=` | `personacts.rights` 120 s, named accounts only (ADR-3726) | Once per repository × pages ≤ `PAGES` 10, ≤ `REPOS_PER_PASS` 50 repositories per pass | Reader, core bucket, 304 free (note 1) | The role of each named account (`hub.github_right`) | ≤ `MAX_AGE` 15 min |
+| H-117 | src/agent_hub/personacts/outside.py | `read` | REST, GraphQL | `GET …/pulls/{n}`, the list of H-116, the merge methods (`hubfacts.merge_methods`) | `personacts.pulls` 3 s, only named pull requests (ADR-3819, note 25) | Per named read or write (note 25), ≤ `PER_PASS` 10 per pass | Reader, core bucket | The facts, the methods and the role (`hub.person_pull`) | ≤ `MAX_AGE` 15 min |
 
 Notes:
 
@@ -334,7 +336,7 @@ Notes:
    A commit the mirror holds only a workflow run of is always asked at GitHub.
    Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
-   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of `DFXswiss/agent`, which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
+   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of a repository whose merge rule asks for it (`verified_rows`), which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
    Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
    Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
@@ -352,6 +354,10 @@ Notes:
 10. The writer identity is the DFX Agent App with the operations `merge.read`, `merge` and `merge.workflows` through `HubTokens`, or the reader App's own installation with `writer=yes`.
     H-64 and H-65 ask for WRITE (operation `merge`) for a head whose kept facts rule out a change below `.github/workflows/`, whatever the merge method, and for WORKFLOWS (operation `merge.workflows`) first for every other head (fact `changes_workflows`, `executor.scoped`, `github_writer._chosen`, ADR-1759 section 3).
     Only when GitHub refuses a call with WRITE and names the missing permission `workflows` does H-64 or H-65 go exactly once more with WORKFLOWS, at the same pinned head (`github_writer._again`); an unclear answer never does.
+    Only GitHub's `message` as a string counts, and only with GitHub's wording of that refusal, both parts with word boundaries (`github_writer.workflows_refusal`).
+    An error of H-65 naming `workflows` is GitHub's definite refusal and is followed by no H-63; only another error of H-65 is read once, so H-63 goes at most twice per attempt.
+    The token of the write with WORKFLOWS is asked where it is sent, also again after a `401`; a lasting refusal of it there ends the request `refused` with `workflows_permission_missing`, and nothing is sent.
+    A new grant of `workflows` adds no request: the job `dfx_app.verify` takes it from the verification it keeps, and auto-merge then orders only its own refused links again, each with the usual H-64 or H-65 (`automerge.granted`).
     H-66 changes no file and always asks for WRITE.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
@@ -441,6 +447,7 @@ Notes:
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `release/jobs.py` | 30 s, 20 s | H-61 |
 | `PULLS_PER_PASS`, `MAX_AGE` | `release/facts.py` | 20, 180 s | H-61 |
 | `RIGHTS_SECONDS`, `REPOS_PER_PASS`, `PAGES`, `MAX_AGE` | `personacts/jobs.py`, `personacts/rights.py` | 120 s, 50, 10, 15 min | H-116 |
+| `PULLS_SECONDS`, `PER_PASS`, `AGAIN` | `personacts/jobs.py`, `personacts/outside.py` | 3 s, 10, 10 s | H-117 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-75 to H-77, H-82 (note 11) |
@@ -546,8 +553,9 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |
-| H-62, H-63 | 60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt |
-| H-64 to H-66 | One per merge request (≤ 3 attempts) |
+| H-62, H-63 | 60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt (H-63 at most 2 of them, note 10) |
+| H-64, H-65 | ≤ 3 attempts per merge request × ≤ 2 each: the write and one more after a refusal naming `workflows` (note 10) |
+| H-66 | One per stopped enqueued request |
 | H-71, H-73, H-75 to H-77, H-82 | One per intent, workflow file or run; ≤ 100 intents per pass of 30 s (note 11) |
 | H-72, H-74, H-78 to H-81 | 0 (removed by #2801) |
 | H-83 to H-92 | One per call of the named legacy route |
@@ -562,6 +570,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-114 | ≤ 1 per measuring VM and repository it needs |
 | H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
 | H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
+| H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 
 Notes to the formulas:
 
@@ -578,6 +587,11 @@ Notes to the formulas:
 
 24. H-115 is one request per `standing.STANDS_S` 300 s in a steady hour.
     More are sent when builds that find no kept answer ask at once, after a failed read, which is not kept, after a delivery of `standing.EVENTS` and after a restart.
+25. H-117 reads only pull requests that a person with a proven account named (ADR-3819).
+    It reads once per named read, once per write whose read is over 30 s old, and again while GitHub computes.
+    Each read brings the pages of H-116 and the merge methods with it.
+    The repository's settings and the rules of the base are judged apart from the same answers, so no request is sent twice for it.
+    A read GitHub does not answer is made once more at once, but not after a throttle.
 
 ### Figures in the repository
 
@@ -773,6 +787,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-114 | `c-key` | No delivery carries a link, which ends after minutes | Once per VM; a gap of E-93 until the owner decides | - |
 | H-115 | `b` | The repository object of every payload | A field of the anchor reconciliation's repository query | S8 |
 | H-116 | `b` | `member`, `team`, `membership`, `organization` | The list every 120 seconds and no read at a membership event, as the deliveries name no role in a repository | - |
+| H-117 | `none` | The repository is outside the kept ones; a person asks for one pull request | Unchanged: one read per name | - |
 
 Notes to the verdicts:
 

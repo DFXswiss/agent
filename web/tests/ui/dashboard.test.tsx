@@ -373,6 +373,32 @@ describe('task dashboard', () => {
     },
   );
 
+  it('shows on the tiles of the start page no number of the organization before while the next one is read', async () => {
+    const { t, beta } = await world();
+    const states = (waiting: number) => ({
+      ...counts(waiting, 0, 0),
+      by_work_state: { merge: 0, waiting, working: 0, noagent: 0, done: 0 },
+      done_today: 0,
+    });
+    const open: ((value: unknown) => void)[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => states(5));
+    t.client.on(`GET /v1/orgs/${beta.org}/tasks/counts`, () => new Promise((resolve) => open.push(resolve)));
+    t.client.on('GET /v1/me/open-steps', () => ({ items: [], next_before: null, total: 0 }));
+    const router = mount(t, `/o/${t.org}`);
+    const tiles = ['home.org-card.tile.waiting', 'home.card.waiting', 'home.card.mine'];
+    const shown = () => tiles.map((id) => screen.getByTestId(id).getAttribute('data-count'));
+    await waitFor(() => expect(shown()).toEqual(['5', '5', '5']));
+    await act(() => router.navigate(`/o/${beta.org}`));
+    // the links are the second organization's already, so its numbers are not the first one's: a dash until it answers
+    for (const id of tiles) {
+      expect(screen.getByTestId(id).getAttribute('href')).toContain(`org=${beta.org}`);
+      expect(screen.getByTestId(id)).toHaveTextContent('–');
+    }
+    await waitFor(() => expect(open).toHaveLength(3));
+    act(() => open.forEach((resolve) => resolve(states(1))));
+    await waitFor(() => expect(shown()).toEqual(['1', '1', '1']));
+  });
+
   it("names the workgroup column's choices as the select above: the organization first, workgroups alike", async () => {
     const { t } = await world({ betaWg: 'Default' });
     mount(t);

@@ -351,7 +351,7 @@ class Pulls:
             " true, %s, %s, %s FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT"
             " (repo_id, number) DO UPDATE SET head_sha = excluded.head_sha, facts = excluded.facts,"
             " merge_sha = excluded.merge_sha, built_at = excluded.built_at",
-            Jsonb({"head_at": now.isoformat(), **facts}),
+            Jsonb({"head_at": now.isoformat(), "heavy_rows": "success", **facts}),
             merge_sha,
             now,
             now,

@@ -413,6 +413,20 @@ describe('changes', () => {
     expect(hub.puts.at(-1)!.body.use).toEqual(stored);
   });
 
+  it('keeps the own sessions of a use beside its organizations', async () => {
+    const { t, hub } = await world();
+    const me = t.me.id;
+    await hub.add(A, body({ use: orgs(ORG, me) }));
+    // the user is no organization: no address is asked for it
+    const both = held(orgs(ORG, OTHER, me), t.org);
+    expect(await setSubscriptionUse(t.context, A, orgs(ORG, me), both)).toEqual(both);
+    expect(hub.puts.at(-1)!.body).toMatchObject({ addresses: [{ org_id: t.org }] });
+    expect(hub.puts.at(-1)!.body.use).toEqual(both);
+    await labelSubscription(t.context, A, { name: 'Kept' });
+    expect(hub.puts.at(-1)!.body.use).toEqual(both);
+    expect(await setSubscriptionUse(t.context, A, both, null)).toEqual(NOBODY);
+  });
+
   it.each([
     { what: 'an organization', now: orgs(ORG, OTHER) },
     { what: 'the pool', now: { pool: true, orgs: [ORG] } },
@@ -528,6 +542,73 @@ describe('changes', () => {
     expect((await hub.opened(A)).name).toBe('Team');
   });
 
+  it.each(KINDS)('of the $kind of the own sessions are written by its kind, and it stays theirs', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({ name: 'Old' }), { kind, primary: true });
+    await labelSubscription(t.context, A, { name: 'New', note: 'for reviews' });
+    const box = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
+    const mailbox = { ...box, email: 'box@example.com' };
+    await changeSubscription(t.context, A, (found) => void (found.mailbox = mailbox));
+    expect(await hub.opened(A)).toEqual({ ...one.login({ name: 'New', note: 'for reviews' }), mailbox });
+    // the owner's words are no new login, and the hub, which cannot open the record, is told so
+    expect(hub.puts.map(({ body: sent }) => [sent.same_login, sent.address, 'use' in sent])).toEqual([
+      [true, undefined, false],
+      [true, undefined, false],
+    ]);
+    // a logout is one, and names the account again
+    await logoutSubscription(t.context, A);
+    expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', note: 'for reviews', mailbox });
+    expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
+    expect(hub.puts.at(-1)!.body.address).toBeDefined();
+    expect(hub.rows.get(A)!.primary).toBe(true);
+    const writes = t.client.calls.filter(({ method }) => method === 'PUT').map(({ target }) => target);
+    expect(new Set(writes)).toEqual(new Set([`/v1/me/credentials/${kind}`]));
+  });
+
+  it.each(KINDS)('of the $kind of the own sessions get a first name once every device knows it', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({}), { kind, primary: true });
+    const row = { device_id: t.device.id, kind: 'platform', org_id: t.org, wg_ids: [t.wg], online: false };
+    const listed = (features?: string[]) =>
+      t.client.on('GET /v1/me/devices', () => ({
+        devices: [{ ...row, last_seen_at: null, can: [], ...(features && { features }) }],
+      }));
+    // an older runner takes the first provider's record with a name or a note for a further one; the second's never
+    for (const features of [undefined, ['subscriptions.parallel']]) {
+      listed(features);
+      for (const labels of [{ name: 'Mine' }, { note: 'for reviews' }]) {
+        if (kind !== 'claude_subscription') continue;
+        const saved = labelSubscription(t.context, A, labels);
+        await expect(saved).rejects.toMatchObject({ code: 'own_words_device_outdated' });
+      }
+    }
+    expect(hub.puts).toEqual([]);
+    if (kind === 'claude_subscription') listed(['subscriptions.own_words']);
+    await labelSubscription(t.context, A, { name: 'Mine' });
+    // with the user's permission for the own sessions, in the body alone: a use in the request would end the mark
+    const own = { pool: false, orgs: [t.me.id] };
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use: own });
+    expect(['use' in hub.puts.at(-1)!.body, hub.rows.get(A)!.primary]).toEqual([false, true]);
+    // a record that has a name already loses nothing by a further word
+    listed([]);
+    await labelSubscription(t.context, A, { note: 'for reviews' });
+    expect(await hub.opened(A)).toMatchObject({ note: 'for reviews', use: own });
+    // a chosen use ends the mark, and with it the permission that was sealed for it
+    const use = { pool: false, orgs: [t.org] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use });
+  });
+
+  it.each(KINDS)('of a $kind that has a name and no use get no permission by another name', async (one) => {
+    // it may be a further one the user only measures, which the hub names as the primary one
+    const { t, hub } = await world();
+    await hub.add(A, one.login({ name: 'Old' }), { kind: one.kind, primary: true });
+    await labelSubscription(t.context, A, { name: 'New', note: 'for reviews' });
+    expect(await hub.opened(A)).toEqual(one.login({ name: 'New', note: 'for reviews' }));
+  });
+
   it("seals no change the contract of the record's program refuses", async () => {
     const { t, hub } = await world();
     await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });
@@ -613,18 +694,13 @@ describe('changes', () => {
     expect(after.scopes).toEqual(['user:profile']);
   });
 
-  it('refuses bad input, the primary record and gone records, and retries one concurrent write', async () => {
+  it('refuses bad input and gone records, and retries one concurrent write', async () => {
     const { t, hub } = await world();
     await hub.add(A, body());
-    await hub.add(B, body(), { primary: true });
     expect(() => labelSubscription(t.context, A, { name: '' })).toThrow();
     expect(() => labelSubscription(t.context, A, { note: 'n'.repeat(501) })).toThrow();
     const bad = setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: ['x'] });
     await expect(bad).rejects.toMatchObject({ code: 'invalid_argument' });
-    await expect(labelSubscription(t.context, B, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
-    await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = false;
     await expect(labelSubscription(t.context, C, { name: 'x' })).rejects.toMatchObject({ code: 'not_found' });
     hub.failPut = [new HubError('version_conflict', 409)];
     await labelSubscription(t.context, A, { name: 'Again' });

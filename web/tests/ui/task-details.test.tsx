@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
+import { loadQuery } from '../../src/core/pulls/links';
+import { taskPreview } from '../../src/core/pulls/queries';
 import { setQueue } from '../../src/core/store/slices/jobs';
 import { type AttentionRow, putAttention } from '../../src/core/store/slices/attention';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -158,6 +160,20 @@ describe('the sub-line of the head', () => {
     const line = screen.getByTestId('task.subline');
     expect(line).toHaveTextContent('#42·Research·#1,#2');
     expect(within(line).queryByTestId('task.subline.more')).toBeNull();
+  });
+
+  it('says "more than" past the bound of the count of the hub, never its sign for it as a number', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { number: 42 }) as TaskRow;
+    const items = await Promise.all(
+      [1, 2, 3, 4].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number }, linkedBy: t.me.id })),
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: 'c', total: 10_001 }));
+    await loadQuery(t.context, t.org, t.wg, taskPreview(row.task_id));
+    mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
+    const more = screen.getByTestId('task.subline.more');
+    expect(more).toHaveTextContent('more than 9,997');
+    expect(more).toHaveAccessibleName('more than 9,997 more pull requests');
   });
 
   it('says "no pull request" when the glance has none', async () => {

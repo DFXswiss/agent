@@ -1,16 +1,18 @@
-"""U-HUB-mainagents (volume, E-02/E-19): 6 000 open and 12 000 closed tasks of 300 people in 50 workgroups, each open
+"""U-HUB-mainagents (volume, E-02/E-19): 3 000 open and 12 000 closed tasks of 150 people in 50 workgroups, each open
 task with 4 subagents (2 of them running), read page by page - the people of the caller complete and in order without
-duplicates, their counters equal to the stored records, a person's main agents complete and newest first, each page
-within a generous time bound, and the plans of both reads use a partial index of the open tasks: `task_open_owner`
-(ADR-095 section 5; KOR-52) or, for the reads of the other people, `task_wg_open`.
+duplicates, their counters equal to the stored records, a person's main agents complete and newest first, and the
+plans of both reads use a partial index of the open tasks: `task_open_owner`
+(ADR-095 section 5; KOR-52) or, for the reads of the other people, `task_wg_open`. The test marked `timing` does the
+same with 6 000 open tasks of 300 people (`LARGE`) and holds each page to a generous time bound.
 
-The seed is quieted before the reads (`tests/platform/hub/quiet.py`, CONTRIBUTING), so the plans are judged on fresh
-statistics, as production's analyzed tables give them. Production keeps every closed task (E-66), so most of an
-organization's tasks are closed; `CLOSED` keeps that proportion at two closed tasks for every open one. With fewer
-closed tasks the reads of the other people need so large a share of the table that a sequential scan is the cheaper
-plan on fresh statistics: with 3 000 closed tasks the planner chose one for `OTHERS` and `OTHERS_AFTER` (4.9 and 4.6 ms
-against 8.9 and 3.3 ms through the index on the stale statistics of the seed), with 6 000 it still did, from 9 000 on it
-took `task_open_owner` for all four reads (measured on a 4-core work VM, PostgreSQL 16).
+The seed is vacuumed and analyzed before the reads (for the measurement by `tests/platform/hub/quiet.py`,
+CONTRIBUTING), so the plans are judged on fresh statistics, as production's analyzed tables give them. Production keeps
+every closed task (E-66), so most of an organization's tasks are closed; the seeds hold four closed tasks for every open
+one, or two in `LARGE`. With fewer closed tasks the reads of the other people need so large a share of the table that
+a sequential scan is the cheaper plan on fresh statistics: with 6 000 open and 3 000 closed tasks the planner chose one
+for `OTHERS` and `OTHERS_AFTER` (4.9 and 4.6 ms against 8.9 and 3.3 ms through the index on the stale statistics of the
+seed), with 6 000 closed ones it still did, from 9 000 on it took `task_open_owner` for all four reads (measured on a
+4-core work VM, PostgreSQL 16).
 
 Since #2892 `task_wg_open` holds the open tasks by workgroup. For `OTHERS` and `OTHERS_AFTER` the planner's costs of the
 two indexes lie 4 % apart, so either may win: a page took 1.3 ms by `task_open_owner` and 2.8 ms by `task_wg_open`
@@ -19,6 +21,8 @@ two indexes lie 4 % apart, so either may win: a page took 1.3 ms by `task_open_o
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -32,21 +36,32 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
 
-OPEN, CLOSED = 6000, 12000
-"""Two closed tasks for every open one: the smallest production-like share measured with a margin (module docstring)."""
-SEEDED = ("hub.wg", "hub.wg_access", "hub.task", "hub.session", "hub.task_attention", "hub.event")
-"""The tables `_estate` fills, quieted before the first read (`tests/platform/hub/quiet.py`)."""
-PEOPLE = 300
-WORKGROUPS = 50
-CHILDREN = 4
+
+@dataclass(frozen=True)
+class Size:
+    """The seed: open and closed tasks, their people with 20 open tasks each - more than one page of `read.LIST_MAX` -,
+    and the session events of each open task of the busy person, whose name event lies far behind them."""
+
+    open: int
+    closed: int
+    people: int
+    events: int
+
+
+SMALL = Size(open=3000, closed=12000, people=150, events=200)
+LARGE = Size(open=6000, closed=12000, people=300, events=1000)
+"""For the measurement marked `timing`, with the smallest production-like share of closed tasks measured with a margin
+(module docstring)."""
 PAGE_SECONDS = 5.0
 """Generous: the work device runs other suites in parallel; a page takes milliseconds on an idle machine."""
+SEEDED = ("hub.wg", "hub.wg_access", "hub.task", "hub.session", "hub.task_attention", "hub.event")
+"""The tables `_estate` fills, vacuumed and analyzed before the first read."""
+WORKGROUPS = 50
+CHILDREN = 4
 INDEX = "task_open_owner"
 OPEN_INDEXES = (INDEX, "task_wg_open")
 """The partial indexes of the open tasks; the reads of the other people may take either (module docstring)."""
 NAME_INDEX = "event_task_agent_name"
-EVENTS = 1000
-"""Session events of each open task of the busy person: its name event lies far behind them."""
 CATEGORIES = ("needs_decision", "blocked", "working", "done")
 
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -91,12 +106,12 @@ WHERE t.org_id = %(org)s AND t.owner_id = %(busy)s AND t.state <> 'closed'
 """.replace("{V7}", V7)
 
 
-def _estate(situation: Situation) -> tuple[list[str], list[str]]:
+def _estate(situation: Situation, size: Size) -> tuple[list[str], list[str]]:
     """The workgroups (every other one read by `reader`) and the people; `reader` is the first of them. Each person's
     open tasks lie in 20 consecutive workgroups, so half of them are readable."""
     scene, desk = situation.scene, situation.desk
     wgs = [new_id() for _ in range(WORKGROUPS)]
-    owners = [scene.reader.id, *(new_id() for _ in range(PEOPLE - 1))]
+    owners = [scene.reader.id, *(new_id() for _ in range(size.people - 1))]
     with situation.hub.pool.connection() as connection, connection.transaction():
         for index, wg in enumerate(wgs):
             connection.execute(
@@ -112,10 +127,10 @@ def _estate(situation: Situation) -> tuple[list[str], list[str]]:
             "wgs": wgs,
             "groups": WORKGROUPS,
             "owners": owners,
-            "people": PEOPLE,
-            "open": OPEN,
+            "people": size.people,
+            "open": size.open,
             "now": situation.hub.clock() - timedelta(seconds=1),
-            "last": OPEN + CLOSED - 1,
+            "last": size.open + size.closed - 1,
             "count": CHILDREN,
             "categories": list(CATEGORIES),
         }
@@ -123,19 +138,24 @@ def _estate(situation: Situation) -> tuple[list[str], list[str]]:
         connection.execute(_MAIN, values)
         connection.execute(_CHILDREN, values)
         connection.execute(_RECORDS, values)
-        connection.execute(_EVENTS, {**values, "busy": owners[2], "events": EVENTS})
+        connection.execute(_EVENTS, {**values, "busy": owners[2], "events": size.events})
         connection.execute(
             "ANALYZE hub.task, hub.session, hub.task_attention, hub.event"
         )  # what autovacuum does after a load
     return wgs, owners
 
 
-def _timed(actor: Actor, path: str, params: dict[str, str]) -> dict[str, Any]:
-    started = time.monotonic()
+def _page(actor: Actor, path: str, params: dict[str, str]) -> dict[str, Any]:
     response = actor.browser.get(path, params=params)
-    assert time.monotonic() - started < PAGE_SECONDS
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+def _timed(actor: Actor, path: str, params: dict[str, str]) -> dict[str, Any]:
+    started = time.monotonic()
+    body = _page(actor, path, params)
+    assert time.monotonic() - started < PAGE_SECONDS
+    return body
 
 
 def _expected(situation: Situation, wgs: list[str]) -> list[dict[str, Any]]:
@@ -155,20 +175,67 @@ def _plan(situation: Situation, statement: str, params: Any) -> str:
     return "\n".join(str(row[0]) for row in found)
 
 
-@pytest.fixture
-def estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], list[str]]:
+def _load(situation: Situation, size: Size) -> tuple[list[str], list[str]]:
     """`_estate` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
     inserts are the test's own SQL, reported with the test, not hub work."""
     with statement_budget.fixture_setup("estate"):
-        found = _estate(situation)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the reads; fresh statistics
+        return _estate(situation, size)
+
+
+@pytest.fixture
+def estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], list[str]]:
+    """The seed of the test of every run: fresh statistics for the plans, and no wait for autovacuum, whose deadline
+    (`tests/platform/hub/quiet.py`) serves a measurement alone."""
+    found = _load(situation, SMALL)
+    with migrated_db.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {', '.join(SEEDED)}")
     return found
+
+
+@pytest.fixture
+def large_estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], list[str]]:
+    found = _load(situation, LARGE)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the timed reads; fresh statistics
+    return found
+
+
+Page = Callable[[Actor, str, dict[str, str]], dict[str, Any]]
+"""How a page is read: `_page`, or `_timed` within the bound."""
+
+
+def test_many_people_with_thousands_of_main_agents(situation: Situation, estate: tuple[list[str], list[str]]) -> None:
+    _complete_and_by_index(situation, estate, SMALL, _page)
 
 
 @pytest.mark.timing
 def test_hundreds_of_people_with_thousands_of_main_agents(
-    situation: Situation, estate: tuple[list[str], list[str]]
+    situation: Situation, large_estate: tuple[list[str], list[str]]
 ) -> None:
+    _complete_and_by_index(situation, large_estate, LARGE, _timed)
+
+
+def _by_index(situation: Situation, owners: list[str]) -> None:
+    """Both reads use a partial index of the open tasks."""
+    reader, org = situation.scene.reader, situation.desk.org
+    with situation.hub.pool.connection() as connection:
+        values = read.people_values(connection, UUID(org), UUID(reader.id), UUID(owners[1]))
+        statement, arguments = read.main_agents_query(
+            connection, UUID(org), UUID(reader.id), owner=UUID(owners[2]), before=None, limit=read.LIST_MAX
+        )
+    for condition, indexes in ((read.OWN, (INDEX,)), (read.OTHERS, OPEN_INDEXES), (read.OTHERS_AFTER, OPEN_INDEXES)):
+        plan = _plan(situation, read.people_statement(condition), {**values, "limit": read.LIST_MAX + 1})
+        assert any(index in plan for index in indexes), plan
+    plan = _plan(situation, statement, arguments)
+    assert INDEX in plan, plan
+    # the name of a task is found by the task, without walking its event history or the names of every task
+    lines = plan.splitlines()
+    probes = [lines[place + 1] for place, line in enumerate(lines[:-1]) if NAME_INDEX in line]
+    assert probes, plan
+    assert all("Index Cond: (task_id = " in line for line in probes), plan
+
+
+def _complete_and_by_index(situation: Situation, estate: tuple[list[str], list[str]], size: Size, page: Page) -> None:
+    """Every page of both reads and their plans, as the module docstring says."""
     wgs, owners = estate
     reader, org = situation.scene.reader, situation.desk.org
     readable = wgs[::2]
@@ -178,7 +245,7 @@ def test_hundreds_of_people_with_thousands_of_main_agents(
     found: list[dict[str, Any]] = []
     query = {"limit": str(read.LIST_MAX)}
     while True:
-        body = _timed(reader, f"/v1/orgs/{org}/people/agents", query)
+        body = page(reader, f"/v1/orgs/{org}/people/agents", query)
         assert len(body["people"]) <= read.LIST_MAX
         found.extend(body["people"])
         if body["next_after"] is None:
@@ -186,15 +253,15 @@ def test_hundreds_of_people_with_thousands_of_main_agents(
         assert len(body["people"]) == read.LIST_MAX
         query["after"] = body["next_after"]
     assert found == ordered
-    assert len(found) == PEOPLE  # every person has open tasks in the readable half
-    assert sum(row["agents"] for row in found) == OPEN // 2
-    assert sum(row["subagents_active"] for row in found) == OPEN // 2 * 2
+    assert len(found) == size.people  # every person has open tasks in the readable half
+    assert sum(row["agents"] for row in found) == size.open // 2
+    assert sum(row["subagents_active"] for row in found) == size.open // 2 * 2
     # the main agents of the caller and of another person, page by page
     for owner in (reader.id, owners[-1]):
         items: list[dict[str, Any]] = []
         params = {"owner": owner, "limit": "7"}
         while True:
-            body = _timed(reader, f"/v1/orgs/{org}/main-agents", params)
+            body = page(reader, f"/v1/orgs/{org}/main-agents", params)
             items.extend(body["items"])
             if body["next_before"] is None:
                 break
@@ -206,20 +273,9 @@ def test_hundreds_of_people_with_thousands_of_main_agents(
         listed = next(row for row in found if row["owner_id"] == owner)
         assert len(items) == listed["agents"]
         assert all(item["attention"] is not None for item in items)
-    # both reads use a partial index of the open tasks
-    with situation.hub.pool.connection() as connection:
-        values = read.people_values(connection, UUID(org), UUID(reader.id), UUID(owners[1]))
-        statement, arguments = read.main_agents_query(
-            connection, UUID(org), UUID(reader.id), owner=UUID(owners[2]), before=None, limit=read.LIST_MAX
-        )
-    for condition, indexes in ((read.OWN, (INDEX,)), (read.OTHERS, OPEN_INDEXES), (read.OTHERS_AFTER, OPEN_INDEXES)):
-        plan = _plan(situation, read.people_statement(condition), {**values, "limit": read.LIST_MAX + 1})
-        assert any(index in plan for index in indexes), plan
-    plan = _plan(situation, statement, arguments)
-    assert INDEX in plan, plan
-    assert NAME_INDEX in plan, plan  # the name of a task is found without walking its event history
-    # the busy person's main agents name their (oldest) name event within the bound of a page
-    busy = _timed(reader, f"/v1/orgs/{org}/main-agents", {"owner": owners[2], "limit": str(read.LIST_MAX)})
+    _by_index(situation, owners)
+    # the busy person's main agents name their (oldest) name event
+    busy = page(reader, f"/v1/orgs/{org}/main-agents", {"owner": owners[2], "limit": str(read.LIST_MAX)})
     names = situation.desk.rows(
         "SELECT task_id::text, id::text FROM hub.event WHERE kind = 'task.agent_name' AND task_id = ANY(%s::uuid[])",
         [item["task"]["task_id"] for item in busy["items"]],

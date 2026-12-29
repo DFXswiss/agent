@@ -17,20 +17,21 @@ import { createI18n } from '../../src/core/i18n';
 import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
 import { HubError } from '../../src/core/net/signedFetch';
 import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
+import { PROOF_MS } from '../../src/core/personacts/acts';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
-import { RIGHT_MS } from '../../src/ui/release/useReleaseFlow';
+import { FOLLOW_MS, RIGHT_MS } from '../../src/ui/release/useReleaseFlow';
 import type { GrantPlace } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
-import { FOLLOW_MS } from '../../src/ui/release/useReleaseFlow';
 import { routes as pullRoutes } from '../../src/ui/screens/github-pull/routes';
+import { SETTINGS_PAGES } from '../../src/ui/settings/pages';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { limited, releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
 import { actor, T0 } from '../core/log/world';
 import { keysAnswer } from '../core/release/key-pages';
-import { connectAccount, withExecutor } from '../core/personacts/acts-hub';
+import { connectAccount, withExecutor, withProof } from '../core/personacts/acts-hub';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -2071,6 +2072,52 @@ describe("the person's own act (ADR-3726)", () => {
     expect(screen.queryByTestId('release.approve.github')).toBeNull();
   });
 
+  it('shows the first ten open conditions on the pull request, and all of them on a step of the approval', async () => {
+    const conditions = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
+    inApp(made.t, made.auth.credentials, null);
+    await screen.findByTestId('release.approve.open');
+    expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(10);
+    // nothing waits here: neither the buttons of the pages nor the word that every one has to be seen
+    expect(screen.queryByTestId('release.own.conditions.next')).toBeNull();
+    expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+    const all = screen.getByTestId('release.own.conditions.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    expect(screen.getByTestId('release.sign.conditions.title')).toHaveTextContent('Open conditions of');
+    fireEvent.click(screen.getByTestId('release.sign.conditions.back'));
+    // to have read the list there opens no button: the page of the approval still pages through them
+    expect(await give()).toBeDisabled();
+  });
+
+  it('says on that step that nothing holds the release, and that the overview could not be read', async () => {
+    const made = await ready({});
+    onPage(made, 'conditions');
+    await waitFor(() =>
+      expect(screen.getByTestId('release.sign.conditions.empty')).toHaveTextContent('No condition holds this release'),
+    );
+    cleanup();
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    onPage(made, 'conditions');
+    expect(await screen.findByTestId('release.sign.conditions.failed')).toBeVisible();
+  });
+
+  it('keeps the button off until every page of the open conditions was opened', async () => {
+    const conditions = Array.from({ length: 11 }, (_, at) => `failed: platform / job-${at}`);
+    const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
+    onPage(made);
+    expect(await give()).toBeDisabled();
+    expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(10);
+    expect(screen.getByTestId('release.own.conditions.unseen')).toBeVisible();
+    fireEvent.click(screen.getByTestId('release.own.conditions.next'));
+    expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(1);
+    expect(await give()).toBeEnabled();
+    expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+  });
+
   it.each([null, 'operator', 'device_flow'])(
     'gives way to the approval with an exception: no GitHub account is needed (%s)',
     async (account) => {
@@ -2294,6 +2341,67 @@ describe("the person's own act (ADR-3726)", () => {
     // nothing is written on GitHub, so no account is named
     expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null });
     expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
+  });
+
+  it('asks GitHub whose account it is before the rollout of a person without a grant', async () => {
+    const unproven = own({ act: 'rollout', refusal: 'account_unconfirmed', conditions: ['merged_on_github'] });
+    const made = await ready({ lock: 'not_open', own: unproven }, { grant: false });
+    made.pull({ state: 'merged' });
+    const { device } = await withExecutor(made.t);
+    const taken = withProof(made.t, device, true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+      await waitFor(() => expect(taken).toEqual(['credential.check']));
+      expect(screen.queryByTestId('release.approve.open')).toBeNull();
+      made.hub.overview = () => releaseOverview({ lock: 'not_open', own: ROLLOUT });
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('roll it out');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says that GitHub did not confirm the account, on the section and on the page of the approval', async () => {
+    const unproven = own({ act: 'rollout', refusal: 'account_unconfirmed', conditions: ['merged_on_github'] });
+    const made = await ready({ lock: 'not_open', own: unproven }, { grant: false });
+    made.pull({ state: 'merged' });
+    const { device } = await withExecutor(made.t);
+    const taken = withProof(made.t, device, false);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const said = async (checks: number) => {
+      await waitFor(() => expect(taken).toHaveLength(checks));
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('acts.unproven')).toHaveTextContent('GitHub did not confirm');
+      expect(screen.getByTestId('acts.connect')).toHaveAttribute('href', SETTINGS_PAGES.connections);
+    };
+    try {
+      inApp(made.t, made.auth.credentials, null, [], '/', [], [place(made)]);
+      await said(1);
+      expect(screen.getByTestId('release.unproven')).toHaveTextContent('Release to production');
+      expect(screen.queryByTestId('release.approve')).toBeNull();
+      cleanup();
+      onPage(made);
+      await said(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([null, 'operator'])('asks GitHub nothing for an account that is not the own one (%s)', async (account) => {
+    // red on the old state: the central executor was asked to check a record that is not the person's own
+    const unproven = own({ act: 'rollout', refusal: 'account_unconfirmed', conditions: ['merged_on_github'] });
+    const made = await ready({ lock: 'not_open', own: unproven }, { grant: false, account });
+    made.pull({ state: 'merged' });
+    const { device } = await withExecutor(made.t);
+    const taken = withProof(made.t, device, true);
+    onPage(made);
+    await waitFor(() => expect(screen.getByTestId('release.sign.empty')).toHaveTextContent('live release grant'));
+    await waitFor(() => expect(made.t.client.of('GET /v1/me/credentials/github')).not.toHaveLength(0));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(taken).toEqual([]);
+    expect(screen.queryByTestId('acts.unproven')).toBeNull();
   });
 
   it('rolls it out also after a merge of the hub that ended without merging', async () => {

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner stamps every measurement of a subscription with the start of its round and does not name the record it read, so the hub may drop the first reading of a login stored during the round until the next one."}

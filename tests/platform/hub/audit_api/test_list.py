@@ -14,6 +14,8 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.audit import bound as bounds
+from agent_hub.audit import query as audit_query
 from agent_hub.audit import walk
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
@@ -27,7 +29,9 @@ from agent_hub.audit.query import (
     account_rows_statement,
     account_statement,
     decode_before,
+    decode_place,
     encode_before,
+    encode_place,
     history_count,
     list_account_audit,
     list_audit,
@@ -35,7 +39,8 @@ from agent_hub.audit.query import (
     task_tail_statement,
     task_window_statement,
 )
-from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.audit.search import Search
+from agent_hub.crypto.encoding import b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.events import ahead, paging, tally
 from agent_hub.http.readlog import ReadLog
@@ -48,6 +53,8 @@ from tests.platform.hub.sessions.test_routing_indexes import _vacuum
 from tests.platform.hub.walking import refused
 
 EVERY_TIME = Window()
+KEY = bytes(range(32))
+"""The key of the bounds of a search (`agent_hub.audit.bound`)."""
 
 
 def add(
@@ -160,6 +167,60 @@ def test_a_revoked_grant_hides_the_workgroup_rows(watch: Watch) -> None:
     assert readable not in seqs(rows(watch, watch.member))
 
 
+WRITTEN_MEANWHILE = """
+INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, target_id,
+  detail, prev_hash, hash)
+SELECT s.base + n, date_trunc('milliseconds', now()), %(actor)s, 'user', 'operation.accepted', 'ok', %(org)s, %(wg)s,
+  %(task)s, %(session)s, 'operation.accepted', '{}', repeat('a', 64), repeat('b', 64)
+  FROM (SELECT max(seq) AS base FROM hub.audit) s, generate_series(1, 1000) n RETURNING seq
+"""
+
+
+@pytest.mark.parametrize("limit", [{}, {"limit": "2"}])
+@pytest.mark.parametrize("asked", ["", "target", "action", "task", "session", "wg", "from"])
+def test_a_right_withdrawn_during_a_request_shows_in_no_cursor(
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    limit: dict[str, str],
+) -> None:
+    """The right is withdrawn between the request's look at the workgroups and its page, and others write 1,000 rows in
+    the workgroup before it reads on: a request that ends after one step answers as of its beginning, whatever its
+    filter, so neither a row nor the cursor names one written after."""
+    default, found = watch.mine.default_wg, audit_query._workgroups
+    task, session = watch.session(watch.own, default)
+    before = [add(watch, "operation.accepted", watch.admin, wg=default, task=task, session=session) for _ in range(3)]
+    monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
+    ids = {"actor": watch.admin.id, "org": watch.mine.id, "wg": default, "task": task, "session": session}
+    withdrawn = list[int]()
+
+    def workgroups(connection: Any, org: UUID, member: UUID) -> frozenset[UUID]:
+        readable = found(connection, org, member)
+        if not withdrawn:
+            watch.desk.execute(
+                "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s AND user_id = %s", default, watch.member.id
+            )
+            withdrawn.extend(row[0] for row in owner.execute(WRITTEN_MEANWHILE, ids).fetchall())
+        return readable
+
+    monkeypatch.setattr(audit_query, "_workgroups", workgroups)
+    values = {
+        "target": "operation.accepted",
+        "action": "operation.accepted",
+        "task": task,
+        "session": session,
+        "wg": default,
+        "from": format_time(watch.now() - timedelta(days=1)),
+    }
+    params = {**limit, **({asked: values[asked]} if asked else {})}
+    page = watch.member.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params).json()
+    assert len(withdrawn) == 1000
+    assert max(before) in seqs(page["rows"])
+    assert max(seqs(page["rows"])) < min(withdrawn)
+    assert page["next_before"] is None or decode_before(page["next_before"]) < min(withdrawn)
+
+
 def test_filters(watch: Watch) -> None:
     default = watch.mine.default_wg
     task, session = watch.session(watch.own, default)
@@ -269,30 +330,61 @@ def test_the_history_of_a_merge_request_names_its_total(watch: Watch, monkeypatc
 
 
 def test_the_total_of_a_history_counts_only_what_a_member_reads(watch: Watch) -> None:
-    """Of the rows of one history a member counts those of readable workgroups and the member's own, on every page."""
+    """Of the rows of one history a member counts those of readable workgroups and the member's own, each once, on every
+    page."""
     shown, hidden = watch.mine.default_wg, watch.hidden
     readable = add(watch, HISTORY, watch.admin, wg=shown)
     foreign = add(watch, HISTORY, watch.admin, wg=hidden)
+    placeless = add(watch, HISTORY, watch.member)
     own = add(watch, HISTORY, watch.member, wg=hidden)
+    both = add(watch, HISTORY, watch.member, wg=shown)
     newest = add(watch, HISTORY, watch.admin, wg=hidden)
-    assert history(watch, watch.member, limit="1") == ([own], 2)
-    assert history(watch, watch.member, limit="1", before=encode_before(own)) == ([readable], 2)
+    assert history(watch, watch.member, limit="1") == ([both], 4)
+    assert history(watch, watch.member, limit="1", before=encode_before(both)) == ([own], 4)
+    assert history(watch, watch.member, limit="9") == ([both, own, placeless, readable], 4)
     assert history(watch, watch.member, limit="9", wg=hidden) == ([own], 1)
-    assert history(watch, watch.member, limit="9", wg=shown) == ([readable], 1)
-    assert history(watch, watch.admin, limit="9") == ([newest, own, foreign, readable], 4)
+    assert history(watch, watch.member, limit="9", wg=shown) == ([both, readable], 2)
+    assert history(watch, watch.admin, limit="9") == ([newest, both, own, placeless, foreign, readable], 6)
 
 
 def test_a_history_too_long_to_count_names_no_total(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The count reads at most the newest `HISTORY_SCAN` rows; when they do not settle the total, none is named."""
+    """The count reads at most `HISTORY_SCAN` rows; when they do not settle the total, none is named. Rows a member may
+    not read never take the member's total away."""
     rows = [add(watch, HISTORY, watch.admin, wg=wg) for wg in (watch.mine.default_wg, watch.hidden, watch.hidden)]
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 3)
     assert history(watch, watch.member, limit="9") == (rows[:1], 1)
     assert history(watch, watch.admin, limit="9") == (rows[::-1], 3)
-    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
-    assert history(watch, watch.member, limit="9") == (rows[:1], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 1)
+    assert history(watch, watch.member, limit="9") == (rows[:1], 1)
     assert history(watch, watch.admin, limit="9") == (rows[::-1], None)
+    own = add(watch, HISTORY, watch.member, wg=watch.hidden)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], None)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], 2)
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 1)
-    assert history(watch, watch.admin, limit="9") == (rows[::-1], 2)
+    assert history(watch, watch.member, limit="9") == ([own, rows[0]], 2)
+    assert history(watch, watch.admin, limit="9") == ([own, *rows[::-1]], 2)
+
+
+def test_a_target_of_rows_a_member_may_not_read_answers_like_an_unknown_one(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More rows of the target than a page looks at, without a workgroup or in one the member does not read: the
+    member's page is empty and at its end, and a history of them has the total 0."""
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 2)
+    monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 2)
+    for wg in (None, watch.hidden) * 3:
+        add(watch, HISTORY, watch.admin, wg=wg)
+    for query in ({}, {"action": HISTORY}, {"action": "pr"}, {"wg": watch.hidden}, {"wg": watch.mine.default_wg}):
+        answers = []
+        for target in (HISTORY, "no such target"):
+            params = {"target": target, "limit": "9", **query}
+            response = watch.member.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params=params)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
+        assert answers[0] == answers[1], query
+        assert (answers[0]["rows"], answers[0]["next_before"]) == ([], None)
+        assert answers[0].get("total") == (0 if query == {"action": HISTORY} else None)
 
 
 LONG_HISTORY = f"""
@@ -309,9 +401,9 @@ def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows
     watch: Watch, owner: psycopg.Connection[Any]
 ) -> None:
     """With both bounds as they are: 1,000 rows are counted, one more reads as 1,001 however many there are, and a
-    member who reads 1,000 of them gets that total as long as the newest 5,000 rows hold them all, then none."""
+    member who reads 1,000 of them gets that total however many others there are."""
     wg = watch.mine.default_wg
-    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, None)):
+    for more, admin, member in ((1000, 1000, 1000), (1, 1001, 1000), (3999, 1001, 1000), (1, 1001, 1000)):
         owner.execute(LONG_HISTORY, {"org": watch.mine.id, "wg": wg, "rows": more})
         assert history(watch, watch.admin, limit="1")[1] == admin
         assert history(watch, watch.member, limit="1")[1] == member
@@ -319,29 +411,42 @@ def test_the_total_of_a_history_stops_at_a_thousand_and_after_five_thousand_rows
 
 
 def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """The count never reads a row from the table, whatever the reader and the filters (`history_count`). The history is
-    a fifth of the audit: in a table of a few pages that holds nothing else, reading all of it is the cheapest plan."""
+    """The count never reads a row from the table, whatever the reader and the filters (`history_count`,
+    `agent_hub.audit.walk.count_statement`). The history is a fifth of the audit: in a table of a few pages that holds
+    nothing else, reading all of it is the cheapest plan."""
     for _ in range(300):
         add(watch, HISTORY, watch.admin, wg=watch.mine.default_wg)
         for _ in range(4):
             add(watch, "operation.accepted", watch.admin)
     _vacuum(owner, "hub.audit")
     org, start = UUID(watch.mine.id), format_time(watch.now() - timedelta(days=1))
-    for member in (None, UUID(watch.member.id)):
-        for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
-            for window in (EVERY_TIME, parse_window(start, None)):
-                statement, params = history_count(
-                    org, member, filters={"action": HISTORY, "target": HISTORY, **extra}, window=window
-                )
-                with watch.hub.pool.connection() as connection:
-                    lines = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
-                read = "\n".join(str(line[0]) for line in lines)
-                assert "Index Only Scan using audit_merge_history on audit" in read, read
-                assert read.count(" on audit") == read.count("Index Only Scan using audit_merge_history") == 2, read
-                # both by the organization and the target: by less the count would read other histories too
-                key = f"Index Cond: ((org_id = '{org}'::uuid) AND (target_id = '{HISTORY}'::text)"
-                assert read.count(key) == 2, read
-                assert re.findall(r"Heap Fetches: (\d+)", read) == ["0", "0"], read  # as run, not only as planned
+    reader = (UUID(watch.member.id), frozenset({UUID(watch.mine.default_wg)}))
+
+    def scans(statement: str, params: Any, prepare: str = "SELECT 1") -> list[str]:
+        """The scans of the audit in the plan of a statement run behind `prepare`."""
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(prepare)
+            rows = connection.execute(f"EXPLAIN (ANALYZE) {statement}", params).fetchall()
+        lines = [str(line[0]) for line in rows]
+        found = [line.split("->")[-1].split(" on audit")[0].strip() for line in lines if " on audit" in line]
+        read = "\n".join(lines)
+        # all by the organization and the target: by less the count would read other histories too
+        assert len(re.findall(r"Index Cond: .*org_id = .*target_id [>=]", read)) == len(found), read
+        assert re.findall(r"Heap Fetches: (\d+)", read) == ["0"] * len(found), read  # as run, not only as planned
+        return found
+
+    for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
+        for window in (EVERY_TIME, parse_window(start, None)):
+            filters: dict[str, Any] = {"action": HISTORY, "target": HISTORY, **extra}
+            admin = scans(*history_count(org, filters=filters, window=window))
+            assert admin == ["Index Only Scan using audit_merge_history"] * 2
+            asked = walk.Asked(org, filters, window.since, window.before, [], [], reader)
+            with watch.hub.pool.connection() as connection:
+                run = walk.narrow_run(connection, asked, "target")
+            assert run is not None
+            member = scans(*walk.count_statement(asked, run, 5000, 1000), walk.PINNED)
+            own = ["Index Only Scan using audit_own_target"] * (0 if extra else 1)
+            assert sorted(member) == ["Index Only Scan using audit_org_target_wg", *own]
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
@@ -356,7 +461,14 @@ def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
     with watch.hub.pool.connection() as connection:
         recording: Any = Recording(connection)
         page = list_audit(
-            recording, UUID(watch.mine.id), UUID(watch.admin.id), filters={}, before=None, limit=50, window=empty
+            recording,
+            UUID(watch.mine.id),
+            UUID(watch.admin.id),
+            filters={},
+            before=None,
+            limit=50,
+            window=empty,
+            key=KEY,
         )
         assert page == {"rows": [], "next_before": None, "actors": {}}
         assert not any("FROM hub.audit" in statement for statement in recording.statements)
@@ -831,6 +943,95 @@ def test_cursors(text: str) -> None:
     assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX
 
 
+def test_the_cursor_of_a_search_has_one_form() -> None:
+    """The cursor of a search of many workgroups is read by the organization's audit list alone; each part has one
+    writing. One of the form before the kept workgroups (`newest`) begins its search again at its place."""
+    searched = Search(b"digest", 300, 5, ((299, 1000), (0, 16)))
+    text = encode_place(17, searched)
+    assert decode_place(text) == (17, searched)
+    assert decode_place(encode_before(17)) == (17, None)
+    begun = replace(searched, bound=bytes(range(bounds.SEALED)))
+    assert decode_place(encode_place(SEQ_MAX + 1, begun)) == (SEQ_MAX, begun)
+    assert encode_place(17, begun) == text  # a list that has reached a row needs no bound
+    assert decode_place(b64u_encode(canonical({"newest": 16, "seq": 17, "wg": new_id()}))) == (17, None)
+    packed = searched.packed(17)
+    forged = [
+        packed[:1],
+        packed[:7],
+        packed[:-1],  # a workgroup without a place
+        packed + b"\x80",  # a cut number
+        packed[:7] + b"\x91\x00" + packed[8:],  # 17 in two bytes
+        replace(searched, floor=17, best=((299, 1000),)).packed(17),
+        replace(searched, searched=299).packed(17),
+        replace(searched, best=((299, SEQ_MAX + 1),)).packed(17),
+        searched.packed(SEQ_MAX + 1),
+        searched.packed(SEQ_MAX),  # without its bound
+        begun.packed(SEQ_MAX)[:-1],
+        begun.packed(SEQ_MAX) + b"\x00",
+        begun.packed(SEQ_MAX)[: -bounds.SEALED + 1],
+        canonical({"newest": 16, "seq": 0, "wg": new_id()}),
+        canonical({"newest": 16, "seq": "17", "wg": new_id()}),
+        canonical({"newest": 16, "seq": 17}),
+        canonical({"newest": "x", "seq": 17, "wg": new_id()}),
+        canonical({"newest": True, "seq": 17, "wg": new_id()}),
+        canonical({"newest": -1, "seq": 17, "wg": new_id()}),
+        canonical({"newest": 17, "seq": 17, "wg": new_id()}),
+        canonical({"newest": 16, "seq": 17, "wg": 7}),
+        canonical({"newest": 16, "seq": 17, "wg": "7"}),
+        canonical({"newest": 16, "seq": 17, "wg": new_id().upper()}),
+        b'{"seq":17,"newest":16,"wg":"' + new_id().encode() + b'"}',
+        canonical([17]),
+        b"no JSON",
+    ]
+    for bad in [text + "A", "x" * 300, "", *map(b64u_encode, forged)]:
+        with pytest.raises(HubError) as raised:
+            decode_place(bad)
+        assert (raised.value.code, raised.value.detail) == ("request_invalid", {"pointers": ["/before"]})
+    with pytest.raises(HubError):
+        decode_before(text)
+
+
+def test_only_the_hub_reads_the_bound_of_a_search() -> None:
+    """Two bounds of one place differ and all are equally long. None opens for another member or organization, under the
+    key of another seed, changed or cut."""
+    key, (org, member) = bounds.derive("ab" * 32), (UUID(new_id()), UUID(new_id()))
+    first, second = (bounds.sealed(key, org, member, 1_060_001) for _ in range(2))
+    assert first != second
+    assert {len(first), len(bounds.sealed(key, org, member, 0)), len(bounds.sealed(key, org, member, SEQ_MAX))} == {
+        bounds.SEALED
+    }
+    assert [bounds.opened(key, org, member, blob) for blob in (first, second)] == [1_060_001] * 2
+    assert bounds.opened(key, UUID(new_id()), member, first) is None
+    assert bounds.opened(key, org, UUID(new_id()), first) is None
+    assert bounds.opened(bounds.derive("ac" * 32), org, member, first) is None
+    changed = [first[:at] + bytes([first[at] ^ 1]) + first[at + 1 :] for at in range(len(first))]
+    for blob in [*changed, first[:-1], b"", bytes(bounds.SEALED)]:
+        assert bounds.opened(key, org, member, blob) is None
+
+
+def test_a_search_keeps_as_many_workgroups_as_a_cursor_holds() -> None:
+    """The newest places of all parts, at most as many as asked for and never more than the contract's length holds;
+    `floor` is the newest place left out. The largest numbers there can be leave room for some."""
+    random = Random(4162)
+    for highest in (50_000, SEQ_MAX):
+        places = [(number, random.randrange(highest)) for number in range(5000)]
+        sealed = bytes(bounds.SEALED)
+        ordered, searched = sorted(places, key=lambda entry: -entry[1]), Search(b"digest", bound=sealed)
+        for first in range(0, 5000, 100):
+            searched = searched.joined(places[first : first + 100], first + 100, 100)
+            assert len(encode_place(SEQ_MAX, searched)) <= paging.CURSOR_MAX
+        kept = len(searched.best)
+        assert kept >= (12 if highest == SEQ_MAX else 38)
+        assert searched == Search(b"digest", 5000, ordered[kept][1], tuple(ordered[:kept]), sealed)
+        without = Search(b"digest").joined(places, 5000, 100)  # a later search of the list
+        assert len(without.best) >= (15 if highest == SEQ_MAX else 50)
+        assert len(encode_place(SEQ_MAX - 1, without)) <= paging.CURSOR_MAX
+    few = Search(b"digest").joined([(0, 9), (1, 0), (2, 7), (3, 8)], 4, 2)
+    assert few == Search(b"digest", 4, 7, ((0, 9), (3, 8)))
+    assert few.joined([(4, 7), (5, 3)], 6, 2) == replace(few, searched=6)
+    assert Search(b"digest").joined([(0, 0)], 1, 2) == Search(b"digest", 1)
+
+
 def test_a_cursor_too_long_or_nested_too_deep_is_refused(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """Both audit lists refuse a cursor longer than the contract admits; JSON nested deeper than the parser reads (a
     `RecursionError`, reached here only without the length bound) is refused as well."""
@@ -1026,9 +1227,14 @@ def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owne
         with watch.hub.pool.connection() as connection:
             run = walk.task_run(connection, asked)
             assert run is not None
-            newest = walk.newest_statement(asked, run, head, TARGET_SCAN)
-            found = {seq for *_counted, fitting in connection.execute(*newest).fetchall() for seq in fitting}
-            seqs = sorted(found, reverse=True)[:TARGET_SCAN]
+            every = walk.every_entry(asked)
+            newest = walk.scan_statement(every, [run], head + 1, walk.ENTRIES)
+            entries = walk.Entries(connection, every)
+            entries.enter(run, head + 1)
+            found = entries.newest(TARGET_SCAN)
+            assert found is not None
+            seqs, held = found
+            assert held == tuple(part for part in run if part[1][-1] is not None or asked is admin)
             readable = [seq for seq in range(1005000, 1000000, -1) if seq % 10 in tens]
             assert seqs == readable[:TARGET_SCAN]
             window = task_window_statement(asked, run, seqs[-1], seqs[0], limit=10)

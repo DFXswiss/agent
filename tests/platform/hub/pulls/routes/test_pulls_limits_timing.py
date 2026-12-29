@@ -16,7 +16,7 @@ the two routes must hold the bound by the hub's own clock (`agent_hub.http.timin
 the last byte of its answer - no percentile and no second round (ADR-1191 section 2). The test client's work is no part
 of it: before its first request it compiles the patterns of every endpoint of the index (`conftest.endpoints`), which
 took 185 of the 208 ms a client's clock showed under coverage. The test prints the figures a pull request names. Marked
-`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

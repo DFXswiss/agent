@@ -1120,10 +1120,11 @@ def program_rows(
     """The rows of the caller's own subscription logins of the second agent program, while the switch `multi_agent`
     is on (the caller of `read` decides; module docstring): one per record (`store.family_records`, each with the newest
     reading the hub keeps of it in `subscription_quota`), by the record's ID, provider its family, category `workspace`
-    for the primary one and for one its use releases, else `view`, as the first program's records. Its state is the rule
-    of a further subscription over that reading with the limit the hub keeps under its key (`_program_key`: the record's
-    ID, the primary one's the family's own key `own:<family>:<owner>`; `quotas.further_state`, the state the family's
-    own step of the decision reads, `agent_hub.models.access.own_step`), so a block of it is the block of that key;
+    for the primary one, for one its use releases and for one that does not verify, else `view`, as the first program's
+    records (`_records`). Its state is the rule of a further subscription over that reading with the limit the hub keeps
+    under its key (`_program_key`: the record's ID, the primary one's the family's own key `own:<family>:<owner>`;
+    `quotas.further_state`, the state the family's own step of the decision reads,
+    `agent_hub.models.access.own_step`), so a block of it is the block of that key;
     its need is `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the
     caller to act as an own record does. Its verdict is the one rule of the first program's own record
     (`verdict_rule.verdicts`, `platform` the verified platform state): the record is sealed under the owner's `CK` like
@@ -1145,6 +1146,7 @@ def program_rows(
         known = verdict == VERIFIED
         held = active.get(keys[item.identity.id], [])
         limit = limits.state(held)
+        workspace = item.identity.primary or str(item.identity.id) in released or not known
         windows = None if item.reading is None else item.reading["windows"]
         wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
         state = usage_of(further_state(windows, now, limit))
@@ -1153,7 +1155,7 @@ def program_rows(
             Row(
                 key=str(item.identity.id),
                 source=PROGRAM,
-                category=WORKSPACE if item.identity.primary or str(item.identity.id) in released else VIEW,
+                category=WORKSPACE if workspace else VIEW,
                 verdict=verdict,
                 reading=reading_of(item.reading),
                 usage=unread_usage(state, item.reading, blocked=_blocked(limit)) if known else None,
@@ -1198,18 +1200,21 @@ def shared_rows(
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
     pairs = [(shared.id, shared.owner) for shared in usable]
     verdicts = verdict_rule.of_records(connection, pairs, platform, kinds={shared.kind for shared in usable})
-    # the failures before the readings, as in `store.rows_for`: no row has neither
+    # the failures before the readings, as in `store.rows_for`, and a row with neither is left out: its subscription was
+    # removed or replaced since `usable` was read
     failed = outcomes.failures(connection, [shared.id for shared in usable])
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    return [
-        replace(
-            shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),
-            failure=outcomes.beside(failed.get(shared.id), readings.get(shared.id)),
-        )
-        for shared in usable
-    ]
+    rows = []
+    for shared in usable:
+        reading = readings.get(shared.id)
+        failure = outcomes.beside(failed.get(shared.id), reading)
+        if reading is None and failure is None:
+            continue
+        row = shared_row(shared, verdicts[shared.id], reading, held.get(str(shared.id)), now)
+        rows.append(replace(row, failure=failure))
+    return rows
 
 
 def shared_row(

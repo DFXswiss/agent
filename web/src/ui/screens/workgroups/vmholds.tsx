@@ -98,7 +98,7 @@ export function VmSwitchList(props: {
               {status === 'held' && (
                 <Overview
                   total={total}
-                  allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id })}
+                  allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id, [KIND_KEY]: 'held' })}
                   testId="workgroups.vm-switch.holds"
                 >
                   <span className="flex flex-col gap-1">

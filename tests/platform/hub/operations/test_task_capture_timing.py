@@ -9,7 +9,7 @@ assigned every closed one, a day before `OPEN` open ones: its bound less the ass
 each new one counts among the longest history a task can have. The figures go to the job summary and to the log
 (`test_task_todos_timing`).
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

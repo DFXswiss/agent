@@ -422,8 +422,10 @@ async def light_passes(
     """Whether the light-check rule of every merge lets the head merge (module docstring; `automerge.light_passes`).
     With `named` the repository must require a light workflow: one that requires none for this pull request is held
     instead of let through. `judged` is the path of a workflow whose control check the hub judged itself
-    (`database_notice`, ADR-3826): while that workflow has no run on the head, the rule asks neither for it nor for
-    its checks, since the hub's judgement stands in for them; a run of it that exists decides as before."""
+    (`database_notice`, ADR-3826): while that workflow has no run on the head and the lifecycle names exactly the one
+    check the judgement implements (`database_notice.stands_for`), the rule asks neither for it nor for its checks,
+    since the hub's judgement stands in for them; a run of it that exists, or another or renamed job of it, decides as
+    before."""
     from agent_hub.automerge.rules import database_notice, light  # noqa: PLC0415 - `light` imports `Status` here
 
     try:
@@ -444,8 +446,9 @@ async def light_passes(
             f"/repos/{repo}/actions/runs", key="workflow_runs", params={"head_sha": head}, max_pages=WORKFLOW_PAGES
         )
         workflows = [light.workflow_run_of(_obj(item)) for item in items]
-        if judged is not None and not any(run["path"] == judged for run in workflows):
-            found = light.light_of(database_notice.lifted(config, judged), base_ref, labels(pull))
+        unrun = judged is not None and all(run["path"] != judged for run in workflows)
+        if unrun and database_notice.stands_for(config):
+            found = light.light_of(database_notice.lifted(config, str(judged)), base_ref, labels(pull))
             if not found.known():
                 return True
         runs = await head_runs(read, repo, head) if found.checks else ()

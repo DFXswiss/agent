@@ -7,7 +7,8 @@
 //   check or one that got worse takes it away (`covers`).
 // - `required`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `approvals`: every approval the hub stored for the request.
-//
+// - `conditions`: every open condition the person's own act passes over, to read; the button that waits until they saw
+//   all of them stays on the page of the text, which pages through them.
 //
 // Up to ten open checks are named above the one button, which then says "Release anyway" with their number: pressing it is
 // the confirmation, and the gesture follows. The approval carries exactly the names and states the page showed, and the hub
@@ -16,8 +17,9 @@
 // The approval needs no GitHub account of the person: the platform's App gives the review GitHub asks for and merges
 // (section 7). Only where that way is closed to a person - no release grant, or a lock no exception lifts - and they
 // connected a GitHub account of their own, the page offers what GitHub lets them do (ADR-3726): it lists every open
-// condition above the one button, which then says "despite open conditions"; the gesture is the explicit act, and the
-// person's own GitHub account merges. A release that was merged on GitHub is rolled out with the same button.
+// condition above the one button, ten at a time, and the button stays off until the person opened every page of them; it
+// then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub account merges. A
+// release that was merged on GitHub is rolled out with the same button.
 //
 // One button: the gesture of one of the person's keys (a passkey they sign in with, or a dedicated key) that has not
 // approved this request, over exactly the shown text; the signature goes to the device's mailbox and to the hub, which
@@ -54,6 +56,8 @@ import { useI18n } from '../i18n';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { type PullPlace, pullListPath, releasePlace, usePullPlace } from '../merges/place';
+import { usePlacePages } from '../lists/PlacePages';
+import { conditionAttributes, conditionKey, ConditionRow, Conditions, Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
@@ -135,6 +139,8 @@ function Page({ place }: { readonly place: PullPlace | null }) {
           <p className="text-sm text-gray-700" data-testid="release.sign.invalid">
             {t('release.brings.invalid')}
           </p>
+        ) : grant.unproven ? (
+          <Unproven />
         ) : (
           <ListState
             on={on}
@@ -210,6 +216,38 @@ function Signing({
         }
       />
     );
+  if (step === 'conditions') {
+    // what the person's own act passes over follows from the hub's overview of the release as well
+    const { overview, failed } = flow.state;
+    const found = view.kind === 'ready' && overview !== null ? gateOf(view, overview, null, open, rights).own : null;
+    const waits = status === 'ready' && view.kind === 'ready' && overview === null;
+    const state = waits ? ({ status: failed ? 'failed' : 'loading', code: null } as const) : read;
+    return (
+      <FullListPage<string>
+        title={t('release.sign.conditions.title', { name })}
+        back={{ to: signTo, label: t('release.sign.back') }}
+        listId="release.sign"
+        items={found?.conditions ?? []}
+        getKey={conditionKey}
+        Row={ConditionRow}
+        rowAttributes={conditionAttributes}
+        ready={state.status === 'ready'}
+        testId="release.sign.conditions"
+        empty={
+          <ListState
+            on
+            read={{ ...state, reload: flow.reread }}
+            words={{
+              loading: 'release.approve.loading',
+              failed: 'release.approve.failed',
+              none: 'release.sign.conditions.none',
+            }}
+            testId="release.sign.conditions"
+          />
+        }
+      />
+    );
+  }
   return (
     <FullListPage<Line>
       title={t('release.sign.title', { name })}
@@ -314,6 +352,8 @@ function Ready({
   const despite = gate.exceptable && lock !== null ? overview : null;
   const shown = despite === null ? null : shownException(despite);
   const words = useDespite();
+  // the conditions of the person's own act, ten at a time
+  const conditions = usePlacePages(own?.conditions ?? []);
   return (
     <>
       <div className="min-w-0" data-testid="release.approve.text" data-request={request.requestId}>
@@ -343,9 +383,14 @@ function Ready({
           {words(despite.totals.open)}
         </Link>
       )}
-      {own !== null && <OwnAct own={own} />}
+      {own !== null && (
+        <OwnAct own={own}>
+          <Conditions shown={conditions} testId="release.own.conditions" />
+        </OwnAct>
+      )}
       {wanted && own === null && lock !== null && despite === null && <LockedApproval code={lock} />}
-      <Buttons view={view} gate={gate} flow={flow} shown={shown} />
+      {/* a rollout shows no conditions: its sentence says that the release was merged already */}
+      <Buttons view={view} gate={gate} flow={flow} shown={shown} unseen={own?.act === 'merge' && !conditions.all} />
     </>
   );
 }
@@ -388,12 +433,15 @@ function Buttons({
   gate,
   flow,
   shown,
+  unseen,
 }: {
   readonly view: ReadyView;
   readonly gate: ReturnType<typeof gateOf>;
   readonly flow: ReleaseFlow;
   /** The open checks named above the button, which it releases in spite of; null for none. */
   readonly shown: Exception | null;
+  /** The person has not opened every condition of their own act yet: the button waits. */
+  readonly unseen: boolean;
 }) {
   const { t } = useI18n();
   const words = useDespite();
@@ -448,7 +496,7 @@ function Buttons({
         <button
           type="button"
           className={PRIMARY}
-          disabled={busy}
+          disabled={busy || unseen}
           onClick={() => flow.give(view, again, own, shown)}
           aria-describedby={describedBy}
           data-testid="release.approve.again"
@@ -461,7 +509,7 @@ function Buttons({
         <button
           type="button"
           className={PRIMARY}
-          disabled={busy}
+          disabled={busy || unseen}
           onClick={() => flow.give(view, next, own, shown)}
           aria-describedby={describedBy}
           data-testid="release.approve.give"

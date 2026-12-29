@@ -1,5 +1,5 @@
-"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the setting
-and the feature, the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
+"""The central executor's pass of the image builds (ADR-538 section 4c; `agent_runner.central.buildrun`): the feature,
+the GitHub reads with the narrowed installation token, the registry of a rule and the reports."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
 from agent_runner.sync.http import HubTransportError
 
-from . import test_credsocket
+from . import test_builds, test_credsocket
 from .test_archive import tls_material
 
 REPO, HEAD = "example-org/api", "a" * 40
@@ -230,24 +230,13 @@ def test_an_external_rule_takes_its_credentials_from_the_socket_only(
         buildrun.socket_access(SimpleNamespace(config=SimpleNamespace()), EXTERNAL_RULE)
 
 
-def test_the_setting() -> None:
-    def raw(value: str) -> Any:
-        return lambda name: value if name == "CENTRAL_BUILDS" else ""
-
-    assert config._central_builds(raw(""), "platform") is False
-    assert config._central_builds(raw("on"), "platform") is True
-    assert config._central_builds(raw("on"), None) is True  # before enrollment the kind is not known yet
-    for value, kind in (("yes", "platform"), ("on", "org")):
-        with pytest.raises(RunnerError, match="CENTRAL_BUILDS"):
-            config._central_builds(raw(value), kind)
-
-
-def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.MonkeyPatch) -> None:
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=True))
+def test_the_feature_needs_the_channel_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No setting turns the builds on or off (the hub's switch `central_builds` does): the archive channel decides."""
+    context = SimpleNamespace(config=SimpleNamespace())
     assert not buildrun.configured(context)
+    assert builds.FEATURE not in ws.features(SimpleNamespace(config=None))
     monkeypatch.setattr(buildseams, "channel_ready", lambda context: True)
     assert buildrun.configured(context)
-    assert not buildrun.configured(SimpleNamespace(config=SimpleNamespace(central_builds=False)))
     monkeypatch.setattr(buildrun, "configured", lambda context: True)
     assert builds.FEATURE in ws.features(SimpleNamespace(config=None))
     assert builds.SOCKET_FEATURE not in ws.features(SimpleNamespace(config=None))  # no socket set
@@ -255,7 +244,7 @@ def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.Monke
 
 def test_the_socket_feature_needs_the_builds_and_a_safe_socket(monkeypatch: pytest.MonkeyPatch) -> None:
     """`central.builds.socket` is the hub's only signal to give an external rule to an executor: announced only while
-    the builds are configured and the socket passes the safety checks, never for a missing or open socket."""
+    the archive channel is set up and the socket passes the safety checks, never for a missing or open socket."""
     with test_credsocket.served(test_credsocket.answer()) as path:
         context = SimpleNamespace(config=SimpleNamespace(build_credentials_socket=path))
         monkeypatch.setattr(buildrun, "configured", lambda context: False)
@@ -375,7 +364,7 @@ class Hub:
 
 
 def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> Any:
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=True, home=tmp_path))
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
     monkeypatch.setattr(buildrun, "configured", lambda found: True)
     monkeypatch.setattr(role, "acting", lambda found, desired: True)
     monkeypatch.setattr(cache, "_sync", lambda found: SimpleNamespace(client=hub))
@@ -385,14 +374,14 @@ def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> Any:
 def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub(failing=1)
     context = _context(tmp_path, monkeypatch, hub)
-    outcomes = iter([("build", None), ("build", None), (builds.WAITING, None), (builds.UNREACHABLE, None)])
+    outcomes = iter([("build", None), (builds.WAITING, None), (builds.UNREACHABLE, None)])  # one per step carried out
 
     async def run(self: builds.Steps, order: Mapping[str, Any]) -> tuple[str, str | None]:
         return next(outcomes)
 
     monkeypatch.setattr(builds.Steps, "run", run)
-    judge = {"build_id": "b1", "step": "judge", "attempt": 0}
-    desired = {"central": {"builds": [judge, {"build_id": "b2", "step": None, "attempt": 0}]}}
+    judge = {"build_id": "b1", "state": "judge", "step": "judge", "attempt": 0}
+    desired = {"central": {"builds": [judge, {"build_id": "b2", "state": "placing", "step": None, "attempt": 0}]}}
     (tmp_path / buildrun.SPOOL).mkdir()
     (tmp_path / buildrun.SPOOL / "gone.head").write_bytes(b"x")
     _step(context, desired)  # the hub was not reached
@@ -401,7 +390,7 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     _step(context, desired)
     _step(context, desired)  # reported once
     assert hub.posted == [{"build_id": "b1", "step": "judge", "outcome": "build", "reason": None}]
-    publish = {"build_id": "b1", "step": "publish", "attempt": 0}
+    publish = {"build_id": "b1", "state": "publish", "step": "publish", "attempt": 0}
     _step(context, {"central": {"builds": [publish]}})
     retry = {**judge, "attempt": 1}
     _step(context, {"central": {"builds": [retry]}})
@@ -409,19 +398,123 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     assert len(hub.posted) == 2  # the waiting step reported nothing
 
 
-def test_the_report_of_an_external_image_names_its_digest_and_tag(
+def _publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> tuple[Any, test_builds.Registry, Path]:
+    """An executor of a root-signed branch rule whose steps run for real against the doubles of GitHub and the registry:
+    its context, the registry and its spool."""
+    context = _context(tmp_path, monkeypatch, hub)
+    context.config.platform_root_key = _root_context().config.platform_root_key
+    registry = test_builds.Registry()
+    monkeypatch.setattr(
+        buildrun, "records_of", lambda found, build: (lambda rule: test_builds.Reads(), lambda rule: registry)
+    )
+    spool = tmp_path / buildrun.SPOOL
+    spool.mkdir()
+    return context, registry, spool
+
+
+def test_an_upload_whose_archives_the_spool_dropped_ends_instead_of_waiting_forever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub of #4027 with the switch off ordered nothing, so the executor dropped the archives of a build in `upload`;
+    ordered again, neither executor nor device has its file. The build ends, so its rule builds the next head."""
+    hub = Hub()
+    context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
+    fetch = {**_judge(test_builds.BUILD_ID, 0), "state": "fetch", "step": "fetch", "placement": 0}
+    _step(context, {"central": {"builds": [fetch]}})
+    assert [path.name for path in spool.iterdir()] == [f"{test_builds.BUILD_ID}.head"]
+    upload = {**fetch, "state": "upload", "step": "publish", "placement": 1}
+    _step(context, {"central": {"builds": [upload]}})
+    assert _reported(hub) == [("fetched", None)]  # the device uploads: the step waits
+    _step(context, {"central": {"builds": []}})
+    assert list(spool.iterdir()) == []
+    for _ in range(2):
+        _step(context, {"central": {"builds": [upload]}})
+    assert _reported(hub) == [("fetched", None), ("error", "image_missing")]
+    assert registry.calls == []
+
+
+def test_a_publication_whose_report_failed_is_reported_again_and_not_published_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub misses the report twice: the image is pushed once, and its success is what the hub gets, although the
+    archive is gone by then, for which the step carried out again would report `image_missing`."""
+    hub = Hub(failing=2)
+    context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
+    size, sha = test_builds._image(spool)
+    order = {**_judge(test_builds.BUILD_ID, 0), "state": "publish", "step": "publish", "placement": 1}
+    desired = {"central": {"builds": [{**order, "size": size, "sha256": sha}]}}
+    _step(context, desired)
+    builds.Spool(spool).image(test_builds.BUILD_ID).unlink()
+    _step(context, desired)
+    assert (hub.failing, hub.posted) == (0, [])
+    for _ in range(2):
+        _step(context, desired)
+    assert _reported(hub) == [("published", None)]
+    assert registry.calls == [("publish", HEAD, "beta", True)]
+    assert buildrun.state_of(context).pending == {}
+
+
+def test_the_executor_forgets_the_reports_of_builds_no_longer_ordered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = Hub()
+    context, _registry, _spool = _publishing(tmp_path, monkeypatch, hub)
+    taken, missed = _judge("b1", 0), _judge("b2", 0)
+    _step(context, {"central": {"builds": [taken]}})
+    hub.failing = 1
+    _step(context, {"central": {"builds": [taken, missed]}})
+    kept = buildrun.state_of(context)
+    assert (kept.reported, set(kept.pending)) == ({buildrun.reported_as(taken)}, {buildrun.reported_as(missed)})
+    _step(context, {"central": {"builds": [{**taken, "state": "building", "step": None}]}})
+    assert (kept.reported, kept.pending) == ({buildrun.reported_as(taken)}, {})  # `b1` is still ordered, `b2` ended
+    _step(context, {"central": {"builds": []}})
+    assert kept.reported == set()
+    assert _reported(hub) == [("build", None)]
+
+
+def test_the_executor_reports_the_upload_and_then_the_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub orders one step, `publish`, in the states `upload` and `publish` with the same attempt: each is carried
+    out and reported once by one daemon, and again for another placement of the build."""
+    hub = Hub()
+    context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
+    order = {**_judge(test_builds.BUILD_ID, 0), "state": "upload", "step": "publish", "placement": 1}
+    builds.Spool(spool).head(test_builds.BUILD_ID).write_bytes(b"head")
+    _step(context, {"central": {"builds": [order]}})
+    assert hub.posted == []  # the device still uploads
+    size, sha = test_builds._image(spool)
+    order.update({"size": size, "sha256": sha})
+    for _ in range(2):
+        _step(context, {"central": {"builds": [order]}})
+    assert _reported(hub) == [("received", None)]
+    for _ in range(2):
+        _step(context, {"central": {"builds": [{**order, "state": "publish"}]}})
+    assert _reported(hub) == [("received", None), ("published", None)]
+    assert registry.calls == [("publish", HEAD, "beta", True)]
+    _step(context, {"central": {"builds": [{**order, "placement": 2}]}})  # lost, built again and uploaded again
+    assert _reported(hub)[2:] == [("received", None)]
+
+
+def test_the_report_of_an_external_image_names_its_digest_and_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the first report of it failed: the next pass sends the same digest and signs nothing again."""
+    hub = Hub(failing=1)
     context = _context(tmp_path, monkeypatch, hub)
     digest = "sha256:" + "d" * 64
+    signed: list[str] = []
 
     async def run(self: builds.Steps, order: Mapping[str, Any]) -> tuple[str, str | None]:
+        signed.append(str(order["build_id"]))
         self.images[str(order["build_id"])] = (digest, "0.28.3-a2732768-r1")
         return "published", None
 
     monkeypatch.setattr(builds.Steps, "run", run)
-    _step(context, {"central": {"builds": [{"build_id": "b1", "step": "publish", "attempt": 0}]}})
+    order = {"build_id": "b1", "state": "publish", "step": "publish", "attempt": 0}
+    for _ in range(3):
+        _step(context, {"central": {"builds": [order]}})
+    assert signed == ["b1"]
     assert hub.posted == [
         {
             "build_id": "b1",
@@ -449,7 +542,7 @@ def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch
     context.log = SimpleNamespace(write=lines.append, flush=lambda: None)
     known = operations.DeviceKeys(b"k" * 32, b"s" * 32)
     monkeypatch.setattr(buildrun, "device_keys", lambda found: lambda name: known if name == "dev" else None)
-    order = {"build_id": "b1", "step": None, "attempt": 0, "placement": 1}
+    order = {"build_id": "b1", "state": "building", "step": None, "attempt": 0, "placement": 1}
     _step(context, {"central": {"builds": [order]}})
     kept = buildrun.state_of(context)
     try:
@@ -466,11 +559,11 @@ def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch
         kept.server.stop()
 
 
-def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
+def test_the_pass_needs_a_desired_state_the_channel_and_the_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = Hub()
-    context = SimpleNamespace(config=SimpleNamespace(central_builds=False, home=tmp_path))
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
     _step(context, None)
     _step(context, {"central": {}})
     assert hub.posted == []

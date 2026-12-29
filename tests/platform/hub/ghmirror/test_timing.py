@@ -19,9 +19,11 @@ reads by its index or key; the one table a plan may read whole is `hub.gh_total`
 moved - takes a row of its own on each call, prepared before the timer starts.
 
 The timed tests run only in a measuring run of the response times (ADR-3753). What the statements read is judged in
-every test run by `test_every_statement_of_the_mirror_reads_by_its_index`, on the small volume `SMALL`: the same
+every test run by `test_the_mirror_s_statements_read_by_their_indexes`, on the small volume `SMALL`: the same
 assertions about the plans and the figures (`_projector_plans`, `_store_plans`, `_compare_plans`, `_figures_plans`,
-`_rebuild_plans`), without a clock.
+`_rebuild_plans`), with the planner's normal settings and without a clock, and the rows a page reads (`_page_rows`).
+Both only name `projector.LOCK`, `store.RECORD`, `compare.LOCK`, `compare.WRITE` and
+`rebuild.REQUEST` and look at no plan of them; the batches of the checks and the reviews are judged in their own files.
 """
 
 from __future__ import annotations
@@ -102,8 +104,10 @@ class Volume:
 
 FULL = Volume(KNOWN_REPOS, PULLS, RAW, REASONS, REVIEWS_COMPARED)
 """The volume the timed tests measure at (module docstring)."""
-SMALL = Volume(known_repos=200, pulls=2_500, raw=2_000, reasons=6_000, reviews_compared=5_000)
-"""Enough rows of each table for statistics, so a plan is one of these tables and not of empty ones."""
+SMALL = Volume(known_repos=2_000, pulls=10_000, raw=20_000, reasons=200_000, reviews_compared=50_000)
+"""The volume of the test every run executes: enough rows that PostgreSQL chooses every index with its normal settings,
+and more of each table read in pages than a page holds (`_page_rows`). With 20,000 results of the comparison it reads
+them whole to find the 200 of a page, and with 10,000 open reasons it reads and sorts them all for a page of 5,000."""
 SHA = "lpad(to_hex(n), 40, '0')"
 DIGEST = "sha256(n::text::bytea)"
 
@@ -264,9 +268,12 @@ def _name(module: ModuleType, statement: str) -> str:
     return f"{module.__name__.rsplit('.', 1)[-1]}.{found[0]}"
 
 
+def _plan_lines(connection: psycopg.Connection[Any], statement: str, params: Any) -> list[str]:
+    return [str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall()]
+
+
 def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
-    rows = connection.execute("EXPLAIN " + statement, params).fetchall()
-    return " ".join(str(row[0]) for row in rows)
+    return " ".join(_plan_lines(connection, statement, params))
 
 
 BOUNDED = "gh_total"
@@ -274,10 +281,23 @@ BOUNDED = "gh_total"
 
 
 def _uses(connection: psycopg.Connection[Any], statement: str, params: Any, *indexes: str) -> None:
-    """The plan of `statement` names each index, and it reads no table whole but `hub.gh_total`."""
-    plan = _plan(connection, statement, params)
+    """The plan of `statement` names each index, every scan by one of them enters it by its first column (the scan's
+    `Index Cond`) and so walks no index whole, and it reads no table whole but `hub.gh_total`. A statement without a
+    `WHERE` has nothing to enter an index by: its scan stands directly under a `Limit`, which ends it after the first
+    rows in the index's order (the newest stored delivery, `agent_hub.deliveryledger.store.NEWEST_DELIVERY`)."""
+    lines = _plan_lines(connection, statement, params)
+    plan = " ".join(lines)
+    unconditional = "WHERE" not in statement
     for index in indexes:
         assert index in plan, (index, plan)
+        [(first,)] = connection.execute(
+            "SELECT pg_catalog.pg_get_indexdef(('hub.' || %s)::regclass, 1, true)", (index,)
+        ).fetchall()
+        for above, line, below in zip(["", *lines[:-1]], lines, [*lines[1:], ""], strict=True):
+            if re.search(rf"(using|Index Scan on) {index}\b", line):
+                if unconditional and re.match(r"\W*Limit\b", above):
+                    continue
+                assert re.search(rf"Index Cond: .*\b{first}\b", below), (index, first, plan)
     assert set(re.findall(r"Seq Scan on (\w+)", plan)) <= {BOUNDED}, plan
 
 
@@ -290,21 +310,52 @@ def _bounded_rows(connection: psycopg.Connection[Any]) -> int:
     return rows
 
 
-def test_every_statement_of_the_mirror_reads_by_its_index(
+def test_the_mirror_s_statements_read_by_their_indexes(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
-    """Every statement of the projector, the facts, the comparison, the figures, the totals and the rebuild finds its
-    rows by the index named for it, an upsert decides its conflict by its key, and no plan reads a table whole but the
-    bounded `hub.gh_total`; the figures are read from the totals and equal what the rows hold. Sequential scans and
-    sorts are switched off, so a small table is read whole or sorted only where no index serves the statement."""
+    """The statements of the projector, the facts, the comparison, the figures, the totals and the rebuild, but the
+    five the module docstring names, find their rows by the index named for them and enter it by its first column, an
+    upsert decides its conflict by its key, and no plan reads a table whole but the bounded `hub.gh_total`; the figures
+    are read from the totals and equal what the rows hold, and a page reads no row beyond its limit. Every plan is
+    PostgreSQL's own choice: no planner setting is changed."""
     _seed(owner, volume=SMALL)
-    for setting in ("enable_seqscan", "enable_sort"):
-        writer.execute(f"SET {setting} = off")
     _projector_plans(writer)
     _store_plans(writer)
     _compare_plans(writer)
     _figures_plans(writer, SMALL)
     _rebuild_plans(writer)
+    _page_rows(writer)
+
+
+def _rows_read(plan: dict[str, Any], table: str) -> int:
+    """The rows every scan of `hub.<table>` below `plan` read, also those a filter removed."""
+    read = 0
+    if plan.get("Relation Name") == table and plan["Node Type"] != "ModifyTable":
+        removed = plan.get("Rows Removed by Filter", 0) + plan.get("Rows Removed by Index Recheck", 0)
+        read = round((plan["Actual Rows"] + removed) * plan["Actual Loops"])
+    return read + sum(_rows_read(part, table) for part in plan.get("Plans", ()))
+
+
+def _page_rows(writer: psycopg.Connection[Any]) -> None:
+    """The first page of each table read in pages, run with `EXPLAIN (ANALYZE)`, reads exactly its limit of rows, and a
+    batch of the clearing twice its limit: the keys of the batch and the rows it deletes. A plan that reads a whole
+    index and sorts it enters the index as well (`_uses`), so only the rows tell the two apart."""
+    pages: list[tuple[str, Any, str, int]] = [
+        (compare.PULLS, (compare.FIRST, compare.PAGE), "core_pull", compare.PAGE),
+        (compare.REVIEWS, COMPARE_REVIEWS, "core_review", compare.PAGE),
+        (totals.COUNTS, (date(1, 1, 1), "", "", totals.PAGE), "gh_count", totals.PAGE),
+        (totals.COMPARED, (compare.FIRST, totals.PAGE), "gh_compare", totals.PAGE),
+        (totals.OPEN_REASONS, (UUID(int=0), totals.PAGE), "gh_sync_reason", totals.PAGE),
+    ]
+    pages += [
+        (statement, rebuild.clear_params(rebuild.START_KEY, rebuild.BATCH), table, 2 * rebuild.BATCH)
+        for table, statement in rebuild.CLEAR.items()
+        if table not in rebuild.CHECK_TABLES | rebuild.REVIEW_TABLES
+    ]
+    for statement, params, table, rows in pages:
+        with writer.transaction(force_rollback=True):
+            [(explained,)] = writer.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, params).fetchall()
+        assert _rows_read(explained[0]["Plan"], table) == rows, (table, explained)
 
 
 @pytest.mark.timing
@@ -339,8 +390,8 @@ COMMENT = MIDDLE * 100 + 1
 
 
 def _projector_plans(writer: psycopg.Connection[Any]) -> None:
-    """The projector's own statements: its lock, its state, the next delivery by the primary key, the count and the
-    position."""
+    """The projector's own statements: its state, the next delivery by the primary key, the count and the position; its
+    lock is only named."""
     assert set(projector.STATEMENTS) == {
         projector.LOCK,
         projector.STATE,
@@ -402,7 +453,7 @@ Planned = dict[str, tuple[tuple[Any, ...], str]]
 
 def _store_plans(writer: psycopg.Connection[Any]) -> tuple[Planned, Planned]:
     """The facts' reads and writes, each by GitHub's identifier: those found by an index, and the upserts with the
-    index that decides their conflict."""
+    index that decides their conflict; `store.RECORD`, an insert alone, is only named."""
     middle, comment = MIDDLE, COMMENT
     digest = b"\x01" * 32
     later = NOW + timedelta(days=1)
@@ -621,8 +672,8 @@ COMPARE_REVIEWS = (False, compare.FIRST, compare.PAGE)
 
 
 def _compare_plans(writer: psycopg.Connection[Any]) -> list[Any]:
-    """The comparison: a page of each table by its primary key, the stored results and the changed ones; the IDs of
-    the first page of the pull requests."""
+    """The comparison: a page of each table by its primary key, the stored results, the position and the count; its lock
+    and the write of the changed results are only named. The IDs of the first page of the pull requests."""
     _uses(
         writer,
         compare.PULLS,
@@ -750,8 +801,8 @@ CLEARED_THROUGH = ("gh_pull", 7, 0, OWNER, NOW)
 
 
 def _rebuild_plans(writer: psycopg.Connection[Any]) -> None:
-    """The rebuild's own statements: the request, its start, the progress and the end of the clearing, and the batches
-    of the clearing, forward by key."""
+    """The rebuild's own statements: its start, the progress and the end of the clearing, and the batches of the
+    clearing, forward by key; the request is only named."""
     assert set(rebuild.STATEMENTS) == {
         *rebuild.CLEAR.values(),
         rebuild.REQUEST,

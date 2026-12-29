@@ -119,6 +119,7 @@ def run(
     answer: Json | Callable[[], tuple[int, Json]],
     *,
     record: Json | None = None,
+    envelope: Json | None = None,
     desired: Callable[[Env], Json | None] = lambda env: central(env, DEVICE),
     asked: list[Any] | None = None,
     **request: Any,
@@ -134,7 +135,8 @@ def run(
             env.context.github_options = GitHubOptions(wall=lambda: WALL, transport=httpx.MockTransport(github))
             await env.add_ck()
             if record != {}:
-                env.hub.records[(ALICE, "github")] = make_record(record or github_body())
+                sealed_record = make_record(record or github_body()) if envelope is None else envelope
+                env.hub.records[(ALICE, "github")] = sealed_record
             env.hub.judge = answer if callable(answer) else lambda: (200, answer)
             service = service_for(env.context)
             assert service is not None
@@ -185,11 +187,76 @@ def test_the_outcomes_are_the_hubs() -> None:
     ],
 )
 def test_the_act_is_the_only_request(store_dsn: str, name: str, method: str, path: str, sent: Any) -> None:
-    github, act, asked = GitHub(), act_of(name), list[Any]()
-    answer = run(store_dsn, github, sealed(act), write(act), asked=asked)
+    github, act, asked, envelope = GitHub(), act_of(name), list[Any](), make_record(github_body())
+    answer = run(store_dsn, github, sealed(act), write(act), asked=asked, envelope=envelope)
     assert answer == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
     assert github.calls == [(method, path, sent)]
-    assert asked == [{"account_id": 101}]
+    assert asked == [{"account_id": 101, "record_sig": envelope["sig"]}]
+
+
+def user(account: int) -> httpx.Response:
+    """GitHub names this account for the token."""
+    return httpx.Response(200, json={"id": account, "login": "octo-user"})
+
+
+def test_an_unproven_record_is_named_by_github_before_the_write(store_dsn: str) -> None:
+    act, asked, github = act_of("merge"), list[Any](), GitHub(user(101))
+    envelope = make_record(github_body())
+    answers: list[Json] = [ended("account_unconfirmed"), {}, write(act)]
+    answer = run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked, envelope=envelope)
+    assert answer[1] == "done"
+    assert [call[:2] for call in github.calls] == [("GET", "/user"), ("PUT", f"{PATH}/merge")]
+    assert asked == [{"account_id": 101, "record_sig": envelope["sig"]}] * 3
+
+
+def test_a_token_of_another_account_than_the_record_names_writes_nothing(store_dsn: str) -> None:
+    """The token of the record changed and its number did not. Red before: the hub was asked with that number, and the
+    act was written with the token."""
+    act, asked, github = act_of("merge"), list[Any](), GitHub(user(4711))
+    ends(run(store_dsn, github, sealed(act), ended("account_unconfirmed"), asked=asked), "act_not_connected")
+    assert ([call[:2] for call in github.calls], len(asked)) == ([("GET", "/user")], 1)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "outcome"),
+    [
+        ((409, {"error": "conflict", "detail": {"reason": "credential_changed"}}), "act_stale"),
+        ((403, {"error": "forbidden"}), "act_invalid"),
+    ],
+    ids=["the record was replaced meanwhile", "refused"],
+)
+def test_an_account_the_hub_does_not_take_writes_nothing(
+    store_dsn: str, refusal: tuple[int, Json], outcome: str
+) -> None:
+    github, answers = GitHub(user(101)), [(200, ended("account_unconfirmed")), refusal]
+    ends(run(store_dsn, github, sealed(act_of("merge")), lambda: answers.pop(0)), outcome)
+    assert [call[:2] for call in github.calls] == [("GET", "/user")]
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [(httpx.Response(401, json={}), "act_not_connected"), (httpx.ConnectError("lost"), "act_unclear")],
+)
+def test_a_record_github_names_nobody_for_writes_nothing(
+    store_dsn: str, answer: httpx.Response | Exception, outcome: str
+) -> None:
+    github, asked = GitHub(answer), list[Any]()
+    ends(run(store_dsn, github, sealed(act_of("merge")), ended("account_unconfirmed"), asked=asked), outcome)
+    assert ([call[:2] for call in github.calls], len(asked)) == ([("GET", "/user")], 1)
+
+
+def test_a_rerun_of_the_failed_jobs_alone(store_dsn: str) -> None:
+    github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
+    assert run(store_dsn, github, sealed(act), write(act))[1] == "done"
+    assert github.calls == [("POST", f"/repos/{REPO}/actions/runs/99/rerun-failed-jobs", None)]
+
+
+def test_the_failed_jobs_alone_are_what_the_hub_judged_too(store_dsn: str) -> None:
+    """The person signed the failed jobs; a hub that names the whole run gets nothing written, and so vice versa."""
+    github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
+    ends(run(store_dsn, github, sealed(act), write(act_of("rerun"))), "act_invalid")
+    ends(run(store_dsn, github, sealed(act_of("rerun")), write(act)), "act_invalid")
+    assert github.calls == []
 
 
 READY_CALL = ("POST", "/graphql", {"query": ready_shapes.TO_READY, "variables": {"id": NODE}})
@@ -276,6 +343,8 @@ def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
         pytest.param(sealed(act_of("close"), node=NODE), id="a node beside an act that marks nothing ready"),
         pytest.param({**sealed(act_of("ready")), "node_id": None}, id="ready without its node"),
         pytest.param({**sealed(act_of("merge")), "force": True}, id="a further field"),
+        pytest.param({**sealed(act_of("merge")), "failed_only": True}, id="failed jobs of a merge"),
+        pytest.param({**sealed(act_of("rerun")), "failed_only": False}, id="failed_only that is not true"),
         pytest.param(sealed(act_of("merge", method=None)), id="a field missing"),
         pytest.param(sealed(act_of("merge", run_id=1)), id="a field of another act"),
         pytest.param(sealed(act_of("merge", number=0)), id="no number"),
@@ -324,12 +393,33 @@ def test_another_act_than_the_hub_judged_writes_nothing(store_dsn: str, other: J
         ("right_unread", "act_no_access"),
         ("rights_lost", "act_no_access"),
         ("account_unknown", "act_no_access"),
+        ("account_changed", "act_stale"),
+        ("release_base", "act_stale"),
+        ("method_not_allowed", "act_stale"),
         ("written", "act_unclear"),
     ],
 )
 def test_an_act_the_hub_ended_writes_nothing(store_dsn: str, reason: str, outcome: str) -> None:
     github = GitHub()
     ends(run(store_dsn, github, sealed(act_of("merge")), ended(reason)), outcome)
+    assert github.calls == []
+
+
+def test_the_hub_is_asked_again_while_it_reads_the_pull_request_anew(
+    store_dsn: str, patched: pytest.MonkeyPatch
+) -> None:
+    patched.setattr(person_act, "AGAIN_S", 0.01)
+    act, asked, github = act_of("merge"), list[Any](), GitHub()
+    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act)]
+    assert run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked)[1] == "done"
+    assert (len(asked), len(github.calls)) == (3, 1)
+
+
+def test_a_read_that_does_not_come_ends_the_act_unwritten(store_dsn: str, patched: pytest.MonkeyPatch) -> None:
+    patched.setattr(person_act, "AGAIN_S", 0.01)
+    patched.setattr(person_act, "READ_WAIT_S", 0.03)
+    github = GitHub()
+    ends(run(store_dsn, github, sealed(act_of("merge")), ended(person_act.AWAITED)), "act_stale")
     assert github.calls == []
 
 

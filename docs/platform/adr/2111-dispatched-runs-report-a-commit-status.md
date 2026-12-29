@@ -7,6 +7,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` of `platform-pr-check` runs the static checks and posts their status `platform-static / static (workflow_dispatch)`; `platform-static` posts none, so the gate posts none for its dispatch.
 Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): the part `platform` of `platform-pr-check` posts the statuses `heavy results check` and `response times check`, also for a push to `develop`.
 Changed by [ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result": a push to `develop` posts the status `light checks of develop`, `pending` by the release automation and again by the part `platform` when a run starts, and its result by the job `check`.
+A newer head of `develop` cancels the runs of older heads (the later addendum there); the status of such a head stays `pending` or ends `error`, unless its result was stored before.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -60,6 +61,7 @@ Changed by [ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of dev
 6. No context is the name of a check run, a required check or a release gate status, and none starts with a required check's name and ` / `, which the hub would count for that check.
    A push or merge queue run posts no status: its check runs already show on the pull request.
    The one exception is the status `release source branch` of the release source check that the release automation dispatches ([ADR-943](943-release-pull-request-within-seconds.md), addendum): its context is that required check on purpose, because GitHub does not evaluate the check run of a dispatched run for a required check; its step is the pinned final step of point 1.
+   A run of that check whose head a newer one replaced posts the same context as `pending`, on either event, with a step of its own instead of the final one (ADR-943, addendum of 2026-12-29).
    Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the status `heavy results check` is the second one, for the same reason; its job is named `heavy results check run`.
    Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): a push to `develop` posts the statuses of the two lists, so that the release pull request shows each list with its message beside the check run.
    Changed by [ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result": a push to `develop` also posts `light checks of develop`, because a missing or cancelled run lists no check run on the head.

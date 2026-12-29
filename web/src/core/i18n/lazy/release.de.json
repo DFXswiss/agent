@@ -126,6 +126,8 @@
   "sign.no_grant": "Nur wer ein gültiges Release-Recht hat, gibt ein Release frei, auf dem offenen Pull Request staging -> main.",
   "sign.checks.title": "Offene Prüfungen von {name}",
   "sign.checks.none": "Keine Prüfung hält dieses Release auf.",
+  "sign.conditions.title": "Offene Bedingungen von {name}",
+  "sign.conditions.none": "Keine Bedingung hält dieses Release auf.",
   "exception.required": "Von GitHub verlangt und nicht bestanden",
   "exception.open": "Offene Prüfungen ansehen ({count})",
   "exception.warning": "Diese Prüfungen sind nicht bestanden. Gibst du trotzdem frei, werden dein Entscheid und ihre Namen protokolliert.",

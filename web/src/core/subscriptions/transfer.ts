@@ -2,7 +2,7 @@
 // section 4, ADR-1882 as amended on 2026-12-25 and 2026-12-27; the twin of `agent-platform subscriptions transfer`, one
 // subscription at a time):
 //
-// - `moveToOrg`: a subscription of the user of either provider - of the first one a further one - moves
+// - `moveToOrg`: a subscription of the user of either provider, the one of the own sessions too, moves
 //   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
@@ -13,9 +13,10 @@
 // - The same write stores the account's address for the new owner and for the members of the organizations that may see
 //   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
 //   not move: `address_required`, before any job is started.
-// - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
-//   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
-//   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
+// - A login that holds a refresh token and whose access token is renewed within the next minutes does not move
+//   (`renewal_due`), of either provider: the provider rotates the refresh token with every renewal, and one written to
+//   the former owner after the move would leave the moved record with a dead one. A newer version stored before
+//   the write is opened and sealed again, once.
 // - One account, one record: a login of either provider whose account the organization already holds is refused before
 //   any job (`same_account`), since both would share one quota. The organization's records of the provider that do not
 //   open here cannot be compared, nor two logins of which one names no address: the move goes on and names them
@@ -23,6 +24,8 @@
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
+// - The write replaces only the record that was opened, by its signature. A hub that does not compare it stores nothing
+//   and the move ends `signature_hub_outdated` (`newer.ts`).
 import { newHeader, sealCredential } from '../crypto/credential';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
@@ -41,10 +44,12 @@ import {
   openSubscription,
   type Program,
 } from '../credentials/subscriptions';
+import { hasWords, isUseOf, soleUse } from '../credentials/use';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { readStoredAddress } from './addresses';
+import { putKnown } from './newer';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -66,6 +71,8 @@ type Direction = 'to_org' | 'to_user';
 interface OpenedLogin {
   readonly id: string;
   readonly version: number;
+  /** The signature of the record that was opened: the move replaces that one alone. */
+  readonly sig: string;
   readonly body: Record<string, unknown>;
   /** The address of its account: the one the body names, else the one the hub holds for the present owner. */
   readonly email: string;
@@ -101,12 +108,13 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
   const email =
     emailOf(found.provider, found.body) ?? (await readStoredAddress(context, { id, version, ...present }, keys));
   if (email === null) throw new RequestError(ADDRESS_REQUIRED);
-  return { id, version, body: { ...found.body }, email };
+  const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
+  return { id, version, sig, body: { ...found.body }, email };
 }
 
-/** `renewal_due` for a login of the second provider that is renewed within the next minutes (module comment). */
-function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin): void {
-  if (move.provider !== 'openai' || typeof login.body.expires_at !== 'string') return;
+/** `renewal_due` for a login that is renewed within the next minutes (module comment). */
+function checkRenewal(context: RequestsContext, login: OpenedLogin): void {
+  if (typeof login.body.refresh_token !== 'string' || typeof login.body.expires_at !== 'string') return;
   const expiry = Date.parse(login.body.expires_at);
   if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
@@ -191,31 +199,27 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
-/** Whether the hub does not know a field of the request: it names the object that holds the field, here the whole body
- *  (`''`), and nothing else. `/use` is the refusal of a hub that knows the field and not this use. */
-function unknownField(error: HubError): boolean {
-  const { pointers } = detailOf(error);
-  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '';
-}
-
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
  *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
  *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
- *  the second provider without one. Back at the user a use that names this organization alone ends, for both:
- *  it is the organization's own, and a person's record serves others only by the person's choice. */
+ *  the second provider without one. The use that names the user alone, the permission for the own sessions, names the
+ *  organization there. Back at the user a use that names this organization alone ends, for both: it is the
+ *  organization's own, and a person's record serves others only by the person's choice. One with a name or a note then
+ *  holds the permission for the own sessions in its place, without which a runner may refuse it as the user's login. */
 function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
   if (move.direction === 'to_org') {
-    if (move.provider !== 'claude' || body.use !== undefined) return body;
-    return { ...body, use: { pool: false, orgs: [move.org] } };
+    const unnamed = move.provider === 'claude' && body.use === undefined;
+    return unnamed || isUseOf(body.use, move.userId) ? { ...body, use: soleUse(move.org) } : body;
   }
   const { use, ...rest } = body;
-  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
-  return own ? rest : body;
+  if (use !== undefined && !isUseOf(use, move.org)) return body;
+  return hasWords(rest) ? { ...rest, use: soleUse(move.userId) } : rest;
 }
 
-/** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
+/** Seals the opened record for its new owner and stores it as the job's item, only over the record that was opened
+ *  (`putKnown`); false when another one is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
-  const body = { ...servedBy(move, login.body), email: login.email };
+  const body: Record<string, unknown> = { ...servedBy(move, login.body), email: login.email };
   const { epoch, key } = await targetKey(context, move);
   const toOrg = move.direction === 'to_org';
   const owner = toOrg ? move.org : move.userId;
@@ -235,16 +239,15 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   });
   const record = await sealCredential(key, header, bodyJson(body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
-  const item = { record, expected_version: login.version, ...address };
-  // the mirror of the sealed use, as every write of a record sends it
-  const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
-  const put = (sent: unknown): Promise<unknown> => context.client.request('PUT', path, { body: sent });
+  const item = { record, expected_version: login.version, expected_sig: login.sig, ...address };
+  // the mirror of the sealed use, as every write of a record sends it; one that comes back set to measure only names
+  // none, so it stays a further one: with the empty use the hub would make it the login of the own sessions, which its
+  // sealed use refuses. One that serves the user's own sessions alone names the empty one: it may become their login
+  const measured = !toOrg && isUse(body.use) && !body.use.pool && body.use.orgs.length === 0;
+  const mirrored = !toOrg && isUseOf(body.use, move.userId) ? {} : body;
+  const use = measured ? {} : mirrorOfUse(mirrored, toOrg ? move.org : undefined);
   try {
-    const answer = await put({ ...item, ...use }).catch((error: unknown) => {
-      // a hub from before 2026-12-27 knows no `use` here
-      if (use.use !== undefined && error instanceof HubError && unknownField(error)) return put(item);
-      throw error;
-    });
+    const answer = await putKnown(context, path, { ...item, ...use });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
     return true;
   } catch (error) {
@@ -253,6 +256,7 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   }
 }
 
+/** The move of an opened login. */
 async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
   if (move.direction === 'to_org') {
     // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
@@ -264,29 +268,32 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
   if (await store(context, move, job, login)) return;
   // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
   const newest = await open(context, move, login.id);
-  checkRenewal(context, move, newest);
+  checkRenewal(context, newest);
   if (!(await store(context, move, job, newest))) throw new RequestError('version_conflict');
 }
 
-/** Moves a subscription of the user to the organization (module comment). The answer names the organization's records
- *  of its provider the login was not compared with. */
-export async function moveToOrg(
-  context: RequestsContext,
-  org: string,
-  target: MoveTarget,
-): Promise<readonly NotCompared[]> {
-  const move = moveOf(context, org, target.provider, 'to_org');
-  const login = await open(context, move, target.id);
-  checkRenewal(context, move, login);
-  const notCompared = await checkAccount(context, move, login);
-  await run(context, move, login);
-  return notCompared;
+/** What a finished move leaves to say. */
+export interface Moved {
+  /** The organization's records of the provider the login was not compared with. */
+  readonly notCompared: readonly NotCompared[];
 }
 
-/** Moves one of the organization's subscriptions back to the user who moved it there (module comment). */
-export async function moveBack(context: RequestsContext, org: string, provider: Program, id: string): Promise<void> {
+/** Moves a subscription of the user to the organization (module comment). */
+export async function moveToOrg(context: RequestsContext, org: string, target: MoveTarget): Promise<Moved> {
+  const move = moveOf(context, org, target.provider, 'to_org');
+  const login = await open(context, move, target.id);
+  checkRenewal(context, login);
+  const notCompared = await checkAccount(context, move, login);
+  await run(context, move, login);
+  return { notCompared };
+}
+
+/** Moves one of the organization's subscriptions back to the user who moved it there (module comment). The hub compares
+ *  the accounts of a person's subscriptions (`account_ref`), so nothing is left uncompared here. */
+export async function moveBack(context: RequestsContext, org: string, provider: Program, id: string): Promise<Moved> {
   const move = moveOf(context, org, provider, 'to_user');
   const login = await open(context, move, id);
-  checkRenewal(context, move, login);
+  checkRenewal(context, login);
   await run(context, move, login);
+  return { notCompared: [] };
 }

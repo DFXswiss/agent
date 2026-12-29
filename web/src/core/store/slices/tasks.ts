@@ -83,6 +83,9 @@ export interface TaskRow {
   /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
    *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
   readonly combination?: unknown;
+  /** The organization whose subscriptions serve a hosted orchestrator that failed for want of a model access (ADR-371
+   *  section 1): only a login of one of them continues the task; absent for every other task and from an older hub. */
+  readonly serving_org_id?: string;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */
@@ -124,6 +127,8 @@ export interface SessionRow {
   readonly github_identity?: string | null;
   /** The model, its access and the version of Claude Code (the header of the tab "Claude Code"); absent from an older hub. */
   readonly model_id?: string | null;
+  /** The name of that model in the hub's model catalog (`labelledModel`); absent from an older hub. */
+  readonly model_label?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
   /** What is missing while the session waits or failed with `combination_unavailable` (ADR-1027 section 6:

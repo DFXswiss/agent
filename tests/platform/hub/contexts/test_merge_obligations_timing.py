@@ -33,7 +33,7 @@ before the first request, as the served hub warms its own before it serves (`war
 quieted before the first request
 (`tests/platform/hub/quiet.py`, CONTRIBUTING): without it the server's checkpoints and autovacuum of the millions of
 seeded rows fell into the measured pages (develop ad2afe52 on 4 cores: among pages of 45 to 92 ms, one took 197 ms).
-Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

@@ -6,9 +6,9 @@
   "type": "object",
   "properties": {
     "rules": {
-      "description": "The stored rules by repository and base; a repository and base without one merges after both reviews.",
+      "description": "The stored rules by repository and base, every one of them without limit: at most 100 an admin saves and 10 the releases seeded beyond them (ADR-3826, amendment of 2026-12-28); a repository and base without one merges after both reviews.",
       "type": "array",
-      "maxItems": 100,
+      "maxItems": 110,
       "items": {
         "type": "object",
         "properties": {
@@ -42,6 +42,14 @@
             "description": "whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374)",
             "type": "boolean"
           },
+          "verified_rows": {
+            "description": "whether every head of the repository owes the verified verdict on the rows of its heavy test runs, whatever its base (ADR-3478)",
+            "type": "boolean"
+          },
+          "database_notice": {
+            "description": "whether the hub judges the database change notice of a pull request into this base itself (ADR-3826, amendment of 2026-12-28)",
+            "type": "boolean"
+          },
           "set_by": {
             "description": "the admin of the newest change, null for a rule a release brought",
             "anyOf": [
@@ -63,6 +71,8 @@
           "merge_after",
           "pulls",
           "repair_ignores",
+          "verified_rows",
+          "database_notice",
           "set_by",
           "set_at"
         ],

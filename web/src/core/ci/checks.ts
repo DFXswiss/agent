@@ -4,12 +4,13 @@
 //
 // - `parseCiCheck`: the decrypted body checked against `contracts/events/objects.json` (`body_ci_check`: every field
 //   required, no other field); anything else is null and is left out (never rendered);
-// - `selectCiRuns`: the runs of one task, each with the latest valid body per check in scope order, newest run first;
-//   a body that names another head than the run's first one is left out (a run is one head); an older run of the
-//   same head by the same device (a restarted controller follows the head again under a new run) names the newest
+// - `ciRuns`: the runs among the events a view holds (`runs.ts` reads them) and those of the store (`selectCiEntries`;
+//   the live channel adds the later ones, also those that did not verify), each with the latest valid body per check in
+//   scope order, newest run first; a body that names another head than the run's first one is left out (a run is one
+//   head); a run with an event that is left out, for this reason or because it does not verify or follow the contract,
+//   is not `known`: the event may be the one of a failed check, so the page names no state of the run; an older run of
+//   the same head by the same device (a restarted controller follows the head again under a new run) names the newest
 //   one (`replaced_by`);
-// - `pullCiChecks`: reads the newest pages of the task's `ci.check` events, or of one run's, into the store (the live
-//   channel adds the later ones);
 // - `ciFailed` / `runState`: whether a check is red and the state of a whole run (red as soon as one check is red,
 //   green only when every check passed - like the aggregated commit status `agent/ci`).
 //
@@ -17,7 +18,6 @@
 // (ADR-080 addendum of 2026-12-12), or the encrypted log of a check that ended before, named by `log` (its `ref`
 // the `job_id`), read and shown as text only by `core/logs` and `ui/logs/LogView` (never HTML, at most one 256 KiB
 // page in the DOM).
-import { parseTime } from '../encoding/time';
 import { isUuid7 } from '../encoding/ids';
 import {
   type Check,
@@ -29,13 +29,12 @@ import {
   nullable,
   oneOf,
   pattern,
-  sortedEntries,
   time,
 } from '../chat/shape';
 import type { TestSummary } from '../chat/testrun';
-import type { ScopeEvents } from '../store/slices/events';
+import { isRecord } from '../registry';
+import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
-import { pullOnce, type TasksContext } from '../tasks/pull';
 
 export const CI_CHECK_KIND = 'ci.check';
 
@@ -154,6 +153,10 @@ export interface CiRun {
   readonly queued_at: string;
   /** The latest body of each check, in the order the checks were first reported. */
   readonly checks: readonly CiCheck[];
+  /** Every event of the run that is held could be read (module comment); false: a check may have another state. */
+  readonly known: boolean;
+  /** What is missing for `known` is only that events that just came in are still being checked. */
+  readonly checking: boolean;
   /**
    * The newest run of the same head by the same device when this one is older: a restarted CI controller follows a
    * head again under a new run and never ends the old one (ADR-691), so only the newest run of a head counts. A run of
@@ -177,26 +180,55 @@ export function runState(run: Pick<CiRun, 'checks'>): RunState {
 /** The checks of one run at most: the limit of `.agent/ci.json` (16-ci-runners.md section 18.1); more are left out. */
 export const CHECKS_MAX = 20;
 
+/** The header of a held event, as received for one that did not verify: it names the run whose state is not known. */
+function headerOf(entry: EventEntry): Readonly<Record<string, unknown>> {
+  if (entry.status === 'verified') return entry.header!;
+  const header = isRecord(entry.event) ? entry.event.header : null;
+  return isRecord(header) ? header : {};
+}
+
 const sameHead = (a: CiCheck, b: Pick<CiRun, 'repo' | 'number' | 'sha'>) =>
   a.repo === b.repo && a.number === b.number && a.sha === b.sha;
 
-function collectRuns(scope: ScopeEvents | undefined, wg: string, task: string): readonly CiRun[] {
+/** The runs of `task` among `held` and the `ci.check` events the store holds (`live`, which name a newer state of an
+ *  entry held before), newest first: by the ID of the run, which is the order of the hub. */
+export function ciRuns(
+  held: readonly EventEntry[],
+  live: readonly EventEntry[],
+  wg: string,
+  task: string,
+): readonly CiRun[] {
+  const bySeq = new Map(held.map((entry) => [entry.scopeSeq, entry]));
+  // an event the view holds and the store reads once more says nothing new before it is settled
+  for (const entry of live)
+    if (entry.status !== 'pending' || !bySeq.has(entry.scopeSeq)) bySeq.set(entry.scopeSeq, entry);
+  const entries = [...bySeq.values()].sort((a, b) => a.scopeSeq - b.scopeSeq);
   const runs = new Map<string, { head: CiCheck; author: string; checks: Map<string, CiCheck> }>();
-  for (const entry of sortedEntries(scope)) {
-    if (entry.status !== 'verified' || entry.header!.kind !== CI_CHECK_KIND || entry.header!.task !== task) continue;
+  const partly = new Set<unknown>();
+  const checking = new Set<unknown>();
+  for (const entry of entries) {
+    if (entry.status !== 'verified') {
+      (entry.status === 'pending' ? checking : partly).add(headerOf(entry).ref);
+      continue;
+    }
+    if (entry.header!.kind !== CI_CHECK_KIND || entry.header!.task !== task) continue;
     const ref = entry.header!.ref as string;
+    if (!isUuid7(ref)) continue;
     const body = parseCiCheck(entry.body);
-    if (body === null || !isUuid7(ref)) continue;
+    if (body === null) {
+      partly.add(ref);
+      continue;
+    }
     const known = runs.get(ref);
     if (known === undefined) {
       runs.set(ref, { head: body, author: entry.header!.author as string, checks: new Map([[body.check, body]]) });
     } else if (sameHead(body, known.head) && (known.checks.has(body.check) || known.checks.size < CHECKS_MAX)) {
       known.checks.set(body.check, body);
-    }
+    } else partly.add(ref);
   }
   const sorted = [...runs.entries()]
-    .map(([run, { head, author, checks }], index) => ({ index, run, head, author, checks: [...checks.values()] }))
-    .sort((a, b) => parseTime(b.head.queued_at) - parseTime(a.head.queued_at) || b.index - a.index);
+    .map(([run, { head, author, checks }]) => ({ run, head, author, checks: [...checks.values()] }))
+    .sort((a, b) => (a.run < b.run ? 1 : -1));
   const newest = new Map<string, string>();
   return sorted.map(({ run, head, author, checks }) => {
     // only a run of the same device replaces an older one (a restarted controller); another device's run never does
@@ -212,41 +244,28 @@ function collectRuns(scope: ScopeEvents | undefined, wg: string, task: string): 
       sha: head.sha,
       queued_at: head.queued_at,
       checks,
+      known: !partly.has(run) && !checking.has(run),
+      checking: !partly.has(run) && checking.has(run),
       replaced_by: first ?? null,
     };
   });
 }
 
-/** A selector of the runs of `task` (newest first), memoized on the workgroup's scope. */
-export function selectCiRuns(wg: string, task: string): (state: StoreState) => readonly CiRun[] {
-  let last: { scope: unknown; runs: readonly CiRun[] } | null = null;
+/** A selector of the `ci.check` events of `task` in the store: the same array until one of them changes. It holds also
+ *  those that did not verify: one that comes in while a view is open may be the one of a failed check (`known`). */
+export function selectCiEntries(wg: string, task: string): (state: StoreState) => readonly EventEntry[] {
+  let last: { readonly scope: unknown; readonly found: readonly EventEntry[] } = { scope: null, found: [] };
   return (state) => {
     const scope = state.events[wg];
-    if (last !== null && last.scope === scope) return last.runs;
-    last = { scope, runs: collectRuns(scope, wg, task) };
-    return last.runs;
+    if (last.scope === scope) return last.found;
+    const found = [...(scope?.entries.values() ?? [])].filter((entry) => {
+      const header = headerOf(entry);
+      return header.kind === CI_CHECK_KIND && header.task === task;
+    });
+    const same = found.length === last.found.length && found.every((entry, index) => entry === last.found[index]);
+    last = { scope, found: same ? last.found : found };
+    return last.found;
   };
-}
-
-/** Pages of `ci.check` events read at most when a view opens (newest first; the live channel adds later ones). */
-export const CI_PAGES = 4;
-
-/**
- * Reads the newest `ci.check` events of `task` into the store; with `run` also the pages of that run, which may be
- * older than the task's newest (the task's newest pages hold a newer run of its head, `replaced_by`).
- */
-export async function pullCiChecks(
-  context: TasksContext,
-  org: string,
-  wg: string,
-  task: string,
-  run?: string,
-): Promise<number> {
-  const query = { kinds: [CI_CHECK_KIND], task, pages: CI_PAGES };
-  const pulls = [pullOnce(context, org, wg, query)];
-  if (run !== undefined) pulls.push(pullOnce(context, org, wg, { ...query, ref: run }));
-  const counts = await Promise.all(pulls);
-  return counts.reduce((sum, count) => sum + count, 0);
 }
 
 /** The `run` parameter of a page address when it is a run ID, else null (anything else is ignored). */

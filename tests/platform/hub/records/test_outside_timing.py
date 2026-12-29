@@ -13,10 +13,12 @@ person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task
 review facts of the round's head with and without the number and of the round's earlier head without it (`GET
 /v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). Every request and every
 statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
-hub call inventory. Marked `timing`: CI runs it without coverage tracing."""
+hub call inventory. The test marked `timing` holds the bound; the test of every run (ADR-3753) makes one round of the
+same calls beside a few pull requests, with the same answers and statements, and judges no time."""
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
@@ -133,10 +135,11 @@ def _timed[T](call: Callable[[], T]) -> tuple[T, float]:
     return response, (time.perf_counter() - start) * 1000
 
 
-@pytest.mark.timing
-def test_every_call_outside_the_core_repositories_stays_below_100_ms(
+def _calls(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[timing.Timings, dict[str, list[float]]]:
+    """`ROUNDS` rounds of the calls on the seeded volume, each judged by its answer and its statements; the figures at
+    the hub and from the client in ms."""
     task, session = ops.session()
     # the measured pull request: created by the session's task (not measured), with its busy history
     created = done(ops, session, "github.create_pull_request")
@@ -180,17 +183,50 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         todos, ms = _timed(partial(reader.get, base + "/todos"))
         assert todos.status_code == 200, todos.text
         took.setdefault("todos", []).append(ms)
-        # a person's to-do of the task (not measured), done by the pull request at the round's head
-        added = writer.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
-        assert added.status_code == 200, added.text
-        path = f"/v1/tasks/{task}/todos/{added.json()['todo']['id']}/done"
-        marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
-        assert marked.status_code == 200, marked.text
-        took.setdefault("todo done", []).append(ms)
+        took.setdefault("todo done", []).append(_todo_done(writer, task, head))
         _device_reads(ops.fleet.client(ops.device), head, _head(ROUNDS + 1), took)
     _reads_the_list(figures)
     _reads_the_rows(figures)
-    _report(figures, took)
+    assert figures.snapshot().failures == 0
+    return figures, took
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_the_calls_outside_the_core_repositories_answer_their_own_rows_and_ask_the_core_list_for_the_name(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The findings and the device's read ask the core list only whether it lists the repository's name
+    (`outside.LISTED`); the answers come from the rows of `hub.pull_record_pull` and what hangs on them."""
+    # more earlier records than one page, so the page after the first one holds the rest
+    for name, small in {"PULLS": 3, "BUSY": 60, "ROUNDS": 1}.items():
+        monkeypatch.setattr(sys.modules[__name__], name, small)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    _calls(ops, owner, migrated_db, monkeypatch)
+
+
+@pytest.mark.timing
+def test_every_call_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _report(*_calls(ops, owner, migrated_db, monkeypatch))
+
+
+def _todo_done(writer: Any, task: str, head: str) -> float:
+    """The time in ms in which a person's to-do of the task (its creation is not measured) is done by the pull request
+    at the round's head."""
+    added = writer.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
+    assert added.status_code == 200, added.text
+    path = f"/v1/tasks/{task}/todos/{added.json()['todo']['id']}/done"
+    marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
+    assert marked.status_code == 200, marked.text
+    return ms
 
 
 def _device_reads(device: Any, head: str, earlier: str, took: dict[str, list[float]]) -> None:
@@ -253,6 +289,5 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
     for case, found in took.items():
         median = sorted(found)[len(found) // 2]
         print(f"{case}: {len(found)} requests, slowest {max(found):.1f} ms, median {median:.1f}")
-    assert snapshot.failures == 0
     slowest = max(max(found) for found in took.values())
     assert slowest <= BOUND_MS, f"a request took {slowest:.1f} ms ({took})"

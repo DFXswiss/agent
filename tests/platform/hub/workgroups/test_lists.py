@@ -446,6 +446,32 @@ def test_org_devices_with_and_without_the_retired_ones(desk: Desk) -> None:
         assert refused.json()["detail"] == {"pointers": ["/retired"]}
 
 
+def test_org_devices_of_a_kind_and_one_device_alone(world: World, fleet: Fleet) -> None:
+    """LISTS-REST: `kind` and `device` filter before the total is counted and the page is cut, so a retired platform
+    device is in no number of the organization's own ones."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    rented, seq = platform_ready(fleet, desk)
+    draft.add("device_assign", draft.founder, device=rented.id, wg=draft.default_wg, platform_seq=seq)
+    assert draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [rented])).status_code == 200
+    browser = draft.founder.browser
+    url = f"/v1/orgs/{draft.id}/devices"
+
+    def found(**params: str) -> tuple[list[str], int | None]:
+        body = browser.get(url, params=params).json()
+        return [item["device_id"] for item in body["devices"]], body.get("total")
+
+    assert found(limit="10") == ([rented.id], 1)
+    assert found(kind="platform", limit="10") == ([rented.id], 1)
+    assert found(kind="org", limit="10") == ([], 0)
+    assert found(device=rented.id, limit="1") == ([rented.id], 1)
+    assert found(device=desk.scene.device.id, limit="1") == ([], 0)  # a device of another organization
+    for name, bad in (("kind", "mine"), ("kind", ""), ("device", "x"), ("device", "")):
+        refused = browser.get(url, params={name: bad}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        assert refused.json()["detail"] == {"pointers": [f"/{name}"]}
+
+
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [

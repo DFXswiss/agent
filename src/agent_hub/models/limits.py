@@ -531,7 +531,8 @@ _CARRIED = (
     " l.reason FROM hub.access_limit l WHERE l.access_key = %(key)s AND l.kind = 'exhausted' AND l.ended_at IS NULL"
     " AND (l.until IS NULL OR l.until > %(now)s)"
 )
-"""The `exhausted` marks of an own subscription that hold, once more under its record's ID (`carry`)."""
+"""The `exhausted` marks of an own subscription that hold, once more under its record's ID (`carry`), or the
+other way (`carry_back`)."""
 
 
 def carry(connection: Connection, key: str, record: UUID, now: datetime) -> int:
@@ -540,6 +541,17 @@ def carry(connection: Connection, key: str, record: UUID, now: datetime) -> int:
     version, so the write that brought this about does not end them - the account is used up whoever it serves. A
     block is not taken over: a new version of a record ends it. The number of marks."""
     return int(connection.execute(_CARRIED, {"record": str(record), "key": key, "now": now}).rowcount)
+
+
+def carry_back(connection: Connection, record: UUID, key: str, now: datetime) -> int:
+    """The other way of `carry`: the record is its owner's own subscription from now on and limited under `key`. The
+    marks an earlier own subscription left there end, those of the record that still hold are kept there, and they end
+    under its ID, so that a later `carry` finds one truth. An ended mark is ended by the new version. The number of
+    marks kept."""
+    connection.execute(_RENEWED_MARKS, (now, ENDED_BY_VERSION, key, now))
+    kept = int(connection.execute(_CARRIED, {"record": key, "key": str(record), "now": now}).rowcount)
+    connection.execute(_RENEWED_MARKS, (now, ENDED_BY_VERSION, str(record), now))
+    return kept
 
 
 def renewed(

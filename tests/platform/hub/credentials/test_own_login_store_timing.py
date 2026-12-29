@@ -5,8 +5,8 @@ notices of other users (`login_timing.placed`), and the account naming of every 
 Since the ADR-818 amendment of 2026-12-17 the route reads whether the upload is a login of the same account
 (`accounts.same`) and, for a login of another account, ends the used-up marks of the own key in the write
 (`occasions.new_version`); the decision after its commit follows as before. Each call is measured through the hub's
-application, from the request to the last byte of its answer. A file of its own: the volume fills one part of the job
-`timing` (`login_timing.py`). The volume is an estimate of production's: no production row was read.
+application, from the request to the last byte of its answer. A file of its own: the volume fills a run of its own
+(`login_timing.py`). The volume is an estimate of production's: no production row was read.
 
 The "before" figures are taken by this file on the base branch's source with `AGENT_HUB_E87_BEFORE=1`
 (`tests/platform/hub/models/test_program_limits_timing.py`, module docstring): the same calls, only the assertions on

@@ -117,18 +117,37 @@ def test_an_act_of_a_person_opens_only_an_account_of_the_persons_own(store_dsn: 
         env.context.config.operator_github_token_file = operator_file(tmp_path)
         env.context.config.operator_github_users = frozenset({BOB})
         own = github_body(released=())
-        env.hub.records[(ALICE, "github")] = make_record(own)
-        async with acting.opened_for_approval(env.context, ALICE) as body_:
-            assert body_["login"] == "octo-user"
+        first = env.hub.records[(ALICE, "github")] = make_record(own)
+        async with acting.opened_for_approval(env.context, ALICE) as (record, body_):
+            assert (record, body_["login"]) == (first["sig"], "octo-user")
         refused = {"app_form": {"source": "app"}, "shared": {"source": "operator"}}
         cases = [*refused.items(), ("shared", {"token": OPERATOR_TOKEN})]
         for version, (reason, change) in enumerate(cases, start=2):
             env.hub.records[(ALICE, "github")] = make_record({**own, **change}, version=version)
-            await cache.fetch(env.context, ALICE, "github")
             with pytest.raises(CredentialUnavailable) as closed:
                 async with acting.opened_for_approval(env.context, ALICE):
                     pass
             assert closed.value.reason == reason
+
+    run(store_dsn, body)
+
+
+def test_an_act_of_a_person_opens_the_record_the_hub_holds_now(store_dsn: str) -> None:
+    """A record the person replaced or removed opens nothing more, whatever this device still has cached. Red before:
+    the cached copy opened."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await env.add_ck()
+        env.hub.records[(ALICE, "github")] = make_record(github_body())
+        await cache.fetch(env.context, ALICE, "github")
+        present = env.hub.records[(ALICE, "github")] = make_record(github_body(login="other-user"), version=2)
+        async with acting.opened_for_approval(env.context, ALICE) as (record, body_):
+            assert (record, body_["login"]) == (present["sig"], "other-user")
+        del env.hub.records[(ALICE, "github")]
+        with pytest.raises(CredentialUnavailable) as closed:
+            async with acting.opened_for_approval(env.context, ALICE):
+                pass
+        assert closed.value.reason == "missing"
 
     run(store_dsn, body)
 

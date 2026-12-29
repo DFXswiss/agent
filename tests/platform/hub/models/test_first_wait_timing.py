@@ -13,7 +13,7 @@ and each of them answers within 100 ms, every statement as well (`tests/platform
 Each measured request writes the whole branch: a task of its own for the refusal, and for the test message a
 different newest switch of the orchestrator's task before each call (outside the measure), so the read never
 short-cuts. The test hub binds the access settings (`bound`), as production does: without them no access decision
-runs in a placement at all. Marked `timing`: CI runs it without coverage tracing."""
+runs in a placement at all. Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

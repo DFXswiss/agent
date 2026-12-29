@@ -351,6 +351,101 @@ def test_a_session_whose_task_has_no_link_of_the_pull_request_is_refused(ops: Op
     assert records(ops) == []
 
 
+def count_files(ops: Ops, repo: UUID, files: int, head: str) -> None:
+    """The reader's count of the changed files of #7 at `head` (`agent_hub.pulls.store.write_pull`)."""
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET changed_files = %s, changed_files_head = %s WHERE repo_id = %s", files, head, repo
+    )
+
+
+@pytest.mark.parametrize("switches", [IN_ADDITION, Switches("dev", frozenset(features.FEATURES))])
+@pytest.mark.parametrize("run", [1, 2])
+@pytest.mark.parametrize("findings", [[], FINDINGS], ids=["clean", "with-a-todo"])
+def test_a_head_without_a_change_is_never_recorded_as_reviewed(
+    ops: Ops, run: int, findings: list[dict[str, str]]
+) -> None:
+    """#4190 and #4195: the head adds nothing to its base, so the record of either run is refused with its reason,
+    nothing is stored and no review counts for the head; a repetition answers the same."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    count_files(ops, repo, 0, HEAD)
+    body = verdict(ops, session, run=run, findings=findings)
+    assert told(ops.register(body).json()) == refused("no_change_yet")
+    assert told(ops.register(body).json()) == (*refused("no_change_yet")[:3], True)
+    assert records(ops) == []
+    assert record_reviews(ops) == []
+    assert ops.desk.rows(REVIEW_COLUMNS)[0][1] is None
+    assert audited(ops) == [("operation.rejected", "no_change_yet")]
+
+
+@in_addition
+@pytest.mark.parametrize(
+    ("head", "base", "counted", "empty"),
+    [
+        (HEAD, "develop", None, True),
+        (HEAD, "develop", OLD, True),
+        (HEAD, "develop", HEAD, False),
+        (OLD, "develop", None, False),
+        (HEAD, "staging", None, False),
+    ],
+)
+def test_the_kept_facts_name_a_head_without_a_change_before_the_reader_counted(
+    ops: Ops, head: str, base: str, counted: str | None, empty: bool
+) -> None:
+    """The build of the facts may read GitHub's count first; facts of another head or base say nothing of this one, and
+    against a count of the head itself they are too old here: the base moved on since."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    if counted is not None:
+        count_files(ops, repo, 1, counted)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, %s, %s, '{\"no_change_yet\": true}', true, read_at, read_at"
+        " FROM hub.core_pull WHERE repo_id = %s",
+        head, base, repo,
+    )  # fmt: skip
+    wanted = refused("no_change_yet") if empty else ACCEPTED
+    assert told(ops.register(verdict(ops, session)).json()) == wanted
+
+
+@in_addition
+@pytest.mark.parametrize(
+    ("after", "failure", "empty"),
+    [("1 minute", None, True), ("-1 minute", None, False), ("1 minute", "unavailable", False)],
+    ids=["newer facts", "older facts", "a failed build after older facts"],
+)
+def test_the_newer_of_the_count_and_the_kept_facts_decides(
+    ops: Ops, after: str, failure: str | None, empty: bool
+) -> None:
+    """The base took the head's change in after the reader had counted it, and the build of the facts read that first;
+    a build that failed left the facts of an earlier one."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    count_files(ops, repo, 1, HEAD)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
+        " built_at, source_read_at) SELECT repo_id, number, org_id, head_sha, base, '{\"no_change_yet\": true}', true,"
+        " %s, read_at + %s::interval, read_at FROM hub.core_pull WHERE repo_id = %s",
+        failure, after, repo,
+    )  # fmt: skip
+    wanted = refused("no_change_yet") if empty else ACCEPTED
+    assert told(ops.register(verdict(ops, session)).json()) == wanted
+
+
+@in_addition
+@pytest.mark.parametrize(("files", "head"), [(1, HEAD), (0, OLD), (None, None)])
+def test_a_head_with_a_change_or_without_a_count_of_its_own_is_recorded(
+    ops: Ops, files: int | None, head: str | None
+) -> None:
+    """Only a count of exactly the reviewed head says that it adds nothing: the count of an earlier head, for example
+    of the empty first commit, refuses no review of the head that brought the change."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    if files is not None and head is not None:
+        count_files(ops, repo, files, head)
+    assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
+
+
 @in_addition
 def test_an_unlisted_repository_is_no_core_repository(ops: Ops) -> None:
     task, session = ops.session()

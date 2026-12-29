@@ -5,13 +5,11 @@ from __future__ import annotations
 
 import dataclasses
 
-import pytest
-
 from agent_hub.http import timing
+from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.events.support import stored_batch, stored_org
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
-from tests.platform.hub.orgs.test_member_spans import no_statement_over_the_budget, slow_flush, waiting_commit
 
 STORED = (
     "SELECT o.private, o.platform_access, o.log_head_seq, o.default_wg = w.id, w.session_vm_cpus,"
@@ -29,21 +27,16 @@ def with_workgroup(draft: OrgDraft, admin: Actor) -> list[dict[str, object]]:
     return draft.wraps(admin, "wg", wg, 1, [admin])
 
 
-@pytest.mark.timing
 def test_a_scene_stores_its_organization_without_a_wait_for_the_disk(world: World, migrated_db: HubDatabase) -> None:
-    """While a commit that waits for the disk takes over 100 ms, none of the scene's does; what it stored is what the
-    same two requests store. It runs alone (`timing`): the slow flush holds the write-ahead log of the whole server, so
-    commits of a neighbour would wait for it too."""
+    """No commit of the scene waits for the disk (`commit_waits`); what it stored is what the same two requests
+    store."""
     founder = world.user()
     owner = "preparation of a scene"
-    assert waiting_commit(migrated_db) > timing.BUDGET_SECONDS
-    with slow_flush(migrated_db) as pool, timing.attributed(owner):
-        slow = World(dataclasses.replace(world.hub, pool=pool))
-        draft = stored_org(slow, founder)
+    with watched_pool(migrated_db) as (pool, commits), timing.attributed(owner):
+        watched = World(dataclasses.replace(world.hub, pool=pool))
+        draft = stored_org(watched, founder)
         stored_batch(draft, founder, with_workgroup(draft, founder))
-    figures = [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
-    assert sum(item.count for item in figures if item.shape.text == "COMMIT") >= 2  # the organization, the workgroup
-    no_statement_over_the_budget(figures)
+    assert commits.none_waited(owner) >= 2  # the organization, the workgroup
 
     requested = world.public_org()
     response = requested.post(requested.founder, with_workgroup(requested, requested.founder))

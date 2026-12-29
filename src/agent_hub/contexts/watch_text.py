@@ -8,16 +8,16 @@ files at GitHub. The hub judges the same text under the same rule already, in th
 it holds. Both facts count: a missing summary block holds no merge, so `wording` alone stays true, but the task is told
 of it (ADR-702, amendment of 2026-12-26):
 
-- **Kept** (`text_kept` true, `served`): the facts are `hubfacts.fresh` - built for exactly the current head without a
+- **Kept** (`text_kept` true, `served`): the facts are `hubfacts.current` - built for exactly the current head without a
   failure, at most `hubfacts.MAX_AGE_S` ago and after the reader's newest change of the pull request, its base tip
   among them -, name the pull request's base, were judged with the current version of the text check
   (`hubfacts.TEXT_CHECK`) and say that the title and text keep the rule. The device reports the empty list of codes
   under the hub's mark and reads nothing.
 - **Broken**: the same facts say that they do not. The facts name no codes, and the notice of a broken text needs them,
   so the device reads and judges as before.
-- **Outstanding** (`awaited`): the hub builds facts of the pull request (a row without a failure) that are not `fresh`
-  yet. The hub does not ask for the judgement while it is at most `hubfacts.LATE_S` since GitHub's newest change of the
-  pull request, or while only something else than the pull request moved since a judgement at most
+- **Outstanding** (`awaited`): the hub builds facts of the pull request (a row without a failure) that are not
+  `current` yet. The hub does not ask for the judgement while it is at most `hubfacts.LATE_S` since GitHub's newest
+  change of the pull request, or while only something else than the pull request moved since a judgement at most
   `hubfacts.MAX_AGE_S` ago (the base tip, or a check): the build answers for it. Past that the device reads as before.
 - Every other state - no facts, a failed build, an outdated row of the reader - asks the device as before.
 
@@ -72,8 +72,9 @@ class Judged:
 
 
 def _verdict(judged: Judged, head_sha: str, base: str, now: datetime) -> bool | None:
-    """Whether the title and text keep the rule by facts that may be decided on, None without such facts. The reader of
-    a row the assignment serves is `ok` without an error or a failure (`watch.PULL_STATE`)."""
+    """Whether the title and text keep the rule by facts that are current, None without such facts; what the build says
+    of the rows of the heavy runs (`hubfacts.fresh`) has no part in it. The reader of a row the assignment serves is
+    `ok` without an error or a failure (`watch.PULL_STATE`)."""
     row = (
         head_sha,
         judged.head_sha,
@@ -86,7 +87,7 @@ def _verdict(judged: Judged, head_sha: str, base: str, now: datetime) -> bool | 
         None,
         None,
     )
-    return judged.wording if judged.base_ref == base and hubfacts.fresh(row, now) else None
+    return judged.wording if judged.base_ref == base and hubfacts.current(row, now) else None
 
 
 def awaited(judged: Judged, updated: datetime, now: datetime) -> bool:

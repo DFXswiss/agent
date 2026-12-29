@@ -2,6 +2,7 @@
 // (ADR-775 section 3; `core/wg-settings/productionLogs.ts`): the record read page by page (`usePagedList`), the release
 // that comes with its newest page, its switch, and one row of the record.
 import { type ReactNode, useCallback, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import type { ListPage } from '../../../core/org/pages';
 import { requestErrorCode } from '../../../core/requests/client';
 import { type LogQuery, type LogsRelease, loadLogs, setLogsRelease } from '../../../core/wg-settings/productionLogs';
@@ -9,7 +10,9 @@ import '../../../core/i18n/lazy/wg-settings';
 import { TimeSentence } from '../../calm/TimeSentence';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { useTaskTitle } from '../../pulls/hooks';
 import { useAppEnv } from '../../shell/context';
+import { useKeyedText } from '../../work/TaskName';
 import { usePagedList } from '../members/usePagedList';
 
 export const queryKey = (item: LogQuery) => `${item.operationId}/${item.attempt}`;
@@ -30,9 +33,13 @@ export function useWhen(): (time: string, testId: string, text: (at: string) => 
   );
 }
 
+/** One query: its text, then its time, outcome, entries and the task that asked, by its title and never by its ID. */
 export function QueryRow({ item }: RowProps<LogQuery>) {
   const { t } = useI18n();
+  const { org } = useParams() as { readonly org: string };
   const when = useWhen();
+  const title = useTaskTitle(item.taskId);
+  const named = useKeyedText(item.taskId, title.status === 'verified' ? title.text : t('wg-settings.logs.task'));
   return (
     <div className="flex flex-col gap-1">
       <code className="break-all text-sm">{item.query}</code>
@@ -42,9 +49,17 @@ export function QueryRow({ item }: RowProps<LogQuery>) {
             started,
             outcome: item.outcome ?? t('wg-settings.logs.running'),
             entries: item.entries ?? 0,
-            task: item.taskId,
           }),
         )}
+        {' · '}
+        <Link
+          className="break-words text-blue-800 underline"
+          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(item.taskId)}`}
+          data-testid="wg-settings.logs.query.task"
+          data-inline-link=""
+        >
+          {named}
+        </Link>
       </span>
     </div>
   );
@@ -54,7 +69,8 @@ interface Release extends LogsRelease {
   readonly configured: boolean;
 }
 
-/** The log queries of the workgroup newest first, `limit` a page (the page of the list page without one). */
+/** The log queries of the workgroup newest first, `limit` a page (the page of the list page without one). `failed` is
+ *  why the switch was refused; a read that failed is the list's own (`list.code`, tried again with `list.reload`). */
 export function useProductionLogs(wg: string, limit?: number) {
   const { app } = useAppEnv();
   // the release, from the newest page of the record (read before the rows are shown)
@@ -92,5 +108,5 @@ export function useProductionLogs(wg: string, limit?: number) {
       setBusy(false);
     }
   };
-  return { list, release, busy, toggle, code: failed ?? list.code };
+  return { list, release, busy, toggle, failed };
 }

@@ -4,7 +4,7 @@
 // - `HubAll` (`/o/:org/w/:wg/pulls/all`): the open pull requests linked to tasks of the workgroup, with the filters
 //   "Responsible person" and "Age" of the one page, "State" and "Auto-merge", and the orders.
 // - `HubObligations` (`…/pulls/obligations`): the merged ones with reviews or fixes pending, of the chosen person and age,
-//   in the hub's order (newest first) or the oldest first, which the page orders once it holds the whole list.
+//   newest first or the oldest first.
 // - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each.
 //
 // The hub filters, orders and counts (`core/pulls/queries.ts`); the total stands in the introduction, and further rows
@@ -20,14 +20,13 @@ import { LINKS_COUNTED } from '../../../core/pulls/links';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { PERSON_KEY } from '../../../core/pulls/filters';
-import { byAge } from '../../../core/pulls/order';
-import { LINK_PAGE, LINK_SORTS, type LinkQuery, linkSort } from '../../../core/pulls/queries';
+import { LINK_PAGE, LINK_SORTS, type LinkQuery, type LinkSort, linkSort } from '../../../core/pulls/queries';
 import type { StalePerson } from '../../../core/pulls/state';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { asGiven, useWholeList } from '../../calm/orders';
+import { asGiven } from '../../calm/orders';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -111,7 +110,17 @@ function Intro({
 }
 
 const NO_FILTERS: readonly FilterDef[] = [];
-const NO_SORTS: readonly SortDef<LinkEntry>[] = [];
+/** The orders of the merged ones: the hub knows no need of them. */
+const OWED_SORTS = ['newest', 'oldest'] as const satisfies readonly LinkSort[];
+
+/** These orders of the hub, which the page keeps as they come. */
+function useHubSorts(ids: readonly LinkSort[]): readonly SortDef<LinkEntry>[] {
+  const { t } = useI18n();
+  return useMemo(
+    () => ids.map((id): SortDef<LinkEntry> => ({ id, label: t(`pulls.sort.${id}`), compare: asGiven })),
+    [ids, t],
+  );
+}
 
 /** One list of links as a page (module comment). */
 function LinkListPage({
@@ -123,7 +132,6 @@ function LinkListPage({
   empty,
   own = NO_FILTERS,
   sorts,
-  sortedHere = false,
 }: {
   readonly scope: PullsScope;
   readonly page: 'all' | 'obligations';
@@ -134,8 +142,6 @@ function LinkListPage({
   readonly empty: string;
   readonly own?: readonly FilterDef[];
   readonly sorts: readonly SortDef<LinkEntry>[];
-  /** The page makes the orders after the first one itself, so it reads the whole list for them; else the hub orders. */
-  readonly sortedHere?: boolean;
 }) {
   const { t } = useI18n();
   const { org, wg, writer } = scope;
@@ -150,12 +156,6 @@ function LinkListPage({
   const hasMore = list.nextCursor !== null;
   const loading = list.status === 'loading';
   const failed = list.status === 'error';
-  useWholeList(sortedHere ? sorts : NO_SORTS, { hasMore, loading, failed, loadMore: links.more });
-  // the hub's order until the whole list is read: the page never orders a part of it
-  const orders = useMemo(
-    () => (sortedHere && hasMore ? sorts.map((sort) => ({ ...sort, compare: asGiven })) : sorts),
-    [sorts, sortedHere, hasMore],
-  );
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
@@ -178,7 +178,7 @@ function LinkListPage({
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
       filteredByHub
-      sorts={orders}
+      sorts={sorts}
       listId="pulls"
       items={entries}
       getKey={linkKey}
@@ -204,11 +204,7 @@ export function HubAll({ scope }: { readonly scope: PullsScope }) {
   const [kept] = useQueryParam('state');
   const [auto] = useQueryParam('auto');
   const own = useLinkFilters();
-  const sorts = useMemo(
-    // the hub orders the list: a stable sort that compares nothing keeps its order
-    () => LINK_SORTS.map((id): SortDef<LinkEntry> => ({ id, label: t(`pulls.sort.${id}`), compare: () => 0 })),
-    [t],
-  );
+  const sorts = useHubSorts(LINK_SORTS);
   return (
     <LinkListPage
       scope={scope}
@@ -224,24 +220,17 @@ export function HubAll({ scope }: { readonly scope: PullsScope }) {
 
 export function HubObligations({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
-  const sorts = useMemo(
-    (): readonly SortDef<LinkEntry>[] => [
-      // the hub's order; it takes no other one for this list (`linkSearch`)
-      { id: 'newest', label: t('pulls.sort.newest'), compare: asGiven },
-      { id: 'oldest', label: t('pulls.sort.oldest'), compare: (a, b) => byAge(a.link, b.link) },
-    ],
-    [t],
-  );
+  const [sortValue] = useQueryParam(SORT_KEY);
+  const sorts = useHubSorts(OWED_SORTS);
   return (
     <LinkListPage
       scope={scope}
       page="obligations"
-      query={{ obligations: true }}
+      query={{ obligations: true, sort: OWED_SORTS.find((sort) => sort === sortValue) ?? OWED_SORTS[0] }}
       title={t('pulls.obligations.title', { wg: scope.wgName(scope.wg) })}
       info={t('pulls.obligations.intro')}
       empty={t('pulls.obligations.empty')}
       sorts={sorts}
-      sortedHere
     />
   );
 }

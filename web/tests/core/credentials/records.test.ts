@@ -3,6 +3,7 @@
 // rules, put with expected_version and the stored ID, delete and the list in the `credentials` slice.
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { uuid7 } from '../../../src/core/encoding/ids';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
 import type { Sealed } from '../../../src/core/crypto/signed';
@@ -45,6 +46,12 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
   }
   return 'none';
 };
+
+/** A login of each kind, with the address of its account. */
+const NEW_LOGIN = {
+  claude_subscription: SUBSCRIPTION,
+  openai_subscription: { token: 'program-token', email: 'program@example.com' },
+} as const;
 
 describe('sealRecord', () => {
   it('builds the record of the vector byte for byte', async () => {
@@ -126,6 +133,11 @@ describe('bodies', () => {
     expect(validBody('claude_subscription', { ...LOGIN_TOKEN, expires_at: 7 })).toBe(false);
     expect(validBody('claude_subscription', { ...LOGIN_TOKEN, extra: 1 })).toBe(false);
     expect(validBody('claude_subscription', { ...SUBSCRIPTION, kind: 'login_token' })).toBe(true);
+    // what a device stored and what its owner wrote, as the contract allows it
+    const device = { refresh_token: 'renewal-not-real', scopes: ['user:profile'], subscription_type: 'max' };
+    const words = { name: 'Seat', note: 'team', use: { pool: false, orgs: [] }, mailbox: MAILBOX };
+    expect(validBody('claude_subscription', { ...LOGIN_TOKEN, ...device, ...words, kind: 'oauth_login' })).toBe(true);
+    expect(validBody('claude_subscription', { ...SUBSCRIPTION, mailbox: { imap_port: 993 } })).toBe(false);
     expect(validBody('github', GITHUB)).toBe(true);
     expect(validBody('github', { ...GITHUB, created_at: 'yesterday' })).toBe(false);
     expect(isCredentialKind('mailbox')).toBe(true);
@@ -155,6 +167,23 @@ describe('bodies', () => {
       expect(valid({ relogin: 'logged_out', ...wrong })).toBe(false);
   });
 
+  it.each([
+    ['claude_subscription', { ...SUBSCRIPTION, kind: 'oauth_login', refresh_token: 'refresh-not-real' }],
+    ['openai_subscription', { token: 'program-token', kind: 'oauth_login', refresh_token: 'refresh-not-real' }],
+  ] as const)('accepts a full login with its own name, note, use and mailbox (%s)', async (kind, login) => {
+    // the primary record of either provider: a refusal here would keep the rotation of the credential key from it
+    const body = { ...login, name: 'Mine', note: 'n', use: { pool: false, orgs: [] }, mailbox: MAILBOX };
+    expect(validBody(kind, body)).toBe(true);
+    expect(validBody(kind, { ...body, extra: 1 })).toBe(false);
+    expect(validBody(kind, { ...body, mailbox: { ...MAILBOX, imap_port: 0 } })).toBe(false);
+    const t = await credWorld();
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const opened = await openRecord(t.context, kind, await storedRecord(t, kind, body), keys);
+    expect(opened.body).toEqual(body);
+    expect(opened.summary).toMatchObject({ kind, origin: 'oauth_login', mailbox: true });
+    expect(JSON.stringify(opened.summary)).not.toContain('refresh-not-real');
+  });
+
   it('summarizes without any secret', () => {
     expect(summarize('github', GITHUB)).toEqual({ kind: 'github', login: 'octo-cat' });
     expect(summarize('anthropic_api_key', API_KEY)).toEqual({ kind: 'anthropic_api_key' });
@@ -171,6 +200,11 @@ describe('bodies', () => {
       origin: 'login_token',
       expiresAt: '2026-11-23T20:00:00.000Z',
       relogin: null,
+    });
+    // logged out: the owner's words stay, the token does not
+    expect(summarize('claude_subscription', { email: null, kind: 'oauth_login', name: 'Seat' })).toMatchObject({
+      origin: 'oauth_login',
+      relogin: 'logged_out',
     });
     const program = { token: 'program-token-not-real', expires_at: '2026-12-31T12:00:00.000Z' };
     expect(summarize('openai_subscription', { ...program, email: 'own@example.com' })).toEqual({
@@ -432,6 +466,103 @@ describe('putCredential', () => {
       expect(await openOwnerAddress(t.credKey, slot, sent.address.sealed)).toBe(body.email);
     }
   });
+
+  it.each([
+    ['claude_subscription', SUBSCRIPTION],
+    ['openai_subscription', { token: 'program-token', email: 'program@example.com' }],
+  ] as const)('replaces only the record it read, at an older hub none (%s)', async (kind, body) => {
+    const t = await credWorld();
+    const [get, put] = [`GET /v1/me/credentials/${kind}`, `PUT /v1/me/credentials/${kind}`];
+    t.client.on(get, () => ({ record: t.hub.records.get(kind)!.record }));
+    const first = await seed(t, kind, body);
+    let again: Sealed | null = null;
+    t.client.on(put, async (sent) => {
+      // deleted and created again since it was read: the same ID and the same version, another record
+      again ??= await seed(t, kind, body);
+      if ((sent as { expected_sig?: string }).expected_sig !== t.hub.records.get(kind)!.record.sig)
+        throw new HubError('version_conflict', 409);
+      return t.hub.put(kind, sent as never);
+    });
+    expect(await putCredential(t.context, kind, body)).toBe(2);
+    const sigs = () => t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
+    expect(sigs()).toEqual([first.sig, again!.sig]);
+    // a hub that does not know the field; at its refusal the record is created again once more
+    const { sig } = t.hub.records.get(kind)!.record;
+    let other: Sealed | null = null;
+    t.client.on(put, async (sent) => {
+      if (!('expected_sig' in (sent as object))) return t.hub.put(kind, sent as never);
+      other = await seed(t, kind, body);
+      throw new HubError('request_invalid', 400, { pointers: [''] });
+    });
+    expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('signature_hub_outdated');
+    expect(sigs().slice(2)).toEqual([sig]);
+    expect(t.hub.records.get(kind)!.record).toBe(other);
+    // a first login replaces nothing: it names no signature and is stored there
+    t.hub.records.delete(kind);
+    expect(await putCredential(t.context, kind, body)).toBe(1);
+    expect(sigs().slice(3)).toEqual([undefined]);
+  });
+
+  it('keeps the name of the login it replaces with the permission for the own sessions', async () => {
+    const t = await credWorld();
+    const kind = 'openai_subscription';
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    const login = { token: 'program-token', email: 'program@example.com' };
+    const nobody = { pool: false, orgs: [] };
+    for (const [former, use] of [
+      [{ name: 'Seat' }, { use: { pool: false, orgs: [t.me.id] } }],
+      [{ name: 'Seat', use: nobody }, { use: nobody }],
+      [{}, {}],
+    ] as const) {
+      await seed(t, kind, { ...login, ...former });
+      await putCredential(t.context, kind, login);
+      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+      const { body } = await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
+      expect(body).toEqual({ ...login, ...former, ...use });
+    }
+    // the request itself names none: it would end the mark of the primary record
+    const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
+    expect(sent.some((item) => 'use' in item)).toBe(false);
+  });
+
+  it.each(SUBSCRIPTION_KINDS)(
+    'keeps the words and the mailbox of the login a new token replaces (%s)',
+    async (kind) => {
+      const t = await credWorld();
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+      const words = { name: 'Seat', note: 'team', mailbox: MAILBOX };
+      await seed(t, kind, { ...NEW_LOGIN[kind], ...words });
+      const next = { ...NEW_LOGIN[kind], token: 'another-token', email: 'new@example.com' };
+      expect(await putCredential(t.context, kind, next)).toBe(2);
+      const stored = await openCredential(t.credKey, t.hub.records.get(kind)!.record, t.me.identity.sigPublic());
+      expect(parseJson(stored)).toEqual({ ...next, ...words, use: { pool: false, orgs: [t.me.id] } });
+    },
+  );
+
+  it.each(SUBSCRIPTION_KINDS.flatMap((kind) => [[kind, false] as const, [kind, true] as const]))(
+    'never replaces another login that took the place of the one it read (%s, older hub: %s)',
+    async (kind, older) => {
+      const t = await credWorld();
+      const put = `PUT /v1/me/credentials/${kind}`;
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      const first = await seed(t, kind, NEW_LOGIN[kind]);
+      let another = first;
+      t.client.on(put, async () => {
+        // deleted, and another one stored, since it was read
+        t.hub.records.delete(kind);
+        another = await seed(t, kind, NEW_LOGIN[kind], { id: uuid7(Date.now()) });
+        throw older
+          ? new HubError('version_conflict', 409)
+          : new HubError('request_invalid', 400, { pointers: ['/record/header/id'] });
+      });
+      expect(await codeOf(() => putCredential(t.context, kind, NEW_LOGIN[kind]))).toBe('version_conflict');
+      expect(another.header.id).not.toBe(first.header.id);
+      expect(t.hub.records.get(kind)!.record).toEqual(another);
+      expect(t.client.of(put)).toHaveLength(1);
+    },
+  );
 
   it('retries once after a version conflict or a stale epoch', async () => {
     const t = await credWorld();

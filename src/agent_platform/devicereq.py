@@ -75,14 +75,19 @@ FAILURE_CODES = frozenset(
         "no_terminal",
     }
 )
+NOT_STORED, NOT_USABLE = "login_not_stored", "login_not_usable"
+"""The reasons of a login that ended with `token_invalid`: of the automatic one of a stored subscription (`stored` of
+the prepared request), whose own account alone is taken, and of any other login, also one followed by its request
+alone."""
 REQUEST_FAILED = "request_failed"
 REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
 GITHUB_SIGN_IN = "github_sign_in"
 GITHUB_OAUTH_APP = "github_oauth_app"
-SUBSCRIPTION_LOGIN = "subscription_login"
-"""The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
-`LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
+SUBSCRIPTION_PARALLEL = "subscription_parallel"
+"""The purpose of `GET /v1/me/devices` for a Claude login with its options (automatic, a mailbox, a registration): a
+device that announced `subscriptions` and `subscriptions.parallel` and not `LOGIN_CLI_MISSING`
+(`agent_hub.requests.purposes`)."""
 PROGRAM_LOGIN_PURPOSE = "program_login"
 """The purpose of `GET /v1/me/devices` for the second agent program's login (`program.login`): a device that announced
 `login.program` - its runner handles the kind and the program's login command is there
@@ -91,8 +96,14 @@ PROGRAM_PARALLEL, PROGRAM_SCREEN = "program_parallel", "program_screen"
 """That login with the options of the first program's one (automatic, a mailbox, a registration; the device announced
 `login.program_options`), and with the screen of its sandbox as well (`vnc`)."""
 PROGRAM_PURPOSES = frozenset({PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN})
+OWN_WORDS = "subscriptions.own_words"
+"""The feature of a runner that keeps the name, note, use and mailbox of the user's primary record of the first program
+at a login without an ID, and takes a named one for the login of the own sessions (`agent_runner.sync.ws.FEATURES`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
+PROGRAM_LOGIN_FEATURE, PROGRAM_OPTIONS_FEATURE = "login.program", "login.program_options"
+"""The features of a device that runs the second program's login, and of every runner that knows it: the latter
+without the former says that a login program is missing there (`agent_runner.sync.ws.PROGRAM_LOGIN`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
@@ -456,18 +467,26 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
 
 
 def serving_device(
-    account: Account, device: str | None, purpose: str, *, assign: bool = False
+    account: Account, device: str | None, purpose: str, *, assign: bool = False, feature: str | None = None
 ) -> tuple[str, Keys, list[str]]:
     """The named device when it can serve `purpose`, else the one the hub prefers for it (the default workgroup
     first, online only), with its keys from the verified logs and the purposes it `can` serve. With `assign` and
-    without any device one is assigned to the default workgroup first (as `choose_device`). Without one: `no_device`
-    with `reason` (`serving_reason`)."""
+    without any device one is assigned to the default workgroup first (as `choose_device`). With `feature` only a device
+    that announced it serves the purpose, and without a named one the first such device online in the hub's order is
+    taken. Without one: `no_device` with `reason` (`serving_reason`)."""
     home = home_wg(account)
     rows, preferred = for_purpose(account, purpose, wg=home)
     if assign and device is None and not rows and home is not None:
         print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
         device_assign(account, home)
         rows, preferred = for_purpose(account, purpose, wg=home)
+    if feature is not None:
+        rows = [
+            row if feature in _features(row) else {**row, "can": [name for name in row["can"] if name != purpose]}
+            for row in rows
+        ]
+        serving = [str(row.get("device_id")) for row in rows if purpose in row["can"] and row.get("online") is True]
+        preferred = preferred if preferred in serving else next(iter(serving), None)
     able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`for_purpose`)
     chosen = preferred if device is None else uuid_argument(device)
     serves = chosen is not None and purpose in able.get(chosen, [])
@@ -482,23 +501,39 @@ def serving_reason(
 ) -> str:
     """Why no device serves `purpose`: `device_not_assigned` (no device at all, or the verified logs do not confirm
     the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
-    `login_cli_missing` (the named device, or without a name one of the devices, announced that its login program is
-    missing, `LOGIN_CLI_MISSING`: install it there as runner-installation.md §1 says; that announcement concerns the
-    first program's login only, never `PROGRAM_PURPOSES`) or `device_outdated` (no device can serve it, or the
-    named one cannot)."""
+    `login_cli_missing` (the login program of `purpose` is missing on the named device, or without a name on one of
+    the devices, `_lacks_program`; how it gets there: runner-installation.md §1 for Claude Code, §4 `program_login_cli`
+    for Codex, which nobody installs by hand) or `device_outdated` (no device can serve it, or the named one cannot: an
+    older one announces nothing of its login program)."""
     if serves or not rows:
         return "device_not_assigned"
     if device is None and any(purpose in row["can"] for row in rows):
         return "device_offline"
     named = [row for row in rows if device is None or str(row.get("device_id")) == chosen]
-    if purpose not in PROGRAM_PURPOSES and any(LOGIN_CLI_MISSING in _features(row) for row in named):
+    if any(_lacks_program(_features(row), purpose) for row in named):
         return "login_cli_missing"
     return "device_outdated"
+
+
+def _lacks_program(features: list[str], purpose: str) -> bool:
+    """Whether a device with these features cannot serve `purpose` because a login program is missing there: the first
+    program's (`LOGIN_CLI_MISSING`, without which a device offers the login of neither), or the second's, whose login a
+    runner that knows it then leaves out of its features. The web decides alike (`missingCause`)."""
+    if LOGIN_CLI_MISSING in features:
+        return True
+    known = purpose in PROGRAM_PURPOSES and PROGRAM_OPTIONS_FEATURE in features
+    return known and PROGRAM_LOGIN_FEATURE not in features
 
 
 def _features(row: dict[str, Any]) -> list[str]:
     found = row.get("features")
     return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
+
+
+def without_feature(account: Account, feature: str) -> list[str]:
+    """The user's active devices, online or not, that did not announce `feature`, sorted (`GET /v1/me/devices`)."""
+    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+    return sorted({str(row.get("device_id")) for row in rows if feature not in _features(row)})
 
 
 # --- requests ---
@@ -686,9 +721,12 @@ def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozen
 
 
 def finish(prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
-    """The result of a flow step; a failure is `device_request_failed` with its code."""
+    """The result of a flow step; a failure is `device_request_failed` with its code. A login that was not stored
+    (`token_invalid`) names the way out (`NOT_STORED`, `NOT_USABLE`)."""
     if found["step"] == "failed":
-        raise PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"])
+        login = prepared.get("kind") in LOGIN_KINDS and found["code"] == "token_invalid"
+        why = {"reason": NOT_STORED if prepared.get("stored") is True else NOT_USABLE} if login else {}
+        raise PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"], **why)
     return {"request_id": prepared["id"], "device_id": prepared["device"], **found}
 
 

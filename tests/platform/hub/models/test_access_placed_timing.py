@@ -50,7 +50,7 @@ from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide, _further, _session
 from tests.platform.hub.models.test_access_placed import OLD_PLACED, new_answers, old_answers
-from tests.platform.hub.models.test_program_limits_timing import clone
+from tests.platform.hub.models.test_program_limits_timing import LIVE_INDEXES, clone
 from tests.platform.hub.quiet import quiet
 
 BOUND = 0.1
@@ -240,6 +240,37 @@ def _judge_reads(
     assert scanned["after: access.PLACED_SINCE"] == [], scanned
 
 
+LOOKUPS: dict[str, dict[str, tuple[str, ...]]] = {
+    "after: access.PLACED": {"session_access": ("(session_id = s.id)",)},
+    "after: access.PLACED_SINCE": {
+        "session_access": ("(key = k.key)", " > k.since)"),
+        "session": ("(id = a.session_id)",),
+    },
+}
+"""What every read of a table has in its index condition, by statement; the live sessions of `access.PLACED` come from a
+partial index that holds them alone (`LIVE_INDEXES`)."""
+
+
+def _judge_lookups(connection: Any, statements: dict[str, tuple[str, tuple[Any, ...]]]) -> None:
+    """Both statements read each table of `LOOKUPS`, and every read looks its rows up by the key named there: an index
+    read whole is no sequential scan, but no lookup either."""
+    for label, (statement, params) in statements.items():
+        [(found,)] = connection.execute(f"EXPLAIN (FORMAT JSON) {statement}", params).fetchall()
+        document = json.loads(found) if isinstance(found, str) else found
+        nodes = list(_nodes(document[0]["Plan"]))
+        for table, keys in LOOKUPS[label].items():
+            reads = [node for node in nodes if node.get("Relation Name") == table]
+            assert reads, (label, table, nodes)
+            for node in reads:
+                # a bitmap heap scan carries the condition of its index scan as its recheck condition
+                condition = str(node.get("Index Cond") or node.get("Recheck Cond"))
+                assert all(key in condition for key in keys), (label, node)
+        if label == "after: access.PLACED":
+            live = [node.get("Index Name") for node in nodes if node.get("Relation Name") == "session"]
+            assert live, (label, nodes)
+            assert set(live) <= LIVE_INDEXES, (label, live)
+
+
 def _measure(connection: Any, session: str, records: list[str], now: datetime, name: str) -> Measured:
     """The read before and after the change at the volume `name`. The read before is measured at the volume like
     production's only: at 100,000 sessions it is the statement this change repairs and may reach the bound on a slow
@@ -315,9 +346,11 @@ def test_the_placements_of_a_decision_are_counted_by_index_one_row_per_subscript
     scanned: dict[str, list[str]] = {}
     with keys.hub.pool.connection() as connection:
         connection.execute(access.NO_JIT)  # as `counted` runs them
-        for label, (statement, params) in _statements(session, records, now).items():
+        statements = _statements(session, records, now)
+        for label, (statement, params) in statements.items():
             _seconds, scanned[label] = _server(connection, statement, params)
             rows[label] = len(connection.execute(statement, params).fetchall())
+        _judge_lookups(connection, statements)
         _same_answers(connection, session, records, now)
     _judge_reads(records, now, rows, scanned, by_key=True)
 

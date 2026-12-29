@@ -1459,8 +1459,8 @@ def test_the_workflows_of_the_definition(committed: Any) -> None:
 
 
 JOBS: dict[str, dict[str, tuple[str, ...]]] = {
-    "test.yml": {"shard": ("legacy",), "timing": ("legacy",)},
-    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",), "timing": ("platform",)},
+    "test.yml": {"shard": ("legacy",)},
+    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",)},
     "platform-guest-linux.yml": {"guest-linux": ("linux as root",), "linux-root": ("linux as root",)},
     "platform-hub-volume.yml": {"volume": ("volume",)},
     "platform-web.yml": {
@@ -1474,6 +1474,13 @@ JOBS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 """The jobs of the heavy suites that test, each with the kinds of the runs that hold what it tests (ADR-2663, "What each
 job of a suite is now")."""
+
+SKIPPING = ("legacy", "platform")
+"""The kinds whose runs select the tests marked `timing` as well, which every run skips because only a measuring run of
+the response times judges a time (ADR-3753): so the report of a run names each of its tests. The jobs of the suites
+leave them out, so the job `enter` of heavy-results.yml reports their skips there, and a run still passes by its other
+tests alone (`test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests` of
+test_last_test_results.py)."""
 
 WITHOUT_A_ROW = {
     "test.yml": {"pytest", "cancelled"},
@@ -1536,7 +1543,8 @@ def selections(text: str) -> set[str]:
 
 def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
     """A job and the runs that hold its tests leave out the same markers, start the same checks and open the same
-    projects of the browser suite, so no test of a job is lost between two rows."""
+    projects of the browser suite, so no test of a job is lost between two rows; only the marker `timing` is left out
+    by the jobs alone (`SKIPPING`)."""
     for file, jobs in JOBS.items():
         found: dict[str, set[str]] = {}
         for key, names in jobs.items():
@@ -1548,8 +1556,12 @@ def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
                     assert kind.job == workflow(file)["jobs"][key].get("name", key)
                     assert single(kind.commands) == single(checks_of_job(file, key)), name
         for name, chosen in found.items():
-            assert chosen == selections(" ".join(committed.kinds[name].commands)), name
-    for name in ("legacy", "platform", "linux as root", "volume"):
+            started = selections(" ".join(committed.kinds[name].commands))
+            assert all(("not timing" in text) == (name in SKIPPING) for text in chosen), name
+            assert started == {re.sub(r"(?: and )?not timing", "", text) for text in chosen} - {""}, name
+    for name in SKIPPING:
+        assert "timing" not in " ".join(committed.kinds[name].commands), name
+    for name in ("platform", "linux as root", "volume"):
         assert selections(" ".join(committed.kinds[name].commands)), name
     plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
     lists = re.findall(r"projects\(([^)]*)\)|PERFORMANCE = \[([^\]]*)\]", plan)

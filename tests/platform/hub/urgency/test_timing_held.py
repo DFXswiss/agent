@@ -1,7 +1,7 @@
 """ADR-1191 section 6 for ADR-1148: the decision calls with every session held, STEADY and CHANGE, of
 `tests/platform/hub/urgency/test_timing.py` (its module docstring), moved unchanged into a file of their own so each
-file fits a part of the job `timing` (`scripts/affected_tests.py` `TIMING_SECONDS`). The volume, the scenes, the
-helpers and the fixtures are those of `test_timing.py`. Marked `timing`: CI runs it without coverage tracing
+file fits a run of its own. The volume, the scenes, the
+helpers and the fixtures are those of `test_timing.py`. Marked `timing`: it runs only in a measuring run
 (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations

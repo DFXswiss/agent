@@ -450,25 +450,12 @@ describe('the first own subscriptions of the landing page', () => {
     expect(t.client.of(LIST).map((call) => call.target)).toEqual([FIRST]);
   });
 
-  it('are those of the whole list of a hub without pages of it, which counts no waiting ones', async () => {
+  it('are a failed read at a hub without pages of the list, which is not read whole to count it here', async () => {
     const w = await manageWorld({ older: true });
-    for (let index = 0; index < 11; index += 1) await w.put(seat(index), body(), { own: true });
-    w.needs.set(seat(4), { cause: 'token_refused', blocker: 'manual', since: TS });
+    await w.put(SEAT, body(), { own: true });
     const found = await loadOwnManaged(w.t.context, ONCE, true);
-    expect(found.items.map((item) => item.id)).toEqual([4, 0, 1, 2, 3, 5, 6, 7, 8, 9].map(seat));
-    expect(found.numbers).toEqual({ total: 11, waiting: null, unlisted: null });
-    expect(w.t.client.of(LIST)[0]!.target).toBe(FIRST);
-  });
-
-  it('keep the login whose need an older hub names later than the list, also behind ten others', async () => {
-    const w = await manageWorld({ older: true });
-    for (let index = 0; index < 11; index += 1) await w.put(seat(index), body(), { own: true });
-    await w.put(MINE, programBody(), { own: true, program: true, primary: true });
-    w.needs.set(MINE, { cause: 'token_refused', blocker: 'manual', since: TS });
-    const found = await loadOwnManaged(w.t.context, ONCE, true);
-    expect(found.items).toHaveLength(10);
-    expect(states(found)[0]).toEqual([MINE, 'login_needed']);
-    expect(found.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
+    expect(found).toEqual({ items: [], whole: false, failed: 'request_invalid' });
+    expect(w.t.client.of(LIST).map((call) => call.target)).toEqual([FIRST]);
   });
 
   it('hold one with an open form that they no longer name, read again by its ID', async () => {

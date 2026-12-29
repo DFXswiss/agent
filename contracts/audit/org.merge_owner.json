@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.merge_owner.json",
+  "title": "audit detail org.merge_owner",
+  "description": "detail of audit rows with action org.merge_owner: an admin changed whether the hub merges the finished pull requests of a person at once (target the organization; ADR-695, addendum of 2026-12-28; contracts/changes/ORG-MERGE-OWNERS.md): the person and the value before and after; without a stored row the value before is false. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "person_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "before_merges": {
+      "type": "boolean"
+    },
+    "merges": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "person_id",
+    "before_merges",
+    "merges"
+  ],
+  "additionalProperties": false
+}

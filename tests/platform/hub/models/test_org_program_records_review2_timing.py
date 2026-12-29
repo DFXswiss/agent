@@ -2,9 +2,9 @@
 records of the second program answer within 100 ms for every single call - `subagent.request` of the reviewer, the
 device state of the reviewer's device, the model picker and "My subscriptions" of a member - on the organization's
 records and the volume of `test_org_program_records_timing` (its fixture `free`). Split from that file so each file
-stays within one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`). Every statement the hub runs
-over the bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: CI runs it without
-coverage tracing."""
+fits a run of its own. Every statement the hub runs
+over the bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: it runs only in a
+measuring run."""
 
 from __future__ import annotations
 

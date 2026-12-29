@@ -115,7 +115,7 @@ class Page:
         self.desk.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
             " built_at, source_read_at) VALUES (%s, %s, %s, %s, 'main', %s, true, now(), now())",
-            *(repo_id(self.checkpoints), NUMBER, self.desk.org, head, Jsonb({"fork": found})),
+            *(repo_id(self.checkpoints), NUMBER, self.desk.org, head, Jsonb({"fork": found, "heavy_rows": "success"})),
         )
 
     # --- the page ---

@@ -25,7 +25,7 @@ import {
 } from '../monitoring/tree';
 import { cardAttributes, type CardContext, type CardRow, DeviceCard } from './DeviceCard';
 import { deviceVmsPath } from './paths';
-import { type DeviceDetailData, useDeviceDetail, useVmSessions } from './useDeviceDetail';
+import { OpenVm, useDeviceDetail } from './useDeviceDetail';
 
 /** A row of the detail: the device's card, or a row of the VMs below it while it is open. */
 export type DetailRow = CardRow | TreeRow;
@@ -54,7 +54,7 @@ export function detailRows(org: string, row: DeviceRow, context: CardContext, in
   const card = cardOf(row, { ...context, detail: true }, input);
   if (input === null || !(card.open || context.whole === true)) return [card];
   const node = input.tree.devices.find((found) => found.device.device_id === row.id);
-  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm) => deviceVmsPath(org, row.id, vm) };
+  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm, session) => deviceVmsPath(org, row.id, vm, session) };
   const build = treeBuilder(input, cut);
   deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
   return [card, ...build.rows];
@@ -78,12 +78,6 @@ const DetailLine = memo(
   (before, after) => sameDetailRow(before.item, after.item),
 );
 DetailLine.displayName = 'DetailLine';
-
-/** The read of an opened VM's sessions: nothing to see of its own. */
-function OpenVm(props: { readonly org: string; readonly vm: string; readonly data: DeviceDetailData }) {
-  useVmSessions(props.org, props.vm, props.data);
-  return null;
-}
 
 /** The detail in the dialog of the device table or on the page of the device (one mount per device). */
 export function DeviceDetail(props: { readonly org: string; readonly row: DeviceRow; readonly context: CardContext }) {

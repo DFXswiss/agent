@@ -4,13 +4,14 @@
 // no pin and its owner prefers the API key (the page "Model access" of the category "AI subscriptions", 06-web.md
 // section 8.2, ADR-642). The hub continues the task by itself once a model credential that serves it is stored; nobody
 // repeats the instruction. An owner whose settings allow DFX access alone is asked to choose another access instead: no
-// login continues that task. Others see that the owner has been asked.
+// login continues that task. For a hosted orchestrator that an organization serves (`serving_org_id`) the card leads to
+// the subscriptions instead: only a login of that organization's continues it. Others see that the owner has been asked.
 //
 // The tab "Claude Code" (`look="claude"`) draws it as Claude Code draws a notice that needs attention: `●` and the
 // text in its warning colour, the link below `⎿`.
 import { Link } from 'react-router-dom';
 import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
-import { askedAccess, type AskedAccess, CONNECT_KEY, missesAccess } from '../../../core/tasks/combination';
+import { accessPage, askedAccess, type AskedAccess, CONNECT_KEY, missesAccess } from '../../../core/tasks/combination';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -22,6 +23,7 @@ const ASK_KEY: Readonly<Record<AskedAccess, string>> = {
   subscription: 'task.chat.model-access.owner',
   api_key: 'task.chat.model-access.owner.key',
   platform: 'task.chat.model-access.owner.platform',
+  organization: 'task.chat.model-access.owner.organization',
 };
 
 export function ModelAccessCard({
@@ -56,7 +58,7 @@ export function ModelAccessCard({
             <Link
               className={LINE_BUTTON}
               style={{ color: CLAUDE.permission }}
-              to="/subscriptions/access"
+              to={accessPage(asked)}
               data-testid="chat.model-access.connect"
             >
               {connect}
@@ -75,7 +77,7 @@ export function ModelAccessCard({
       {owner && (
         <Link
           className="mt-2 inline-flex min-h-11 items-center underline"
-          to="/subscriptions/access"
+          to={accessPage(asked)}
           data-testid="chat.model-access.connect"
         >
           {connect}

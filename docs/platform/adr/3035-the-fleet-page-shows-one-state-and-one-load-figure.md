@@ -153,6 +153,9 @@ The pages of the fleet state what is still free, not how much is in use (contrac
   #3605 raised the form for its own fields, which covers this too; a hub reads its own form alone, since the index of a form 2 answer lacks the sections of the new parts.
 - No feature switch: the change is on wherever it is deployed.
 - The head figure adds 40 px to the overview on the desktop, which falls under the accepted exception of ADR-3757 point 9.
-  On the phone it adds 50 px (72 px without a measurement), of which the tiles standing 8 px apart instead of 16 px give 16 px back: 34 px (56 px) more than before, both measured in a rig of the screens at 1 470 × 923 and 390 × 844.
-  On the 2 385 px of `tr-8fd0cb603556` that is about 2 419 px (2 441 px), within the 2 532 px of C2.
-- The page of one device keeps its height: the small line of the free share stands in a row of values that has a second line already.
+  On the phone the overview measures 2 508 px with it in the volume gate, within the 2 532 px of C2 (`tr-b39b1673dffc`, #4085); it was 2 520 px before the head figure and 2 538 px after #3854, over C2 (`tr-77b0a6638744`).
+  There the figure, its bar and the space below them take 44 px, and the tiles stand 8 px apart instead of 16 px.
+  The number of devices stands once on the card, in the line of the figure ("10 of 14 devices usable"); the first tile names it only while the hub sends no `usable`, which saves 24 px on the phone.
+- The page of one device measures 1 372 px on the desktop, as before the head figure, within the 1 385 px of C2 (`tr-b39b1673dffc`, #4085); it was 1 456 px after #3854 (`tr-77b0a6638744`).
+  Of the 84 px more, 16 px came from #3811: the source of the CPU of the load measurement wrapped in its column, so it reads "capacity measured 08:00" now and stays one line.
+  The other 68 px came from #3605: the link "Search VMs" stood on a line of its own, and stands beside the filter of the VMs now.

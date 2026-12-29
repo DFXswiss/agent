@@ -101,7 +101,7 @@ def _facts(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s)"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
-        (repo, number, org or ORG, head, json.dumps({"fork": fork}), FIXED, FIXED),
+        (repo, number, org or ORG, head, json.dumps({"fork": fork, "heavy_rows": "success"}), FIXED, FIXED),
     )
 
 

@@ -201,7 +201,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, now() + interval '1 day')",
-        (values["repo"], NUMBER, desk.org, HEAD, Jsonb({"approvals": 1}), hub.clock()),
+        (values["repo"], NUMBER, desk.org, HEAD, Jsonb({"approvals": 1, "heavy_rows": "success"}), hub.clock()),
     )
     path = f"/v1/workgroups/{desk.wg}/merge-constraints"
     writer, reader = scene_.writer.browser, scene_.reader.browser

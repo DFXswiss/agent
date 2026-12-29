@@ -29,6 +29,9 @@ check `heavy test rows` of the repository judges the time and the form of the re
   it and the coordinator hands it back to its session. An entry that did not read (`UNREAD`) only holds the head.
 - The verdict is no light check: what the light checks alone say is kept beside it (`LIGHT_KEY`), so their start after
   a clean Review 1 and their state never follow from it (`agent_hub.prflow.facts`, ADR-3478).
+- The same key holds what the build itself holds the head for (`check_details.HUB_REASONS`, ADR-3826): those entries
+  stay when the rows are judged (`with_reasons`), and no reader of the rows takes them for one (`refused`, `unread`,
+  `judged`).
 - The rows and reasons (`refused`) stand in the entry `agent/light-checks` of the pull request
   (`agent_hub.prflow.cistatus`), in the notice to its task (`agent_hub.openpulls.store`, "Refused rows") and, in the
   working mode `coordinator`, in the job `fix_checks` (`agent_hub.coordinator.machine`), both in the words of `told`.
@@ -262,10 +265,20 @@ def judge(
     return found
 
 
+def _hub_held(details: Mapping[str, Any]) -> list[list[str]]:
+    """The entries of `KEY` the build itself wrote before (`check_details.HUB_REASONS`, ADR-3826), which stay."""
+    found = details.get(KEY)
+    pairs = found if isinstance(found, list) else ()
+    return [list(one) for one in pairs if len(one) == 2 and one[1] in check_details.HUB_REASONS]
+
+
 def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
-    """The build with what does not hold, an empty list too (module docstring)."""
+    """The build with what does not hold, an empty list too (module docstring); what the build itself holds the head
+    for under `KEY` stays in front (`check_details.HUB_REASONS`)."""
     facts = dict(built.facts)
-    kept: dict[str, Any] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    before = facts.get(check_details.KEY, {})
+    rows = [*_hub_held(before), *(list(one) for one in found[:SHOWN])]
+    kept: dict[str, Any] = {**before, KEY: rows}
     facts[check_details.KEY] = kept
     if found and LIGHT_KEY not in kept:  # a judged control check kept the light checks alone already (ADR-3826)
         light = facts.get(checks.LIGHT_ALONE)
@@ -341,10 +354,23 @@ def marks(rows: Sequence[tuple[str, str]]) -> list[str]:
     return sorted({_mark(row, reason) for row, reason in rows})
 
 
+def unread(found: object) -> bool:
+    """Whether the kept value of `KEY` names an entry that did not read (`UNREAD`)."""
+    if not isinstance(found, Sequence) or isinstance(found, str):
+        return False
+    return any(isinstance(one, Sequence) and len(one) == 2 and one[1] == UNREAD for one in found)
+
+
 def judged(built: Built) -> bool:
-    """Whether the build judged a row, so that its result may change without the pull request."""
+    """Whether the build judged a row, so that its result may change without the pull request. The entries the build
+    holds the head for itself (`check_details.HUB_REASONS`) are no such judgement: they follow the pull request, its
+    statuses and its base alone, which `unchanged` compares. A build that judged rows, found none and holds the head
+    for such an entry counts as none either; that entry holds the head until a change of those builds it again."""
     details = built.facts.get(check_details.KEY)
-    return isinstance(details, Mapping) and KEY in details
+    if not isinstance(details, Mapping) or KEY not in details:
+        return False
+    found = details[KEY]
+    return not found or any(one[1] not in check_details.HUB_REASONS for one in found)
 
 
 async def with_ignores(

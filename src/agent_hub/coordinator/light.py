@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from agent_hub.dfx_app import identity
+
 LIGHT: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "dfxswiss/agent": ("platform-pr-check.yml", "platform-static.yml"),
@@ -65,6 +67,18 @@ STATUS = "agent/ci"
 (`agent_runner.ci.aggregate.CONTEXT`). It passes only when every light check of the head passed and at least one ran,
 so the facts of a head of a `PLATFORM` repository require it alone and none of the names above (ADR-3826): a check of
 the base that is renamed, or the setting `statuses` `aggregate`, would hold a name for ever."""
+
+
+def controller() -> str | None:
+    """The account whose `STATUS` counts: `<slug>[bot]` of the one GitHub App of DFX Agent
+    (`agent_hub.dfx_app.identity`, the versioned `dfx_app.json`), which the CI controller acts as: it names
+    `<slug>[bot]` of its App to the runner (`agent_runner.ci.controller`, `announce`;
+    `agent_runner.ci.tasks.checks_login`) and opens the release pull requests as that App. None when the identity does
+    not load: then no aggregate counts (ADR-3826 amendment of 2026-12-28)."""
+    try:
+        return f"{identity.load().slug}[bot]"
+    except (identity.IdentityInvalid, OSError):
+        return None
 
 
 def platform_runs(repo: str) -> bool:

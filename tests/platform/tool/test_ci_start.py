@@ -15,9 +15,11 @@ from agent_platform.errors import NEXT_FOR_REASON
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
+from .fakes.sessions import add_session, device_event
 from .hubfake import HubFake, User
-from .seeding import default_wg
+from .seeding import assign_device, default_wg, new_task
 from .test_pr_merge import Scene, row, tasked
+from .test_task_ci import body as ci_body
 
 HEAD = "a" * 40
 TIME = "2026-12-23T18:00:00.000Z"
@@ -214,3 +216,72 @@ def test_without_wg_a_pull_request_without_a_kept_row_or_a_task_is_refused(
         assert (found["error"], found["reason"]) == ("hub_refused", reason), argv
         assert found["next"] == NEXT_FOR_REASON[("hub_refused", reason)]
     assert not [r for r in scene.hub.requests if r.path.endswith("/ci-starts")]
+
+
+def _run(tool: Tool, hub: HubFake, account: User) -> tuple[str, str, str]:
+    """A task with one platform CI run: `coverage` failed, `flow` never started, `lint` passed, `unit` still runs."""
+    _org, wg, device = assign_device(tool, hub, account)
+    hub.features = {cistart.FEATURE: True}
+    task = new_task(tool, wg)
+    session = add_session(hub, task, device=device)
+    run = uuid7()
+    for number, (check, state, reason) in enumerate(
+        (
+            ("coverage", "failed", None),
+            ("flow", "error", "runner_restarted"),
+            ("lint", "passed", None),
+            ("unit", "running", None),
+        )
+    ):
+        found = ci_body(check, state, check_id=f"ck-{number + 1:012x}", reason=reason)
+        device_event(hub, account, device, "ci.check", found, wg=wg, task=task, session=session, ref=run)
+    return wg, task, run
+
+
+@pytest.mark.parametrize(
+    ("argv", "names"),
+    [
+        ((), ["coverage", "flow"]),
+        (("--all",), ["coverage", "flow", "lint"]),
+        (("--check", "lint", "--check", "flow"), ["flow", "lint"]),
+    ],
+)
+def test_a_run_s_ended_checks_run_again(
+    tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...], names: list[str]
+) -> None:
+    """`task ci-rerun` takes the pull request, the head and the names from the run's own events."""
+    wg, task, run = _run(tool, hub, account)
+    serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", 200, start(checks=names, rerun=True))
+    found = tool.run("task", "ci-rerun", "--task", task, "--run", run, *argv)[1]
+    assert (found["ok"], found["run"], found["wg_id"]) == (True, run, wg)
+    (sent,) = [json.loads(r.raw) for r in hub.requests if r.method == "POST" and r.path.endswith("/ci-starts")]
+    head = ci_body("lint", "passed")
+    asked = {"repo": head["repo"].lower(), "number": head["number"], "head_sha": head["sha"], "checks": names}
+    assert sent == {**asked, "rerun": True}
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason"),
+    [
+        (("--check", "unit"), "check"),
+        (("--check", "nope"), "check"),
+        (("--check", "lint", "--all"), "check"),
+        (("--run", "01930000-0000-7000-8000-0000000000ff"), "run_unknown"),
+    ],
+)
+def test_a_rerun_of_nothing_sends_nothing(
+    tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...], reason: str
+) -> None:
+    _wg, task, run = _run(tool, hub, account)
+    found = tool.run("task", "ci-rerun", "--task", task, "--run", run, *argv)[1]
+    assert (found["error"], found["reason"]) == ("invalid_argument", reason)
+    assert not [r for r in hub.requests if r.path.endswith("/ci-starts")]
+
+
+def test_a_named_rerun_needs_no_readable_run(tool: Tool, hub: HubFake, wg: str) -> None:
+    serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", 200, start(checks=["flow"], rerun=True))
+    base = ("pr", "ci-start", PULL, "--head", HEAD, "--rerun", "--wg", wg)
+    assert tool.run(*base)[1]["reason"] == "check"
+    assert tool.run(*base, "--check", "flow")[1]["ok"] is True
+    (sent,) = [json.loads(r.raw) for r in hub.requests if r.method == "POST" and r.path.endswith("/ci-starts")]
+    assert (sent["checks"], sent["rerun"]) == (["flow"], True)

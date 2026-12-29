@@ -34,7 +34,9 @@ const tileLabel = (t: (key: string) => string, state: WorkState): string =>
 /** The list page of the tasks of this organization with the filter of a tile (`OverviewScreen`). */
 const tileList = (org: string, state: WorkState): string => {
   const id = encodeURIComponent(org);
-  return `/o/${id}/tasks/all?org=${id}&${state === 'done' ? 'done_today=1' : `work_state=${state}`}`;
+  return state === 'done'
+    ? `/o/${id}/tasks/all?org=${id}&done_today=1`
+    : `/o/${id}/tasks/all?org=${id}&work_state=${state}`;
 };
 
 export interface OrgCardProps {

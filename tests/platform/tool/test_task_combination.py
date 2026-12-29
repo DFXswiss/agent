@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_platform import tasks, window
-from agent_platform.diagnose import ACCESS, CONNECT, OTHERS, REASONS, chosen_access, task_next
+from agent_platform.diagnose import ACCESS, CONNECT, FOREIGN, OTHERS, REASONS, SERVED, chosen_access, task_next
 from tests.platform.kind_cases import each_kind
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
@@ -140,7 +140,58 @@ def test_the_settings_are_read_only_when_the_next_step_depends_on_them() -> None
     nobody: that task waits for its owner."""
     owner: Any = _Owner({"model_access": "subscription"})
     others = {**WITHOUT_ACCESS, "owner_id": "018f0000-0000-7000-8000-00000000dead"}
-    rows = [{**WITHOUT_ACCESS, "combination": PINNED}, {**WITHOUT_ACCESS, "state_reason": "oom"}, TASK["task"], others]
-    assert [chosen_access(owner, row) for row in rows] == [None] * 4
+    rows = [{**WITHOUT_ACCESS, "combination": PINNED}, {**WITHOUT_ACCESS, "state_reason": "oom"}, TASK["task"]]
+    assert [chosen_access(owner, row) for row in rows] == [None] * 3
+    assert chosen_access(owner, others) == FOREIGN
+    assert chosen_access(owner, {**others, "state": "working"}) is None
     assert owner.asked == 0
-    assert task_next(others, None, None) == OTHERS
+    assert task_next(others, None, None) == task_next(others, None, FOREIGN) == OTHERS
+
+
+@each_kind()
+@pytest.mark.parametrize("access_kind", ["subscription", "api_key"])
+@pytest.mark.parametrize("reason", ["combination_unavailable", "model_access_unavailable"])
+def test_a_pinned_task_of_somebody_else_waits_for_its_owner(
+    reason: str, access_kind: str, subscription_kind: str
+) -> None:
+    """Only a login of the task's owner continues it: nobody else is told to connect the pinned access. A missing part
+    no login gives keeps the general step for everybody, and an organization's subscriptions their own."""
+    family = {"claude_subscription": "claude", "openai_subscription": "openai"}[subscription_kind]
+    row = {
+        **WITHOUT_ACCESS,
+        "owner_id": "018f0000-0000-7000-8000-00000000dead",
+        "state_reason": reason,
+        "combination": {**PINNED, "provider_family": family, "access_kind": access_kind},
+    }
+    owner: Any = _Owner({"model_access": "auto"})
+    session, access = {"combination_detail": "credential"}, chosen_access(owner, row)
+    assert (access, owner.asked) == (FOREIGN, 0)
+    assert task_next(row, session, access) == OTHERS
+    assert task_next(row, session) == CONNECT[family, access_kind]
+    answer = copy.deepcopy(TASK)
+    answer["task"] = {**row, "main_session_id": answer["sessions"][0]["session"]["session_id"]}
+    answer["sessions"][0]["session"].update(state_reason=reason, **session)
+    assert OTHERS in window.situation(answer, access)
+    assert task_next({**row, "serving_org_id": TASK["task"]["org_id"]}, session, access) == SERVED
+    relayed = {**row, "combination": {**PINNED, "provider_family": "google", "access_kind": "api_key"}}
+    assert task_next(relayed, session, access) == REASONS["task_failed"]
+    assert task_next({**row, "state_reason": "oom"}, session, access) == REASONS["task_failed"]
+
+
+@pytest.mark.parametrize("family", [None, "claude", "openai"])
+@pytest.mark.parametrize("reason", ["combination_unavailable", "model_access_unavailable"])
+def test_the_next_step_of_a_task_an_organization_serves_names_its_subscriptions(
+    family: str | None, reason: str
+) -> None:
+    """No login of the owner continues it, whatever its pin and the owner's choice, which is then not even read."""
+    pinned = None if family is None else {**PINNED, "provider_family": family, "access_kind": "subscription"}
+    row = {**WITHOUT_ACCESS, "state_reason": reason, "combination": pinned, "serving_org_id": TASK["task"]["org_id"]}
+    owner: Any = _Owner({"model_access": "api_key"})
+    assert chosen_access(owner, row) is None
+    assert owner.asked == 0
+    assert task_next(row, {"combination_detail": "credential"}) == SERVED
+    assert "subscriptions list" in SERVED
+    assert LOGIN not in SERVED
+    # another missing part of the combination is no matter of a subscription
+    if reason == "combination_unavailable":
+        assert task_next(row, {"combination_detail": "relay"}) == REASONS["task_failed"]

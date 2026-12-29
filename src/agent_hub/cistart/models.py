@@ -19,13 +19,21 @@ CHECKS_MAX = 20
 class StartRequest(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/ci-starts`: the checks `checks` of exactly `head_sha` of pull request `number`
     of `repo`, light or heavy, as the comment command names them; no names (absent or empty) start every heavy check
-    of the base's definition."""
+    of the base's definition. `rerun`: the named checks ended and run again on the same head, whatever their end
+    was; it needs at least one name."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo
     number: int = Field(ge=1, le=2_147_483_647)
     head_sha: Sha
     checks: list[CheckName] = Field(default_factory=list, max_length=CHECKS_MAX)
+    rerun: bool = False
+
+    @model_validator(mode="after")
+    def _rerun_names_checks(self) -> StartRequest:
+        if self.rerun and not self.checks:
+            raise ValueError("a rerun names the checks that run again")
+        return self
 
 
 class EndRequest(BaseModel):

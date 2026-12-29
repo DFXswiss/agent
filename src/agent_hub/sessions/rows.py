@@ -11,7 +11,8 @@ for the session (ADR-078 section 3, null without a choice); a task row's `model_
 (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on and
 `binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
 its first transition that reported a model access; `openrouter` for a session bound to DFX access, else the family of
-the session's own combination, else of its task's, ADR-1027: `bound_family` tells only DFX access from the others);
+the session's own combination, else of its task's, ADR-1027: `bound_family` tells only DFX access from the others),
+each model with its name in the model catalog beside it (`model_label`, below);
 `combination_detail`, only while its reason is
 `combination_unavailable`, names the missing part of its task's combination (ADR-1027 section 6, `SESSION_COLUMNS`);
 `triggered_by` who triggered it (the author of the prompt
@@ -48,6 +49,10 @@ pull requests linked to the task (`hub.pr_link`, a device's and a person's links
 without an outcome (open, or nothing reported; `agent_hub.contexts.store`): a client shows a task's links from these
 counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and never filters the links of the whole
 workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
+`serving_org_id` is sent only for a hosted orchestrator (ADR-320) that failed for want of an access while an
+organization of its owner serves it: that organization, as the last access decision of its main session found it
+(`agent_hub.models.access.POOL`). A login of one of its subscriptions continues the task, never the owner's own access
+(ADR-371 section 1).
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
 `model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
@@ -84,7 +89,7 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -240,7 +245,11 @@ _TASK_COLUMNS_REST = (
     " WHERE k.task_id = t.id AND k.ended_at IS NULL),"
     " t.estimate_seconds, t.remaining_seconds,"
     " t.spent_seconds,"
-    " t.start_date, t.due_date, t.sprint_id, t.points"
+    " t.start_date, t.due_date, t.sprint_id, t.points,"
+    f" CASE WHEN t.state = 'failed' AND t.agent_profile->>'name' = '{ORCHESTRATOR}'"
+    " AND t.state_reason IN ('model_access_unavailable', 'combination_unavailable') THEN"
+    " (SELECT a.cause->>'pool_org' FROM hub.session_access a WHERE a.session_id = (SELECT s.id FROM hub.session s"
+    " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END"
 )
 TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
@@ -411,6 +420,22 @@ def bind(switches: Switches) -> None:
     _state["work_management"] = switches.enabled(WORK_MANAGEMENT)
 
 
+_labels: dict[str, str] = {}
+
+
+def name_models(labels: Mapping[str, str]) -> None:
+    """Keep the names of the models (`ModelCatalog.labels`), which the app gives when it is built as it binds its
+    switches (`bind`); code that runs without an app names no model."""
+    _labels.clear()
+    _labels.update(labels)
+
+
+def model_label(model_id: str | None) -> str | None:
+    """The name of a session's model in the model catalog, of every provider alike; null for a session without a model
+    and for a model the catalog does not name."""
+    return None if model_id is None else _labels.get(model_id)
+
+
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
     state, state_at, activity, created, closed = (row[TASK_FIELDS.index(name)] for name in _TASK_TIMES)
@@ -421,9 +446,11 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
     issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 : base + 21]
-    start, due, sprint, points = row[base + 21 :]
+    start, due, sprint, points, serving = row[base + 21 :]
     if combination is not None:
         found["combination"] = combination
+    if serving is not None:
+        found["serving_org_id"] = serving
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
@@ -465,10 +492,23 @@ def tasks_json(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[U
     return {cast(UUID, row[0]): _task(tuple(row[1:])) for row in found}
 
 
-def task_rows(connection: Connection, where: str, params: list[Any], column: str) -> list[tuple[Any, ...]]:
-    """Raw task rows (`TASK_COLUMNS`) of a filtered list, newest first by `column` (a fixed column name), then ID."""
+def task_rows(
+    connection: Connection, where: str, params: list[Any], order: Sequence[tuple[str, bool]]
+) -> list[tuple[Any, ...]]:
+    """Raw task rows (`TASK_COLUMNS`, then the value of each key of `order`) of a filtered list: `order` holds fixed
+    expressions over `hub.task t`, each with whether it descends, and the task ID, descending, ends it. The last of
+    `params` is the most rows. The page is found first, as IDs with their keys, and only its tasks get their columns
+    and the figures of their links (`pr_links_join`): so the page can come from an index alone (ADR-1191)."""
+    picked = ", ".join(f"{sql} AS k{index}" for index, (sql, _descending) in enumerate(order))
+    ways = ["DESC" if descending else "ASC" for _sql, descending in order]
+    first = ", ".join(f"{sql} {way}" for (sql, _descending), way in zip(order, ways, strict=True))
+    again = ", ".join(f"page.k{index} {way}" for index, way in enumerate(ways))
+    keys = ", ".join(f"page.k{index}" for index in range(len(order)))
     return connection.execute(
-        f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE {where} ORDER BY {column} DESC, t.id DESC LIMIT %s", params
+        f"WITH page AS MATERIALIZED (SELECT t.id, {picked} FROM hub.task t WHERE {where}"
+        f" ORDER BY {first}, t.id DESC LIMIT %s) SELECT {task_columns('pl')}, {keys} FROM page"
+        f" JOIN hub.task t ON t.id = page.id {pr_links_join('page', 'pl')} ORDER BY {again}, page.id DESC",
+        params,
     ).fetchall()
 
 
@@ -492,6 +532,9 @@ def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list
     for session_id, full in zip(ids, found_rows, strict=True):
         row, detail = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS)]
         found = _zip(SESSION_FIELDS, row)
+        found["model_label"] = model_label(found["model_id"])
+        if found["binding"] is not None:
+            found["binding"] = {**found["binding"], "model_label": model_label(found["binding"]["model_id"])}
         if detail is not None:
             found["combination_detail"] = detail
         state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)

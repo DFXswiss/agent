@@ -13,7 +13,7 @@ import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { PersonName } from '../merges/parts';
-import { ActingAccount, Conditions, OWN, reasonText } from '../personacts/words';
+import { ActingAccount, OWN, reasonText } from '../personacts/words';
 import type { gateOf, Notice, ReadyView, View } from './useReleaseFlow';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -250,8 +250,10 @@ export function CompareLink({ request }: { readonly request: Proposal['request']
   );
 }
 
-/** The person's own act: what it does, and every condition it passes over (ADR-3726). */
-export function OwnAct({ own }: { readonly own: OwnRelease }) {
+/** The person's own act: what it does, and the conditions it passes over (ADR-3726). `children` shows them: the first
+ *  ten with the link to all on the pull request's page (`FirstConditions`), every one of them above the button that
+ *  passes over them (`Conditions`). */
+export function OwnAct({ own, children }: { readonly own: OwnRelease; readonly children: ReactNode }) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="release.own" data-act={own.act}>
@@ -264,7 +266,7 @@ export function OwnAct({ own }: { readonly own: OwnRelease }) {
       )}
       {own.act === 'merge' && own.conditions.length > 0 && (
         <>
-          <Conditions codes={own.conditions} testId="release.own.conditions" />
+          {children}
           <p className="m-0 text-sm text-amber-900">{t('release.own.logged')}</p>
         </>
       )}

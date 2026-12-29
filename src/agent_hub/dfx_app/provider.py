@@ -1127,6 +1127,17 @@ class DfxAppProvider:
         wanted = owner.lower()
         return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
 
+    def granted_levels(self, permission: str) -> dict[str, str | None]:
+        """The level of `permission` per account (its login in lower case) of every installation whose verification is
+        kept, the provider's own (`verify`) and the further ones (`verify_further`), from memory, without the provider's
+        lock and without a call to GitHub (KONZEPT E-93): the job `dfx_app.verify` compares it before and after its
+        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`)."""
+        account, verified = self._account, self._verified
+        found = {item.account.login.lower(): item.permissions.get(permission) for item in self._further.values()}
+        if account is not None and verified is not None:
+            found[account.login.lower()] = verified.permissions.get(permission)
+        return found
+
     def further_pending(self) -> bool:
         """Whether a further installation the organization named may be missing from `installed_repositories`: it has no
         definite answer yet (`TRANSIENT`), or two checks at once left it open (`_take_further`), from memory."""

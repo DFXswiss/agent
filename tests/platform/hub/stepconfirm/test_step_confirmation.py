@@ -226,7 +226,7 @@ def _step_properties() -> dict[tuple[str, str], tuple[dict[str, set[str]], set[s
     found = {}
     for step in [*scope.ORCHESTRATOR_EXCEPTIONS, ("POST", org_routes.LOG_ROUTE)]:
         request = requests.get(step)
-        if request is None:
+        if request is None or step == gate.ACT:  # its confirmation shows the whole act, not decisive fields (`act`)
             continue
         path = CONTRACTS / request
         schema = json.loads(path.read_text(encoding="utf-8"))

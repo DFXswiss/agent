@@ -159,7 +159,7 @@ def test_the_organizations_subscription_serves_an_owner_with_an_own_record_only_
 def test_an_own_login_of_the_organizations_account_leaves_the_reviewer_to_the_organizations_record(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """HOT-39 in the reviewer's request, as in the walk (`accounts.own_duplicate`): a used-up own login of an account
+    """HOT-39 in the reviewer's request, as in the walk (`opening.yields_in`): a used-up own login of an account
     the organization holds is no own access, so it bars nothing without the consent and the reviewer runs on the
     organization's record; of another account it falls back with `quota`."""
     _accepted(monkeypatch, accepted=True)

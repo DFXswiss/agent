@@ -138,7 +138,7 @@ def held_back(
     caller is null."""
     figures: Mapping[str, int] = {} if capacity is None else capacity.optional
     clone = disk_mib if capacity is None else disk.clone_mib(capacity, disk_mib)
-    disk_need = disk.start_mib(clone)  # as `disk.judge` weighs it
+    disk_need = disk.start_mib(clone) if capacity is None else disk.weighed_mib(capacity, disk_mib)
     disk_free = None if capacity is None else disk_free_mib(capacity, reserved)
     memory_free = None if capacity is None or capacity.measured_ram_mib is None else capacity.host_free_mib
     cores = figures.get("cpus")

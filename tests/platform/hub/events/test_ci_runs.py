@@ -95,6 +95,26 @@ def test_the_bytes_of_a_page_are_bounded_and_nothing_is_lost(scene: Scene, monke
     assert len(older["events"]) == rest["events_total"] == 2
 
 
+def test_the_event_that_passes_the_bytes_of_a_page_is_left_out(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page holds at most `PAGE_BYTES` beyond its first event, the event that would pass them included (Review 2 of
+    #3272)."""
+    task, session = scene.start_session()
+    run = follow(scene, task, session, 4)
+    sizes = [
+        row[0]
+        for row in scene.rows(
+            "SELECT size + octet_length(header_text) + 64 FROM hub.event WHERE kind = %s AND ref = %s"
+            " ORDER BY scope_seq DESC",
+            CI_CHECK,
+            run,
+        )
+    ]
+    for bound, held in ((sizes[1] - 1, 1), (sizes[1], 2), (sizes[1] + sizes[2] - 1, 2), (sizes[1] + sizes[2], 3)):
+        monkeypatch.setattr(ci_runs, "PAGE_BYTES", bound)
+        [item] = get(scene.reader, task)["runs"]
+        assert len(item["events"]) == held
+
+
 def test_only_a_reader_of_the_workgroup_reads_the_runs(scene: Scene) -> None:
     task, session = scene.start_session()
     follow(scene, task, session, 1)

@@ -7,7 +7,7 @@ The volume is that of `test_hub_outcomes_timing.py` (the core pull requests' tim
 covered, a third of the pull requests merged and a third closed on GitHub, a sixth of the links booked `merged` at
 another time: `JOIN`, `ENDS`). The decisions of one pass name the links to book (`Decision.book`); the first
 `hub_outcomes.BOOK_MAX` of them are booked one by one, each measured as a whole, as `hub_outcomes._book` runs them.
-Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`").
 """
 
 from __future__ import annotations

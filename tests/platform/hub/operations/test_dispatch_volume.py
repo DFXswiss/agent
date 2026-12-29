@@ -54,7 +54,7 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.budget_classes import Seen, check, classify
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops, tag
-from tests.platform.hub.operations.test_dispatch import body, link
+from tests.platform.hub.operations.test_dispatch import body, coordinated, link
 from tests.platform.hub.quiet import quiet
 
 ROWS = int(os.environ.get("AGENT_HUB_DISPATCH_VOLUME_ROWS", "1000000"))
@@ -313,7 +313,9 @@ def test_check_h4c_probes_the_links_by_tag_and_decides_each_registration(ops: Op
     lit = {**named, "light": True}
     without = ops.register(body(ops, session, lit))
     assert without.json()["dispatch_pull"] == {"refused": dispatch.LIGHT}
-    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+    # by the helper of another file: with the route's address here `scripts/measure_response_time.py` would measure that
+    # route by this small test, as it takes every test of a file with the mark `timing` for a measurement
+    coordinated(ops, task)
     for pull in (named, lit):
         accepted = body(ops, session, pull)
         for _registration in ("new", "repeated"):

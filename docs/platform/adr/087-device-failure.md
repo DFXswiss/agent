@@ -183,6 +183,7 @@ For every task whose newest main session is live on a failed device (interrupted
   acknowledged `rejected` and dropped), a new operation of it is denied (rule H1, `rights_denied`), no `session.start`
   or prompt is sent for it again, and **its events stamped after the move are refused** (rule E7: the session has no
   device for them), so what a cut-off device produced beside the successor never reaches the task.
+  Two kinds are still taken from the device the session ran on (`LATE_KINDS`): the end of a test run it ran there and the CI checks of its controller, which the session only bears ([ADR-691](691-ci-check-page.md), amendment of 2026-12-29).
 - **The device that comes back** reconciles: the lost session is no longer listed, so the runner stops it at once
   (guest control `stop`) and delivers nothing more to it, also after a restart (it keeps and reuses its VMs).
   A

@@ -660,6 +660,165 @@ def test_a_waiting_row_holds_no_answer_and_their_number_is_bounded(
     assert orders.find(hub_context, USER, beyond.id) is None
 
 
+def _dropped_later(context: _Hub) -> list[orders.Order]:
+    """An order with its answer whose read is recorded and which is then no longer kept, in a list: its holder, as a
+    request that still runs, until the list is emptied; else only its waiting row knows it."""
+    order = orders.place(context, USER, "dropped", lambda: b"dropped" * 1000, leaving=True)
+    order.answer.result(WAIT)
+    orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=1, hash="dropped"))
+    orders.forget(order)  # no longer kept, as by `KEPT` or `KEPT_SECONDS`
+    return [order]
+
+
+def _freed(references: tuple[weakref.ref[Any], ...], when: str) -> None:
+    until = time.monotonic() + WAIT
+    while any(reference() is not None for reference in references):
+        assert time.monotonic() < until, f"a dropped order or its answer is held {when}"
+        gc.collect()
+        time.sleep(0.001)
+
+
+def test_an_order_dropped_after_a_failed_confirmation_is_freed_at_once(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-4096 (to-do of Review 2 of PR-3797): a failed transaction whose rows and those recorded meanwhile exceed
+    `PENDING_MOST` drops the orders of the oldest (`_confirm_all`); no local of the flushing thread keeps such an order,
+    nor its answer, alive through the pause before the next try or while that next transaction stalls."""
+    monkeypatch.setattr(orders, "PENDING_MOST", 2)
+    paused, pause_ends, confirming, confirm_ends = (threading.Event() for _ in range(4))
+    calls: list[int] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        calls.append(len(rows))
+        if len(calls) == 1:
+            for seq in (2, 3):  # recorded meanwhile: with the failed row one more than `PENDING_MOST`
+                orders.unordered(context, frozenset({200})).recorded(readlog.Stored(seq=seq, hash=str(seq)))
+            raise RuntimeError("the database is away")
+        confirming.set()
+        assert confirm_ends.wait(WAIT)
+        return set(rows)
+
+    def pause(_seconds: float) -> None:
+        paused.set()
+        assert pause_ends.wait(WAIT)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    monkeypatch.setattr(orders, "sleep", pause)
+    holder = _dropped_later(hub_context)
+    freed = weakref.ref(holder[0].answer), weakref.ref(holder[0])
+    try:
+        gate.set()
+        assert paused.wait(WAIT)
+        # dropped by the failed transaction while its holder still ran; now the holder ends
+        assert holder[0].dropped
+        holder.clear()
+        _freed(freed, "through the pause before the next try")
+        pause_ends.set()
+        assert confirming.wait(WAIT)
+        _freed(freed, "while the next confirmation stalls")
+    finally:
+        pause_ends.set()
+        confirm_ends.set()
+    _settled_flush()
+    # the failed row was dropped, not tried again; the two recorded meanwhile were confirmed
+    assert calls == [1, 2]
+
+
+def test_an_overflow_after_a_failed_confirmation_drops_a_live_order_behind_rows_without_one(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-4096 (to-do of Review 2): in a failed transaction a row without an order (`unordered`) and the row of an order
+    already freed stand before the row of a live order, all three beyond `PENDING_MOST` with the rows recorded meanwhile
+    (`_lose_each`): the live order is dropped, and exactly the rows within the bound are tried again."""
+    monkeypatch.setattr(orders, "PENDING_MOST", 4)
+    monkeypatch.setattr(orders, "sleep", lambda _seconds: None)
+    meanwhile = [readlog.Stored(seq=seq, hash=str(seq)) for seq in (5, 6, 7)]
+    tried: list[list[Any]] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        tried.append(list(rows))
+        if len(tried) == 1:  # with the four failed rows three beyond `PENDING_MOST`
+            for row in meanwhile:
+                orders.unordered(context, frozenset({200})).recorded(row)
+            raise RuntimeError("the database is away")
+        return set(rows)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+
+    def left(asked: str, seq: int) -> tuple[orders.Order, readlog.Stored]:
+        order = orders.place(hub_context, USER, asked, asked.encode, leaving=True)
+        order.answer.result(WAIT)
+        row = readlog.Stored(seq=seq, hash=asked)
+        orders.recording(order, frozenset({200})).recorded(row)
+        return order, row
+
+    unordered = readlog.Stored(seq=1, hash="unordered")
+    orders.unordered(hub_context, frozenset({200})).recorded(unordered)
+    holder, freed_row = left("freed", 2)
+    orders.forget(holder)  # no longer kept, and nobody holds it: its row waits with a dead reference
+    freed = (weakref.ref(holder),)
+    del holder
+    _freed(freed, "by its waiting row")
+    (live, live_row), (survivor, survivor_row) = left("live", 3), left("survivor", 4)
+    gate.set()
+    _settled_flush()
+    assert tried == [[unordered, freed_row, live_row, survivor_row], [survivor_row, *meanwhile]]
+    assert live.dropped
+    assert orders.find(hub_context, USER, live.id) is None
+    assert (orders.durable(live), orders.durable(survivor)) == (False, True)
+
+
+class _Ended(BaseException):
+    """A failure that is no `Exception`, as `KeyboardInterrupt` or `SystemExit`, but the test's own: pytest goes on."""
+
+
+def test_a_failure_that_is_no_exception_ends_the_run_and_marks_its_transaction_as_ended(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event, caplog: pytest.LogCaptureFixture
+) -> None:
+    """PR-4096 (to-do of Review 2): `_confirm` raises a `BaseException` that is no `Exception` (`_confirm_all`): the
+    transaction's event in `_RUNNING` is set and removed, the run is marked as ended (`_flushing`), a stop of the hub
+    does not wait, nothing is tried again, and the next recorded row starts a new run that confirms it."""
+    paused: list[float] = []
+    monkeypatch.setattr(orders, "sleep", paused.append)
+    running: list[threading.Event] = []
+    calls: list[int] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        calls.append(len(rows))
+        if len(calls) == 1:
+            running.append(orders._RUNNING[id(context)])
+            raise _Ended
+        return set(rows)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    orders.unordered(hub_context, frozenset({200})).recorded(readlog.Stored(seq=1, hash="a"))
+    try:
+        gate.set()
+        _settled_flush()
+        [ended] = running
+        assert ended.is_set()
+        assert id(hub_context) not in orders._RUNNING
+        stopping = threading.Thread(target=orders.stop, args=(hub_context,), daemon=True)
+        stopping.start()
+        stopping.join(WAIT)
+        assert not stopping.is_alive(), "the stop waits for a transaction that ended"
+    finally:
+        # also after a defect: no event left behind that a later stop waits for
+        for ended in running:
+            with orders._LOCK:
+                if orders._RUNNING.get(id(hub_context)) is ended:
+                    del orders._RUNNING[id(hub_context)]
+            ended.set()
+    order = orders.place(hub_context, USER, "b", lambda: b"b", leaving=True)
+    order.answer.result(WAIT)
+    orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=2, hash="b"))
+    _settled_flush()
+    assert orders.durable(order)
+    # the first run logs its end after it is marked as ended: the one thread runs the second only after that
+    assert "the flushing thread ended by a failure" in caplog.text
+    assert (calls, paused) == ([1, 1], [])
+
+
 # --- the route ---
 
 

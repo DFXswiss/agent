@@ -61,7 +61,7 @@ export function HomeCards({ org, state, userId }: HomeCardsProps) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const wgs = useMemo(() => readableWorkgroups(state, userId), [state, userId]);
-  const tasks = `/o/${encodeURIComponent(org)}/tasks?org=${encodeURIComponent(org)}&mine=1`;
+  const id = encodeURIComponent(org);
   // only the open ones while the hub can filter them (work management on); without it every own task, as before
   const openOnly = useStore(workManagementOn, app.store);
   const waiting = useTaskCounts([org], WAITING_KEY, [], wgs);
@@ -78,13 +78,13 @@ export function HomeCards({ org, state, userId }: HomeCardsProps) {
         <SummaryTile
           label={t('home.card.waiting')}
           count={waiting.counts?.total ?? null}
-          to={`${tasks}&overview=waiting`}
+          to={`/o/${id}/tasks?org=${id}&mine=1&overview=waiting`}
           testId="home.card.waiting"
         />
         <SummaryTile
           label={t(openOnly ? 'home.card.mine.open' : 'home.card.mine')}
           count={mine.counts?.total ?? null}
-          to={openOnly ? `${tasks}&open=1` : tasks}
+          to={openOnly ? `/o/${id}/tasks?org=${id}&mine=1&open=1` : `/o/${id}/tasks?org=${id}&mine=1`}
           testId="home.card.mine"
         />
       </div>

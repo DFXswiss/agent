@@ -25,6 +25,7 @@ from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
@@ -33,6 +34,7 @@ from agent_hub.scheduler import load
 from agent_hub.sessions import child_retry
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _order, _pinned, _pooled, _put, _record
 from tests.platform.hub.orgs.support import new_id
@@ -151,7 +153,8 @@ def test_an_accepted_program_runs_the_review_2_of_a_first_program_task_with_its_
     # the coordinator's real Review 2 instruction names the accepted model and the profile `review`
     model, profile = _instructed()
     assert (model, profile) == (ASTRA, "review")
-    operation, answer = _review(ops, session, model, profile)
+    with counts_the_occupancy():
+        operation, answer = _review(ops, session, model, profile)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
     # the child's own combination; the task keeps its pin for every other session (ADR-1027 section 6)
@@ -564,7 +567,10 @@ def test_a_review_child_of_a_task_that_read_production_logs_gets_its_attempt(
     )  # fmt: skip
     keys.bill.scene.sessions[child] = (task, desk.wg)
     desk.walk(child, "vm_assigning")
-    desk.transition(child, "failed", "capacity_exhausted")
+    at = format_time(now - timedelta(milliseconds=40))  # as `desk.transition` names it
+    refused = {"session_id": child, "state": "failed", "reason": "capacity_exhausted", "at": at}
+    with counts_the_occupancy():  # sent as the device sends it (`POST /v1/device/outbox`)
+        assert keys.status("session_transition", refused, keys.device) == ("ok", None)
     [(attempt, device)] = _attempts_of(keys, child)
     assert device == other.id
     assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", attempt) == [(CODEX,)]

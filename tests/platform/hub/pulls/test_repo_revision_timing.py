@@ -264,6 +264,14 @@ def _writes(
     return times
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 def test_each_write_of_the_reader_and_the_list_moves_the_repository_revision_once_or_not_at_all(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
@@ -273,6 +281,7 @@ def test_each_write_of_the_reader_and_the_list_moves_the_repository_revision_onc
 ) -> None:
     for name, small in {"CALLS": FEW, "OPEN": 3, "CLOSED": 3, "FURTHER": 3}.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     # five writes of the reader and three passes of the list, `FEW` calls each
     assert len(_writes(writer, owner, clock, migrated_db)) == 8 * FEW
 

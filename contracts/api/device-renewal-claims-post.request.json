@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-claims-post.request.json",
   "title": "POST /v1/device/renewal-claims request",
-  "description": "The device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider for it (03-api.md section 6.1, ADR-092 section 2): the owner, the record and the version it opened. With returned it gives the claim back. Only towards a hub whose device state carries subscriptions.renewal_claims.",
+  "description": "The device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider for it (03-api.md section 6.1, ADR-092 section 2): the owner, the record and the version it opened. With returned it gives the claim back that claim_id names. Only towards a hub whose device state carries subscriptions.renewal_claims.",
   "type": "object",
   "properties": {
     "owner_id": {
@@ -20,6 +20,10 @@
       "type": "boolean",
       "const": true,
       "description": "contract change RENEWAL-CLAIM-RETURNED: the device gives its claim back, because its request to the provider ended without a new login or was not made; the hub answers claimed false, and the next elected device may claim at once. A hub without that change refuses the field, and the claim ends by its time"
+    },
+    "claim_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "contract change RENEWAL-CLAIM-ID, sent with returned: the claim_id of the answer that granted the claim. Only that claim ends; a newer one of the same device stays. A device sends it to a hub that gave it one; without it the claim the device holds ends"
     }
   },
   "required": [

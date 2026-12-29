@@ -7,6 +7,10 @@
   "properties": {
     "claimed": {
       "type": "boolean"
+    },
+    "claim_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "contract change RENEWAL-CLAIM-ID: the identifier of the granted claim, a new one with every claim, which the device names when it gives the claim back; absent with claimed false and from an older hub"
     }
   },
   "required": [

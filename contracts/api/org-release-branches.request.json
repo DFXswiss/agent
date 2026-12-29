@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-release-branches.request.json",
+  "title": "GET /v1/orgs/{org}/release-branches request",
+  "description": "GET /v1/orgs/{org}/release-branches (03-api.md section 4.5) has no query parameters",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

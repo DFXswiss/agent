@@ -1350,8 +1350,15 @@ def test_a_head_that_comes_back_keeps_its_last_word_while_its_acceptance_fails(t
     assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
 
 
-@pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'])
-def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Path, definition: bytes | None) -> None:
+@pytest.mark.parametrize(
+    ("definition", "left"),
+    [(None, [SHA, NEW]), (b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}', [NEW])],
+)
+def test_a_head_that_comes_back_without_checks_drops_its_last_word_only_for_a_status_of_its_own(
+    tmp_path: Path, definition: bytes | None, left: list[str]
+) -> None:
+    """An invalid definition posts its own `error` on `agent/ci`; without a definition nothing is posted there, so the
+    last word stays, else the status would stay `pending`."""
     control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
     _tick(control)
     github.open = [Pull(7, NEW, "develop")]
@@ -1362,7 +1369,57 @@ def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Pat
     github.fail["status"] = ["server_error"]
     asyncio.run(control.poll())
     assert control.heads[(REPO, 7)].sha == SHA
-    assert [item.sha for item in control.leftovers] == [NEW]
+    assert [item.sha for item in control.leftovers] == left
+
+
+@pytest.mark.parametrize("passed", [False, True])
+@pytest.mark.parametrize("other", ["open", "passed", "failed"])
+@pytest.mark.parametrize(
+    ("statuses", "contexts"), [("checks", ["agent/unit", "agent/lint"]), ("aggregate", ["agent/ci"])]
+)
+def test_a_pull_request_that_moves_on_leaves_the_commit_the_status_of_the_other_one(
+    tmp_path: Path, statuses: str, contexts: list[str], other: str, passed: bool
+) -> None:
+    """Reviews 2 of #4105, #4120 and #4148: pull requests 7 and 8 share a commit and 7 moves on, with its checks open or
+    `passed` while GitHub refused that `success`. Its last word never replaces the status of 8, whatever it is: 8 posts
+    it again until GitHub takes it (here it refuses once), since the newest one GitHub has may be of 7."""
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, statuses)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    _tick(control)
+    if passed:
+        for run in control.heads[(REPO, 7)].runs:
+            link.finish(str(run.check_id))
+        github.fail["status"] = ["server_error"] * len(contexts)
+        _tick(control, poll=False)
+    if other != "open":
+        for run in control.heads[(REPO, 8)].runs:
+            link.finish(str(run.check_id), other)
+        github.fail["status"] = ["server_error"] * (len(contexts) if passed else 0)  # those of 7 once more
+        _tick(control, poll=False)
+        assert control.heads[(REPO, 8)].done
+    github.open = [Pull(7, NEW, "develop"), Pull(8, SHA, "develop")]
+    before = len(github.statuses)
+    asyncio.run(control.poll())
+    asyncio.run(control.poll())
+    assert control.leftovers == []
+    github.fail["status"] = ["server_error"] * len(contexts)
+    for _ in range(3):
+        _tick(control, poll=False)
+    again = [(context, found) for sha, context, found, _text, _url in github.statuses[before:] if sha == SHA]
+    state = {"open": "pending", "passed": "success", "failed": "failure"}[other]
+    assert again == [(context, state) for context in contexts]
+
+
+def test_two_pull_requests_that_leave_a_commit_together_end_its_statuses(tmp_path: Path) -> None:
+    """Pull requests 7 and 8 leave their shared commit in one poll: the last word of the one that ends first gives way
+    to the other, which still ends the statuses of the commit, so none stays `pending`."""
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    github.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop"), Pull(8, "c" * 40, "develop")]
+    _tick(control)
+    ends = {context: state for sha, context, state, _text, _url in github.statuses if sha == SHA}
+    assert ends == dict.fromkeys(["agent/unit", "agent/lint", "agent/ci"], "error")
 
 
 def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
@@ -1622,11 +1679,41 @@ def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
     control, link, github, _clock, _logs = _restarted(tmp_path, before)
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest -q", "cpus": 4}]}).encode()
+    unit = {"name": "unit", "kind": "light", "command": "pytest -q", "cpus": 4}
+    github.files["develop"] = json.dumps({"checks": [unit]}).encode()
     _tick(control)
     assert [body["reason"] for body in link.ops("cancel")] == ["superseded", "superseded"]
     changed = f"{STAMP}superseded by a changed .agent/ci.json on the base"
     assert (SHA, "agent/lint", "error", changed) in [status[:4] for status in github.statuses]
+    # Review 2 of #4120: the new turn reports `unit` and the aggregate itself, and no old `error` replaces them
+    [run] = control.heads[(REPO, 7)].runs
+    link.finish(str(run.check_id))
+    _tick(control)
+    for context in ("agent/unit", "agent/ci"):
+        assert "error" not in [state for state, _text in _statuses(github, context)]
+        assert _statuses(github, context)[-1][0] == "success"
+
+
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_keeps_the_reason_of_an_invalid_definition(tmp_path: Path, refused: bool) -> None:
+    """Review 1 of #4134: the base's definition became invalid while the controller was stopped. The followed head names
+    the reason on `agent/ci`, and the last word of the earlier definition never replaces it (`refused`: GitHub refuses
+    the reason the first time)."""
+    before, _link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(before)
+    control, _link, github, _clock, _logs = _restarted(tmp_path, before)
+    github.files["develop"] = b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'
+    github.fail["status"] = ["server_error"] if refused else []
+    for _ in range(3):
+        _tick(control)
+    assert control.orphans == []
+    assert control.leftovers == []
+    [(state, text)] = _statuses(github, "agent/ci")  # once
+    assert state == "error"
+    assert not text.startswith("superseded")
+    for context in ("agent/unit", "agent/lint"):  # no followed head reports these
+        assert _statuses(github, context)[-1] == ("error", "superseded by a changed .agent/ci.json on the base")
 
 
 @pytest.mark.usefixtures("tick_order")

@@ -3,5 +3,6 @@
   "workflows": [],
   "runs": [],
   "current": false,
-  "cut": false
+  "cut": false,
+  "outside": false
 }

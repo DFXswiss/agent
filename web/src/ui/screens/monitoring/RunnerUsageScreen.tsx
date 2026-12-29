@@ -41,30 +41,28 @@ const byOrder = (a: RunnerItem, b: RunnerItem): number => a.order - b.order;
 
 const personKey = (person: RunnerPerson): string => person.userId;
 
-/** The people of `org` over `range` page by page, read again every `POLL_MS`, with the newest answer (its window and
- *  what is still being computed). */
+/** The people of `org` over `range` page by page, read again every `POLL_MS`, with the answer they come from (its
+ *  window and what is still being computed). */
 function useRunnerPages(org: string, range: string) {
   const { app } = useAppEnv();
   const [turn, setTurn] = useState(0);
-  const [newest, setNewest] = useState<RunnerUsageAnswer | null>(null);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
   useFreshReload(app.store, reload, POLL_MS);
   const read = useCallback(
-    async (before: string | null): Promise<ListPage<RunnerPerson>> => {
+    async (before: string | null): Promise<ListPage<RunnerPerson, RunnerUsageAnswer>> => {
       const usage = await loadRunnerUsage(app.tasks, org, range, before, LIMIT);
-      setNewest(usage);
       return {
         rows: [...usage.people],
         nextBefore: usage.nextBefore,
         truncated: false,
         total: usage.total.people,
+        meta: usage,
       };
     },
     [app, org, range],
   );
   const pages = usePagedList(read, personKey, turn);
-  // the newest answer belongs to the rows only while there are some: a new range starts without rows
-  return { pages, usage: pages.rows === null ? null : newest, reload };
+  return { pages, usage: pages.meta, reload };
 }
 
 export function RunnerUsageScreen() {

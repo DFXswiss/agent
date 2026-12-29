@@ -62,6 +62,8 @@
   "chat.model-access.connect.key": "Connect an API key",
   "chat.model-access.owner.platform": "This task needs access to an AI model, and your settings allow only the DFX platform, which is not available for it. Choose another access, then write to the task to continue it.",
   "chat.model-access.connect.platform": "Choose another access",
+  "chat.model-access.owner.organization": "This task runs on the subscriptions of one of your organizations, and none of them gives it access now. The task continues by itself once an admin of that organization signs in to one of them again or connects another one.",
+  "chat.model-access.connect.organization": "Show the subscriptions",
   "chat.send.shortcut": "Ctrl+Enter to send",
   "chat.send.failed": "Not sent: {reason}",
   "review_running": "This task is a review of a release that is still running. Until it ends, it takes no messages, whiteboard entries, to-dos or working modes.",

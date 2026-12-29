@@ -40,6 +40,10 @@ def test_private_genesis_consumes_the_platform_invitation(world: World, publishe
     assert sorted(world.rows("SELECT scope, scope_id::text, epoch, created_seq FROM hub.scope_epoch")) == sorted(
         [("org", draft.id, 1, 0), ("wg", draft.default_wg, 1, 0)]
     )
+    # the release branches a session re-runs nothing on, before any admin set them (ADR-3800)
+    assert world.rows("SELECT org_id::text, branches, set_by FROM hub.org_release_branches") == [
+        (draft.id, ["main", "master", "staging"], None)
+    ]
     assert len(world.rows("SELECT 1 FROM hub.key_wrap WHERE recipient_id = %s", founder)) == 2
     assert sorted(row[0] for row in world.rows("SELECT kind FROM hub.event")) == [
         "member.profile",

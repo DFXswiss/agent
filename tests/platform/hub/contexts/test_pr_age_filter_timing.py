@@ -14,8 +14,8 @@ of them and is the link's own time for the others, after a probe of their involv
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must
 hold the bound - no percentile and no second round (ADR-1191 section 2); a warm-up per age is checked and not measured.
 The hub's own recording of every statement of the measured requests (`agent_hub.http.timing`) must hold the bound as
-well, and the test prints the figures the pull request and the hub call inventory name. Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+well, and the test prints the figures the pull request and the hub call inventory name. Marked `timing`: it runs
+only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

@@ -373,6 +373,20 @@ def test_the_core_cap_is_stated_once_for_the_roles_it_holds_for(watch: Watch) ->
     assert free["assignment_cap"] is None
     for answer in (capped, free):
         assert all("cpus_max" not in (item["assignment"] or {}) for item in answer["vms"])
+    # a page of the VMs alone states the cap of its answer too, also for a VM behind the first ones of its group
+    reader = admin(watch).browser
+    built(reader)
+    whole = reader.get("/v1/platform/fleet").json()
+    listed, before = [], None
+    while True:
+        asked = {"part": "vms", "limit": "1", **({} if before is None else {"before": before})}
+        page = reader.get("/v1/platform/fleet", params=asked).json()
+        assert page["assignment_cap"] == whole["assignment_cap"]
+        listed += [vm["vm_id"] for vm in page["vms"]]
+        before = page["next_before"]
+        if before is None:
+            break
+    assert {WORK_VM, CI_VM} <= set(listed)
 
 
 def test_a_report_with_the_newest_sample_names_no_time_of_its_own(watch: Watch) -> None:

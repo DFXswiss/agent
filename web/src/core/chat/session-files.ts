@@ -68,15 +68,24 @@ export function filesPath(pages: string, session: string, { from, to, first, las
   return `${pages}/sessions/${encodeURIComponent(session)}/files?from=${from}&to=${to}${places}`;
 }
 
-/** A whole number of an address from 0 on, else null. */
-function whole(value: string | null | undefined): number | null {
+/** A whole number of an address, else null. */
+function integer(value: string | null | undefined): number | null {
   const number = value === null || value === undefined || value === '' ? Number.NaN : Number(value);
-  return Number.isSafeInteger(number) && number >= 0 ? number : null;
+  return Number.isSafeInteger(number) ? number : null;
 }
 
+/** A whole number of an address from 0 on, else null. */
+function whole(value: string | null | undefined): number | null {
+  const number = integer(value);
+  return number !== null && number >= 0 ? number : null;
+}
+
+/** A place `placeText` wrote: the time counts from 1970, so one before it is below 0. */
 function placeIn(value: string | null): Place | null {
-  const [at, seq] = (value ?? '').split('.').map(whole);
-  return at === undefined || at === null || seq === undefined || seq === null ? null : { at, seq };
+  const parts = (value ?? '').split('.');
+  const at = integer(parts[0]);
+  const seq = whole(parts[1]);
+  return at === null || seq === null ? null : { at, seq };
 }
 
 /** The run the query of a list page names (`filesPath`); a range it does not name is the whole session. */

@@ -1,6 +1,6 @@
 """U-HUB-tasks (ADR-906 section 6; work package WM-10): the derived codes over a seeded workgroup, and the safety net
 over the large workgroup of `tests/platform/hub/tasks/test_query_cost.py` (its module docstring), in a file of their own
-so each file fits a part of the job `timing` (`scripts/affected_tests.py` `TIMING_SECONDS`). The seed is
+so each file fits a run of its own. The seed is
 `query_cost_scene.seed`; the fixture of the large workgroup and the helpers are those of `test_query_cost.py`. Only the
 test of the safety net is marked `timing` (`tests/platform/pytest.ini`): it needs a statement that takes longer than its
 bound."""

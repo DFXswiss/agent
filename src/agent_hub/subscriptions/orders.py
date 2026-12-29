@@ -440,7 +440,8 @@ Pending = tuple[Stored, weakref.ref[Order] | None, float]
 """A row that waits for the flushing thread, a weak reference to the order whose read it records (None for
 `unordered`), and when it was recorded (`monotonic`). The reference holds neither the order nor its answer: an answer
 no longer kept is freed also while confirming stalls, so the bounds of the kept answers (`KEPT`, `PAGE_KEPT`) bound the
-memory (PR-3797 finding C)."""
+memory (PR-3797 finding C). The flushing thread reaches an order only inside a call that returns before it pauses or
+confirms again (`_lose_each`, `_settle`), so no local of it keeps one either (PR-4096)."""
 PENDING_MOST = 1000
 """The rows that wait for the flushing thread at most, of all hubs together, beside the one transaction that runs: so
 many as `agent_hub.audit.readwait.FOUND_BATCH`, so its statement by the primary keys (`agent_hub.http.readlog.present`)
@@ -489,6 +490,27 @@ def _order(item: Pending) -> Order | None:
     return None if reference is None else reference()
 
 
+def _lose_each(items: Sequence[Pending]) -> None:
+    """Under the lock: drop the order of each of `items` that still lives (`_lose`). The orders are reached here alone,
+    so no reference to one, nor to its answer, outlives this call in the flushing thread (`Pending`, PR-4096)."""
+    for item in items:
+        order = _order(item)
+        if order is not None:
+            _lose(order)
+
+
+def _settle(item: Pending, found: set[Stored]) -> None:
+    """Under the lock: mark the row of `item` as durable when the transaction found it, else drop its order (`_lose`).
+    The order is reached here alone, so no reference to it outlives this call (`Pending`, PR-4096)."""
+    order = _order(item)
+    if order is None:  # none, or one nobody holds any more: no request can hand out its answer
+        return
+    if item[0] in found:
+        order.confirmed.add(item[0])
+    else:
+        _lose(order)
+
+
 def _confirm(context: Any, rows: Sequence[Stored]) -> set[Stored]:
     """The flushing thread's transaction: the rows of `rows` that are there (`agent_hub.http.readlog.present`),
     committed with `SYNCHRONOUS`, so all of them are on the disk once it returns. Two statements, each answered at once;
@@ -505,13 +527,7 @@ def _confirmed(context: Any, taken: Sequence[Pending], found: set[Stored]) -> No
     lost = [row for row, _order, _since in taken if row not in found]
     with _LOCK:
         for item in taken:
-            row, order = item[0], _order(item)
-            if order is None:  # none, or one nobody holds any more: no request can hand out its answer
-                continue
-            if row in found:
-                order.confirmed.add(row)
-            else:
-                _lose(order)
+            _settle(item, found)
     if lost:
         LOG.error("subscription orders: %d read rows are lost (a crash of the database); forgotten", len(lost))
         context.read_log.forget(lost)
@@ -540,10 +556,8 @@ def _confirm_all() -> None:
                     kept = [] if stopping else [item for item in taken if clock - item[2] < PENDING_SECONDS]
                     # the rows recorded meanwhile wait too: beyond `PENDING_MOST` the oldest are not tried again
                     over = max(0, _pending() + len(kept) - PENDING_MOST)
-                    for item in kept[:over]:
-                        order = _order(item)
-                        if order is not None:
-                            _lose(order)
+                    # in a call of its own: no local keeps a dropped order through the pause and the next try
+                    _lose_each(kept[:over])
                     kept = kept[over:]
                     if kept:
                         _context, rows = _PENDING.setdefault(key, (context, []))

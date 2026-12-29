@@ -176,6 +176,11 @@ export function modelName(id: string): string {
   return `${match[1]!.charAt(0).toUpperCase()}${match[1]!.slice(1)} ${match[2]}.${match[3]}`;
 }
 
+/** A model in words: the `label` the hub names with it from its model catalog, the same for every provider, else (an
+ *  older hub, a model without an entry) `modelName`. */
+export const labelledModel = (id: string, label: unknown): string =>
+  typeof label === 'string' && label !== '' ? label : modelName(id);
+
 /** Claude Code's duration ("0s", "12s", "3m 5s", "1h 2m"). */
 export function duration(ms: number): string {
   const seconds = Math.floor(ms / 1000);

@@ -16,10 +16,16 @@ the condition's reason.
   request never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody
   sees at once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light
   checks and what its task is told.
+- **An owner's pull request** (`agent_hub.automerge.owners`, the owner's decision of 2026-12-28, ADR-695 addendum of
+  that day): a pull request of a person the organization names in `hub.org_merge_owner` (`from_owner` exactly `True`)
+  meets `not_admin`, `not_eligible` and `protected_path` (`owned`), and everything derived from `CHECKS` follows -
+  `ready_wanted`, `holding`, `author_alone`, `beside_author`. Every other condition holds for it as for anybody.
 - `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request waits for a person
   (`agent_hub.personwaits`), or its line `Merge order` names an earlier pull request that is still open. They come
   before `draft`, so a held draft shows what it waits for, and hold Ready as well as the merge, whoever asked for it
   (`ready_wanted`, `agent_hub.operations.readying.refusal_of`).
+- `no_change_yet` (`agent_hub.automerge.holds`, ADR-695, addendum of 2026-12-29): the head adds nothing to its base. No
+  review, check, owner or merge order lifts it: such a pull request gets no Ready, no light checks and no merge.
 - `release_base`: the base is one of the release branches the hub names (`base_release`), a base of `a38.exclude`
   (`base_excluded`), a base of a release rule (`base_release_rule`), or the repository's default branch while the
   trusted `.github/pr-guard.json` does not list it in `auto_merge.bases` (`base_default` without `base_listed`: a
@@ -112,6 +118,7 @@ REASONS = (
     "closed",
     "waits_for",
     "earlier_open",
+    "no_change_yet",
     "draft",
     "fork",
     "release_base",
@@ -236,14 +243,20 @@ class Facts:
     (`agent_hub.automerge.holds.FACTS`)."""
     earlier_open: bool = False
     """An earlier pull request the line `Merge order` names is open, read by the same statement."""
+    no_change_yet: bool = False
+    """The head adds nothing to its base, by the reader's count in the same statement or the build's own."""
     from_admin: bool = False
     """An admin's task created the pull request (`agent_hub.automerge.admins`), read by the same statement; false
     wherever nobody read it."""
+    from_owner: bool = False
+    """The pull request is a person's whose finished pull requests the hub merges at once (`agent_hub.automerge.owners`,
+    the owner's decision of 2026-12-28), read by the same statement; false wherever nobody read it. It lifts
+    `not_admin`, `not_eligible` and `protected_path` (`owners.LIFTED`) and nothing else."""
     summary_both: bool = True
     """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
     (`ready_wanted`), no condition of a merge does."""
     rows_open: bool = False
-    """The check of the rows of the heavy runs is red or has no result yet (`rules.checks.LIGHT_ALONE`, ADR-3478);
+    """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
 
 
@@ -319,15 +332,29 @@ def review2_holds(review2: object, *, after: bool) -> bool:
     return after is not True or review2 not in NOT_YET
 
 
+def owned(facts: Facts) -> bool:
+    """The pull request is a person's whose finished pull requests the hub merges at once (`Facts.from_owner`, module
+    docstring); anything but exactly `True` is not, also facts that carry no such field."""
+    return getattr(facts, "from_owner", False) is True
+
+
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
-    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link and the hub does not
-    merge every finished pull request by itself."""
-    return conditions.merge_order is not True and conditions.self_merge is not True and not classed(facts)
+    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link, the hub does not
+    merge every finished pull request by itself and the pull request is no owner's (`owned`)."""
+    lifted = conditions.merge_order is True or conditions.self_merge is True or owned(facts)
+    return not lifted and not classed(facts)
 
 
 def _not_admin(facts: Facts, conditions: Conditions) -> bool:
-    """`not_admin` (module docstring): no admin's pull request, and no admin's merge order covers it."""
-    return conditions.merge_order is not True and facts.from_admin is not True
+    """`not_admin` (module docstring): no admin's pull request, no owner's (`owned`), and no admin's merge order covers
+    it."""
+    return conditions.merge_order is not True and facts.from_admin is not True and not owned(facts)
+
+
+def _protected(facts: Facts) -> bool:
+    """`protected_path` (module docstring): the head changes a protected path (an unknown value counts as one), and the
+    pull request is no owner's (`owned`)."""
+    return facts.protected is not False and not owned(facts)
 
 
 def _release(facts: Facts) -> bool:
@@ -360,6 +387,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("waits_for", lambda facts, _conditions, _now: facts.waits_for is not False),
     ("earlier_open", lambda facts, _conditions, _now: facts.earlier_open is not False),
+    ("no_change_yet", lambda facts, _conditions, _now: facts.no_change_yet is not False),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),
     ("release_base", lambda facts, _conditions, _now: _release(facts)),
@@ -374,7 +402,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("changes_requested", lambda facts, _conditions, _now: facts.changes_requested is not False),
     ("pr_text", lambda facts, _conditions, _now: facts.wording is not True),
     ("merge_criteria", lambda facts, _conditions, _now: facts.criteria is not True),
-    ("protected_path", lambda facts, _conditions, _now: facts.protected is not False),
+    ("protected_path", lambda facts, _conditions, _now: _protected(facts)),
     ("merge_method", lambda facts, _conditions, _now: method_of(facts) is None),
     ("approvals", lambda facts, conditions, _now: _approvals(facts, conditions)),
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
@@ -385,10 +413,13 @@ predicate is true while its condition is missing."""
 
 
 def waits(facts: Facts) -> str | None:
-    """What the pull request waits for: `waits_for` or `earlier_open` (module docstring), None without either."""
+    """What the pull request waits for: `waits_for`, `earlier_open` or a first change, `no_change_yet` (module
+    docstring); None without any."""
     if facts.waits_for is not False:
         return "waits_for"
-    return "earlier_open" if facts.earlier_open is not False else None
+    if facts.earlier_open is not False:
+        return "earlier_open"
+    return "no_change_yet" if facts.no_change_yet is not False else None
 
 
 def first_missing(
@@ -416,9 +447,9 @@ def beside_author(facts: Facts, conditions: Conditions, now: datetime, missing: 
 
 DISPATCH_AFTER = ("guard", "review2", "checks")
 """The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
-before them holds, but `not_admin` - the pull request is open, waits for nobody and for no earlier one (`waits`), is no
-draft, no fork, into an allowed base and not held as a draft. The gate's verdict (`guard`) stays red while a check the
-ruleset requires is missing, so it does not stop the start."""
+before them holds, but `not_admin` - the pull request is open, waits for nobody, for no earlier one and for no first
+change (`waits`), is no draft, no fork, into an allowed base and not held as a draft. The gate's verdict (`guard`)
+stays red while a check the ruleset requires is missing, so it does not stop the start."""
 
 
 READY_WAITS = frozenset(

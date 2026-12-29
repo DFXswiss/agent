@@ -173,10 +173,13 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`).
   For the second program that is the first model of its family among the session's request, its owner's setting for subagents and its own combination or, only without one, its task (`access.PROGRAM_MODELS`), else the family's default.
   It is never the owner's default model, which such a session does not run.
-- An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records (`agent_hub.subscriptions.accounts.own_duplicate`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+- An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records, on a device that opens that verified record (`agent_hub.subscriptions.opening`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
   A person's released record of the second program counts there only where the session's device opens it (`model.program_personal`).
   Otherwise the owner's own login would be skipped for a record the hub gives to no session.
   The placement asks the same rule before a device is chosen; there such a record counts while one of the candidates opens it (`agent_hub.scheduler.reach`).
+- The placement counts a released record only on a device for which the hub's verdict verifies it, as the decision there judges it: with the verified platform state on a platform device, without it on every other one (`agent_hub.scheduler.reach`).
+  It asks the catalog for a required model by the rule of the decision (`access.Reader.serves`): an access kind that does not allow the model opens nothing for the session, and an own access of it still counts as the owner's own.
+  It walks the steps of the provider family a session is bound to, whatever the owner prefers now (`access.plan`).
 - What still differs follows from data the hub does not have for the second program.
   It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 

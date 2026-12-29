@@ -47,6 +47,7 @@ def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     asking.add("task.capture")
     # a note type needs its pull request (tests/platform/hub/operations/test_pull_notes.py, ADR-2925)
     asking.update({"pull.note", "pull.note_list"})
+    asking.add("ci.rerun")  # needs its checks (tests/platform/hub/operations/test_ci_rerun.py, ADR-889)
     # a session's merge is the hub's merge request and answers it (ADR-1905, tests/platform/hub/merging/
     # test_session_merge.py); the scene's hub keeps no pull request, so the request is refused `not_found`
     merge = {"github.merge"}

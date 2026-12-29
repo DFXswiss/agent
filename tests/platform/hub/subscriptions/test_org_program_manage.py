@@ -28,20 +28,24 @@ from agent_hub.credentials.given import KINDS, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.scheduler import signals as scheduler_signals
+from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
-from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.subscription_addresses import SEALED, org_address, own_address
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions import test_records as persons
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_subscription import (
@@ -56,6 +60,7 @@ from tests.platform.hub.subscriptions.test_org_program_subscription import _logi
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.walking import walk
+from tests.platform.kind_cases import body_of
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
@@ -702,6 +707,34 @@ def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:
     assert "subscription_id" not in view
 
 
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_a_transfer_moves_only_the_record_its_client_opened(desk: Any, kind: str) -> None:
+    """`expected_sig` of an item: a record of the same version with another signature is `version_conflict`."""
+    studio = _studio(desk)
+    admin, record_id = studio.scene.admin, str(uuid7())
+    login = first_program._body() if kind == first_program.KIND else PROGRAM_LOGIN
+    former, own = (studio.desk.record(admin, kind, record_id=record_id, body=login) for _ in range(2))
+    assert _put(admin, own, 0).status_code == 200
+    job, started = _start(studio, record_id)
+    assert started.status_code == 200, started.text
+    moved = _org_sealed(studio, kind, record_id)
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
+
+    def put(sig: str) -> Any:
+        return admin.browser.put(url, json={"record": moved, "expected_version": 1, "expected_sig": sig})
+
+    late = put(former["sig"])
+    assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    assert put(own["sig"]).json() == {"state": "done", "version": 2}
+
+
+def _org_sealed(studio: Studio, kind: str, record_id: str) -> Json:
+    admin = studio.scene.admin
+    if kind == KIND:
+        return _sealed(studio, admin, record_id, 2)
+    return first_program._org_record(studio, record_id, 2, admin)
+
+
 def _full(answer: Any, program: str) -> None:
     """The refusal of one more further subscription, which names the program whose limit is reached."""
     expected = {"error": "size_exceeded", "detail": {"reason": f"{program}_program_full"}}
@@ -1032,6 +1065,8 @@ def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: An
     it is the person's primary record again, also the further one and also the primary one beside a further one."""
     studio = _studio(desk)
     admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    for device in (studio.scene.device, studio.scene.other_device):
+        _announce(studio, device, OWN_WORDS)
     first, second = _to_org(studio, admin), _to_org(studio, other)
     assert _held(studio) == [(first, True, 2), (second, False, 2)]
     assert [(row["id"], row["primary"]) for row in _list(studio)["program_records"]] == [(first, True), (second, False)]
@@ -1044,7 +1079,8 @@ def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: An
         job, started = _transfer(studio, person, "to_user", record_id)
         assert started.status_code == 200, started.text
         back = desk.record(person, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-        assert _item(studio, person, job, back, 2).json() == {"state": "done", "version": 3}
+        nobody = {"pool": False, "orgs": []}
+        assert _item(studio, person, job, back, 2, use=nobody).json() == {"state": "done", "version": 3}
         assert _mark(studio, record_id) == [(person.id, "user", True, 3)]
         assert person.browser.get(f"/v1/me/credentials/{KIND}").json()["record"] == back
     assert _held(studio) == []
@@ -1451,12 +1487,20 @@ def test_an_older_runner_gets_no_login_of_a_named_subscription(desk: Any) -> Non
     _refused(refused, 409, "peer_outdated")
     assert refused.json()["detail"] == {"devices": [device.id]}
     assert _ask(studio, studio.scene.admin, None)[1].status_code == 200
-    # the runner before `model.program_personal` keeps an organization's records by ID and a person's primary one alone
+    # the runner before `model.program_personal` keeps an organization's records by ID, and ends every login of a person
+    # that names a record, also the primary one, `upstream_error`: it gets only the one without an ID
     _announce(studio, device, PROGRAM_RECORDS)
     own = _own(studio, studio.scene.admin)
     assert _ask(studio, studio.scene.admin, str(uuid7()))[1].status_code == 200
-    assert _ask(studio, studio.scene.admin, own, org=False)[1].status_code == 200
-    _refused(_ask(studio, studio.scene.admin, str(uuid7()), org=False)[1], 409, "peer_outdated")
+    for slot in (own, str(uuid7())):
+        refused = _ask(studio, studio.scene.admin, slot, org=False)[1]
+        _refused(refused, 409, "peer_outdated")
+        assert refused.json()["detail"] == {"devices": [device.id]}
+    assert _ask(studio, studio.scene.admin, None, org=False)[1].status_code == 200
+    # the runner of today takes both
+    _announce(studio, device)
+    for slot in (own, str(uuid7())):
+        assert _ask(studio, studio.scene.admin, slot, org=False)[1].status_code == 200
 
 
 def _personal_write(studio: Studio, record: Json, expected: int, request_id: str | None) -> Any:
@@ -1544,3 +1588,232 @@ def test_a_device_reads_the_records_by_id_and_lists_them_by_kind(desk: Any) -> N
         assert stranger.get(f"/v1/device/subscriptions/{record_id}").status_code == 404
     unknown = other.get(f"{base}&kind=openai_api_key", extensions=UNCHECKED)
     _refused(unknown, 400, "request_invalid")
+
+
+def _first_login(studio: Studio) -> None:
+    """A device's answer to an admin's login: a new subscription of the first program."""
+    record_id, admin, device = str(uuid7()), studio.scene.admin, studio.scene.device
+    body = {"mode": "automatic", "subscription_id": record_id}
+    envelope = studio.desk.request(admin, device, "claude.login", body=body)
+    sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    answer = first_program._new_login(studio, record_id, envelope)
+    written = studio.desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=answer)
+    assert written.status_code == 200, written.text
+
+
+def _further_login(studio: Studio) -> None:
+    """The same of the second program, under the ID the request names."""
+    record_id = str(uuid7())
+    record = _sealed(studio, studio.scene.device, record_id)
+    written = _write(studio, record, 0, request_id=_login(studio, record_id))
+    assert written.status_code == 200, written.text
+
+
+@pytest.mark.parametrize(
+    ("write", "kind"),
+    [
+        (first_program._created, first_program.KIND),
+        (_first_login, first_program.KIND),
+        (_created, KIND),
+        (_further_login, KIND),
+        (_primary, KIND),
+    ],
+    ids=["first, by an admin", "first, by a login", "second, by an admin", "second, by a login", "second, primary"],
+)
+def test_every_login_of_an_organization_marks_the_members_whose_hosted_orchestrator_waits(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, write: Callable[[Studio], Any], kind: str
+) -> None:
+    """Every way an organization's subscription is stored, of either program, continues the hosted orchestrators of its
+    members (`model_retry.after_org_credential`), also a login the platform made itself; a device's renewal of a stored
+    one and a write that left the login alone mark nobody."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable', agent_profile = %s"
+        " WHERE id = %s",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        task,
+    )
+    marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due"
+    write(studio)
+    scheduler_signals.wait()
+    written = [(studio.scene.writer.id, 0, [model_retry.ORG_KIND + kind])]  # `writes` counts those after the first
+    assert studio.rows(marks) == written
+    [(record_id, primary)] = studio.rows(
+        "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s", studio.org
+    )
+    admin, device = studio.scene.admin, studio.scene.device
+    _online(studio, device)
+
+    def sealed(author: Any, version: int) -> Json:
+        if kind == KIND:
+            return _sealed(studio, author, record_id, version)
+        return first_program._org_record(studio, record_id, version, author)
+
+    def by_device(version: int, **said: Any) -> Any:
+        record = sealed(device, version)
+        if primary:
+            return _store(studio, record, version - 1, renewal=True, **said)
+        return _write(studio, record, version - 1, **said)
+
+    def after(answer: Any, version: int) -> list[tuple[Any, ...]]:
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        return studio.rows(marks)
+
+    assert after(by_device(2), 2) == written
+    # a new name or note is no login either
+    assert after(_put(admin, sealed(admin, 3), 2, same_login=True), 3) == written
+    # the platform's own login names the account's address without a request
+    named = {"address": own_address(studio.org_epoch()), "addresses": [org_address(studio.org)]}
+    assert after(by_device(4, **named), 4) == [(studio.scene.writer.id, 1, [model_retry.ORG_KIND + kind])]
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_task_waits(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Written by its ID, by the owner or by the platform's own login (`model_retry.after_own_record`); a new name
+    or note, a device's renewal and a repeat of the stored bytes mark nobody."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    writer, device, record_id = studio.scene.writer, studio.scene.device, str(uuid7())
+    marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due"
+
+    def sealed(author: Any, version: int) -> Json:
+        body = {**body_of(kind), "token": f"t{version}", "refresh_token": f"r{version}"}
+        return dict(desk.record(writer, kind, record_id=record_id, version=version, author=author, body=body))
+
+    def by_device(version: int, **said: Any) -> Any:
+        body = {"owner_id": writer.id, "record": sealed(device, version), "expected_version": version - 1, **said}
+        return desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+
+    def after(answer: Any, version: int) -> list[tuple[Any, ...]]:
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        return studio.rows(marks)
+
+    first = sealed(writer, 1)
+    assert after(_put(writer, first, 0), 1) == []  # no task waits
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s", task
+    )
+    assert after(_put(writer, first, 0), 1) == []
+    # `writes` counts those after the first
+    assert after(_put(writer, sealed(writer, 2), 1, address=own_address()), 2) == [(writer.id, 0, [kind])]
+    assert after(_put(writer, sealed(writer, 3), 2, same_login=True), 3) == [(writer.id, 0, [kind])]
+    _online(studio, device)
+    assert after(by_device(4), 4) == [(writer.id, 0, [kind])]
+    assert after(by_device(5, address=own_address()), 5) == [(writer.id, 1, [kind])]
+    # the tool names no address for the login of the computer it writes into a record; a logout looks the same
+    assert after(_put(writer, sealed(writer, 6), 5), 6) == [(writer.id, 2, [kind])]
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+@pytest.mark.parametrize("owner", ["organization", "person"])
+def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, owner: str, kind: str
+) -> None:
+    """Review 1 of #4174: a subscription that was measured only serves nobody, so its release continues what waits, also
+    while its login stayed (`store.releases_further`). The same use again and a use that takes something away
+    continue nothing while the login stayed."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    org, record_id = owner == "organization", str(uuid7())
+    author = studio.scene.admin if org else studio.scene.writer
+    marks = "SELECT owner_id::text, writes FROM hub.model_retry_due"
+    login = PROGRAM_LOGIN if kind == KIND else first_program._body()
+
+    def sealed(version: int) -> Json:
+        if not org:
+            return dict(studio.desk.record(author, kind, record_id=record_id, version=version, body=login))
+        if kind == KIND:
+            return _sealed(studio, author, record_id, version)
+        return first_program._org_record(studio, record_id, version, author)
+
+    def used(version: int, orgs: list[str], *, pool: bool = False, **said: Any) -> list[tuple[Any, ...]]:
+        answer = _put(author, sealed(version), version - 1, use={"pool": pool, "orgs": orgs}, **said)
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        return studio.rows(marks)
+
+    nobody: Json = {"pool": False, "orgs": []}
+    created = _put(author, sealed(1), 0, use=nobody, **({"org_id": studio.org} if org else {}))
+    assert created.status_code == 200, created.text
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s", task
+    )
+    if org:
+        profile = Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+        studio.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", profile, task)
+    waiting = studio.scene.writer.id
+    assert used(2, [], same_login=True) == []
+    assert used(3, [studio.org], same_login=True) == [(waiting, 0)]  # `writes` counts those after the first
+    assert used(4, [studio.org], same_login=True) == [(waiting, 0)]
+    assert used(5, [studio.org]) == [(waiting, 1)]  # says nothing of a login that stayed
+    assert used(6, [], same_login=True) == [(waiting, 1)]
+    if org:
+        return
+    # the pool and the person's own sessions are releases as well
+    assert used(7, [], pool=True, same_login=True) == [(waiting, 2)]
+    assert used(8, [author.id], addresses=[], same_login=True) == [(waiting, 3)]
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_the_use_of_a_primary_record_marks_its_owner_only_for_whom_it_did_not_serve(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The primary record serves its owner's sessions already, so a use that names the owner alone is no release."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    writer, login = studio.scene.writer, PROGRAM_LOGIN if kind == KIND else first_program._body()
+    primary = studio.desk.record(writer, kind, body=login)
+    assert studio.desk.put(writer, primary, 0).status_code == 200
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s", task
+    )
+    for version, orgs, marked in ((2, [writer.id], []), (3, [writer.id, studio.org], [(writer.id, 0)])):
+        own = str(primary["header"]["id"])
+        record = studio.desk.record(writer, kind, record_id=own, version=version, body=login)
+        use = {"pool": False, "orgs": orgs}
+        named = [org_address(org) for org in orgs if org != writer.id]
+        answer = _put(writer, record, version - 1, use=use, addresses=named, same_login=True)
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        assert studio.rows("SELECT owner_id::text, writes FROM hub.model_retry_due") == marked
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_a_login_of_a_person_on_a_device_marks_the_person_whose_task_waits(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The same for a person's own record a device stores by its ID, of either program (`model_retry.after_own_record`):
+    the login marks its owner once, the repeat of the stored bytes and a renewal mark nobody."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    task, _session = studio.scene.start_session()
+    failed = "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s"
+    studio.execute(failed, task)
+    writer, device, record_id = studio.scene.writer, studio.scene.device, str(uuid7())
+    marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due"
+
+    def write(version: int, request_id: str | None) -> None:
+        answer = persons._device_put(desk.client(device), writer, versions[version], version - 1, request_id)
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        assert studio.rows(marks) == [(writer.id, 0, [kind])]  # `writes` counts those after the first
+
+    versions = {
+        version: desk.record(writer, kind, record_id=record_id, version=version, author=device) for version in (1, 2)
+    }
+    request = persons._login(desk, writer, device, kind, record_id)
+    assert studio.rows(marks) == []
+    write(1, request)
+    write(1, request)
+    _online(studio, device)
+    write(2, None)

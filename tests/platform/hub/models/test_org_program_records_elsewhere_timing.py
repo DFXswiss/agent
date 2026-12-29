@@ -2,9 +2,9 @@
 an organization's further records of the second program (`shared.TAKES_FURTHER`) answers within 100 ms for every single
 call: `DEVICES` devices of the organization that all announced the feature, each assigned to `WORKGROUPS` workgroups of
 other organizations alone, on the organization's records and the volume of `test_org_program_records_timing` (its
-fixture `devices_elsewhere`). Split from that file so each file stays within one part of the job `timing`
-(`scripts/affected_tests.py`, `TIMING_SECONDS`). Every statement the hub runs over the bound fails the test by itself
-(`tests/platform/hub/statement_budget.py`). Marked `timing`: CI runs it without coverage tracing.
+fixture `devices_elsewhere`). Split from that file so each file fits a run of its own.
+Every statement the hub runs over the bound fails the test by itself
+(`tests/platform/hub/statement_budget.py`). Marked `timing`: it runs only in a measuring run.
 
 The bound is judged only by a measuring run (ADR-3753). The answer itself is judged in every test run as well, for two
 such devices (`test_devices_that_work_elsewhere_or_run_no_session_open_no_further_record`)."""

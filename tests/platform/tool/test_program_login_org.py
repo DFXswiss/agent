@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from agent_platform import cli, creds, devicereq
-from agent_platform.devicereq import PROGRAM_LOGIN, PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL
+from agent_platform.devicereq import PROGRAM_LOGIN, PROGRAM_PARALLEL
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 
 ORG = "0193002d-0000-7000-8000-000000000042"
@@ -25,21 +25,19 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
     found: list[tuple[str, Any, Any]] = []
 
     def org_device(_account: Any, org: str, device: Any, purpose: str) -> tuple[str, Any, list[str]]:
-        assert (org, device, purpose) == (ORG, None, PROGRAM_LOGIN_PURPOSE)
+        assert (org, device, purpose) == (ORG, None, PROGRAM_PARALLEL)
         return DEVICE, ("kem", "sig"), [purpose]
 
     def own_device(_account: Any, device: Any, purpose: str, *, assign: bool) -> tuple[str, Any, list[str]]:
-        assert (device, purpose, assign) == (None, PROGRAM_LOGIN_PURPOSE, True)
+        assert (device, purpose, assign) == (None, PROGRAM_PARALLEL, True)
         return DEVICE, ("kem", "sig"), [purpose]
 
     def submit(_account: Any, target: Any, kind: str, body: Any, *, org: Any = None) -> dict[str, Any]:
-        # no `slot`: `program login` names no subscription, so every device takes it
+        # no `slot`: `program login` names no subscription
         found.append((kind, body, org))
         return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
-    # what the primary record holds is `test_org_program_commands`'s
-    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org, _kind: False)
     monkeypatch.setattr(creds, "org_serving_device", org_device)
     monkeypatch.setattr(creds, "serving_device", own_device)
     monkeypatch.setattr(creds, "submit", submit)
@@ -48,10 +46,11 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
     return found
 
 
-def _run(*argv: str, account: Any = None) -> dict[str, Any]:
-    args = cli.build_parser().parse_args(["program", "login", *argv])
+def _run(*argv: str, account: Any = None, program: str = "program") -> dict[str, Any]:
+    args = cli.build_parser().parse_args([program, "login", *argv])
     context = SimpleNamespace(environ={}, read_stdin=lambda: "")
-    return creds.program_login(account or SimpleNamespace(), args, context)  # type: ignore[arg-type]
+    login = creds.program_login if program == "program" else creds.claude_login
+    return login(account or SimpleNamespace(), args, context)  # type: ignore[arg-type]
 
 
 REQUEST = "0193002d-0000-7000-8000-0000000000e1"
@@ -158,31 +157,12 @@ def test_an_address_the_login_would_not_use_is_refused_before_anything_is_sent(
     assert sent == []
 
 
-@pytest.mark.parametrize("org", [ORG, None])
-def test_a_login_by_hand_that_would_lose_the_mailbox_goes_to_a_device_that_keeps_it(
-    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, org: str | None
-) -> None:
-    """Review 2 of #3379: the body stays the plain one, only the device is another."""
-    asked: list[str] = []
-
-    def chosen(*args: Any, **_options: Any) -> tuple[str, Any, list[str]]:
-        asked.append(args[-1])
-        return DEVICE, ("kem", "sig"), [args[-1]]
-
-    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org, _kind: True)
-    monkeypatch.setattr(creds, "org_serving_device", chosen)
-    monkeypatch.setattr(creds, "serving_device", chosen)
-    older = SimpleNamespace(call=lambda _method, _path: {})
-    argv, owner = ((), {}) if org is None else (("--org", org), {"owner": org})
-    assert _run(*argv, account=older)["step"] == "done"
-    assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, **owner}, org)]
-    assert asked == [PROGRAM_PARALLEL]
-
-
+@pytest.mark.parametrize("program", ["claude", "program"])
 def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
-    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, program: str
 ) -> None:
-    """The device waits for the person (`extended`), so the call ends at the check and names its command."""
+    """The device waits for the person (`extended`), so the call of either program ends at the check and names its
+    command."""
     waited: list[frozenset[str]] = []
 
     def wait(_account: Any, _prepared: Any, _wait: Any, steps: frozenset[str]) -> dict[str, Any]:
@@ -191,8 +171,9 @@ def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
 
     monkeypatch.setattr(creds, "wait", wait)
     monkeypatch.setattr(creds, "serving_device", lambda *_args, **_options: (DEVICE, ("kem", "sig"), []))
-    found = _run("--mode", "automatic")
+    found = _run("--mode", "automatic", program=program)
     assert "verify" in waited[0]
+    assert (sent[0][1]["mode"], sent[0][1]["extended"]) == ("automatic", True)
     assert (found["step"], found["frame"], "image" in found) == ("verify", 3, False)
     assert "subscriptions check --request r1 --out frame.jpg" in found["next"]
     assert len(sent) == 1

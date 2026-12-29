@@ -78,7 +78,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, mergerules
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -146,7 +146,10 @@ JUDGED = (
 """The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary key of
 `hub.wg_merge_constraints` and one probe of `event_wg_settings` per kept row."""
 _FACTS = (
-    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    "SELECT p.head_sha, f.head_sha, "
+    # the facts with whether a rule of the notice selects the repository now (`hubfacts.evidence_owed`)
+    + mergerules.with_notice("f.facts", "f.repo_id")
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(k.kind, k.name, k.status, k.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = p.head_sha AND k.kind IN ('check_run', 'status'))"
@@ -436,14 +439,14 @@ State = tuple[str, bool | None]
 
 
 def fact_states(
-    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime
+    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime, *, repo: str | None = None
 ) -> tuple[State, ...]:
     """Each constraint on the checks and approvals of exactly the head `head_sha` by itself, on the hub's kept facts
-    (a row of `FACTS`; module docstring), in the order it is checked. A constraint the workgroup does not ask for
-    holds."""
+    (a row of `FACTS`; module docstring; `repo` the pull request's repository for `hubfacts.fresh`), in the order it is
+    checked. A constraint the workgroup does not ask for holds."""
     if not green and approvals <= 0:
         return ((UNREAD, True), (NOT_GREEN, True), (APPROVALS, True))
-    if row is None or row[0] != head_sha or not hubfacts.fresh(tuple(row[:10]), now):
+    if row is None or row[0] != head_sha or not hubfacts.fresh(tuple(row[:10]), now, repo=repo):
         return ((UNREAD, False), (NOT_GREEN, None if green else True), (APPROVALS, None if approvals > 0 else True))
     facts = row[2] if isinstance(row[2], dict) else {}
     read = not green or row[10] is True
@@ -463,7 +466,7 @@ def _facts_refusal(
     row: Sequence[Any] | None, request: Pinned, green: bool, approvals: int, now: datetime
 ) -> str | None:
     """The refusal of the checks and approvals of exactly the pinned head on the hub's kept facts (module docstring)."""
-    return refusal(fact_states(row, request.head_sha, green, approvals, now))
+    return refusal(fact_states(row, request.head_sha, green, approvals, now, repo=request.repo))
 
 
 def _hold(

@@ -2,41 +2,31 @@
 // like the first program's credentials (the owner decision of 2026-12-14, ADR-1027) - a record under the user's `CK`
 // in the same list (`CredentialList.tsx`), sealed and stored by the browser (`PUT /v1/me/credentials/openai_subscription`
 // with `expected_version`), opened by the devices that hold the user's `CK`. Two ways in: the login on a device
-// (`ProgramLogin.tsx`, the request `program.login`, like the first program's login: the device stores the record
+// (`ProgramLogin.tsx`, given as `children`, the same control as the first program's: the device stores the record
 // itself), or a password field for a login's token with an optional expiry; the field is cleared after saving and the
 // token is never shown again. Nothing is saved without the account's own address (ADR-1892 section 6e): only a token
 // that names it is taken, never an entered address, and the field says so. Its name, its note and a move to an
 // organization are on "Manage subscriptions", as for every subscription (PR-3381).
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 import { tokenAddress } from '../../../../core/credentials/address';
 import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { PRIMARY } from './DevicePicker';
-import { ProgramLogin } from './ProgramLogin';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 const TEST_ID = 'openai-subscription';
-const NOTHING = () => undefined;
 
 export function ProgramSubscription({
   stored,
-  automatic,
-  ended = false,
   onSaved,
-  asked = false,
-  onAsked = NOTHING,
+  children,
 }: {
   readonly stored: boolean;
-  /** A mailbox is stored: the login may run by itself. */
-  readonly automatic: boolean;
-  /** Whether the stored login has ended (`LoginState`). */
-  readonly ended?: boolean;
   readonly onSaved: () => void;
-  /** Whether a link asks for the login, and what clears that request once it is answered (`ProgramLogin`). */
-  readonly asked?: boolean;
-  readonly onAsked?: () => void;
+  /** The control of the login on a device. */
+  readonly children: ReactNode;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -63,7 +53,7 @@ export function ProgramSubscription({
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <ProgramLogin login={{ stored, ended }} automatic={automatic} onDone={onSaved} asked={asked} onAsked={onAsked} />
+      {children}
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}

@@ -161,20 +161,63 @@ describe('e2e environment', () => {
     expect(lanesOf(['test', '--project', 'desktop'])).toEqual(['main']);
     expect(lanesOf(['--project', 'volume*'])).toEqual(LANES);
     expect(lanesOf(['--project=volume', '--project', 'volume-mobile', '--project'])).toEqual([
-      'main',
       'volume',
       'volume-mobile',
     ]);
     expect(lanesOf(['--project', 'Volume', 'devices', '--workers', '2', 'e2e/x.spec.ts'])).toEqual([
-      'main',
       'volume',
       'devices',
     ]);
+    expect(lanesOf(['--project=devices', '--project=desktop'])).toEqual(['main', 'devices']);
     // the time to interactive depends on every other project: named alone it brings the whole suite, with
     // `--no-deps` only itself
     expect(lanesOf(['--project=performance-mobile'])).toEqual(LANES);
     expect(lanesOf(['--project', 'Performance', '--no-deps'])).toEqual(['main']);
     expect(lanesOf(['--project', 'performances'])).toEqual(['main']);
+  });
+
+  it('starts only the lanes whose projects hold a named spec file', async () => {
+    const { default: config } = await import('../../playwright.config.ts');
+    // the projects of the kind "playwright devices" (tests/platform/heavy-suites.json)
+    const DEVICES = ['devices', 'attention-volume', 'mobile-devices', 'mobile-iphone-devices'];
+    const lanes = (names: string[], ...rest: string[]) =>
+      lanesOf(['node', 'playwright', 'test', ...names.map((name) => `--project=${name}`), ...rest], config.projects);
+    // a file of the desktop alone, one that the phones run too, and the one with a lane of its own
+    expect(lanes(DEVICES, 'e2e/devices/github.spec.ts')).toEqual(['devices']);
+    expect(lanes(DEVICES, 'e2e/devices/github.spec.ts', 'e2e/devices/pulls.spec.ts:12')).toEqual([
+      'mobile-devices',
+      'mobile-iphone-devices',
+      'devices',
+    ]);
+    expect(lanes(DEVICES, 'e2e/devices/attention-volume.spec.ts')).toEqual(['attention-volume']);
+    // every other device file together: three hubs, which stay below the 100 connections of a default PostgreSQL
+    const files = readdirSync(join(WEB_DIR, 'e2e', 'devices'))
+      .filter((name) => name.endsWith('.spec.ts') && name !== 'attention-volume.spec.ts')
+      .map((name) => `e2e/devices/${name}`);
+    expect(lanes(DEVICES, ...files)).toHaveLength(3);
+    // without a named project every project counts; the configuration Playwright hands over names the default pattern
+    expect(lanes([], 'e2e/landing.spec.ts')).toEqual(['main']);
+    expect(lanes([], 'e2e/volume/live.spec.ts')).toEqual(['volume']);
+    const filled = [{ name: 'desktop', testMatch: '*.spec.ts', testIgnore: [/volume/] }];
+    expect(lanesOf(['test', 'e2e/landing.spec.ts'], filled)).toEqual(['main']);
+    expect(lanesOf(['test', 'e2e/volume/live.spec.ts'], filled)).toEqual([]);
+    // a value that is no spec file leaves the files open: the lanes of the named projects
+    expect(lanes(['devices', 'volume'], '--workers', '2', 'e2e/devices/github.spec.ts')).toEqual(['volume', 'devices']);
+    expect(lanes([], 'e2e/devices')).toEqual(LANES);
+    // ... and so does the value of an option, also one that looks like a spec file
+    expect(lanes([], '-G', 'performance.spec.ts')).toEqual(LANES);
+    expect(lanes([], '--grep-invert', 'landing.spec.ts')).toEqual(LANES);
+    expect(lanes(['devices'], '-G', 'attention-volume.spec.ts')).toEqual(['devices']);
+    expect(lanes(['volume-mobile'], '-G', 'volume/live.spec.ts')).toEqual(['volume-mobile']);
+    expect(lanes([], '--headed', '--retries=1', 'e2e/landing.spec.ts')).toEqual(['main']);
+    // a project without a name has the hub of the main lane
+    expect(lanesOf(['test', 'e2e/landing.spec.ts'], [{}])).toEqual(['main']);
+    // the projects before the time to interactive run whole, whatever file is named
+    expect(lanes(['performance'], 'e2e/performance.spec.ts')).toEqual(LANES);
+    expect(lanes([], 'e2e/performance.spec.ts')).toEqual(LANES);
+    expect(lanes(['perf*'], 'e2e/performance.spec.ts')).toEqual(LANES);
+    expect(lanes(['performance'], '--no-deps', 'e2e/performance.spec.ts')).toEqual(['main']);
+    expect(lanes([], '--no-deps', 'e2e/performance.spec.ts')).toEqual(['main']);
   });
 
   it('names exactly the projects that depend on others as running after the suite', async () => {

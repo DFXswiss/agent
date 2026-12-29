@@ -40,53 +40,96 @@ export function nearView(row: Element): boolean {
   return bottom > view.top - margin && top < view.bottom + margin;
 }
 
-/** A row that reaches into the visible part: its position among the rows, its distance from the top edge, and whether a
- *  loaded row stands above it, in view or not. */
+/** A row that reaches into the visible part: its position among the rows, its distance from the top edge, and how many of
+ *  the `loaded` rows of its `View` stand above it. */
 export interface RowInView {
   readonly key: string;
   readonly index: number;
   readonly offset: number;
-  readonly belowLoaded: boolean;
+  readonly loadedAbove: number;
 }
 
-/** The rows of `rows` that reach into the visible part (`edge` to `bottom`), in their order. A row marked `data-standing`
- *  is no loaded one: it is shown whatever page is loaded. */
-export function rowsInView(rows: readonly HTMLElement[], edge: number, bottom: number): RowInView[] {
+/** What the reader sees of a list: the rows in view, and the keys of the loaded rows, in view or not, both in their
+ *  order. Below a loaded row no older row comes in, so two kinds of rows are none: one marked `data-standing`, which is
+ *  shown whatever page is loaded, and one that stands beside the window with further rows of the list between it and the
+ *  next one (the focused row the window left, `WindowedList.tsx`). */
+export interface View {
+  readonly rows: readonly RowInView[];
+  readonly loaded: readonly string[];
+}
+
+/** Whether rows of the list that are not shown stand between two rows shown (their positions in the whole list). */
+const apart = (row: HTMLElement, next: HTMLElement | undefined): boolean =>
+  next !== undefined && Number(next.getAttribute('aria-posinset')) > Number(row.getAttribute('aria-posinset')) + 1;
+
+/** The view of `rows` whose visible part goes from `edge` to `bottom`. */
+export function viewOf(rows: readonly HTMLElement[], edge: number, bottom: number): View {
   const view: RowInView[] = [];
-  let belowLoaded = false;
+  const loaded: string[] = [];
   rows.forEach((row, index) => {
+    const key = row.dataset.key!;
     const box = row.getBoundingClientRect();
     if (box.bottom > edge && box.top < bottom)
-      view.push({ key: row.dataset.key!, index, offset: box.top - edge, belowLoaded });
+      view.push({ key, index, offset: box.top - edge, loadedAbove: loaded.length });
     // a row that draws nothing has no height
-    if (row.dataset.standing === undefined && box.bottom > box.top) belowLoaded = true;
+    if (row.dataset.standing === undefined && box.bottom > box.top && !apart(row, rows[index + 1])) loaded.push(key);
   });
-  return view;
+  return { rows: view, loaded };
 }
 
 /**
- * The row of `view` whose place the reader keeps when older rows came in between two rows in view: the first one below
+ * The row in view whose place the reader keeps when older rows came in between two rows in view: the first one below
  * the last such place, undefined when none came in there. Older lines of a session come in below the rows that stand
- * above the loaded lines whatever page is loaded (the header of each main session, a stop or a failure of a session):
- * held at one of those, the lines being read would be pushed out of the view. What comes in below a loaded row is no
- * older line (an answer above a waiting prompt, the line of a finished turn) and moves no reader. `now` gives the
- * position of a row after the change.
+ * above the loaded lines whatever page is loaded (the header of each main session, a stop or a failure of a session),
+ * the older rows of the window below a focused row it left: held at one of those, the lines being read would be pushed
+ * out of the view. A run of tool calls or file changes that older ones join is a new row in the place of the old one,
+ * and counts as such a place. What comes in below a loaded row that stays is no older line (an answer above a waiting
+ * prompt, the line of a finished turn) and moves no reader. `now` gives the position of a row after the change.
  */
-export function rowBelowInserted(
-  view: readonly RowInView[],
-  now: (key: string) => number | undefined,
-): RowInView | undefined {
+export function rowBelowInserted(view: View, now: (key: string) => number | undefined): RowInView | undefined {
+  const stays = view.loaded.findIndex((key) => now(key) !== undefined);
   let found: RowInView | undefined;
   let above: { readonly index: number; readonly at: number } | undefined;
-  for (const row of view) {
-    if (row.belowLoaded) break;
+  /** The rows that went since the one `above`. */
+  let gone = 0;
+  for (const row of view.rows) {
+    if (stays >= 0 && row.loadedAbove > stays) break;
     const at = now(row.key);
-    if (at === undefined) continue;
-    if (above !== undefined && at - above.at > row.index - above.index) found = row;
+    if (at === undefined) {
+      gone += 1;
+      continue;
+    }
+    if (above !== undefined && at - above.at > row.index - above.index - gone) found = row;
     above = { index: row.index, at };
+    gone = 0;
   }
   return found;
 }
+
+/**
+ * The row in view that is held on when the rows change again while the row `key` is held (`settling`): that one, or the
+ * next one that stays when it goes. When rows came in between it and a loaded row above it, those are no older ones (an
+ * answer above a waiting prompt), and the row above them is held, as it is at any other time.
+ */
+export function rowHeldOn(view: View, key: string, now: (key: string) => number | undefined): RowInView | undefined {
+  const from = view.rows.findIndex((row) => row.key === key);
+  const loaded = new Set(view.loaded);
+  let below = false;
+  let above: { readonly row: RowInView; readonly at: number } | undefined;
+  for (const [index, row] of view.rows.entries()) {
+    const at = now(row.key);
+    if (at === undefined) continue;
+    if (below && at - above!.at > row.index - above!.row.index) return above!.row;
+    if (from >= 0 && index >= from) return row;
+    below ||= loaded.has(row.key);
+    above = { row, at };
+  }
+  return undefined;
+}
+
+/** The scroll boxes in which a list holds a line right now while rows that came in get their real height
+ *  (`ScrollKeeper.settle` of `WindowedList.tsx`): nothing else corrects their position meanwhile. */
+export const settling = new WeakSet<Element | Window>();
 
 /** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
  *  that nothing more is reported, the list watches anew once the change is on screen. */

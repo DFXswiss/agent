@@ -667,6 +667,9 @@ ADR2813_AUDIT = "org.unique_name"
 MERGE_RULES_AUDIT = "org.merge_rule"
 """ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
 the pull requests of a repository into a base."""
+RELEASE_BRANCHES_AUDIT = "org.release_branches"
+"""ADR-3800, amendment of 2026-12-29 (contracts/changes/ADR-3800.md): an admin changed the organization's release
+branches."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -694,9 +697,10 @@ approval excepted the open checks of exactly its head (ADR-1821, contracts/chang
 RELEASE_REVIEWS_AUDIT = "pr.release_review_run read.org.release_reviews"
 """A review of a release a person started, its result or its end, and the read of their states
 (contracts/changes/RELEASE-REVIEWS.md)."""
-PERSON_ACTS_AUDIT = "pr.person_act read.org.person_acts"
+PERSON_ACTS_AUDIT = "pr.person_act read.org.person_acts read.org.person_act"
 """A person acts on GitHub through their own account past the platform's conditions, what came of it, and the read of
-what they may do on a pull request (ADR-3726, contracts/changes/ADR-3726.md)."""
+what they may do on a pull request (ADR-3726, contracts/changes/ADR-3726.md) and of one act of theirs (ADR-3819,
+contracts/changes/ADR-3726-ANY-REPOSITORY.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
@@ -769,6 +773,9 @@ contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
+MERGE_OWNERS_AUDIT = "org.merge_owner"
+"""ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
+finished pull requests of a person at once; the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -976,9 +983,10 @@ def test_enum_files_are_described() -> None:
 
 SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
-    " not_eligible closed waits_for earlier_open draft fork release_base base_not_allowed draft_hold guard review1"
-    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
-    " approvals named_checks quiet_time executor_unavailable out_of_scope constraints_unjudged refused outdated stopped"
+    " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
+    " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
+    " protected_path merge_method approvals named_checks quiet_time executor_unavailable out_of_scope"
+    " constraints_unjudged refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
 order the hub checks them, then the reasons a hand-over to the merge executor fails (WP-29a), then the outcomes."""

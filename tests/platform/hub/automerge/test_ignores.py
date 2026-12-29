@@ -364,6 +364,7 @@ def test_a_refused_row_orders_its_repair_and_no_heavy_run(
     """While `heavy test rows` is not green the light checks are read in `light_alone`. Red on the old state: they
     looked passed there, so the heavy runs were ordered for a head that needs another commit."""
     alone: dict[str, Any] = {checks.LIGHT_ALONE: {"red": False, "checks": "success"}} if rows_open else {}
+    alone[checks.ROWS] = "open" if rows_open else "success"
     before = built(light_missing=False, **alone)
     text = entry()
     after = run(monkeypatch, writer, scene, Read(added(text), text=text), before)

@@ -319,7 +319,14 @@ def same(found: World) -> None:
     own = {hubfacts.SUMMARY_BOTH, hubfacts.TEXT_CHECK, hubfacts.WORKFLOWS}
     own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD, hubfacts.CHANGES_BY, hubfacts.CHANGES_UNREAD}
-    own |= {checks.RUNNING, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
+    own |= {
+        checks.ROWS,
+        checks.RUNNING,
+        checks.LIFECYCLE_OPEN,
+        checks.IGNORED,
+        hubfacts.GITHUB_MERGE,
+        holds.AFTER_PULLS,
+    }
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 

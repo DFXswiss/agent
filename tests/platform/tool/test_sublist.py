@@ -453,12 +453,14 @@ def test_an_older_hub_serves_the_own_login_of_the_second_provider_by_its_kind() 
         assert sublist.fetch(account, RECORD) is None
 
 
-def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind() -> None:
+@pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
+def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind(kind: str) -> None:
     put = {"record": login(), "expected_version": 3}
-    account = at({("PUT", BY_ID): {"version": 4}, ("PUT", sublist.SECOND_PATH): {"version": 5}})
+    path = ("PUT", f"/v1/me/credentials/{kind}")
+    account = at({("PUT", BY_ID): {"version": 4}, path: {"version": 5}})
     assert sublist.store(account, RECORD, put) == {"version": 4}
-    assert sublist.store(account, RECORD, put, own_second=True) == {"version": 5}
-    assert (account.calls, account.bodies) == ([("PUT", BY_ID), ("PUT", sublist.SECOND_PATH)], [put, put])
+    assert sublist.store(account, RECORD, put, own_kind=kind) == {"version": 5}
+    assert (account.calls, account.bodies) == ([("PUT", BY_ID), path], [put, put])
 
 
 class Older(Account):
@@ -476,39 +478,62 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     said = {**put, "same_login": True}
     path = ("PUT", sublist.SECOND_PATH)
     account = at({path: {"version": 4}})
-    assert sublist.store(account, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert sublist.store(account, RECORD, put, own_kind=PROGRAM_KIND, same_login=True) == {"version": 4}
     assert account.bodies == [said]
     older = cast(Any, Older({path: {"version": 4}}))
-    assert sublist.store(older, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert sublist.store(older, RECORD, put, own_kind=PROGRAM_KIND, same_login=True) == {"version": 4}
     assert older.bodies == [said, put]
-    # by its ID the hub compares nothing it could be told, and every other refusal stands
+    # by its ID the same, for either provider; an older hub loses the newest field first, never the signature with it
+    signed = {**put, "expected_sig": "a-b_c"}
     account = at({("PUT", BY_ID): {"version": 4}})
-    sublist.store(account, RECORD, put, same_login=True)
-    assert account.bodies == [put]
+    sublist.store(account, RECORD, signed, same_login=True)
+    assert account.bodies == [{**signed, "same_login": True}]
+    older = cast(Any, Older({("PUT", BY_ID): {"version": 4}}))
+    assert sublist.store(older, RECORD, signed, same_login=True) == {"version": 4}
+    assert older.bodies == [{**signed, "same_login": True}, signed]
+    # an address names an account, so the write is a login; and every other refusal stands
+    named = {**put, "address": {"epoch": 1, "sealed": "x"}}
+    account = at({("PUT", BY_ID): {"version": 4}})
+    sublist.store(account, RECORD, named, same_login=True)
+    assert account.bodies == [named]
     for error in (refused("version_conflict"), refused("request_invalid", {"pointers": ["/record/header/id"]})):
         account = at({path: error})
         with pytest.raises(PlatformError):
-            sublist.store(account, RECORD, put, own_second=True, same_login=True)
+            sublist.store(account, RECORD, put, own_kind=PROGRAM_KIND, same_login=True)
         assert account.bodies == [said]
 
 
-def test_a_write_over_one_state_alone_goes_without_its_signature_to_an_older_hub() -> None:
-    known = {"record": login(), "expected_version": 3}
-    put = {**known, "expected_sig": "a-b_c"}
-    account = at({("PUT", BY_ID): {"version": 4}})
-    assert sublist.store(account, RECORD, put) == {"version": 4}
+@pytest.mark.parametrize("own_kind", [None, CLAUDE_KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("unknown", [("compared", "expected_sig"), ("compared",)])
+def test_a_write_over_one_state_alone_never_goes_without_the_signature(
+    unknown: tuple[str, ...], own_kind: str | None
+) -> None:
+    """A hub that compares the signature but no other record still compares it; one that does not compare the signature
+    either could replace another record of the same ID and version, so nothing is asked of it without, by the record's
+    ID as by its kind."""
+    signed = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c"}
+    put = {**signed, "compared": {"id": RECORD, "version": 1, "sig": "d"}}
+    path = ("PUT", BY_ID if own_kind is None else f"/v1/me/credentials/{own_kind}")
+    account = at({path: {"version": 4}})
+    assert sublist.store(account, RECORD, put, own_kind=own_kind) == {"version": 4}
     assert account.bodies == [put]
 
     class Before(Account):
         def call(self, method: str, path: str, body: Any = None) -> Json:
             answer = super().call(method, path, body)
-            if "expected_sig" in body:
+            if any(name in body for name in unknown):
                 raise refused("request_invalid", {"pointers": [""]})
             return answer
 
-    older = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
-    assert sublist.store(older, RECORD, put) == {"version": 4}
-    assert older.bodies == [put, known]
+    older = cast(Any, Before({path: {"version": 4}}))
+    if "expected_sig" in unknown:
+        with pytest.raises(PlatformError) as outdated:
+            sublist.store(older, RECORD, put, own_kind=own_kind)
+        assert outdated.value.fields == {"reason": sublist.SIGNATURE_OUTDATED}
+        assert ("hub_refused", sublist.SIGNATURE_OUTDATED) in NEXT_FOR_REASON
+    else:
+        assert sublist.store(older, RECORD, put, own_kind=own_kind) == {"version": 4}
+    assert older.bodies == [put, signed]
 
 
 def test_a_removal_names_the_kind_the_hub_names() -> None:
@@ -529,6 +554,16 @@ def test_a_removal_of_one_state_alone_names_its_version_and_signature() -> None:
     account = at({path: {"kind": PROGRAM_KIND}})
     assert sublist.discard(account, RECORD, only=(3, "a-b_c")) == PROGRAM_KIND
     assert account.calls == [path]
+    # with the record it was compared with, which a hub from before does not know
+    both = ("DELETE", f"{path[1]}&compared_id=other&compared_version=1&compared_sig=d-e")
+    asked: list[tuple[dict[tuple[str, str], Any], list[tuple[str, str]]]] = [
+        ({both: {"kind": PROGRAM_KIND}}, [both]),
+        ({both: OLDER, path: {}}, [both, path]),
+    ]
+    for answers, calls in asked:
+        account = at(answers)
+        sublist.discard(account, RECORD, only=(3, "a-b_c"), compared=("other", (1, "d-e")))
+        assert account.calls == calls
 
 
 def test_a_hub_that_removes_by_the_kind_alone_is_asked_for_no_removal() -> None:

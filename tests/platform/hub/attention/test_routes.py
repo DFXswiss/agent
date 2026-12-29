@@ -15,8 +15,13 @@ import pytest
 from agent_hub.attention import read
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of, situation_of
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from tests.platform.hub.attention import test_list_timing
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.test_list_timing import volume
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
+
+__all__ = ["volume"]
 
 NOT_CONTRACT = {"contract": False}
 KINDS = (
@@ -227,6 +232,59 @@ def test_the_total_of_a_list_counts_what_the_reader_sees_up_to_its_bound(
     assert (totals(scene.reader), totals(scene.writer)) == ([3, 2, 5, 0], [7, 2, 9, 0])
     monkeypatch.setattr(read, "TOTAL_MAX", 3)
     assert (totals(scene.reader), totals(scene.writer)) == ([3, 2, 4, 0], [4, 2, 4, 0])
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """`quiet` without its bound on the time of the autovacuum workers, which only a measurement needs."""
+    with database.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {', '.join(tables)}")
+
+
+@pytest.fixture
+def many(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Situation:
+    """The volume of the timing test in small numbers: 12,000 tasks of the organization and as many of another one, so
+    the reader sees more tasks of every category than a total counts (1,200 `working` and 1,200 `blocked`)."""
+    small = {"TASKS": 12_000, "WORKGROUPS": 45, "READABLE": 40, "LINKS": 20, "LINKED": (9, 12, 18, 11_994)}
+    for name, value in small.items():
+        monkeypatch.setattr(test_list_timing, name, value)
+    monkeypatch.setattr(test_list_timing, "quiet", _vacuumed)
+    found: Situation = request.getfixturevalue("volume")
+    return found
+
+
+def test_a_page_of_many_tasks_reads_the_tasks_of_the_page_alone(many: Situation) -> None:
+    """Whether the planner knows the values or not (its custom and its generic plan), the statement of a list never
+    scans the tasks, sessions or links and reads no more tasks than the page asks for. The first page of a category
+    names a cursor, counts up to the bound of the total and every link of its tasks; the last one ends early and names
+    no total. Every list answers full pages of 100 as well, the second without a task of the first and without a total.
+    The lists that never fill a page hold and count all of their own records."""
+    test_list_timing._reads_the_page_alone(many)
+    reader = many.scene.reader
+    for category in CATEGORIES:
+        first = _page(many, reader, category=category, limit="10")
+        assert (len(first["items"]), first["total"]) == (10, read.TOTAL_MAX + 1), category
+        assert first["next_before"] is not None, category
+        assert max(item["task"]["pr_links"] for item in first["items"]) == test_list_timing.LINKS, category
+        cursor = test_list_timing._near_the_end(many, category)
+        last = _page(many, reader, category=category, limit="10", before=cursor)
+        assert (len(last["items"]), last["next_before"], "total" in last) == (test_list_timing.LAST, None, False)
+    since = format_time(many.hub.clock() - test_list_timing.SINCE)
+    for name, params in test_list_timing.QUERIES.items():
+        asked = {**params, "limit": "100", **({"since": since} if "since" in params else {})}
+        first = _page(many, reader, **asked)
+        assert len(first["items"]) == 100 < first["total"] <= read.TOTAL_MAX + 1, name
+        assert first["next_before"] is not None, name
+        if name.startswith("category"):
+            assert first["total"] == read.TOTAL_MAX + 1, name
+            assert max(item["task"]["pr_links"] for item in first["items"]) == test_list_timing.LINKS, name
+        second = _page(many, reader, **asked, before=first["next_before"])
+        assert (len(second["items"]), "total" in second) == (100, False), name
+        assert len({item["task"]["task_id"] for item in (*first["items"], *second["items"])}) == 200, name
+    for name, own in (("done", 4), ("needs_decision", 0)):  # every 3,000th task is the admin's, all of them closed
+        few = _page(many, many.scene.admin, category=name, mine="1", limit="100")
+        assert (len(few["items"]), few["next_before"], few["total"]) == (own, None, own), name
+    short = _page(many, reader, **{**test_list_timing.SHORT, "since": since, "limit": "100"})
+    assert test_list_timing.ROWS < len(short["items"]) == short["total"] < 100
 
 
 def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> None:

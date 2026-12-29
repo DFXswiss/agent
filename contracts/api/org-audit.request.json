@@ -34,12 +34,12 @@
     "target": {
       "type": "string",
       "pattern": "^[ -~]{1,128}$",
-      "description": "only rows whose target_id equals it (ADR-1660, owner decision of 2026-12-18); combinable with every other filter; present only while the hub's switch merge_requests is on; a request reads at most 250 of the target's newest rows, so a page may hold fewer rows than limit, even none, with next_before set where the next page goes on (next_before null is still the end)"
+      "description": "only rows whose target_id equals it (ADR-1660, owner decision of 2026-12-18); combinable with every other filter; present only while the hub's switch merge_requests is on; an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than limit, even none, with next_before set where the next page goes on (next_before null is still the end)"
     },
     "total": {
       "type": "string",
       "const": "true",
-      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; not with `before` or `target` (LISTS-ADMIN)"
+      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; when the time of a request that searches more than 100 workgroups ends before they are found, the page may be partial, even without a row, without `total` and with `next_before` set; not with `before` or `target` (LISTS-ADMIN)"
     },
     "from": {
       "$ref": "../common.json#/$defs/time",

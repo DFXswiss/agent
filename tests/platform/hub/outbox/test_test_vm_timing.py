@@ -143,8 +143,9 @@ FROM t
 """As many ended placements of the session's work VMs (`hub.work_placement`, ML-18)."""
 
 
-def _attempts(outbox: Outbox, database: HubDatabase, count: int) -> str:
-    """`count` ended attempts of one session and as many ended placements of its work VMs, all on the other device,
+@pytest.fixture
+def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
+    """`ATTEMPTS` ended attempts of one session and as many ended placements of its work VMs, all on the other device,
     quieted; the bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Answers that session: the probe of a sample this device pushes for it
     finds none in either table, the probe of one the other device pushes finds all of them."""
@@ -153,21 +154,33 @@ def _attempts(outbox: Outbox, database: HubDatabase, count: int) -> str:
     with statement_budget.fixture_setup("attempts"):
         with outbox.hub.pool.connection() as connection, connection.transaction():
             for seed in (ATTEMPT_SEED, PLACEMENT_SEED):
-                connection.execute(seed, {"session": crowd, "task": task, "device": other.id, "count": count})
-        quiet(database, "hub.work_start", "hub.run_placement", "hub.work_placement")
+                connection.execute(seed, {"session": crowd, "task": task, "device": other.id, "count": ATTEMPTS})
+        quiet(migrated_db, "hub.work_start", "hub.run_placement", "hub.work_placement")
     return crowd
 
 
 @pytest.fixture
-def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
-    """The crowded session the bound is measured on."""
-    return _attempts(outbox, migrated_db, ATTEMPTS)
-
-
-@pytest.fixture
-def few_attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
-    """The session of the test of every run."""
-    return _attempts(outbox, migrated_db, FEW)
+def few_attempts(outbox: Outbox) -> tuple[str, str, str]:
+    """Two sessions, each in one placement table alone and on a device of its own: `FEW` ended attempts of the first on
+    the other device, `FEW` ended placements of the second's work VMs on this one. So each hit needs its own lookup.
+    The third has `FEW` rows in both tables on this device: both lookups hit, and it is still one session."""
+    here, there = outbox.device, outbox.scene.other_device
+    (ran_task, ran), (placed_task, placed) = outbox.session(there), outbox.session(here)
+    both_task, both = outbox.session(here)
+    both_attempts = ATTEMPT_SEED.replace("'op-'", "'both-op-'")  # an operation starts one run: IDs of its own
+    with (
+        statement_budget.fixture_setup("few_attempts"),
+        outbox.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        for seed, session, task, device in (
+            (ATTEMPT_SEED, ran, ran_task, there),
+            (PLACEMENT_SEED, placed, placed_task, here),
+            (both_attempts, both, both_task, here),
+            (PLACEMENT_SEED, both, both_task, here),
+        ):
+            connection.execute(seed, {"session": session, "task": task, "device": device.id, "count": FEW})
+    return ran, placed, both
 
 
 def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
@@ -175,7 +188,7 @@ def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
     device (`handlers_metrics.session_of_workvm`). Its common path keeps the statement from before, unchanged; only a
     sample that statement would refuse reads `hub.run_placement` and `hub.work_placement` as well (`PLACED_ON`; for a
     whole item `PLACED_MANY`, here with the 1000 sessions a metrics item may name at most). All are measured in turn,
-    `times` times each, for the session `measured` with ended rows of each table on the other device (`_attempts`): a
+    `times` times each, for the session `measured` with ended rows of each table on the other device (`attempts`): a
     miss as this device asks, a hit as the other one asks. Each answers right, a hit its session once; the slowest call
     of each in seconds."""
     here, there = outbox.device.id, outbox.scene.other_device.id
@@ -203,8 +216,36 @@ def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
     return slowest
 
 
-def test_the_session_of_a_work_vm_sample_is_found_by_its_placements(outbox: Outbox, few_attempts: str) -> None:
-    _answers(outbox, few_attempts, 1)
+def test_the_session_of_a_work_vm_sample_is_found_by_its_placements(
+    outbox: Outbox, few_attempts: tuple[str, str, str]
+) -> None:
+    """Each device finds, each once, the sessions placed on it and not the other's: the one of the test runs alone on
+    the other device; on this one that of the work VMs alone and the one placed both ways. Of 1,000 unknown sessions it
+    finds none."""
+    ran, placed, both = few_attempts
+    here, there = outbox.device.id, outbox.scene.other_device.id
+    assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
+    many = [ran, placed, both, *(str(uuid4()) for _ in range(997))]
+    unknown = [str(uuid4()) for _ in range(1000)]
+    with outbox.hub.pool.connection() as connection:
+
+        def on(session: str, device: str) -> list[tuple[Any, ...]]:
+            asked = {"session": session, "device": device}
+            rows: list[tuple[Any, ...]] = connection.execute(handlers_metrics.PLACED_ON, asked).fetchall()
+            return rows
+
+        def of(sessions: list[str], device: str) -> list[str]:
+            asked = {"sessions": sessions, "device": device}
+            return sorted(str(row[0]) for row in connection.execute(handlers_metrics.PLACED_MANY, asked).fetchall())
+
+        for device, found, missed in ((there, [ran], [placed, both]), (here, [placed, both], [ran])):
+            assert all(on(session, device) == [(1,)] for session in found), found
+            assert not any(on(session, device) for session in missed), missed
+            assert of(many, device) == sorted(found)
+            assert of(unknown, device) == []
+            # from the lowest device on, the next entry of the index is the session's own row on another device: a miss
+            lowest = "00000000-0000-0000-0000-000000000000"
+            assert not any(on(session, lowest) for session in found), found
 
 
 @pytest.mark.timing

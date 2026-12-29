@@ -12,7 +12,7 @@ minutes), and an hour after it (the window ends with the range's step that holds
 reads (`wg:read`, `agent_hub.monitoring.read.readable_wgs`), as the rollup pass keeps them per workgroup, UTC hour,
 person and kind (`hub.runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`, the integral of ADR-477 section 2:
 so an hour sums exactly what the runner usage of `GET /v1/monitoring/runner-usage` sums for it). A session counts for
-its owner, a work VM for the owner of its session (`rollup.owners`); the kind is `session` (a Claude session), `workvm`
+its owner, a work VM for the owner of its session (`rollup.owners`); the kind is `session` (an agent session), `workvm`
 (an ordinary Ubuntu VM), `ci` (a CI VM, named by its `runtime` items, `hub.ci_vm`, or by its runner's purpose,
 `hub.test_vm`) or `test_run` (the test VM of one `test.run`, `hub.test_vm`, ADR-1836). The rows are complete from
 the bound their
@@ -49,7 +49,7 @@ from agent_hub.monitoring.capacity import Connection, Window
 from agent_hub.monitoring.rollup import HOUR_KINDS, HOUR_SECONDS, hour_start
 
 KINDS = HOUR_KINDS
-"""The kinds of the split by kind, in the order of its lines: Claude sessions, Ubuntu VMs, CI, test runs."""
+"""The kinds of the split by kind, in the order of its lines: agent sessions, Ubuntu VMs, CI, test runs."""
 SERIES = 4
 """The parts one bar may have: the series colours of the web theme (`chart-series-1` to `-4`), as the token use per
 hour of a workspace (`agent_hub.subscriptions.tokens.SERIES`)."""

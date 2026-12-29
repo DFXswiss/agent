@@ -60,6 +60,8 @@ export class SubHub {
   meanwhile: (() => Promise<void>) | null = null;
   /** A hub that knows no removal of one state alone: it refuses the query (03-api.md section 1). */
   older = false;
+  /** A hub that knows that one and no record it was compared with: it refuses the further query or field. */
+  alone = false;
 
   constructor(readonly t: CredWorld) {
     const fallback = t.client.request.bind(t.client);
@@ -77,6 +79,17 @@ export class SubHub {
       return this.handle(method, id, options.body as Record<string, unknown>);
     };
     t.client.on('GET /v1/me/subscriptions', (_body, target) => firstOf(this.list(), target, 'total'));
+    // the primary record of either provider is written by its kind (`putPrimary`); without one the credential world's
+    for (const kind of ['claude_subscription', 'openai_subscription']) {
+      const put = `PUT /v1/me/credentials/${kind}`;
+      const stored = t.client.routes.get(put);
+      t.client.on(put, (sent, target) => {
+        const id = this.primaryOf(kind);
+        if (id !== undefined) return this.putPrimary(id, sent as Record<string, unknown>);
+        if (stored === undefined) throw new HubError('not_found', 404);
+        return stored(sent, target);
+      });
+    }
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
     // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
     // `assertListPair` refuses
@@ -146,12 +159,36 @@ export class SubHub {
 
   /** The removal of the record in the state the caller opened alone (`version`, `sig`). */
   private checkSeen(id: string, query: URLSearchParams): void {
-    if (this.older) throw new HubError('request_invalid', 400);
+    const other = query.get('compared_id');
+    if (this.older || (this.alone && other !== null)) throw new HubError('request_invalid', 400);
     const row = this.rows.get(id);
     if (row === undefined) return;
     const seen = [query.get('version'), query.get('sig')];
     if (seen[0] !== String(row.version) || seen[1] !== (row.record as Sealed).sig)
       throw new HubError('version_conflict', 409, { expected: row.version });
+    if (other !== null)
+      this.checkCompared({ id: other, version: Number(query.get('compared_version')), sig: query.get('compared_sig') });
+  }
+
+  /** The other record the caller compared this one with, in the state it read alone. */
+  checkCompared({ id, version, sig }: { id: string; version: number; sig: string | null }): void {
+    const row = this.rows.get(id);
+    if (row === undefined || row.version !== version || (row.record as Sealed).sig !== sig)
+      throw new HubError('version_conflict', 409, { compared: id });
+  }
+
+  private primaryOf(kind: string): string | undefined {
+    const own = [...this.rows].find(([, row]) => row.primary && (row.kind ?? 'claude_subscription') === kind);
+    return own?.[0];
+  }
+
+  /** `PUT /v1/me/credentials/{kind}` over the primary record: it stays the primary one, and a write that does not say
+   *  `same_login` is a new login, which names its account. */
+  private putPrimary(id: string, body: Record<string, unknown>) {
+    checkAddresses(body as unknown as AddressedWrite, body.same_login !== true, []);
+    const stored = this.handle('PUT', id, body);
+    this.rows.set(id, { ...this.rows.get(id)!, primary: true });
+    return stored;
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {

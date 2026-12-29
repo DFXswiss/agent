@@ -27,9 +27,13 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.scheduler import access_cases
+from tests.platform.hub.scheduler.test_capacity_refusal import mains
+from tests.platform.hub.subscription_addresses import SEALED, own_address
+from tests.platform.hub.tasks.support import Desk as Tasks
 from tests.platform.kind_cases import KINDS, body_of, each_kind
 
 NO_CONTRACT = {"contract": False}
@@ -131,6 +135,27 @@ def test_claude_login_follow_up_authorizes_the_subscription_write(desk: Desk) ->
     follow_up = _request(desk, writer, device, "claude.login", follows=root)
     record = desk.record(writer, "claude_subscription", author=device)
     assert _device_put(desk.client(device), writer, record, 0, follow_up).json() == {"version": 1}
+
+
+@pytest.mark.usefixtures("bound")
+def test_a_login_a_device_stores_continues_the_owners_failed_task(desk: Desk) -> None:
+    """The device's answer to `claude.login` starts the next attempt of the owner's task that failed for want of model
+    access, as the owner's own write does (`agent_hub.sessions.model_retry.after_credential`): the scheduler's worker
+    places it right after the answer, by the occupancy of the devices."""
+    writer, device = desk.scene.writer, desk.scene.device
+    tasks = Tasks(desk.scene)
+    tasks.online(device)
+    tasks.online(desk.scene.other_device)
+    task, first = access_cases.started(tasks, access_cases.FIRST_SUBSCRIPTION)
+    access_cases.fail_again(tasks, access_cases.FIRST_SUBSCRIPTION, task, first)
+    request_id = _request(desk, writer, device, "claude.login")
+    desk.hub.clock.advance(1)
+    record = desk.record(writer, "claude_subscription", author=device)
+    with counts_the_occupancy():
+        assert _device_put(desk.client(device), writer, record, 0, request_id).json() == {"version": 1}
+    [(lost, state, *_rest), (_attempt, _state, placed, reason)] = mains(tasks, task)
+    assert (lost, state, reason) == (first, "failed", model_retry.REASON)
+    assert placed in {device.id, desk.scene.other_device.id}
 
 
 PROGRAM_LOGIN = {"token": "t", "refresh_token": "r", "account_id": "acc-1", "kind": "oauth_login"}
@@ -353,6 +378,33 @@ def test_a_primary_subscription_is_renewed_without_a_request_for_both_programs(
     assert writer.id not in polls(desk, outsider)
     late = desk.record(writer, subscription_kind, author=outsider, version=3, record_id=record_id)
     assert _renew(desk.client(outsider), writer, late, 2).json() == {"error": "forbidden"}
+
+
+@each_kind()
+def test_a_login_the_platform_made_itself_continues_the_owners_tasks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The measuring device's write without a request that names the account's address is a login, the one without an
+    address a renewal; a repeat of the stored bytes is no new login."""
+    writer, device = desk.scene.writer, desk.scene.device
+    online(desk, device)
+    online(desk, desk.scene.other_device, ago=WINDOW)
+    first = desk.record(writer, subscription_kind, body=body_of(subscription_kind))
+    assert desk.put(writer, first, 0).status_code == 200
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, stored, *_rest: continued.append(stored))
+
+    def write(version: int, **said: Any) -> None:
+        body = {**body_of(subscription_kind), "token": f"t{version}", "refresh_token": f"r{version}"}
+        options: Json = {"version": version, "record_id": first["header"]["id"], "body": body}
+        record = desk.record(writer, subscription_kind, author=device, **options)
+        for _ in range(2):
+            assert _renew(desk.client(device), writer, record, version - 1, **said).json() == {"version": version}
+
+    write(2)
+    assert continued == []
+    write(3, address=own_address())
+    assert continued == [subscription_kind]
 
 
 @each_kind()

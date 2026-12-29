@@ -4,8 +4,8 @@
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
-// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
-// what that one needs (`needs`) it names in the figures alone.
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows neither
+// `same_login` nor `expected_sig`; what that one needs (`needs`) it names in the figures alone.
 // Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -137,11 +137,15 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byId: typeof hub.handle = (method, id, sent) => {
     const known = hub.rows.get(id);
-    if (method === 'PUT' && 'expected_sig' in sent) {
+    if (method === 'PUT' && ('expected_sig' in sent || 'compared' in sent)) {
       // a field an older hub does not know: it points at the body
       if (older) throw new HubError('request_invalid', 400, { pointers: [''] });
       if (known !== undefined && (known.record as Sealed).sig !== sent.expected_sig)
         throw new HubError('version_conflict', 409);
+    }
+    if (method === 'PUT' && 'compared' in sent) {
+      if (hub.alone) throw new HubError('request_invalid', 400, { pointers: [''] });
+      hub.checkCompared(sent.compared as Parameters<typeof hub.checkCompared>[0]);
     }
     if (method === 'PUT' && hub.failPut.length === 0 && (known?.version ?? 0) !== sent.expected_version)
       throw new HubError('version_conflict', 409);
@@ -254,14 +258,12 @@ export async function manageWorld(options: ManageOptions = {}) {
       // an older hub's form, which `answer` does not check
       return unchecked(t.clock.now, variant(t.clock.now, rows));
     });
-  // the own login of the second provider by its kind, which serves an older client and an older hub
-  const primaryOwn = () => {
-    const found = of(me, true).find(([, row]) => row.primary);
+  // the own login of either provider by its kind, which serves an older client and an older hub too
+  const primaryOwn = (kind: string) => {
+    const found = of(me, kind === PROGRAM_KIND).find(([, row]) => row.primary);
     if (found === undefined) throw new HubError('not_found', 404);
     return found;
   };
-  const byKind = `/v1/me/credentials/${PROGRAM_KIND}`;
-  t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn()[1].record }));
   if (older)
     t.client.on('GET /v1/me/credentials', () => ({
       credentials: of(me, true)
@@ -272,15 +274,19 @@ export async function manageWorld(options: ManageOptions = {}) {
           return { kind: PROGRAM_KIND, version, epoch: 1, updated_at: ts };
         }),
     }));
-  t.client.on(`PUT ${byKind}`, (sent) => {
-    // a field an older hub does not know: it points at the body
-    if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
-    // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
-    const { same_login: words } = sent as { same_login?: boolean };
-    checkAddresses(sent as AddressedWrite, !older && words !== true, []);
-    return byId('PUT', primaryOwn()[0], sent as Record<string, unknown>);
-  });
-  t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn()[0], {}));
+  for (const kind of ['claude_subscription', PROGRAM_KIND]) {
+    const byKind = `/v1/me/credentials/${kind}`;
+    t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn(kind)[1].record }));
+    t.client.on(`PUT ${byKind}`, (sent) => {
+      // a field an older hub does not know: it points at the body
+      if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
+      const { same_login: words } = sent as { same_login?: boolean };
+      checkAddresses(sent as AddressedWrite, !older && words !== true, []);
+      return byId('PUT', primaryOwn(kind)[0], sent as Record<string, unknown>);
+    });
+    t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn(kind)[0], {}));
+  }
 
   // the transfer jobs (`agent_hub.subscriptions.orgowned`)
   const base = `/v1/orgs/${t.org}/subscription-transfers`;
@@ -293,6 +299,10 @@ export async function manageWorld(options: ManageOptions = {}) {
       filter: string;
       subscriptions: string[];
     };
+    // a hub from before 2026-12-29 moves no primary record of the first provider
+    const wanted = subscriptions.map((item) => hub.rows.get(item));
+    if (older && wanted.some((row) => row?.primary === true && !isProgram(row)))
+      throw new HubError('request_invalid', 400, { pointers: ['/subscriptions'] });
     for (const job of jobs.values())
       if (subscriptions.some((item) => job.items.get(item) === 'pending'))
         throw new HubError('conflict', 409, { reason: 'duplicate', transfer_id: job.id });
@@ -323,16 +333,23 @@ export async function manageWorld(options: ManageOptions = {}) {
     const failure = fail.item.shift();
     if (failure !== undefined) throw failure;
     const { record, expected_version: expected } = sent.body as { record: Sealed; expected_version: number };
+    const { expected_sig: sig } = sent.body as { expected_sig?: string };
+    if (older && sig !== undefined) throw new HubError('request_invalid', 400, { pointers: [''] });
     checkAddresses(sent.body as AddressedWrite, true, job.direction === 'to_org' ? [t.org] : []);
     const row = hub.rows.get(subscription!)!;
-    if (row.version !== expected) throw new HubError('version_conflict', 409);
+    if (row.version !== expected || (sig !== undefined && (row.record as Sealed).sig !== sig))
+      throw new HubError('version_conflict', 409);
     const header = record.header as Record<string, unknown>;
     const target_ = job.direction === 'to_org' ? t.org : me;
     if (header.owner !== target_ || header.id !== subscription || header.version !== expected + 1)
       throw new HubError('request_invalid', 400, { pointers: ['/record'] });
     const program = isProgram(row);
+    // back at a person a record is a further one unless the item says that its use names nobody
+    const { use } = sent.body as { use?: { pool: boolean; orgs: string[] } };
+    const chosen = target_ === me && !(use?.pool === false && use.orgs.length === 0);
     hub.rows.set(subscription!, {
-      primary: program && of(target_, true).every(([, item]) => !item.primary),
+      // an organization holds a primary record of the second provider alone (`ORG_PRIMARY_KINDS`)
+      primary: !chosen && (program || target_ === me) && of(target_, program).every(([, item]) => !item.primary),
       record,
       version: expected + 1,
       reading: null,
@@ -373,7 +390,12 @@ export async function fill(w: ManageWorld): Promise<void> {
 /** `GET /v1/me/devices` for a login of the organization's subscription of either program; `can` of the one device. */
 export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscription_login', 'program_login']) {
   const { t } = w;
-  t.client.on('GET /v1/me/devices', () => ({
+  // the hub prefers no device that cannot serve the purpose it is asked for
+  const serves = (target: string) => {
+    const purpose = new URLSearchParams(target.split('?')[1]).get('purpose');
+    return purpose === null ? can.length > 0 : can.includes(purpose);
+  };
+  t.client.on('GET /v1/me/devices', (_body, target) => ({
     devices: [
       {
         device_id: t.device.id,
@@ -385,6 +407,6 @@ export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscri
         can,
       },
     ],
-    preferred: can.length > 0 ? t.device.id : null,
+    preferred: serves(target) ? t.device.id : null,
   }));
 }

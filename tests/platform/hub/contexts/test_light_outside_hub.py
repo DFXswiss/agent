@@ -217,6 +217,7 @@ def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:
         ({**STARTABLE, "head_ref": None}, "open", "no_branch"),
         ({**STARTABLE, "light_workflows": []}, "open", "no_light_workflows"),
         ({**STARTABLE, "light_workflows": ["lint.yml"]}, "open", "no_light_workflows"),
+        ({**STARTABLE, "no_change_yet": True}, "open", "no_change_yet"),
         (STARTABLE, "closed", "stale"),
     ],
 )

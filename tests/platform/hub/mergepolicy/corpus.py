@@ -209,6 +209,15 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
         "feature_of_a_member_light_missing",
         _inputs(repo, branch, base, replace(member, review2="missing", checks="none", light_missing=True)),
     )
+    # the owner's decision of 2026-12-28 (`agent_hub.automerge.owners`): no class, no admin and no protected path hold
+    # an owner's pull request; everything else does
+    owner = feature(repo, change_class="none", protected=True, from_owner=True)
+    yield Case("feature_of_an_owner_protected_path", _inputs(repo, branch, base, owner))
+    yield Case("feature_of_an_owner_account", _inputs(repo, branch, base, replace(owner, from_admin=False)))
+    yield Case("feature_of_an_owner_fork", _inputs(repo, branch, base, replace(owner, fork=True)))
+    yield Case("feature_of_an_owner_waits_for_person", _inputs(repo, branch, base, replace(owner, waits_for=True)))
+    yield Case("feature_of_an_owner_checks_failed", _inputs(repo, branch, base, replace(owner, checks="failure")))
+    yield Case("feature_of_an_owner_draft_ready_wish", _inputs(repo, branch, base, replace(owner, draft=True)))
     yield Case("feature_review2_defects", _inputs(repo, branch, base, feature(repo, review2="defects")))
     yield Case("feature_review1_unreported", _inputs(repo, branch, base, feature(repo, review1=None)))
     yield Case(
@@ -227,6 +236,7 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case("feature_held_draft", _inputs(repo, branch, base, feature(repo, draft=True, draft_hold="held")))
     yield Case("feature_waits_for_person", _inputs(repo, branch, base, feature(repo, waits_for=True)))
     yield Case("feature_earlier_open_draft", _inputs(repo, branch, base, feature(repo, draft=True, earlier_open=True)))
+    yield Case("feature_without_a_change", _inputs(repo, branch, base, feature(repo, no_change_yet=True)))
     yield Case(
         "feature_guard_passes_review2_missing",
         _inputs(repo, branch, base, feature(repo, review2="missing")),

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import cast
 from urllib.parse import parse_qsl
 from uuid import UUID
@@ -80,7 +81,7 @@ from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
 from agent_hub.orchestration.gate import GUARDED
 from agent_hub.orchestration.gate import check as check_lead
 from agent_hub.orchestration.holder import holder_of
-from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit
+from agent_hub.stepconfirm.gate import BODY_KEY, USED_KEY, Outcome, Step, admit
 from agent_hub.stepconfirm.gate import raw_path as step_raw_path
 
 LOG = logging.getLogger("agent_hub.http")
@@ -389,8 +390,8 @@ class HubPipeline:
         without a passkey keeps the gate without the feature (`check_auth` without `confirmed_steps`)."""
         method = str(scope.get("method", "GET"))
         step = Step.of(method, path, step_raw_path(scope), bytes(scope.get("query_string", b"")), body)
-        agent = acting_agent(principal)
-        outcome = await asyncio.to_thread(admit, context, cast(UUID, principal.principal_id), cast(UUID, agent), step)
+        user, agent = cast(UUID, principal.principal_id), cast(UUID, acting_agent(principal))
+        outcome = await asyncio.to_thread(admit, context, user, agent, step, partial(scope.__setitem__, USED_KEY))
         if outcome is Outcome.NO_PASSKEY:
             check_auth(spec, principal, signed=True, method=method, path=path)
 

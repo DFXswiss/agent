@@ -16,7 +16,7 @@ from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 
-from .kit import WALL, CredHub, address_refusal, ck, make_record, ms
+from .kit import WALL, CredHub, address_refusal, ck, make_record, ms, other_record
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
@@ -168,7 +168,7 @@ class SubscriptionHub:
             return 400, {"error": "epoch_stale"}
         current = self.served.get(record_id)
         version = 0 if current is None else int(current.record["header"]["version"])
-        if body["expected_version"] != version:
+        if body["expected_version"] != version or other_record(body, None if current is None else current.record):
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         self.served[record_id] = Served(owner, False, record)
         return 200, {"version": version + 1}
@@ -212,9 +212,12 @@ class SubscriptionHub:
         version: int = 1,
         epoch: int = 1,
         record_id: str | None = None,
+        ts: float = WALL,
     ) -> str:
         found = record_id or uuid7()
-        record = make_record(body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found)
+        record = make_record(
+            body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found, ts=ts
+        )
         self.served[found] = Served(owner, primary, record)
         if primary:  # the same record on the endpoint of the primary one
             self.hub.records[(owner, kind)] = record

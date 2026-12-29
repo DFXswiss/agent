@@ -1,8 +1,8 @@
-"""U-RUN-queries-ci: `get_task` with `ci`, `ci_check` and `ci_before` (`agent_runner.queries.ci`; ADR-080 clarification
-of 2026-12-16). The session reads the platform's CI checks of its task - the task's `ci.check` events newest first, with
-the failure tail of a red check - from the hub's `GET /v1/device/tasks/{task}/ci`, verified and opened by this device
-and passed on in the hub's order; a hub that cannot answer refuses the read. Every answer is checked against
-`contracts/mcp/tools/get_task.output.json`."""
+"""U-RUN-queries-ci: `get_task` with `ci`, `ci_check`, `ci_run` and `ci_before` (`agent_runner.queries.ci`; ADR-080
+clarification of 2026-12-16). The session reads the platform's CI checks of its task - the task's `ci.check` events
+newest first, with the failure tail of a red check - from the hub's `GET /v1/device/tasks/{task}/ci`, verified and
+opened by this device and passed on in the hub's order; a hub that cannot answer refuses the read. Every answer is
+checked against `contracts/mcp/tools/get_task.output.json`."""
 
 from __future__ import annotations
 
@@ -96,6 +96,8 @@ def test_get_task_with_ci_passes_the_events_on_in_the_hub_s_order(rig: Rig) -> N
             {"ci": "yes"},
             {"ci_check": "ck-1"},
             {"ci_check": 5},
+            {"ci_run": "run-1"},
+            {"ci_run": None},
             {"ci_before": 0},
             {"ci_before": "5"},
         )
@@ -122,6 +124,25 @@ def test_the_older_pages_and_a_named_check_further_back(rig: Rig) -> None:
         found = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_check": "ck-0000000000a1"}))["ci"]
         assert [e["run"] for e in found["events"]] == [RUN_A]
         assert "before=" in k.hub.queries[-1]
+
+    run(rig, run_body)
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_a_named_run_is_read_alone(rig: Rig, ignored: bool) -> None:
+    """The hub is asked for the run by its `ref`; whatever it answers, an event of another run never passes."""
+
+    async def run_body(k: RKit) -> None:
+        sid = await k.session(1)
+        k.hub.tasks = [task_row(TASK, n=1)]
+        k.hub.ref_ignored = ignored
+        check(k, RUN_A, body("checks", "failed", check_id="ck-0000000000a1"))
+        for n in range(ci.PAGE - 1):
+            check(k, RUN_B, body(f"c{n}", "passed", sha=SHA_B, check_id=f"ck-{n:012x}"))
+        found = (await k.ok(sid, "get_task", {"task_id": TASK, "ci_run": RUN_A}))["ci"]
+        assert [(e["run"], e["check"], e["tail"]) for e in found["events"]] == [(RUN_A, "checks", TAIL)]
+        assert found["unverified"] == (ci.PAGE - 1 if ignored else 0)
+        assert k.hub.queries[-1] == f"/v1/device/tasks/{TASK}/ci?limit={ci.PAGE}&ref={RUN_A}"
 
     run(rig, run_body)
 

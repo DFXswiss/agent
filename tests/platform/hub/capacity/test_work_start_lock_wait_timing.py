@@ -6,13 +6,13 @@ A writer holds the lock `HOLD_S` at a time; each request is sent while it is hel
 ADR-1191 section 2), `TRIES` per path: the renewal of a live grant, the poll of a ticket before its retry time, the poll
 of a held task (`moving`) and a `close` take neither lock (`starts._unjudged`), so each answers within `BOUND`.
 
-A due poll, a new ticket and a `refuse` are judged: a judgement may grant, so it takes the placement lock, alone. Until
-ML-19 that was the audit lock, and the request waited for the writer: 305 to 317 ms under this hold (V23 of
-docs/platform/hub-call-inventory.md). Now a held audit lock changes nothing: the request judges its ticket and answers
-the grant. Under a held placement lock it only tries that lock, answers that its ticket waits, and the hub's worker
-judges the ticket right after the answer (`agent_hub.capacity.later`). Both answer within `BOUND`, for a start on the
-caller's device, a placed `test.run` and a work VM placed anywhere alike; the statement budget of every test holds the
-worker's statements to 100 ms too. The same at production volume: `test_work_start_timing.py`.
+A due poll, a new ticket and a `refuse` are to be judged: a judgement may grant, so it takes the placement lock, alone.
+Until ML-19 that was the audit lock, and the request waited for the writer: 305 to 317 ms under this hold (V23 of
+docs/platform/hub-call-inventory/). Now no request judges: it takes neither lock, answers that its ticket waits, and the
+hub's worker judges the ticket right after the answer (`agent_hub.capacity.later`). It answers within `BOUND` whichever
+lock is held, for a start on the caller's device, a placed `test.run` and a work VM placed anywhere alike; the statement
+budget of every test holds the worker's statements to 100 ms too. The same at production volume:
+`test_work_start_timing.py`.
 
 Every measured request comes after an unmeasured one of the same device, so it repeats a row of the write log
 (`agent_hub.http.readlog`, a window of 300 s per key) and writes none. The first row of a window waits for its place in
@@ -43,6 +43,7 @@ from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.capacity.test_work_start_locks import _held
 from tests.platform.hub.capacity.test_work_start_placed import REPORT as WORK_REPORT
 from tests.platform.hub.capacity.test_work_start_placed import announced
+from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
@@ -208,12 +209,13 @@ DUE = (
 
 @pytest.mark.parametrize("lock", ["audit", "placement"])
 @pytest.mark.parametrize("kind", ["work", "run", "placed"])
-def test_judged_starts_answer_within_the_bound_and_are_granted_under_the_audit_lock_or_right_after(
+@pytest.mark.usefixtures("work_starts_left")
+def test_judged_starts_answer_within_the_bound_and_are_granted_right_after(
     scene: tuple[Moves, HubTime], kind: str, lock: str
 ) -> None:
     """A new ticket, a due poll and - for a grant on the caller's device, the only one it refuses itself - a `refuse`,
-    each under the held lock, answered within the bound: judged in the request under a held audit lock; under a held
-    placement lock the next poll after the writer let go finds the judgement."""
+    each under the held lock, answered within the bound without a judgement, whichever lock is held; the next poll finds
+    the one the worker made."""
     moves, hub_time = scene
     _, session = moves.task(state="working")
     for device in (moves.short, moves.room):
@@ -236,10 +238,6 @@ def test_judged_starts_answer_within_the_bound_and_are_granted_under_the_audit_l
     def under(name: str, sent: dict[str, Any], after: tuple[str, ...]) -> None:
         seconds, answer = _under_the_lock(moves, hub_time, sent, AUDIT_LOCK if lock == "audit" else occupancy.LOCK)
         figures.setdefault(f"{lock}, {kind}, {name}", []).append(seconds)
-        if lock == "audit":
-            assert later.POLL_AFTER not in answer, answer
-            assert answer["state"] in after, (name, answer)
-            return
         assert later.FIRST_POLL_MS <= answer.pop(later.POLL_AFTER) <= later.POLL_MS, answer
         assert answer["state"] == ("unplaced" if kind == "run" else "waiting"), answer
         later.wait()
@@ -252,7 +250,7 @@ def test_judged_starts_answer_within_the_bound_and_are_granted_under_the_audit_l
         under("new ticket", body(index), GRANTED)
         assert client.post(PATH, json=body(index, "close")).json() == {"state": "closed"}
         ticket = 100 + index
-        assert client.post(PATH, json=body(ticket)).json()["state"] in GRANTED
+        assert Told(client).post(PATH, json=body(ticket)).json()["state"] in GRANTED
         for table in ("run_placement", "work_placement"):
             moves.desk.execute(
                 f"UPDATE hub.{table} SET state = 'ended', reason = 'lost', ended_at = %s WHERE state = 'placed'",

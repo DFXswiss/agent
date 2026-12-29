@@ -1404,6 +1404,44 @@
       "owner": "ADR-1153"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-owners",
+      "name": "org-merge-owners",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-owners.request.json",
+      "response": "api/org-merge-owners.response.json",
+      "read_resource": "org.merge_owners",
+      "streaming": false,
+      "owner": "ADR-695"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-owners",
+      "name": "org-merge-owners-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-owners-put.request.json",
+      "response": "api/org-merge-owners-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-695"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
       "name": "workgroup-pr-link-auto-merge-put",
@@ -6208,6 +6246,23 @@
       "request": "api/platform-github-quota.request.json",
       "response": "api/platform-github-quota.response.json",
       "read_resource": "platform.github_quota",
+      "streaming": false,
+      "owner": "ADR-1914"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-quota/identities",
+      "name": "platform-github-quota-identities",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-quota-identities.request.json",
+      "response": "api/platform-github-quota-identities.response.json",
+      "read_resource": "platform.github_quota_identities",
       "streaming": false,
       "owner": "ADR-1914"
     },
@@ -11502,6 +11557,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/release-branches",
+      "name": "org-release-branches",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-release-branches.request.json",
+      "response": "api/org-release-branches.response.json",
+      "read_resource": "org.release_branches",
+      "streaming": false,
+      "owner": "ADR-3800"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/release-branches",
+      "name": "org-release-branches-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-release-branches-put.request.json",
+      "response": "api/org-release-branches-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3800"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/person-acts",
       "name": "org-person-acts",
       "section": "4.5",
@@ -11539,6 +11632,25 @@
       "owner": "ADR-3726"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/person-pulls",
+      "name": "org-person-pulls-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-person-pulls-post.request.json",
+      "response": "api/org-person-pulls-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3819"
+    },
+    {
       "method": "PUT",
       "path": "/v1/me/github-account",
       "name": "me-github-account-put",
@@ -11573,6 +11685,45 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-3726"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/person-acts/{act}",
+      "name": "org-person-act",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "act": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-person-act.request.json",
+      "response": "api/org-person-act.response.json",
+      "read_resource": "org.person_act",
+      "streaming": false,
+      "owner": "ADR-3819"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/github-account",
+      "name": "device-request-github-account",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-github-account.request.json",
+      "response": "api/device-request-github-account.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3819"
     }
   ]
 }

@@ -1,12 +1,16 @@
 """U-HUB-fleet (samples, rule E-87): the platform overview carries each newest sample as JSON text the database writes
 (`fleet.fragment_sql`), byte for byte what `json.dumps` of `agent_hub.monitoring.read.sample_json` writes; where the
 database writes none (`fleet.FLOAT_SQL`), the hub writes the sample itself; the whole answer is the same bytes either
-way, and a new column of the sample fails here until the database writes it as well."""
+way, and a new column of the sample fails here until the database writes it as well. Every read runs the same statements
+and shows the newest samples; the response time at a large fleet is measured by `test_fleet_timing.py`."""
 
 from __future__ import annotations
 
 import json
+import queue
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -21,6 +25,8 @@ from agent_hub.monitoring import read
 from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_store, routes
 from agent_hub.sessions import work_cap
 from tests.platform.hub.fleet_beat import builds, built, idle
+from tests.platform.hub.monitoring import fleet_clients
+from tests.platform.hub.monitoring import test_fleet_timing as fleet_timing
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -339,6 +345,54 @@ def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) 
     assert route.content == routes._finished(fleet.encode(body), b"[]", watch.now(), watch.now(), False)
 
 
+def _counted(browser: Any) -> tuple[dict[str, Any], int]:
+    """One read: its answer and the statements the route ran for it."""
+    before = fleet_timing._statement_count()
+    answer = fleet_timing._get(browser)
+    return answer, fleet_timing._statement_count() - before
+
+
+def test_every_read_runs_the_same_statements_and_shows_the_newest_samples(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as the served hub: the builder's task stays on the test client's event loop while the clients below read
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", fleet_timing.SERVED_KEEP)
+    reader = admin(watch)
+    browser, ids = reader.browser, scene(watch)
+    built(browser)
+    fleet_timing._get(browser)  # the first read also stores itself in the read log
+    warm = [_counted(browser)[1] for _ in range(3)]
+    assert warm[0] > 0
+    assert warm == warm[:1] * 3
+    # clients at once over a socket, each checking its requests and answers (`fleet_clients.run`), here on threads
+    ready = [threading.Event() for _ in range(3)]
+    start, results = threading.Event(), queue.Queue[fleet_clients.Report]()
+    with fleet_timing.served(watch.hub.app) as url:
+        spec = replace(fleet_timing._spec(watch.hub, reader, url), rounds=2)
+        clients = [threading.Thread(target=fleet_clients.run, args=(spec, event, start, results)) for event in ready]
+        for client in clients:
+            client.start()
+        for event in ready:
+            assert event.wait(60), "a client did not get ready"
+        start.set()  # every client waits for it, so all of them read at once
+        reports = [results.get(timeout=60) for _ in clients]
+        for client in clients:
+            client.join(60)
+    assert [(report.failure, len(report.seconds)) for report in reports] == [(None, 2)] * 3
+    written = {
+        ("device", watch.own.id): watch.sample("device", watch.own.id, watch.own, age=1),
+        ("vm", ids["agent"]): watch.sample("vm", ids["agent"], watch.own, age=1),
+        ("workvm", WVM): watch.sample("workvm", WVM, watch.own, age=1, session=ids["session"], cpus=4),
+    }
+    built(browser)
+    answer, statements = _counted(browser)
+    # the scene writes no sample of the desk's own two devices and of these two VMs
+    desk = watch.desk.scene
+    unsampled = {("device", desk.device.id), ("device", desk.other_device.id)}
+    fleet_timing._shown(answer, written, unsampled | {("vm", ids["pool"]), ("vm", ids["foreign"])})
+    assert statements == warm[0]  # the newest samples come with no statement more
+
+
 def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -430,7 +484,8 @@ def test_the_fleet_is_read_by_pages(watch: Watch) -> None:
     cut = reader.get(path, params={"limit": "1"}).json()
     assert (cut["devices_total"], cut["vms_total"], cut["summary"]) == (count, held, whole["summary"])
     assert (cut["devices"], len(cut["vms"])) == (devices[:1], min(1, devices[0]["vms_total"]))
-    assert refused(reader, path, part="orgs") == ["/part"]
+    assert refused(reader, path, part="people") == ["/part"]
+    assert refused(reader, path, part="orgs") == ["/device"]
     assert refused(reader, path, device=watch.own.id) == ["/device"]
     assert refused(reader, path, part="vms", device="x") == ["/device"]
     assert refused(reader, path, part="vms", before="x") == ["/before"]
@@ -684,6 +739,46 @@ def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> Non
     assert reader.get(PATH, params=path).json() == empty
 
 
+def test_the_organizations_of_a_device_are_read_by_pages(watch: Watch) -> None:
+    """A device of a part names its first ten organizations and the number the build counted; `part=orgs` gives all by
+    ID, none for a device that is unknown or removed, and only to a platform admin."""
+    reader = admin(watch).browser
+    own = watch.own.id
+    path = {"part": "orgs", "device": own}
+    watch.desk.execute(
+        "WITH made AS (INSERT INTO hub.org"
+        " (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " SELECT ('0190f000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, n %% 2 = 0, gen_random_uuid(), %s,"
+        " now(), 0, '' FROM generate_series(1, 120) n RETURNING id)"
+        " INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " SELECT id, %s, 'device', 'device', 0 FROM made",
+        watch.admin.id,
+        own,
+    )
+    served = watch.desk.rows(
+        "SELECT org_id::text FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL ORDER BY org_id", own
+    )
+    every = [row[0] for row in served]
+    built(reader)
+    device = reader.get(PATH, params={"part": "device", "device": own}).json()["devices"][0]
+    assert (device["org_ids"], device["org_ids_truncated"]) == (every[: fleet_pages.ORGS_SHOWN], True)
+    assert device["orgs_total"] == len(every) > fleet.ORG_IDS_MAX
+    found, totals = walk(reader, PATH, "orgs", limit=50, **path)
+    assert ([org["org_id"] for org in found], totals) == (every, {len(every)})
+    whole = {org["org_id"]: org for org in reader.get(PATH).json()["orgs"]}
+    assert [org for org in found if org["org_id"] in whole] == [whole[org] for org in every if org in whole]
+    for before in ("x", ordered.cursor(("x",)), ordered.cursor((1,))):
+        assert refused(reader, PATH, before=before, **path) == ["/before"]
+    assert refused(reader, PATH, part="orgs") == ["/device"]
+    assert refused(reader, PATH, kind="org", **path) == ["/kind"]
+    for user in (watch.admin, watch.member):
+        assert user.browser.get(PATH, params=path).status_code == 403
+    unknown = reader.get(PATH, params={**path, "device": watch.member.id}).json()
+    assert (unknown["orgs"], unknown["next_before"], unknown["total"]) == ([], None, 0)
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
+    assert reader.get(PATH, params=path).json()["orgs"] == []
+
+
 def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{key: value for key, value in device.items() if key != "vms_total"} for device in devices]
 
@@ -812,9 +907,94 @@ def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None
 
 
 def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
-    def place(name: str) -> Any:
-        return fleet_pages.SORTS["name"][0]({"host_name": name})
+    def full(name: str) -> str:
+        return str(fleet_pages.SORTS["name"][0]({"host_name": name})[0])
 
-    assert place("DFX2") < place("dfx10") < place("dfx10a")
+    assert full("DFX2") < full("dfx10") < full("dfx10a")
     for name in ("é" * 100, "\U0001f600" * 100, '"' * 100, "1 " * 50, "x" * 100):
-        assert len(ordered.cursor((*place(name), 2**128))) <= paging.CURSOR_MAX
+        beginning, _ = fleet_pages._name_place(full(name))
+        assert len(ordered.cursor((beginning, 2 + (2**64 - 1), -(2**128)))) <= paging.CURSOR_MAX  # the longest mark
+    # names that differ only behind what a cursor holds, and at the character where it ends
+    names = [
+        "é",
+        *(f"{'é' * 17}{end}" for end in "az"),
+        *(f"{'x' * length}{end}" for length in range(80, 100) for end in ("", "a", "z", "é", "\U0001f600")),
+    ]
+    places = [fleet_pages._name_place(name) for name in sorted(set(names))]
+    assert places == sorted(places)
+    whole = [place for place in places if not place[1]]
+    assert len(set(whole)) == len(whole) < len(places)
+
+
+@pytest.mark.parametrize("direction", fleet_pages.DIRECTIONS)
+def test_a_build_between_two_pages_by_name_moves_no_device(direction: str) -> None:
+    """The places of the names change with every build: a name more in front of the walked ones, or one fewer, neither
+    repeats nor leaves out a device, also where the names differ only behind what a cursor holds. Where the last device
+    itself left or got another name, no other one is left out."""
+    long = {1: "x" * 99 + "a", 2: "x" * 99 + "b", 3: "x" * 99 + "b", 4: "x" * 99 + "c"}
+    named = {**long, 5: "mini", 6: "mini", 7: "zz"}
+
+    def page(names: dict[int, str], before: str | None = None, limit: int = 1) -> tuple[list[int], str | None]:
+        devices: list[dict[str, Any]] = [
+            {
+                **{"device_id": f"0190f000-0000-7000-8000-00000000000{number}", "host_name": name, "kind": "org"},
+                **{"state": "active", "online": True, "pause": None, "capacity_low": False, "latest": None},
+                **{"cpu_share": None, "group_counts": {}, "active": {"sessions": 0, "vms": 0}, "load_use": None},
+                **{"status": {"state": "online", "reasons": []}, "owner_org": None, "org_ids": []},
+            }
+            for number, name in names.items()
+        ]
+        body: dict[str, Any] = {"devices": devices, "vms": [], "orgs": [], "images": []}
+        answer, places = fleet.encoded(body)
+        view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(body, places, [])), {})
+        wanted = fleet_pages.asked(part="devices", before=before, limit=str(limit), sort="name", dir=direction)
+        assert wanted is not None
+        found = json.loads(fleet_pages.cut(view, wanted, set(), {}))
+        assert found["total"] == len(names)
+        return [int(item["device_id"][-1]) for item in found["devices"]], found["next_before"]
+
+    order = {"asc": [6, 5, 1, 3, 2, 4, 7], "desc": [7, 4, 3, 2, 1, 6, 5]}[direction]
+    assert page(named, limit=200) == (order, None)
+    more, fewer = {**named, 8: "a", 9: "xa"}, {number: name for number, name in named.items() if number != 6}
+    walked: list[int] = []
+    before = None
+    for turn in range(len(named)):
+        rows, before = page((more, named)[turn % 2], before)
+        walked += [number for number in rows if number in named]
+        if before is None:
+            break
+    rest, _ = page(more, before, limit=200) if before is not None else ([], None)
+    assert [*walked, *(number for number in rest if number in named)] == order
+    for last in (1, 2, 3, 4):
+        behind = order[order.index(last) + 1 :]
+        _, after = page(named, limit=order.index(last) + 1)
+        assert [number for number in page(more, after, limit=200)[0] if number in named] == behind
+        assert page(fewer, after, limit=200)[0] == [number for number in behind if number != 6]
+        for gone in ({n: name for n, name in named.items() if n != last}, {**named, last: "a"}):
+            again = page(gone, after, limit=200)[0]
+            assert {number for number in behind if number in gone} <= {*again, last}
+            assert set(again) <= {*behind, *long}
+        # another name with the same beginning, further back or further on: every device behind it still comes
+        for end in ("0", "zz"):
+            again = page({**named, last: "x" * 99 + end}, after, limit=200)[0]
+            assert set(behind) <= {*again, last}
+            assert set(again) <= {*behind, *long}
+    # the same for a name a cursor holds whole: the devices of one name go on behind the ID of the one that left
+    _, after = page(named, limit=order.index(6) + 1)
+    assert page(fewer, after, limit=200)[0] == order[order.index(6) + 1 :]
+    # an ID that is none, and one of the other direction, are the place in front of the long names
+    for wrong in (2**129, -(2**129)):
+        rows = page(named, ordered.cursor(("x" * 87, 1, wrong)), limit=200)[0]
+        assert rows == [number for number in order if number in long] + ([7] if direction == "asc" else [6, 5])
+
+
+def test_long_names_are_walked_in_their_order(watch: Watch) -> None:
+    """Two devices whose names differ only at the end, behind what a cursor holds (Review 2 of #3272)."""
+    reader = admin(watch).browser
+    scene(watch)
+    for device, end in ((watch.own.id, "z"), (watch.shared.id, "a")):
+        watch.desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", "é" * 99 + end, device)
+    built(reader)
+    for direction, expected in (("asc", ["a", "z"]), ("desc", ["z", "a"])):
+        listed, _ = walk(reader, PATH, "devices", limit=1, part="devices", sort="name", dir=direction, q="é" * 99)
+        assert [item["name_hint"][-1] for item in listed] == expected

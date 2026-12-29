@@ -7,6 +7,7 @@ only the times, and the end batch on a pull request that is no longer open.
 from __future__ import annotations
 
 import dataclasses
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -36,6 +37,7 @@ from agent_hub.features import (
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.evaluation import test_decide_timing as volume
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
 
 APP = REPOS[1]
@@ -57,6 +59,7 @@ def _facts() -> dict[str, Any]:
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
+    data["heavy_rows"] = "success"
     data["merge_methods"] = list(facts.merge_methods or ())
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
     data[review_columns.BUILT] = True  # built as a hub of the switch `records_decide` builds them
@@ -764,3 +767,39 @@ def test_the_job_stores_decisions_keeps_versions_and_ends_the_ended(
     assert rows[OPEN_WITH_FACTS][1:4] == (None, "ended", [])
     assert rows[OPEN_WITHOUT][2] != "ended"
     assert _versions(owner, OPEN_WITH_FACTS) == 2
+
+
+def test_the_reads_and_the_end_of_the_job_are_bounded_by_their_indexes(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The measured scene (`test_decide_timing.py`) at a small volume. The read of the open pull requests begins in the
+    partial index `core_pull_open_number`, behind all closed ones, and takes one batch; the end of the ended decisions
+    goes by `core_pull_decision_live` and ends at most `decide.ENDED_BATCH` in one statement, the next ones the rest;
+    the merge blockers are counted over the records of the read head alone, by an index of the records."""
+    batches = 3
+    monkeypatch.setattr(volume, "CLOSED", 2_000)
+    monkeypatch.setattr(volume, "OPEN", 300)
+    monkeypatch.setattr(volume, "ENDED_LIVE", batches * decide.ENDED_BATCH)
+    repo, now, middle = volume._seed(owner, clock), clock(), volume.CLOSED + volume.OPEN // 2
+    for cursor, first in ((decide.FIRST, volume.CLOSED + 1), ((repo, middle), middle + 1)):
+        rows = writer.execute(decide._OPEN, (*cursor, decide.BATCH)).fetchall()
+        assert [(row[0], row[1]) for row in rows] == [(repo, first + index) for index in range(decide.BATCH)]
+        plan = volume._plan(writer, decide._OPEN, (*cursor, decide.BATCH))
+        assert "core_pull_open_number" in plan, plan
+        assert "Index Cond: (ROW(repo_id, number) > ROW(" in plan, plan  # from the cursor on, not from the start
+        assert "Sort" not in plan, plan  # in the order of the index: a sort would read every open one behind the cursor
+    # the count of the open merge blockers (`pull_record b`) reads the records of the head, not those of older heads
+    of_the_head = re.compile(
+        r"using pull_record_(?:review|head) on pull_record b +\([^)]*\) +"
+        r"Index Cond: \(\(repo_id = p\.repo_id\) AND \(number = p\.number\) AND \(head_sha = p\.head_sha\)"
+    )
+    for statement in (decide._ROW_BLOCKERS, decide._ROW_RECORDED_BLOCKERS):
+        found = writer.execute(statement, (repo, middle)).fetchone()
+        assert found is not None
+        assert found[decide.OPEN_BLOCKERS] == 1  # the two records of its head, never those of the older head
+        plan = volume._plan(writer, statement, (repo, middle))
+        assert of_the_head.search(plan) is not None, plan
+    plan = volume._plan(writer, decide._END, (now, decide.ENDED_BATCH))
+    assert "core_pull_decision_live" in plan, plan
+    ended = [writer.execute(decide._END, (now, decide.ENDED_BATCH)).rowcount for _ in range(batches + 1)]
+    assert ended == [decide.ENDED_BATCH] * batches + [0]  # those of the closed ones, and of no open one

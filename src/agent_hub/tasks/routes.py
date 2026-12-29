@@ -61,7 +61,7 @@ from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.auth.fields import ModelId
-from agent_hub.consumption import read as consumption
+from agent_hub.consumption import figures
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db import snapshot
@@ -547,7 +547,7 @@ def _counting(asked: Asked | None) -> Asked | None:
 
 
 def _list(
-    context: HubContext, user: UUID, wg: UUID, asked: Asked | None, *, mine: bool = False, **options: Any
+    context: HubContext, user: UUID, wg: UUID, asked: Asked | None, *, now: datetime, mine: bool = False, **options: Any
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
@@ -557,10 +557,10 @@ def _list(
             def readable() -> list[UUID]:
                 return readable_workgroups(connection, cast(UUID, rights.wg_org(connection, wg)), user)
 
-            options = {**options, "where": asked.where(user, options["now"], readable), "sort": asked.sort}
+            options = {**options, "where": asked.where(user, now, readable), "sort": asked.sort}
         with task_query.bounded(connection, asked is not None):
             body = read.list_tasks(connection, wg, **options)
-            return _with_readers(context, connection, user, body, asked, now=options["now"])
+            return _with_readers(context, connection, user, body, asked, now=now)
 
 
 def _with_readers(
@@ -621,7 +621,7 @@ async def list_tasks(
     # `rank` is a value of the route only while `work_management` is on (ADR-906 section 3); off, it is refused like
     # any value the route does not have
     ranked = (read.RANK,) if context.config.features.enabled(WORK_MANAGEMENT) else ()
-    if order is not None and order not in (*read.ORDERS, read.URGENCY, *consumption.ORDERS, *ranked):
+    if order is not None and order not in (*read.ORDERS, read.URGENCY, *figures.ORDERS, *ranked):
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
     asked = _asked(query, tz)
     if asked is not None and asked.sort and order is not None:

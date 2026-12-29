@@ -301,7 +301,7 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
         NUMBER,
         desk.org,
         head,
-        Jsonb(facts),
+        Jsonb({"heavy_rows": "success", **facts}),  # every build names the state of the rows (ADR-3478)
         now,
         repo,
         NUMBER,

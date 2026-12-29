@@ -31,7 +31,8 @@ name: Auto Release PR
 # and on the tip of develop, the head of the release pull request develop -> staging (ADR-957, addendum "Every head of
 # develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it, by `running` at its
 # start and by its result at its end, so a head without a finished light run shows there as not passed instead of not
-# at all; that addendum names the exceptions under "Limits". No ruleset requires it.
+# at all; that addendum names the exceptions under "Limits". A newer push to develop cancels the light run of an older
+# head, which then stays `pending` or ends `error`, unless its result was stored before. No ruleset requires it.
 on:
   push:
     branches: [develop, staging]
@@ -148,8 +149,8 @@ jobs:
             fi
             echo "$head -> $base: opened $url"
             # GitHub holds the pull_request run of a pull request this token opened, so the release source check starts
-            # here: a dispatch on the head branch with the number, whose run checks the branch's tip and fails when the
-            # pull request's head is another commit (platform-release-source.yml)
+            # here: a dispatch on the head branch with the number, whose run checks the branch's tip and judges
+            # nothing when a newer head replaced it (platform-release-source.yml)
             number="${url##*/}"
             case "$number" in
               '' | *[!0-9]*)

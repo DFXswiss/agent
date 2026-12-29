@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import type { TimelineItem } from '../../src/core/chat/timeline';
 import { formatTime } from '../../src/core/encoding/time';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -1079,7 +1080,35 @@ describe('prompts, sessions and the frame of the tab', () => {
     expect(within(header).getByTestId('claude.header.directory')).toHaveTextContent(`/srv/sessions/${MAIN}/work`);
   });
 
-  it('shows a task of the second agent program in the same tab, under its name and without the logo', async () => {
+  it.each(SUBSCRIPTIONS)('draws the logo of $program in three rows of one width', async ({ program, family }) => {
+    const combination = {
+      agent_program: program,
+      provider_family: family,
+      access_kind: 'subscription',
+      model_id: null,
+    };
+    await tab({ task: { combination } });
+    const rows = (await screen.findByTestId('claude.header')).querySelectorAll('[aria-hidden="true"]');
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.textContent.trim()).not.toBe('');
+      expect(row.textContent.length).toBeLessThanOrEqual(11);
+    }
+  });
+
+  it.each([
+    ['claude-opus-5-5', undefined, 'Opus 5.5'],
+    ['model-x-1', 'Model X 1', 'Model X 1'],
+    ['model-x-1', null, 'model-x-1'],
+  ])('names the model %s with the label %s of the hub as %s', async (model_id, model_label, shown) => {
+    const session = { model_id, ...(model_label !== undefined && { model_label }) };
+    await tab({ session });
+    expect(within(await screen.findByTestId('claude.header')).getByTestId('claude.header.model')).toHaveTextContent(
+      shown,
+    );
+  });
+
+  it('shows a task of the second agent program in the same tab, under its name', async () => {
     const combination = {
       agent_program: 'codex-app-server',
       provider_family: 'openai',
@@ -1088,8 +1117,8 @@ describe('prompts, sessions and the frame of the tab', () => {
     };
     const t = await tab({ task: { combination }, session: { agent_version: '0.166.0' } });
     const name = within(await screen.findByTestId('claude.header')).getByTestId('claude.header.name');
-    expect(name).toHaveTextContent(/^Codex v0\.166\.0$/);
-    expect(screen.getByTestId('claude.header').querySelector('[aria-hidden="true"]')).toBeNull();
+    // behind the row of its logo
+    expect(name).toHaveTextContent(/Codex v0\.166\.0$/);
     const cut = { name: 'Write', input: '{"file_path":"/srv/sessions/x/work/b.ts"}', is_error: true };
     put(t, event(t, 'session.tool', { ...cut, tool_use_id: 'cut', result_summary: 'interrupted' }));
     expect(await screen.findByText('Interrupted · What should Codex do instead?')).toBeInTheDocument();
@@ -1258,6 +1287,15 @@ describe('every branch of the renderers, rendered on their own', () => {
     );
     return t;
   }
+
+  it('draws no logo of a program the registry does not name', async () => {
+    const Countdown = renderer('countdown');
+    const combination = { agent_program: 'future-cli', provider_family: 'x', access_kind: 'api_key', model_id: null };
+    await show(<Countdown item={timeline('countdown', { task: TASK })} />, (t) =>
+      putTasks(t.store, [taskRow(t, { combination }) as never]),
+    );
+    expect(screen.getByTestId('claude.header').querySelector('[aria-hidden="true"]')).toBeNull();
+  });
 
   it('leaves out what the store does not hold and draws malformed bodies as neutral text', async () => {
     const Countdown = renderer('countdown');

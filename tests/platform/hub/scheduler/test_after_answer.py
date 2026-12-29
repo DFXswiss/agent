@@ -45,6 +45,7 @@ from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE
 from agent_hub.sessions import model_retry, taskstate
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.access_cases import FIRST, PROGRAMS, Case, fail_again, lacking, started
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
@@ -104,7 +105,7 @@ def test_a_placement_choice_leaves_the_waiting_sessions_for_the_worker(
     desk.online(desk.scene.device)
     desk.online(desk.scene.other_device)
     published.clear()
-    with held():
+    with counts_the_occupancy(), held():
         # the choice is stored and answered; nothing is placed yet: the task is the committed one, still waiting
         answered = put_placement(desk, task, desk.scene.other_device.id)
         assert (answered["state"], answered["state_reason"]) == ("scheduling", waiting)
@@ -183,7 +184,7 @@ def test_a_model_credential_leaves_its_attempts_for_the_worker(desk: Desk, publi
     tasks = [failed(desk) for _ in range(2)]
     published.clear()
     desk.hub.clock.advance(1)
-    with held():
+    with counts_the_occupancy(), held():
         put_credential(desk, uuid7(), 1)
         # each attempt exists, waiting: its task is `scheduling` without a reason ("queued"), nothing started yet
         for task, _first in tasks:
@@ -927,7 +928,7 @@ def test_a_new_task_leaves_its_main_session_for_the_worker(desk: Desk, published
     without a device; nothing is placed and no device is told before the worker ran; then the session is placed, its
     device gets `session.start` and the task is `starting`, as the request did before."""
     published.clear()
-    with held():
+    with counts_the_occupancy(), held():
         response = desk.create(desk.scene.writer)
         assert response.status_code == 200, response.text
         body = response.json()
@@ -947,7 +948,7 @@ def test_a_follow_up_leaves_its_new_main_session_for_the_worker(desk: Desk, publ
     task, first = desk.started()
     ended(desk, first)
     published.clear()
-    with held():
+    with counts_the_occupancy(), held():
         response = desk.prompt(desk.scene.writer, task)
         assert response.status_code == 200, response.text
         session = response.json()["session_id"]

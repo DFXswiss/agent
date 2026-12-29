@@ -14,6 +14,7 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
+import { programBody } from '../core/credentials/manage-hub';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
 import { adminPrivateTexts, configured } from './admin-private';
@@ -135,6 +136,20 @@ describe('SubscriptionManager', () => {
     noToken();
   });
 
+  it.each([
+    ['en', 'the account you want to add', 'own account'],
+    ['de', 'mit dem Konto, das du hinzufügen willst', 'eigenen Konto'],
+  ] as const)('names no own account of a new login that was not stored (%s)', async (locale, words, own) => {
+    const { d } = await page({ locale });
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+    const failed = await screen.findByTestId('claude.failed');
+    expect(failed).toHaveTextContent(words);
+    expect(failed).not.toHaveTextContent(own);
+  });
+
   it('names a missing login program when the only device has none (2026-12-07)', async () => {
     const { d } = await page({ features: ['login.cli_missing'] });
     fireEvent.click(await screen.findByTestId('submanage.add'));
@@ -217,6 +232,8 @@ async function withCard(extra: Parameters<SubHub['add']>[2] = {}, content: unkno
 describe('SubscriptionCard', () => {
   it('logs a subscription in that is not logged in, and in again', async () => {
     const { hub, d } = await page({
+      // a stored one goes only to a device that keeps its mailbox
+      features: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
       seed: (seeded) => seeded.add(A, { email: null, kind: 'setup_token', name: 'Out' }),
     });
     const card = await screen.findByTestId(`subcard.${A}`);
@@ -375,12 +392,18 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
   });
 
-  it('shows the primary and an unverifiable subscription without actions', async () => {
+  it.each([
+    { kind: 'claude_subscription', login: body },
+    { kind: 'openai_subscription', login: programBody },
+  ])('offers for a primary $kind what a further one has, and only the removal of an unverifiable', async (one) => {
+    const { kind, login } = one;
     const other = '0190f000-0000-7000-8000-0000000000c7';
+    const further = '0190f000-0000-7000-8000-0000000000c8';
     await page({
       seed: async (hub) => {
-        await hub.add(A, body(), { primary: true });
-        await hub.add(other, body(), { owner: ORG });
+        await hub.add(A, login({ email: 'team@example.com' }), { kind, primary: true });
+        await hub.add(further, login({ email: 'further@example.com' }), { kind });
+        await hub.add(other, login({ email: 'team@example.com' }), { kind, owner: ORG });
       },
     });
     const primary = await screen.findByTestId(`subcard.${A}`);
@@ -388,10 +411,17 @@ describe('SubscriptionCard', () => {
     expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
-    // its use is the one change here, everything else is changed on "Model access", where the card leads
-    fireEvent.click(within(primary).getByTestId('subcard.actions.more'));
-    const offered = within(primary).getAllByRole('menuitem');
-    expect(offered.map((item) => item.textContent)).toEqual(['Use']);
+    const offered = (card: HTMLElement) => {
+      openMenu(card);
+      const found = within(card).getAllByRole('menuitem');
+      const names = found.map((item) => item.textContent);
+      openMenu(card);
+      return names;
+    };
+    const all = offered(await screen.findByTestId(`subcard.${further}`));
+    expect(all.length).toBeGreaterThan(5);
+    expect(offered(primary)).toEqual(all);
+    // beside them it leads to "Model access"
     expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
       'href',
       '/subscriptions/access#settings-credentials',
@@ -518,7 +548,7 @@ describe('the list of the subscriptions', () => {
           wg_ids: [t.wg],
           online: true,
           last_seen_at: null,
-          features: ['subscriptions', 'subscriptions.addresses'],
+          features: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
         },
       ],
     }));

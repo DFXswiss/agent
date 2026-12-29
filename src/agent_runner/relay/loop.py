@@ -21,8 +21,10 @@ One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL`
 5. **Replace** the book the HTTP threads read (`book.Book.replace`).
 6. **Report** what the HTTP threads observed (`book.Reports`): `access_observation` (the body of
    `model.orders.observation`, also with `retry_after`) and, at most once per access per `WINDOW_S`, a `quota`
-   reading of the windows an answer carried; observations dropped at the bound of `book.Reports` are logged. The
-   memories of reported refusals and readings keep only listed sessions and readings younger than `WINDOW_S`.
+   reading of the windows an answer carried, which names the record whose token was sent (`read_copy`,
+   `quota.reading`; another login that takes its place is an access of its own); observations dropped at the bound of
+   `book.Reports` are logged. The memories of reported refusals and readings keep only listed sessions and readings
+   younger than `WINDOW_S`.
 
 Between steps 4 and 5 the pass takes the grants of the placed test runs that asked for model access (`runs`, ADR-2970):
 listed, issued, limited and ended on their own, resolved as a session's, and put into the same book beside them. What
@@ -43,6 +45,7 @@ from typing import Any, Protocol
 from agent_guest.gateway_credentials import NO_SUBSCRIPTION
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.model import orders
+from agent_runner.quota import reading
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants
 from agent_runner.relay import runs as placed
@@ -123,9 +126,10 @@ def _with(served: books.Served, **changes: Any) -> books.Served:
     return books.Served(**values)
 
 
-def quota_body(observation: books.Observation) -> dict[str, Any] | None:
+def quota_body(observation: books.Observation, desired: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
     """The `quota` reading of the windows an answer carried; None when it carried none or the access is no
-    subscription (an API key and the platform key have no windows)."""
+    subscription (an API key and the platform key have no windows). It names the copy of the record it was made of
+    towards a hub whose state `desired` takes that."""
     if not observation.windows or observation.kind != "subscription" or not observation.owner_id:
         return None
     body: dict[str, Any] = {
@@ -135,7 +139,14 @@ def quota_body(observation: books.Observation) -> dict[str, Any] | None:
     }
     if observation.subscription_id is not None:
         body["subscription_id"] = observation.subscription_id
-    return body
+    return {**body, **reading.copy_of(desired, observation.copy)}
+
+
+def quota_key(observation: books.Observation) -> str:
+    """The access whose readings are sent at most once per `WINDOW_S`: a late one of a former login never holds back
+    the first one of the login in its place."""
+    key = f"{observation.owner_id}:{observation.subscription_id or 'own'}"
+    return key if observation.copy is None else f"{key}:{observation.copy['sig']}"
 
 
 @dataclass
@@ -162,8 +173,11 @@ class Relay:
     runs: placed.Runs | None = None
     """The grants of the placed test runs (ADR-2970); None: this relay serves sessions only."""
     run_entries: placed.Entries = field(default_factory=lambda: ({}, {}))
+    desired: Mapping[str, Any] | None = None
+    """The desired state of the last pass: whether the hub takes the copy a reading names."""
 
     async def run_pass(self, desired: Mapping[str, Any] | None) -> None:
+        self.desired = desired
         if not books.present(desired):
             # no list of the hub (no desired state yet, or none for this executor): nothing is ended or issued
             await self.flush()
@@ -341,8 +355,7 @@ class Relay:
                     )
                     if body is not None:
                         await self.enqueue(conn, "access_observation", body)
-                reading = quota_body(observation)
-                key = f"{observation.owner_id}:{observation.subscription_id or 'own'}"
-                if reading is not None and self.clock() - self.windows.get(key, float("-inf")) >= WINDOW_S:
-                    await self.enqueue(conn, "quota", reading)
+                body, key = quota_body(observation, self.desired), quota_key(observation)
+                if body is not None and self.clock() - self.windows.get(key, float("-inf")) >= WINDOW_S:
+                    await self.enqueue(conn, "quota", body)
                     self.windows[key] = self.clock()

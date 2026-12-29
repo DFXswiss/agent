@@ -14,6 +14,11 @@
     "expected_version": {
       "$ref": "../common.json#/$defs/count"
     },
+    "expected_sig": {
+      "description": "the signature of the stored record the caller opened: another record of the same version (deleted and created again under its ID), and none at all, is 409 version_conflict too",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
     "request_id": {
       "$ref": "../common.json#/$defs/uuid"
     },

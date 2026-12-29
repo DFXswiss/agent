@@ -220,7 +220,8 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             ref={box}
-            className="min-h-0 flex-1 overflow-y-auto px-2 py-1 text-sm"
+            // the browser's own scroll anchoring is off: `useFollowEnd` and the list hold the lines
+            className="min-h-0 flex-1 overflow-y-auto px-2 py-1 text-sm [overflow-anchor:none]"
             data-testid="task.terminal.protocol"
             data-follow={away ? 'away' : 'end'}
           >

@@ -96,7 +96,7 @@ export interface OrgBilling {
   readonly workgroups: readonly GroupConsumption[];
   /** Absent from an older hub. */
   readonly people: readonly PersonConsumption[] | null;
-  /** The rows of each whole list as the hub counted them; none for a count past its bound (`pageTotal`). */
+  /** The rows of each whole list as the hub counted them, as `pageTotal` reads each. */
   readonly totals: Readonly<Partial<Record<BillingPart, number>>>;
   /** Every day of the last 30 with consumption, oldest first. */
   readonly series: readonly DayCosts[];

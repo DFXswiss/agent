@@ -200,7 +200,7 @@ async def suspend(env: SessionEnv, session_id: str, reason: str, extra: dict[str
             await records.update(conn, session_id, state="suspended")
             updated = await records.get(conn, session_id)
             assert updated is not None
-            version = await records.agent_version(conn, updated.vm_id)
+            version = await records.program_version(conn, updated.id)
             body = records.transition_body(updated, "suspended", reason, env.at(), version)
             await env.outbox.enqueue(conn, "session_transition", {**body, **extra})
         await pauses.update(conn, session_id, suspended=True)

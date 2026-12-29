@@ -13,6 +13,7 @@ import {
   COUNTING_RETRY_MS,
   countingOfError,
   countsPending,
+  countsTarget,
   loadCounts,
   NO_COUNTS,
   selectCountsSignature,
@@ -52,7 +53,8 @@ const selectAttentionChanges = (state: StoreState): number => state.attention.ch
 /**
  * The counters of the shown `orgs` for the list key `filter`, as the hub counts them (`loadCounts`): of the chosen
  * workgroups when `picked` names some, else of one org its own, of several the hub's count over every org of the user
- * but the ones not listed (`excluded`), of none zero; null until the first answer, and pending without a request while
+ * but the ones not listed (`excluded`), of none zero; null until the first answer, also of another organization, filter
+ * or workgroup than the one before (a read again of the same keeps its figures), and pending without a request while
  * one address cannot carry the list (`countsPending`).
  */
 export function useTaskCounts(
@@ -75,7 +77,12 @@ export function useTaskCounts(
   // pause) moves it between the counters too: read them again then (owner rule 2026-12-10: nothing stays stale)
   const attention = useStore(selectAttentionChanges, app.store);
   const [round, setRound] = useState(0);
-  const [loaded, setLoaded] = useState<Loaded>({ counts: null, failed: false });
+  // what is asked of the hub: the organization or the several of them, the filter and the workgroups
+  const asked = useMemo(() => {
+    const list = (joined: string) => (joined === '' ? [] : joined.split(','));
+    return key === '' ? '' : countsTarget(list(key), filter, list(pickedKey), list(excludedKey));
+  }, [key, filter, pickedKey, excludedKey]);
+  const [found, setFound] = useState<{ readonly asked: string; readonly loaded: Loaded }>({ asked, loaded: PENDING });
   useLiveReload(app.store, () => setRound((value) => value + 1));
   // a hidden tab reads nothing; shown again, it reads at once (`core/net/visibility.ts`)
   const shown = usePageShown();
@@ -89,6 +96,7 @@ export function useTaskCounts(
     if (countsPending(orgs, left, chosen)) return;
     const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, chosen, left);
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const setLoaded = (loaded: Loaded) => setFound({ asked, loaded });
     load.then(
       (counts) => {
         if (current) setLoaded({ counts, failed: false });
@@ -111,14 +119,16 @@ export function useTaskCounts(
       current = false;
       if (retry !== undefined) clearTimeout(retry);
     };
-  }, [app, key, excludedKey, pickedKey, filter, signature, attention, round, refresh, shown]);
-  return countsPending(
-    orgs,
-    excluded,
-    picked.map((item) => item.wg),
-  )
+  }, [app, key, excludedKey, pickedKey, filter, asked, signature, attention, round, refresh, shown]);
+  // the answer to another question (the organization left, another filter) is never shown for this one
+  return found.asked !== asked ||
+    countsPending(
+      orgs,
+      excluded,
+      picked.map((item) => item.wg),
+    )
     ? PENDING
-    : loaded;
+    : found.loaded;
 }
 
 /**

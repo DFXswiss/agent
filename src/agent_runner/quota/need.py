@@ -24,10 +24,12 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     when no login can fill it any more and removes it, while the version the need names, the one this device opened, is
     still the stored one. The hub needs a report clearly later than the last write of the record, so this one is
     repeated every `REPEAT_S` (`told`), and every one rests on the record read from the hub again (`reread`): another
-    login may be stored under the same ID and version. It is reported before every other cause, always by the ID of the
-    record; it goes only to a hub that takes it, like `address_unknown`. A record that was written again since is never
-    one. A login that completed and has ended since is never one, whatever its age and whoever names its account: its
-    record keeps its name, use and history, and its owner's next login brings it back.
+    login may be stored under the same ID and version, and that one is measured as a new version is, once the address
+    round judged it (`waits`).
+    It is reported before every other cause, always by the ID of the record; it goes only to a hub that takes it, like
+    `address_unknown`. A record that was written again since is never one. A login that completed and has ended since is
+    never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
+    owner's next login brings it back.
 
   A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
   quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
@@ -40,8 +42,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     section 4) - the owner's next login starts a fresh check;
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off);
-  - `manual`: the subscription's way of logging in needs its owner (the first program's primary record, logged in
-    through the endpoints from before or the agent tool).
+  - `manual`: only its owner can log the record in (the first program's primary record towards a hub that takes no
+    login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`).
 
 A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
 one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which
@@ -52,7 +54,7 @@ only its failure is a cause.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -176,10 +178,52 @@ def told(before: Told | None, version: int, wanted: Need | None, now: float) -> 
     return before[0] == version and (wanted.cause != LOGIN_INCOMPLETE or now - before[2] < REPEAT_S)
 
 
-async def reread(context: Any, item: subscriptions.Subscription) -> Facts | None:
-    """The facts of the record `item` read from the hub now, None when it is not read or not that version
-    any more. `login_incomplete` needs them: a record deleted and stored again has the same ID and version, so what this
-    device cached may be the one before. The report's time is from before this read, so a later write is later."""
+REREADS = "subscription_rereads"
+"""Record ID -> (version, failed rereads in a row, when it may be read again), on the runner's context."""
+
+
+def _rereads(context: Any) -> dict[str, tuple[int, int, float]]:
+    found = getattr(context, REREADS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, REREADS, found)
+    return found
+
+
+def again_at(context: Any, record_id: str, version: int, now: float) -> float | None:
+    """When a failed `reread` of this version is tried again, None without one that waits."""
+    kept = _rereads(context).get(record_id)
+    return kept[2] if kept is not None and kept[0] == version and kept[2] > now else None
+
+
+async def reread(
+    context: Any, item: subscriptions.Subscription, now: float
+) -> tuple[subscriptions.Subscription, Facts] | None:
+    """The record `item` read from the hub now with its facts, None when it is not read or not that version any more.
+    `login_incomplete` needs them: a record deleted and stored again has the same ID and version, so what this device
+    cached may be the one before. The report's time is from before this read, so a later write is later.
+
+    A read that gave nothing is tried again after `renewal.EARLY_RETRY_S`, then every `REPEAT_S`: each one asks the hub,
+    and a record this device refuses leaves an audit row each time."""
+    kept = _rereads(context)
+    for record_id in [name for name, (_version, _tries, until) in kept.items() if now >= until + REPEAT_S]:
+        del kept[record_id]  # nobody asks for it any more
+    version, tries, until = kept.get(item.id, (item.version, 0, now))
+    if version != item.version:
+        tries, until = 0, now
+    if now < until:
+        return None
+    found = await _reread(context, item)
+    if found is None:
+        after = renewal.EARLY_RETRY_S[tries] if tries < len(renewal.EARLY_RETRY_S) else REPEAT_S
+        kept[item.id] = (item.version, tries + 1, now + after)
+    else:
+        kept.pop(item.id, None)
+    return found
+
+
+async def _reread(context: Any, item: subscriptions.Subscription) -> tuple[subscriptions.Subscription, Facts] | None:
+    """One try of `reread`."""
     try:
         if item.primary:
             sealed: Mapping[str, Any] | None = await cache.fetch(context, item.owner, item.kind)
@@ -190,9 +234,9 @@ async def reread(context: Any, item: subscriptions.Subscription) -> Facts | None
             return None
         body = await cache.open_record(context, item.owner, item.kind, sealed)
     except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError):
-        return None  # tried again at the next tick
+        return None
     try:
-        return facts(body, sealed)
+        return replace(item, record=sealed), facts(body, sealed)
     finally:
         body.clear()
 
@@ -220,7 +264,7 @@ def cause(found: Facts, now: float, *, refused: bool) -> str | None:
 
 
 def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None) -> Need | None:
-    """The need of a further subscription, and of every record of the second program (module docstring):
+    """The need of a record of either program (module docstring):
     `mailbox` - the record or its owner holds a mailbox the platform signs in with; `failed` - the blocker of the
     platform's last own login of this record version."""
     reason = cause(found, now, refused=refused)
@@ -230,17 +274,18 @@ def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str
 
 
 def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:
-    """The need of the first program's primary record: its owner logs it in (`manual`)."""
+    """The need of the first program's primary record towards a hub that takes no login of the platform for it: its
+    owner logs it in (`manual`)."""
     reason = cause(found, now, refused=refused)
     return None if reason is None else Need(reason, "manual")
 
 
 UNNAMED, JUDGED = "subscription_unnamed", "subscription_judged"
-Versions = dict[str, dict[str, int]]
-"""Owner -> record ID -> version."""
+States = dict[str, dict[str, subscriptions.State]]
+"""Owner -> record ID -> version and signature: a record removed and stored again has the same ID and version."""
 
 
-def _versions(context: Any, name: str) -> Versions:
+def _states(context: Any, name: str) -> States:
     found = getattr(context, name, None)
     if not isinstance(found, dict):
         found = {}
@@ -248,41 +293,48 @@ def _versions(context: Any, name: str) -> Versions:
     return found
 
 
-def unnamed(context: Any) -> Versions:
+def unnamed(context: Any) -> States:
     """Every record the hub holds no address of and nobody names one for; kept by the address round
     (`quota.addresses`)."""
-    return _versions(context, UNNAMED)
+    return _states(context, UNNAMED)
 
 
-def judged(context: Any) -> Versions:
-    """Every record version the address round has judged, for each owner it ran for (`quota.addresses`)."""
-    return _versions(context, JUDGED)
+def judged(context: Any) -> States:
+    """Every login the address round has judged, for each owner it ran for (`quota.addresses`)."""
+    return _states(context, JUDGED)
 
 
-def waits(context: Any, desired: Mapping[str, Any] | None, record: tuple[str, str, int]) -> bool:
-    """The address round has not judged this version of `record` (owner, ID, version) yet, so its reading waits for the
-    round: sent now it would withdraw a need the version may still have."""
-    owner, record_id, version = record
+def _names(known: Mapping[str, subscriptions.State], login: subscriptions.Login) -> bool:
+    """`known` holds this very login; where one side has no signature the version alone tells it, as in
+    `subscriptions.stands`."""
+    state = known.get(login[0])
+    return state is not None and state[0] == login[1] and (None in (state[1], login[2]) or state[1] == login[2])
+
+
+def waits(context: Any, desired: Mapping[str, Any] | None, owner: str, login: subscriptions.Login) -> bool:
+    """The address round has not judged this `login` of the owner yet, so its reading waits for the round: sent now it
+    would withdraw a need the login may still have. What the round said of a login before it under the same ID and
+    version does not count."""
     known = judged(context).get(owner)
-    return takes_address(desired) and known is not None and known.get(record_id) != version
+    return takes_address(desired) and known is not None and not _names(known, login)
 
 
 def with_address(
     context: Any,
     desired: Mapping[str, Any] | None,
-    record: tuple[str, str, int],
+    owner: str,
+    login: subscriptions.Login,
     wanted: Need | None,
     *,
     found: Facts,
 ) -> Need | None:
-    """The need of `record` (owner, ID, version) with the facts `found`, given what its token needs (`wanted`), towards
-    a hub that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`."""
+    """The need of the owner's `login` with the facts `found`, given what its token needs (`wanted`), towards a hub
+    that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`."""
     if not takes_address(desired):
         return wanted
-    owner, record_id, version = record
     if found.empty:
-        return Need(LOGIN_INCOMPLETE, "manual", version)
-    nameless = unnamed(context).get(owner, {}).get(record_id) == version
+        return Need(LOGIN_INCOMPLETE, "manual", login[1])
+    nameless = _names(unnamed(context).get(owner, {}), login)
     return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
 
 
@@ -323,6 +375,15 @@ def watch_for(context: Any, name: str) -> Watch:
         setattr(context, WATCH, found)
     watch: Watch = found.setdefault(name, Watch({}))
     return watch
+
+
+def forget(context: Any, record_id: str) -> None:
+    """Another login was stored under the ID of a removed record (`replaced`): no reread of it failed yet, and every
+    poller's `Watch` begins anew."""
+    _rereads(context).pop(record_id, None)
+    watches = getattr(context, WATCH, None)
+    for watch in watches.values() if isinstance(watches, dict) else ():
+        watch.since.pop(record_id, None)
 
 
 def unmeasurable(context: Any) -> list[tuple[str, float, Need]]:

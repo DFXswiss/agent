@@ -270,6 +270,7 @@ def test_the_executor_opens_the_record_sealed_to_it_never_a_runner_credential(
 
     monkeypatch.setattr(records, "opened", from_records)
     monkeypatch.setattr(credentials_cache, "opened_header", never)
+    monkeypatch.setattr(credentials_cache, "opened_copy", never)
     rf.ensure_registered(families, wires)
     resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
     injection = families.injection("google", "api_key")
@@ -295,6 +296,7 @@ def test_only_an_own_order_names_such_a_record(
 
     monkeypatch.setattr(records, "opened", never)
     monkeypatch.setattr(credentials_cache, "opened_header", never_cached)
+    monkeypatch.setattr(credentials_cache, "opened_copy", never_cached)
     rf.ensure_registered(families, wires)
     resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
     injection = families.injection(family, kind)
@@ -303,7 +305,7 @@ def test_only_an_own_order_names_such_a_record(
 
 
 def _ck_record(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception, asked: list[tuple[str, str]]) -> None:
-    """The owner's record under `CK` as the executor's credential cache opens it (`credentials.cache.opened_header`);
+    """The owner's record under `CK` as the executor's credential cache opens it (`credentials.cache.opened_copy`);
     the records sealed only to the central executors must never be asked for it."""
 
     @asynccontextmanager
@@ -311,12 +313,12 @@ def _ck_record(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception
         asked.append((owner, kind))
         if isinstance(body, Exception):
             raise body
-        yield {"id": "record-1", "version": 1}, dict(body)
+        yield {"header": {"id": "record-1", "version": 1}, "sig": "signature-1"}, dict(body)
 
     async def never(*_args: Any) -> Any:
         raise AssertionError("a record sealed only to the central executors was asked")
 
-    monkeypatch.setattr(credentials_cache, "opened_header", from_cache)
+    monkeypatch.setattr(credentials_cache, "opened_copy", from_cache)
     monkeypatch.setattr(records, "opened", never)
 
 

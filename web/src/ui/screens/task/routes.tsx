@@ -3,6 +3,8 @@
 // list of the children of a task, `/o/:org/t/:task/children` (work management, WM-08, calm pages C4), is a route of the
 // feature: the router leaves it out while the hub has work management off. The full to-do list of a task,
 // `/o/:org/t/:task/todos` (pull-request-records.md, calm pages C4), is a route of the feature `task_todos`. The full
+// list of its linked pull requests, `/o/:org/t/:task/pulls/linked`, those of the runs of the platform's own checks,
+// `/o/:org/t/:task/ci`, and of the checks of one run, `/o/:org/t/:task/ci/checks` (ADR-691), the full
 // list of its links, `/o/:org/t/:task/links` (ADR-455 section 4, calm pages C4), and those of its custom fields,
 // `/o/:org/t/:task/fields` (ADR-455 section 2), its labels, `/o/:org/t/:task/labels`, its waiting instructions,
 // `/o/:org/t/:task/queue` (ADR-083 section 3), its operations, `/o/:org/t/:task/operations`, what one of them answered with,
@@ -18,6 +20,9 @@ import { lazyScreen } from '../../lazy/screen';
 
 const TaskScreen = lazyScreen(() => import('./TaskScreen'), 'TaskScreen');
 const GlancePullsScreen = lazyScreen(() => import('./glance/GlancePullsScreen'), 'GlancePullsScreen');
+const TaskPullsScreen = lazyScreen(() => import('./TaskPullsScreen'), 'TaskPullsScreen');
+const CiRunsScreen = lazyScreen(() => import('./CiScreen'), 'CiRunsScreen');
+const CiChecksScreen = lazyScreen(() => import('./CiScreen'), 'CiChecksScreen');
 const LinksScreen = lazyScreen(() => import('./LinksScreen'), 'LinksScreen');
 const PeopleScreen = lazyScreen(() => import('./PeopleScreen'), 'PeopleScreen');
 const CustomFieldsScreen = lazyScreen(() => import('./CustomFieldsScreen'), 'CustomFieldsScreen');
@@ -44,6 +49,9 @@ const TodosScreen = lazyScreen(() => import('./todos/TodosScreen'), 'TodosScreen
 export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task', element: <TaskScreen /> },
   { path: '/o/:org/t/:task/pulls', element: <GlancePullsScreen /> },
+  { path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> },
+  { path: '/o/:org/t/:task/ci', element: <CiRunsScreen /> },
+  { path: '/o/:org/t/:task/ci/checks', element: <CiChecksScreen /> },
   { path: '/o/:org/t/:task/links', element: <LinksScreen /> },
   { path: '/o/:org/t/:task/fields', element: <CustomFieldsScreen /> },
   { path: '/o/:org/t/:task/labels', element: <LabelsScreen /> },

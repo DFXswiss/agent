@@ -1,16 +1,18 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
-// and "Delete"), the API keys, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`), the ChatGPT
-// subscription (`ProgramSubscription.tsx`) and the mailbox of the automation. For an expired subscription token the one
-// control of the login reads "Log in again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once, `?renew=openai`
-// (`RENEW_OPENAI`) the ChatGPT one. All records are encrypted and opened in the browser
+// and "Delete"), the API keys, the Claude and the ChatGPT subscription (`ProgramSubscription.tsx`), both with the same
+// login (`ProgramLogin.tsx`: relay or mailbox automation), and the mailbox of the automation. A finished login closes
+// and names the address it connected. For an expired subscription token the one control of the login reads "Log in
+// again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once, `?renew=openai` (`RENEW_OPENAI`) the ChatGPT one.
+// All records are encrypted and opened in the browser
 // under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
 // section (WEB-09). While the hub has `org_kas` and `org_subscriptions` on, an active admin also finds the KAS login of each of its
 // organizations here, below the list (`OrgKas.tsx`, ADR-418 and ADR-1892 as amended on 2026-12-23).
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
-import { RENEW_OPENAI, RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
+import { RENEW_PARAM, renewProgram } from '../../../../core/subscriptions/subscriptions';
 import { loadCredentials } from '../../../../core/credentials/records';
+import type { Program } from '../../../../core/credentials/subscriptions';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { featureOn } from '../../../../core/work/features';
 import type { SettingsSection } from '../../../registries/settings-sections';
@@ -24,14 +26,20 @@ import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { ApiKey } from './ApiKey';
 import { CredentialList } from './CredentialList';
-import { BUTTON, PRIMARY } from './DevicePicker';
-import { LoginFlow } from './LoginFlow';
-import { loginLabel, loginState } from './loginState';
+import { BUTTON } from './DevicePicker';
+import { loginState } from './loginState';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { OrgKasLogins } from './OrgKas';
+import { ProgramLogin } from './ProgramLogin';
 import { ProgramSubscription } from './ProgramSubscription';
 import '../../../../core/i18n/lazy/credentials';
+
+/** A login finished here: the address the device named, if it did, and whether the records were read since. */
+interface Connected {
+  readonly email: string | null;
+  readonly read: boolean;
+}
 
 export function CredentialsSection() {
   const { app } = useAppEnv();
@@ -41,18 +49,23 @@ export function CredentialsSection() {
   // ADR-1027: the parts of the further programs' families (`openai`, `google`) only while the hub has `multi_agent` on
   const multiAgent = useStore((state) => featureOn(state.config.config, MULTI_AGENT), app.store);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [logging, setLogging] = useState(false);
-  const [connected, setConnected] = useState<{ readonly email: string | null } | null>(null);
+  const [connected, setConnected] = useState<Partial<Readonly<Record<Program, Connected>>>>({});
   const [refreshError, setRefreshError] = useState<string | null>(null);
   // the organizations' KAS logins are read again after the user moved its own one to an organization
   const [kasRound, setKasRound] = useState(0);
-  const load = useCallback(() => {
-    loadCredentials(app.tasks).then(
-      () => setLoadError(null),
-      (error: unknown) => setLoadError(requestErrorCode(error)),
-    );
-  }, [app]);
-  useEffect(load, [load]);
+  const load = useCallback(
+    (onRead?: () => void) => {
+      loadCredentials(app.tasks).then(
+        () => {
+          setLoadError(null);
+          onRead?.();
+        },
+        (error: unknown) => setLoadError(requestErrorCode(error)),
+      );
+    },
+    [app],
+  );
+  useEffect(() => load(), [load]);
   const reload = () => {
     setLoadError(null);
     load();
@@ -73,24 +86,24 @@ export function CredentialsSection() {
     );
   }, [app]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
-  // a link that asks for the login (`RENEW_PARAM`, the action of "My subscriptions" and the hub's notification): the
-  // login of this section opens at once (state derived during render, as `?login=` of "My subscriptions"); the mark is
-  // taken once and the section's anchor stays, so the page keeps the login in view
+  // a link that asks for a login (`RENEW_PARAM`, the action of "My subscriptions" and the hub's notification): that
+  // login opens at once (state derived during render, as `?login=` of "My subscriptions"); the mark is taken once and
+  // the section's anchor stays, so the page keeps the login in view
   const location = useLocation();
   const navigate = useNavigate();
   const wanted = new URLSearchParams(location.search).get(RENEW_PARAM);
   const [taken, setTaken] = useState<string | null>(null);
-  // whether a link asks for the login of the ChatGPT subscription (`RENEW_OPENAI`): kept while the section has nothing
-  // to show it in (a failed load), cleared once that login answered it, so a later load opens nothing again
-  const [asked, setAsked] = useState(false);
-  const answered = useCallback(() => setAsked(false), []);
+  // the login a link asks for: kept while the section has nothing to show it in (a failed load), cleared once that login
+  // answered it, so a later load opens nothing again
+  const [asked, setAsked] = useState<Program | null>(null);
+  // a login that opens ends what the page said of the one before
+  const opened = useCallback((program: Program) => {
+    setAsked((current) => (current === program ? null : current));
+    setConnected((current) => ({ ...current, [program]: undefined }));
+  }, []);
   if (wanted !== taken) {
     setTaken(wanted);
-    if (wanted === RENEW_OPENAI) setAsked(true);
-    else if (wanted !== null) {
-      setConnected(null);
-      setLogging(true);
-    }
+    if (wanted !== null) setAsked(renewProgram(wanted));
   }
   useEffect(() => {
     if (wanted === null) return;
@@ -101,11 +114,16 @@ export function CredentialsSection() {
   // one clock of the section, shared with the list, at the pace of every shown time (`CLOCK_MS` of `TimeLabel`): a
   // token that ends while the page is open shows as ended
   const now = useNow(true, CLOCK_MS);
+  // the address a device does not name is the one of the record it stored, known once the records are read again
   const done = useCallback(
-    (email: string | null) => {
-      setLogging(false);
-      setConnected({ email });
-      load();
+    (program: Program, email: string | null) => {
+      setConnected((current) => ({ ...current, [program]: { email, read: false } }));
+      load(() =>
+        setConnected((current) => {
+          const known = current[program];
+          return known === undefined ? current : { ...current, [program]: { ...known, read: true } };
+        }),
+      );
     },
     [load],
   );
@@ -123,8 +141,23 @@ export function CredentialsSection() {
   if (entries === null) return <p data-testid="credentials.loading">{t('credentials.loading')}</p>;
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
   // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
-  const login = loginState(entries, 'claude_subscription', now);
-  const program = loginState(entries, 'openai_subscription', now);
+  const claude = loginState(entries, 'claude_subscription', now);
+  const openai = loginState(entries, 'openai_subscription', now);
+  // its device signs in with the mailbox its own record holds, else with the general one
+  const login = (program: Program, state: typeof claude) => {
+    const known = connected[program];
+    return (
+      <ProgramLogin
+        program={program}
+        login={state}
+        automatic={stored('mailbox') || state.mailbox}
+        connected={known && (known.email ?? (known.read ? state.email : null))}
+        asked={asked === program}
+        onOpened={opened}
+        onDone={done}
+      />
+    );
+  };
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -145,30 +178,7 @@ export function CredentialsSection() {
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <div className="flex flex-col gap-2" data-testid="claude">
         <h3 className="font-semibold">{t('credentials.claude.title')}</h3>
-        {connected !== null && (
-          <p role="status" data-testid="claude.connected">
-            {connected.email === null
-              ? t('credentials.claude.connected')
-              : t('credentials.claude.connected-as', { email: connected.email })}
-          </p>
-        )}
-        {!logging && (
-          <button
-            type="button"
-            className={PRIMARY}
-            onClick={() => {
-              setConnected(null);
-              setLogging(true);
-            }}
-            data-testid="claude.connect"
-            data-renew={login.ended}
-          >
-            {t(loginLabel(login))}
-          </button>
-        )}
-        {logging && (
-          <LoginFlow program="claude" automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />
-        )}
+        {login('claude', claude)}
       </div>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
       {multiAgent && (
@@ -176,15 +186,9 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription
-            stored={program.stored}
-            ended={program.ended}
-            // it may run by itself also with the mailbox its own record holds
-            automatic={stored('mailbox') || program.mailbox}
-            onSaved={load}
-            asked={asked}
-            onAsked={answered}
-          />
+          <ProgramSubscription stored={openai.stored} onSaved={load}>
+            {login('openai', openai)}
+          </ProgramSubscription>
         </>
       )}
       {multiAgent && <ModelAccess />}

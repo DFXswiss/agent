@@ -61,7 +61,33 @@ export class IdentityHub {
       t.client.calls.push({ method, target, body: options.body });
       return this.handle(method, decodeURIComponent(match[1]!), options.body as Record<string, unknown>);
     };
-    t.client.on('GET /v1/me/github-identities', () => this.list());
+    t.client.on('GET /v1/me/github-identities', (_body, target) => this.answer(target));
+  }
+
+  /** The list, or with a query the page of it that `agent_hub.github.listing` answers: of one owner, its primary record
+   *  or default first, no `choices`; `before` is the place in the list. */
+  answer(target: string) {
+    if (!target.includes('?')) return this.list();
+    const query = new URLSearchParams(target.slice(target.indexOf('?')));
+    const { identities, defaults, enablement } = this.list();
+    const chosen = (defaults as { scope: string; identity_id: string }[])
+      .filter((item) => item.scope === 'org')
+      .map((item) => item.identity_id);
+    const first = (item: { id: string; primary: boolean }) => Number(item.primary || chosen.includes(item.id));
+    const owned = identities
+      .filter((item) => item.owner_id === query.get('owner'))
+      .sort((one, other) => first(other) - first(one));
+    const start = Number(query.get('before') ?? 0);
+    const end = start + Number(query.get('limit'));
+    const page = owned.slice(start, end);
+    const named = (item: unknown) => page.some((row) => row.id === (item as { identity_id: string }).identity_id);
+    return {
+      identities: page,
+      defaults: defaults.filter(named),
+      ...(enablement !== undefined && { enablement: enablement.filter(named) }),
+      next_before: end < owned.length ? String(end) : null,
+      total: owned.length,
+    };
   }
 
   list() {

@@ -20,6 +20,7 @@ import pytest
 
 from agent_hub.ghmirror import owners
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.ghmirror.test_timing import _uses
 from tests.platform.hub.quiet import quiet
 
 BOUND = 0.100
@@ -43,11 +44,6 @@ def _seed(owner: psycopg.Connection[Any], mappings: int) -> None:
         (owners_open, ORG, USER, NOW, owners_open, USER, owners_open, NOW, mappings),
     )  # each owner's first row open, its other rows ended
     owner.execute("ANALYZE hub.gh_owner_map")
-
-
-def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
-    rows = connection.execute("EXPLAIN " + statement, params).fetchall()
-    return " ".join(str(row[0]) for row in rows)
 
 
 def _each_call(label: str, call: Any) -> None:
@@ -82,21 +78,19 @@ def _plans(connection: psycopg.Connection[Any]) -> None:
     """Every statement of the mapping reads its row by the index of the open rows or by the primary key."""
     open_row = connection.execute(owners.OPEN.replace(" FOR UPDATE", ""), (KNOWN,)).fetchone()
     assert open_row is not None
-    assert "gh_owner_map_open" in _plan(connection, owners.OPEN, (KNOWN,))
-    assert "gh_owner_map_open" in _plan(connection, owners.INSERT, (UUID(int=1), "new-owner", ORG, USER, NOW))
+    _uses(connection, owners.OPEN, (KNOWN,), "gh_owner_map_open")
+    _uses(connection, owners.INSERT, (UUID(int=1), "new-owner", ORG, USER, NOW), "gh_owner_map_open")
     for statement in (owners.CONFIRM, owners.END):
-        assert "gh_owner_map_pkey" in _plan(connection, statement, (USER, NOW, open_row[0]))
+        _uses(connection, statement, (USER, NOW, open_row[0]), "gh_owner_map_pkey")
     assert set(owners.STATEMENTS) == {owners.OPEN, owners.INSERT, owners.CONFIRM, owners.END}
 
 
 def test_every_statement_of_the_owner_mapping_reads_its_row_by_its_index(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
-    """The plan of every statement of the owner mapping names its index, and a confirmation and an end update exactly
-    the row they name. Sequential scans are switched off, so the small table is read whole only where no index serves
-    the statement."""
+    """The plan of every statement of the owner mapping names its index and enters it by its first column, and a
+    confirmation and an end update exactly the row they name."""
     _seed(owner, SMALL)
-    writer.execute("SET enable_seqscan = off")
     _plans(writer)
     confirmed, ended = _open_ids(writer, 1)[:2]
     with writer.transaction(force_rollback=True):

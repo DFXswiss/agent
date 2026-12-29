@@ -137,6 +137,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-2925
     "pull.note": ({"repo", "number", "class", "text"}, {"head_sha"}),
     "pull.note_list": ({"repo", "number"}, {"before"}),
+    # ADR-889, addendum of 2026-12-29
+    "ci.rerun": ({"repo", "number", "head_sha", "checks"}, set()),
 }
 MANDATORY = [
     "You are a session of agent.dfx.swiss and work on exactly one task of one workgroup.",

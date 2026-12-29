@@ -79,6 +79,8 @@ every capture failed (`runner.ci capture_failed`).
    runs the check and to the task its pull request belongs to, the same trust the hub gives the check's log and its
    billing.
    A person never writes the kind.
+   Amended on 2026-12-29: a session the hub moved off its device (`device_failed`, `runner_not_updated`) still counts as running there for this kind (`LATE_KINDS`).
+   The session only bears the checks, it does not write them: a repository's fixed session stood still from 2026-12-15 on, and the hub refused every check of its release pull requests (`author_not_writer`) while the commit statuses went on linking to the empty page.
    Reused: E7's `session_device` for "runs on the author device".
    Not reused:
    `agent_hub.contexts.store.own_session`, whose job is to resolve the session of a device's own HTTP route under that

@@ -31,6 +31,8 @@ export const LIST_IDS = [
   'members.invites',
   'devices',
   'devices.invites',
+  // every company GitHub account of an organization
+  'github.company',
   // the VMs of the workgroups of the user on one device with their sessions and work VMs, the page of the device
   'devices.vms',
   'workgroups',
@@ -59,6 +61,8 @@ export const LIST_IDS = [
   'open-pulls.every.release',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
+  // the organizations one platform device serves, the list page of its page
+  'platform.fleet.orgs',
   // the list pages of the billing of an organization (12-billing.md section 9)
   'billing.credits',
   'billing.days',
@@ -71,6 +75,8 @@ export const LIST_IDS = [
   'settings.agents',
   'settings.passkeys',
   'settings.confirmations',
+  // every GitHub account of the user, the list page of the section "GitHub"
+  'settings.github',
   // every mailbox of the user, the workgroups one of them is released to, and every push device of the account, the
   // list pages of the cards "Mailboxes" and "Push notifications"
   'settings.mailboxes',
@@ -159,6 +165,8 @@ export const LIST_IDS = [
   'task.labels',
   // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
   'task.ci',
+  // the checks of one of these runs
+  'task.ci.checks',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

@@ -27,6 +27,7 @@ import {
   PlatformFleetAllScreen,
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
+  PlatformFleetOrgsScreen,
   PlatformFleetVmsScreen,
   POLL_MS,
   VM_FIRST,
@@ -72,6 +73,7 @@ const at = [
   { path: '/platform/fleet/all', element: <PlatformFleetAllScreen /> },
   { path: '/platform/fleet/:device', element: <PlatformFleetDeviceScreen /> },
   { path: '/platform/fleet/:device/vms', element: <PlatformFleetVmsScreen /> },
+  { path: '/platform/fleet/:device/orgs', element: <PlatformFleetOrgsScreen /> },
 ];
 
 const GIB = 2 ** 30;
@@ -1197,6 +1199,9 @@ describe('platform overview: the free capacity of the platform', () => {
     expect(free.compareDocumentPosition(tile('offline'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     // on a phone the count stands beside the figure and the bar below both in the full width (the height C2)
     expect(bar).toHaveClass('order-last', 'w-full', 'md:order-none', 'md:w-60');
+    // the line names the number of devices, so the first tile does not name it again (the height C2)
+    expect(tile('offline')).toHaveTextContent(/^Offline1$/);
+    expect(screen.queryByTestId('platform-fleet.tile.offline.hint')).toBeNull();
     // the (i) of the card's heading names what decides, that the state alone makes a device usable - not its failed
     // starts - and the measurements behind the figure
     expect(screen.getByTestId('platform-fleet.tiles.head')).toContainElement(screen.getByTestId(`${FREE}.info`));
@@ -1239,16 +1244,20 @@ describe('platform overview: the free capacity of the platform', () => {
     ] as const) {
       const head = await page({ free, summary });
       expect(within(head).getByTestId(`${FREE}.none`)).toHaveTextContent(
-        /^There is no measurement of the free capacity right now\.$/,
+        /^No measurement of the free capacity right now\.$/,
       );
       expect(within(head).queryByTestId(`${FREE}.pct`)).toBeNull();
       expect(within(head).queryByTestId(`${FREE}.pct.bar`)).toBeNull();
       expect(head).not.toHaveTextContent('%');
       expect(within(head).queryByTestId(`${FREE}.usable`)?.textContent ?? null).toBe(usable);
+      // the number of devices stands once on the card: in that line, else below the first state
+      expect(screen.queryByTestId('platform-fleet.tile.offline.hint')?.textContent ?? null).toBe(
+        usable === null ? 'of 2 devices' : null,
+      );
       expect(measured().line).toBeNull();
     }
     const german = await page({ free: null }, 'de');
-    expect(german).toHaveTextContent('Zurzeit liegt keine Messung der freien Kapazität vor.');
+    expect(german).toHaveTextContent('Zurzeit keine Messung der freien Kapazität.');
   });
 });
 
@@ -1306,7 +1315,10 @@ describe('platform overview: one device', () => {
       within(orgs[2]!).getByRole('button', { name: 'Copy the ID of an organization without a readable name' }),
     ).toBeInTheDocument();
     // the hub cut the orgs this device serves: the list says so
-    expect(within(studio).getByTestId('platform-fleet.device.orgs-truncated')).toHaveTextContent('and more');
+    expect(within(studio).getByTestId('platform-fleet.device.orgs-list.show-all')).toHaveAttribute(
+      'href',
+      `/platform/fleet/${DEVICE}/orgs`,
+    );
     // the hub cut neither its VMs nor the descriptions of the organizations: no note
     expect(screen.queryByTestId('platform-fleet.vms-truncated')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.orgs-truncated')).toBeNull();
@@ -1697,6 +1709,9 @@ describe('platform overview: one device', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search VMs' })).toBeNull();
     const search = screen.getByTestId('platform-fleet.vms.search-all');
     expect(search).toHaveTextContent('Search VMs');
+    // on the line of the filter, not on one of its own (the height C2)
+    expect(search.parentElement).toBe(screen.getByTestId('platform-fleet.vms.tools'));
+    expect(search.previousElementSibling).toBe(screen.getByTestId('platform-fleet.vms.filter'));
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms`);
     fireEvent.change(state, { target: { value: 'running' } });
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms?state=running`);
@@ -1798,6 +1813,66 @@ describe('platform overview: one device', () => {
     expect(address(router)).toContain('group=agent');
   });
 
+  it('shows the core limit of a VM the page of its device does not list', async () => {
+    const w = await adminWorld();
+    const assignment = { role: 'task', image: 0, activity: 'idle', reported_at: new Date().toISOString(), ci: null };
+    w.client.on(GET, () => ({
+      part: 'vms',
+      vms: [vmJson('wvm-c1000011', { kind: 'work', group: 'work', session_id: OWNER, task_id: OWNER, assignment })],
+      orgs: [],
+      images: ['work-2026.12.20'],
+      ci_pulls: [],
+      assignment_cap: { cpus_max: 1, roles: ['browser', 'session', 'task'] },
+      next_before: null,
+      total: 1,
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}/vms?group=work`);
+    openValues(await screen.findByTestId('platform-fleet.vm'));
+    expect(screen.getByTestId('platform-fleet.vm.cpus-max')).toHaveTextContent(/1$/);
+  });
+
+  it('shows ten organizations of a device and leads to the page of all, read page by page', async () => {
+    const w = await adminWorld();
+    const id = (index: number) => `01930001-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
+    const org = (index: number) => ({ org_id: index === 0 ? w.org : id(index), private: false, owner_id: null });
+    const all = Array.from({ length: 12 }, (_, index) => org(index));
+    w.client.on(GET, (_body, target) => {
+      const query = new URL(`https://hub.invalid${target}`).searchParams;
+      if (query.get('part') !== 'orgs')
+        return {
+          devices: [
+            deviceJson({
+              org_ids: all.slice(0, 10).map((item) => item.org_id),
+              org_ids_truncated: true,
+              orgs_total: 12,
+            }),
+          ],
+          vms: [],
+          orgs: all.slice(0, 10),
+          summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+        };
+      const page = { part: 'orgs', total: 12 };
+      return query.has('before')
+        ? { ...page, orgs: all.slice(10), next_before: null }
+        : { ...page, orgs: all.slice(0, 10), next_before: 'next' };
+    });
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await screen.findByTestId('platform-fleet.device.values.toggle');
+    openDeviceValues();
+    const orgs = within(screen.getByTestId('platform-fleet.device.orgs'));
+    expect(orgs.getAllByTestId('platform-fleet.org')).toHaveLength(10);
+    const link = orgs.getByTestId('platform-fleet.device.orgs-list.show-all');
+    expect(link).toHaveTextContent('Show all 12');
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(10));
+    readOn('platform-fleet.orgs.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(12));
+    // the search matches the name this admin reads
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search organizations' }), { target: { value: 'dfx' } });
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.org-row')).toHaveLength(1));
+    expect(screen.getByTestId('platform-fleet.orgs.all.back')).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
+  });
+
   it('says that a device has no such VM, and names a failed read of them with its code on request', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => ({ part: 'vms', vms: [], orgs: [], images: [], ci_pulls: [], next_before: null, total: 0 }));
@@ -1809,8 +1884,21 @@ describe('platform overview: one device', () => {
       throw new HubError('unavailable', 503);
     });
     mount(failing, at, `/platform/fleet/${DEVICE}/vms`);
-    expect(await screen.findByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(await screen.findByTestId('platform-fleet.vms.failed')).toHaveTextContent('could not be read');
     expect(screen.queryByTestId('platform-fleet.vms.none')).toBeNull();
+    // the read can be tried again in place
+    failing.client.on(GET, () => ({
+      part: 'vms',
+      vms: [vmJson('vm-00000001', { org_id: null, wg_id: null })],
+      orgs: [],
+      images: [],
+      ci_pulls: [],
+      next_before: null,
+      total: 1,
+    }));
+    fireEvent.click(screen.getByTestId('platform-fleet.vms.reload'));
+    expect(await screen.findByTestId('platform-fleet.vm')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.vms.failed')).toBeNull();
   });
 
   it('shows a device the admin cannot name, owned by a private organization, never seen and without values', async () => {
@@ -1895,11 +1983,9 @@ describe('platform overview: one device', () => {
     });
     const cpu = () => within(device).getByTestId('platform-fleet.device.cpu');
     expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
-      /^83% of the whole device freefrom its capacity measurement, .+$/,
+      /^83% of the whole device freecapacity measured .+$/,
     );
-    expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load.at')).toHaveTextContent(
-      /^from its capacity measurement, .+$/,
-    );
+    expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load.at')).toHaveTextContent(/^capacity measured .+$/);
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the free disk of the same sample below the disk
     const disk = within(device).getByTestId('platform-fleet.device.disk');
@@ -1912,9 +1998,7 @@ describe('platform overview: one device', () => {
     expect(within(device).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
     // a load measurement that is no longer fresh: greyed with "(last report)"
     device = await page({ latest: noCpu(now), cpu_share: null, load: load(old, false) });
-    expect(cpu()).toHaveTextContent(
-      /^CPU83% of the whole device freefrom its capacity measurement, .+\(last report\)$/,
-    );
+    expect(cpu()).toHaveTextContent(/^CPU83% of the whole device freecapacity measured .+\(last report\)$/);
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
     // of an offline device as well, though the measurement was fresh
     device = await page({
@@ -1938,7 +2022,7 @@ describe('platform overview: one device', () => {
       'de',
     );
     expect(within(device).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
-      /^83\s?% des ganzen Geräts freiaus seiner Kapazitätsmessung, .+$/,
+      /^83\s?% des ganzen Geräts freiKapazität gemessen .+$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei \(90\s?%\)$/);
     expect(within(device).getByTestId('platform-fleet.device.reachable')).toHaveTextContent(

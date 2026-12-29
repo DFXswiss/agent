@@ -23,6 +23,8 @@ A request without the new parameters gets exactly the answer of before.
   A body only this client cannot open is unknown to the hub, so its row keeps the place of its kept state.
 - `kept` and `auto` compare with the value the row shows (`watch.state`, `untold`, `auto_merge.state`).
 - `counts`, `stale_people` and `open_people` keep counting every open link of the `person` and `age`, whatever `kept`, `auto` and `sort`: they are the figures the filters are chosen from.
+- Since #3868 the list of the open obligations (`state=obligation` without `task`) takes `sort` as well, `newest` or `oldest`; `need`, `kept`, `auto` and `people` stay `400 request_invalid` there.
+  The statement of its rows orders by the stored time of the link, so the web client no longer reads every page to order them itself (KONZEPT E-101).
 - A cursor names its order; with another order it is `400 request_invalid` at `/cursor`.
 - Every page reads the links as the hub knows them at that moment.
   In the order `need` a link whose state changes between two pages can be in both or in none of them; a client keeps one row per link.
@@ -51,7 +53,7 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 ## Fixtures
 
-- `api/workgroup-pr-links.request/valid/list-page.json`, `preview.json`, `all-with-total.json`.
+- `api/workgroup-pr-links.request/valid/list-page.json`, `preview.json`, `all-with-total.json`, `obligations-oldest.json`.
 - `api/workgroup-pr-links.request/invalid/sort-unknown.json`, `kept-unknown.json`, `auto-merged.json`, `total-false.json`, `people-above-fifty.json`.
 - `api/workgroup-pr-links.response/valid/preview.json`, `total-above-the-bound.json`.
 - `api/workgroup-pr-links.response/invalid/total-negative.json`, `people-total-without-people.json`.

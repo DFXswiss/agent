@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-release-branches-put.request.json",
+  "title": "PUT /v1/orgs/{org}/release-branches request",
+  "description": "Set the organization's release branches (ADR-3800, amendment of 2026-12-29; org:admin, never a session: 403 mode_needs_instruction): the whole list, stored in lower case and by name. 400 params_invalid at the entry of a name that stands there twice in any case, and at /branches when the names joined by commas are longer than 256 characters; an unchanged list writes nothing. An empty list leaves only the branches whose name holds a word of the hard deny.",
+  "type": "object",
+  "properties": {
+    "branches": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._/-]{1,100}$"
+      }
+    }
+  },
+  "required": [
+    "branches"
+  ],
+  "additionalProperties": false
+}

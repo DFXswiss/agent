@@ -400,6 +400,7 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
 subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
 renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time
+  claim_id:uuid
 quota_unopened: metrics | credential_id:uuid device_id:uuid version:number failed_at:time
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
@@ -637,7 +638,7 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
-  state:code reason:code created_at:time ended_at:time device_id:uuid
+  state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
@@ -650,7 +651,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
-  repair_ignores:flag
+  repair_ignores:flag verified_rows:flag database_notice:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
   state:code base:clear head:clear head_sha:code merged_by:clear created_at:time updated_at:time merged_at:time
   closed_at:time review_decision:code mergeable:code mergeable_head_sha:code mergeable_base_sha:code
@@ -818,6 +819,12 @@ github_hub_word: metrics | identity:code resource:code rate_limit:number remaini
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
 github_quota_identity: metrics | resource:code identity:code last_hour:time
+github_quota_order: metrics | resource:code generation:number digest:bytes kept_at:time confirmed_at:time
+  replaced_at:time
+github_quota_page: metrics | resource:code generation:number range_id:code sort:code page:number identities:codes
+github_quota_phase: metrics | resource:code state:code ends_at:time
+github_quota_row: metrics | resource:code identity:code app:code account:code rate_limit:number remaining:number
+  free_percent:number reset_at:time
 github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time rate_limit:number
   remaining:number free_percent:number usable:number live:number
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
@@ -932,6 +939,8 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
   removed_passkeys:number agents:number inactive_agents:number sessions:number org_devices:number
   platform_devices:number run_at:time run_after:uuid run_counts:json
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
+org_merge_owner: corepulls | org_id:uuid person_id:uuid set_by:uuid set_at:time ended_at:time
+org_release_branches: logs | org_id:uuid branches:codes set_by:uuid set_at:time
 org_rotation_record: credentials | org_id:uuid user_id:uuid rotation_id:uuid credential_id:uuid kind:code
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes author_key:bytes created_at:time
 org_task_handling: tasks | org_id:uuid orchestrator_model:word executor_model:word session_model:word
@@ -1005,8 +1014,13 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time state:code
-github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time
+  outcome_at:time failed_only:flag state:code
+person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
+  account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
+  word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
+  ruled:codes
+github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
+  proof_account:number proof_record:uuid proof_sig:bytes
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
@@ -1053,10 +1067,13 @@ session_figure: metrics | session_id:uuid wg_id:uuid task_id:uuid started_at:tim
 session_figure_delta: metrics | id:number session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number charged_micro_usd:number ended_ms:number
   operations:number failed_operations:number
+task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
+  memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
-  fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time
+  fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time act:json
+  envelope:json
 subscription_address: credentials | id:number record_id:uuid org_id:uuid epoch:number sealed:code@ciphertext
   reason:code author_id:uuid written_at:time record_version:number
 subscription_address_head: credentials | record_id:uuid org_id:uuid history_id:number epoch:number
@@ -1134,6 +1151,9 @@ work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
+workflow_run_outside: corepulls | id:uuid org_id:uuid repo:code workflow:code branch:clear head_sha:code run_id:number
+  run_attempt:number failed_only:flag actor_id:uuid agent_id:uuid idempotency_key:code state:code reason:code
+  created_at:time claimed_at:time ended_at:time
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number
   head_sha:code heavy:flag run_id:number run_attempt:number failed_only:flag made_run_id:number actor_id:uuid
   agent_id:uuid lead_agent:uuid lead_name:code idempotency_key:code state:code reason:code created_at:time

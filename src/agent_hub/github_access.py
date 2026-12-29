@@ -21,6 +21,8 @@ this module, with the organization it acts for.
   repository its installation reaches, so the state of a pull request the organization's own links name is read in
   any repository the installation reaches (`Scope.reaches`, `linked_client_for`), with the same token of exactly the
   reads; that client serves only that read, and every other path keeps the scope above.
+- **The re-run an admin asks for** (ADR-3800): the one write outside the listed scope without a switch, in any
+  repository the installation reaches (`Scope.reachable`, `agent_hub.workflowruns.outside`).
 - **The organization of every call**: `Scope.permits(org_id, repo)` holds only for the installation's organization;
   every path checks the organization it acts for (the reader's row, the build rule's task, the coordinator's task,
   the merge request) before it calls, and the scoped client (`client_of`, `GitHubApp(scope=...)`) refuses a
@@ -297,6 +299,14 @@ class Seen:
             return True
         return False if self.decides(repo) else None
 
+    def reachable(self, org_id: Any, repo: str) -> bool | None:
+        """Whether the installation of organization `org_id` reaches `repo`, listed or not, or None while this answer
+        does not decide on `repo` (`decides`). Only the re-run an admin of the organization asked for takes it
+        (`agent_hub.workflowruns.outside`, ADR-3800); it widens neither `covers` nor `permits`."""
+        if str(org_id) == self.org_id and self.reaches(repo):
+            return True
+        return False if self.decides(repo) else None
+
     def lists(self, org_id: Any, repo: str | None) -> bool:
         """`Scope.lists`."""
         return repo is not None and str(org_id) == self.org_id and repo.lower() in self.listed
@@ -438,6 +448,10 @@ class Scope:
         """`permits`, or None while GitHub's answer does not decide on `repo`, both of one answer (`Seen`)."""
         return self.seen().permission(org_id, repo)
 
+    def reachable(self, org_id: Any, repo: str) -> bool | None:
+        """`Seen.reachable` of the scope at this moment."""
+        return self.seen().reachable(org_id, repo)
+
     @property
     def repos(self) -> frozenset[str]:
         return self._listed & self._answer.installed
@@ -456,9 +470,10 @@ class Scope:
     def reaches(self, repo: str) -> bool:
         """Whether the installation reaches `repo` (`owner/name`, any case) as GitHub last reported it, listed or not:
         only the hub's read and Ready of the pull requests outside the core repositories take it
-        (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), and the read of linked pull requests
-        (ADR-1316 D-2, `linked_client_for`), which reads only their state; it widens neither `covers` nor
-        `permits`, and the provider still refuses a repository outside the installation's account."""
+        (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), the read of linked pull requests
+        (ADR-1316 D-2, `linked_client_for`), which reads only their state, the read of a pull request a person named
+        for an act of their own (`agent_hub.personacts.jobs`, ADR-3819), and `reachable` (ADR-3800); it widens neither
+        `covers` nor `permits`, and the provider still refuses a repository outside the installation's account."""
         return self.seen().reaches(repo)
 
     def permits(self, org_id: Any, repo: str | None) -> bool:
@@ -822,7 +837,8 @@ def client_for(config: Any, *, outside: bool = False, parallel: bool = False) ->
     None until the key arrived from the secrets socket, so the caller asks again at its next pass; else the reader App
     of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
     each job checks the organization it acts for with `Scope.permits` before it calls. With `outside` (only the read of
-    the pull requests outside the core repositories, `agent_hub.records.outside_read`) the client is bound to what the
+    the pull requests outside the core repositories, `agent_hub.records.outside_read`, and of those a person named for
+    an act of their own, `agent_hub.personacts.outside`) the client is bound to what the
     installation reaches (`Scope.reaches`) instead of the listed scope, with the same read permissions. With `parallel`
     (only the job `pulls.ready`) its requests run beside each other whichever App it reads with
     (`dfx_app.reader_app`, "parallel")."""

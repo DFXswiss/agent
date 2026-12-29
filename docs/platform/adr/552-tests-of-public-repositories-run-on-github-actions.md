@@ -218,6 +218,7 @@ removed it until the pin moved); its pull requests need no author report, and th
   branch or head commit is the pull request's (so also an earlier run of that branch), each compared only when both
   sides name one - checked against the pull request at GitHub, never against the run's own list of pull requests -
   and is `rights_denied` otherwise or while the run still runs.
+  [ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md) amends this: outside the repositories the hub coordinates a session re-runs a run of any branch of the repository itself that is no release, and the hub decides it.
   Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
   logs, read and write for a re-run), an OAuth connection (scope `repo`) has both.
   The session rules and the refusal

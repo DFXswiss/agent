@@ -18,6 +18,7 @@ const SecurityActivityScreen = lazyScreen(
   () => import('../../settings/sections/agents/SecurityActivityScreen'),
   'SecurityActivityScreen',
 );
+const AccountsScreen = lazyScreen(() => import('../../settings/sections/github/AccountsScreen'), 'AccountsScreen');
 const MailboxesScreen = lazyScreen(
   () => import('../../settings/sections/mailboxes/MailboxesScreen'),
   'MailboxesScreen',
@@ -54,6 +55,7 @@ export const routes: RouteObject[] = [
   { path: '/settings/preferences', element: <PreferencesPage /> },
   { path: '/settings/preferences/push', element: <PushDevicesScreen /> },
   { path: '/settings/connections', element: <ConnectionsPage /> },
+  { path: '/settings/connections/github', element: <AccountsScreen /> },
   { path: '/settings/connections/mailboxes', element: <MailboxesScreen /> },
   { path: '/settings/connections/mailboxes/workgroups', element: <MailboxWorkgroupsScreen /> },
   { path: '/settings/connections/vault', element: <VaultRoute /> },

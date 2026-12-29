@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -15,10 +16,11 @@ import pytest
 import yaml
 
 from agent_hub.automerge import heavyrows, heldchecks, hubfacts
-from agent_hub.automerge.conditions import Conditions, ready_wanted
+from agent_hub.automerge.conditions import Conditions, first_missing, ready_wanted
 from agent_hub.automerge.rules import checks, gate
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import machine, store
+from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform import dispatch_status
@@ -40,7 +42,7 @@ from tests.platform.hub.coordinator import test_machine as machines
 __all__ = ["rules"]
 
 ROOT = Path(__file__).resolve().parents[4]
-PATH, JOB = heavyrows.WORKFLOWS["dfxswiss/agent"]
+PATH, JOB = heavyrows.WORKFLOW, heavyrows.JOB
 CHECK = ".github/workflows/check.yml"
 RUNS, LIGHT = f"/repos/{REPO}/actions/runs", f"/repos/{REPO}/commits/{HEAD}/check-runs"
 STATUSES = f"/repos/{REPO}/commits/{HEAD}/status"
@@ -61,8 +63,9 @@ def attempt(ident: int, started: str | None = START, **more: Any) -> dict[str, A
 
 @pytest.fixture
 def owing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The repository of the tests has the check, in the workflow its lifecycle requires."""
-    monkeypatch.setitem(cast(Any, heavyrows.WORKFLOWS), REPO.lower(), (CHECK, JOB))
+    """The check stands in the workflow the lifecycle of the tests requires, and GitHub's two lists differ as they do:
+    `read.answers["late"]` holds the IDs only the second list has, `read.answers["lost"]` those it lacks."""
+    monkeypatch.setattr(heavyrows, "WORKFLOW", CHECK)
     items = Answers.items
 
     async def listed(self: Answers, path: str, *, params: Any = None, **more: Any) -> Any:
@@ -71,8 +74,18 @@ def owing(monkeypatch: pytest.MonkeyPatch) -> None:
         if path != LIGHT:
             return found
         if params and params.get("filter") == "all":
-            return [run for run in found if run["name"] == params["check_name"] and run["status"] == params["status"]]
-        newest = {(run["name"], run["check_suite"]["id"]): run for run in sorted(found, key=lambda run: int(run["id"]))}
+            lost = self.answers.get("lost", ())
+            listed = [run for run in found if not isinstance(run, dict) or run["name"] == params["check_name"]]
+            return [
+                run
+                for run in listed
+                if not isinstance(run, dict) or (run["status"] == params["status"] and run["id"] not in lost)
+            ]
+        early = [run for run in found if isinstance(run, dict) and run["id"] not in self.answers.get("late", ())]
+        newest = {
+            (run["name"], (run["check_suite"] or {}).get("id")): run
+            for run in sorted(early, key=lambda run: int(run["id"]))
+        }
         return list(newest.values())
 
     monkeypatch.setattr(Answers, "items", listed)
@@ -84,12 +97,14 @@ def judged(notes: Any, *, conclusion: str = "success", status: str = "completed"
     old, last = attempt(21, conclusion="failure"), attempt(22, LATER, conclusion=conclusion, status=status)
     read.answers[LIGHT] = {"check_runs": [run_("check"), last, old]}
     read.answers[NOTES] = notes
-    read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = [note("warning")]
+    read.answers[f"/repos/{REPO}/check-runs/21/annotations"] = [note("failure")]
     return read
 
 
-def built(read: Answers, *, triage: bool = False) -> dict[str, Any]:
-    return asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=triage)).facts
+def built(read: Answers, *, triage: bool = False, asked: bool = True) -> dict[str, Any]:
+    """The facts of the head in a repository whose setting asks for the verdict, or with `asked` false does not."""
+    build = hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=triage, verified_rows=asked)
+    return asyncio.run(build).facts
 
 
 def rows(read: Answers) -> str | None:
@@ -99,7 +114,7 @@ def rows(read: Answers) -> str | None:
         listed = await hubfacts.check_lists(read, REPO, HEAD)
         runs = await hubfacts.workflow_runs(read, REPO, HEAD, NUMBER)
         found = read.pulls[0]
-        return await heavyrows.state(read, REPO, found, HEAD, head_runs=listed and listed[0], runs=runs)
+        return await heavyrows.state(read, REPO, found, HEAD, asked=True, head_runs=listed and listed[0], runs=runs)
 
     return asyncio.run(asked())
 
@@ -118,9 +133,10 @@ def test_the_job_and_the_title_are_those_of_the_workflow() -> None:
     ("notes", "found"),
     [
         ([note("notice"), note("warning", "response times check")], "success"),
-        ([note("warning")], "failure"),
-        ([note("failure")], "failure"),  # `::error`: the script could not judge
-        ([note("notice"), note("warning")], "failure"),
+        ([note("warning")], "open"),  # a run has no row yet: no result, neither red nor green
+        ([note("failure")], "failure"),  # `::error`: a run failed, or the script could not judge
+        ([note("notice"), note("warning")], "open"),
+        ([note("warning"), note("failure")], "failure"),
         ([], "pending"),
         ([note("notice", "another")], "pending"),
         (["no annotation"], "pending"),
@@ -142,9 +158,14 @@ def test_only_a_job_of_the_light_workflow_at_the_head_counts() -> None:
     foreign.answers[LIGHT] = {"check_runs": [run_(JOB, suite=77, ident=22), run_(JOB, suite=None, ident=23)]}
     assert rows(foreign) == "pending"
     assert rows(world()) == "pending"
-    unread = heavyrows.state(world(), REPO, pull(), HEAD, head_runs=None, runs=[])
-    assert asyncio.run(unread) == "pending"
-    assert asyncio.run(heavyrows.state(world(), REPO, pull(), HEAD, head_runs=[], runs=None)) == "pending"
+    unread: list[dict[str, Any]] = [
+        {"head_runs": None, "runs": []},
+        {"head_runs": [], "runs": None},
+        {"head_runs": [], "runs": []},
+    ]
+    for lists in unread:
+        state = heavyrows.state(world(), REPO, pull(), HEAD, asked=True, **lists)
+        assert asyncio.run(state) == "pending", lists
 
 
 @pytest.mark.usefixtures("owing")
@@ -178,7 +199,8 @@ def rerun(*earlier: dict[str, Any], notes: Any, newest: dict[str, Any] | None = 
     ("notes", "found"),
     [
         ([note("notice")], "success"),
-        ([note("warning")], "failure"),
+        ([note("failure")], "failure"),
+        ([note("warning")], "open"),
         ([], "success"),  # a copy of a copy: the original is one attempt further back
         (GitHubAppError("unavailable", 502), "pending"),
     ],
@@ -237,16 +259,19 @@ def test_a_copy_proves_nothing_without_the_attempts_of_its_run(monkeypatch: pyte
         rows(rerun(attempt(21), notes=[note("notice")]))
 
 
-GREEN, RED = [note("notice")], [note("warning")]
+GREEN, RED = [note("notice")], [note("failure")]
 
 
-def two_runs(*listed: tuple[dict[str, Any], Any]) -> Answers:
+def two_runs(*listed: tuple[dict[str, Any], Any], second: str | None = "success", **lists: Any) -> Answers:
     """The head with two runs of its light workflow, of the check suites 1 and 2: every attempt of the job with its
-    annotations. The list of the latest runs names the highest ID of each suite, as GitHub's does."""
+    annotations. The list of the latest runs names the highest ID of each suite, as GitHub's does. `second` is how the
+    second run ended, None while it goes; `lists` as `owing` reads them (`late`, `lost`)."""
     read = judged([])
     read.files[CHECK] = f"title: {checks.HEAVY_ROWS}"
     [run] = [one for one in read.answers[RUNS]["workflow_runs"] if one["path"] == CHECK]
-    read.answers[RUNS] = {"workflow_runs": [run, {**run, "id": 2, "check_suite_id": 2}]}
+    ended = {"status": "in_progress" if second is None else "completed", "conclusion": second}
+    read.answers[RUNS] = {"workflow_runs": [run, {**run, "id": 2, "check_suite_id": 2, **ended}]}
+    read.answers.update(lists)
     read.answers[LIGHT] = {"check_runs": [one for one, _notes in listed]}
     for one, notes in listed:
         read.answers[f"/repos/{REPO}/check-runs/{one['id']}/annotations"] = notes
@@ -280,8 +305,11 @@ def test_a_copy_with_a_start_of_its_own_never_turns_the_rows_green(copied: Any) 
     assert rows(two_runs((attempt(21), GREEN), red, copy)) == "pending"
     unread = attempt(31, LATER, suite=2), GitHubAppError("unavailable", 502)
     assert rows(two_runs((attempt(21), GREEN), unread, copy)) == "pending"
-    many = [(attempt(ident, LATER, suite=2), GREEN) for ident in range(100, 101 + coordinator_checks.READS)]
-    assert rows(two_runs((attempt(21), GREEN), *many, copy)) == "pending"
+    many = [
+        (attempt(100 + second, f"2026-12-15T11:00:{second:02}Z", suite=2), GREEN)
+        for second in range(1 + coordinator_checks.READS)
+    ]
+    assert rows(two_runs((attempt(21), GREEN), *many, copy)) == "pending"  # more than one build reads
     alone = judged(copied)  # one workflow run: without annotations nobody can tell what the copy was made of
     alone.files[CHECK] = f"title: {checks.HEAVY_ROWS}"
     alone.answers[LIGHT] = {"check_runs": [attempt(21), attempt(22, LAST)]}
@@ -306,6 +334,89 @@ def test_two_runs_say_nothing_while_one_goes_or_without_their_starts() -> None:
 
 
 @pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("notes", "second", "lists", "found"),
+    [
+        (RED, "success", {"late": {31}}, "failure"),  # the newer run's red verdict, which the first list lacked
+        (GREEN, "success", {"late": {31}}, "success"),
+        (RED, "success", {"late": {31}, "lost": {31}}, "pending"),  # neither list has its job
+        (GREEN, "failure", {"late": {31}, "lost": {31}}, "pending"),
+        (GREEN, None, {"late": {31}, "lost": {31}}, "pending"),  # it goes and has no job yet
+        (GREEN, "cancelled", {"late": {31}, "lost": {31}}, "success"),  # it ended before it had a job
+        (RED, "cancelled", {"late": {31}}, "failure"),  # it had one before it was cancelled
+        (RED, "success", {"lost": {31}}, "pending"),  # the second list lacks a job the first one named
+        (GREEN, "success", {"lost": {21}}, "pending"),
+    ],
+)
+def test_an_old_green_job_never_wins_while_a_list_lacks_a_newer_one(
+    notes: Any, second: str | None, lists: Any, found: str
+) -> None:
+    """Both reviews of #3595: GitHub answers its lists one after the other, so each can lack what the other names. The
+    job 21 of the first run judged the rows green."""
+    jobs = (attempt(21), GREEN), (attempt(31, LATER, suite=2), notes)
+    assert rows(two_runs(*jobs, second=second, **lists)) == found
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("second", "copied", "found"),
+    [(RED, [], "pending"), (RED, GREEN, "pending"), (GREEN, [], "success"), (GREEN, GREEN, "success")],
+)
+def test_two_jobs_of_one_second_are_no_order(second: Any, copied: Any, found: str) -> None:
+    """Review 1 of #3595: the copy of the first job wins the tie by its ID, not because it judged the rows later."""
+    jobs = (attempt(21), GREEN), (attempt(31, suite=2), second)
+    assert rows(two_runs(*jobs, (attempt(41), copied))) == found
+    if second is GREEN:
+        assert rows(two_runs(*jobs)) == "success"
+    assert rows(two_runs((attempt(21), RED), (attempt(31, suite=2), GREEN))) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+def test_only_a_new_run_ends_an_uncertain_order() -> None:
+    """The way out ADR-3478 and step 1c of the fix job name: another full re-run of the first run leaves it as it is."""
+    uncertain = (attempt(21), GREEN), (attempt(31, LATER, suite=2), RED), (attempt(41, LAST), GREEN)
+    assert rows(two_runs(*uncertain)) == "pending"
+    assert rows(two_runs(*uncertain, (attempt(51, "2026-12-15T13:00:00Z"), GREEN))) == "pending"
+    read = two_runs(*uncertain, (attempt(61, "2026-12-15T14:00:00Z", suite=3), GREEN))
+    run = read.answers[RUNS]["workflow_runs"][0]
+    read.answers[RUNS]["workflow_runs"].append({**run, "id": 3, "check_suite_id": 3})
+    assert rows(read) == "success"
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("entry", ["no object", None, {**attempt(31), "check_suite": "x"}, {**attempt(31), "id": "x"}])
+def test_an_entry_out_of_form_is_an_unread_list(entry: Any) -> None:
+    """It ends the build of the facts no more, and proves nothing."""
+    read = two_runs((attempt(21), GREEN), (attempt(32, LATER, suite=2), GREEN))
+    assert rows(read) == "success"
+    items = read.items
+
+    async def listed(path: str, *, params: Any = None, **more: Any) -> Any:
+        found = await items(path, params=params, **more)
+        return [*found, entry] if params and params.get("filter") == "all" else found
+
+    cast(Any, read).items = listed
+    assert rows(read) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+def test_the_runs_of_the_merge_commit_owe_no_verdict(rules: Rules) -> None:
+    """The light workflow may run on GitHub's merge commit too: its rows belong to no head, so neither its job nor its
+    missing one counts."""
+    read = judged(GREEN)
+    [run] = [one for one in read.answers[RUNS]["workflow_runs"] if one["path"] == CHECK]
+    shown = read.items
+
+    async def listed(path: str, *, params: Any = None, **more: Any) -> Any:
+        if path == RUNS and params["head_sha"] != HEAD:
+            return [{**run, "id": 9, "check_suite_id": 9, "status": "in_progress", "conclusion": None}]
+        return await shown(path, params=params, **more)
+
+    cast(Any, read).items = listed
+    assert built(read)[checks.ROWS] == "success"
+
+
+@pytest.mark.usefixtures("owing")
 def test_a_partial_re_run_keeps_a_green_head_ready(rules: Rules) -> None:
     """Review 1 of #3595: the copy without annotations held Ready, Review 2 and the merge until a full re-run."""
     read = rerun(attempt(21), notes=[note("notice")])
@@ -326,14 +437,28 @@ def test_a_failure_that_holds_the_reader_is_raised() -> None:
 
 
 def test_who_owes_the_verdict() -> None:
-    own = {"repo": {"full_name": "DFXswiss/agent"}, "ref": "task/x"}
-    assert heavyrows.owes("DFXswiss/agent", {"head": own})
-    assert not heavyrows.owes("DFXswiss/app", {"head": {**own, "repo": {"full_name": "DFXswiss/app"}}})
-    assert not heavyrows.owes("DFXswiss/agent", {"head": {**own, "repo": {"full_name": "someone/agent"}}})
-    assert not heavyrows.owes("DFXswiss/agent", {"head": {**own, "repo": None}})
-    assert not heavyrows.owes("DFXswiss/agent", {})
-    for branch in ("develop", "Staging", "main", None):
-        assert not heavyrows.owes("DFXswiss/agent", {"head": {**own, "ref": branch}}), branch
+    """The setting names the repository, whichever it is; no release branch of its own owes it."""
+    for repo in ("DFXswiss/agent", "DFXswiss/app"):
+        own = {"repo": {"full_name": repo.lower()}, "ref": "task/x"}
+        assert heavyrows.owes(repo, {"head": own}, asked=True)
+        assert not heavyrows.owes(repo, {"head": own}, asked=False)
+        for fork in ({"full_name": "someone/agent"}, None):
+            assert heavyrows.owes(repo, {"head": {**own, "repo": fork}}, asked=True)
+            assert not heavyrows.owes(repo, {"head": {**own, "repo": fork}}, asked=False)
+        assert not heavyrows.owes(repo, {}, asked=True)
+        for branch in ("develop", "Staging", "main", None):
+            assert not heavyrows.owes(repo, {"head": {**own, "ref": branch}}, asked=True), branch
+
+
+@pytest.mark.usefixtures("owing")
+def test_a_fork_s_head_owes_the_verdict_once_the_light_workflow_ran_there(rules: Rules) -> None:
+    """No commit status says that its runs are open, so a head without one is not green for want of a red one. Without
+    a run of the light workflow it owes nothing, as before."""
+    read = judged([note("warning")])
+    read.pulls = [{**pull, "head": {**pull["head"], "repo": {"full_name": "someone/x"}}} for pull in read.pulls]
+    assert rows(read) == "open"
+    read.answers[RUNS] = {"workflow_runs": []}
+    assert rows(read) is None
 
 
 # --- the facts --------------------------------------------------------------------------------------------------------
@@ -352,7 +477,7 @@ def ready(found: dict[str, Any]) -> tuple[bool, bool, bool]:
 @pytest.mark.usefixtures("owing")
 def test_a_posted_status_never_decides_the_rows(rules: Rules) -> None:
     """Whoever may post statuses can neither turn the check green nor red: the run's own verdict decides."""
-    read = judged([note("warning")])
+    read = judged([note("failure")])
     read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
     read.answers[STATUSES] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": "success"}]}
     found = built(read)
@@ -368,13 +493,42 @@ def test_a_posted_status_never_decides_the_rows(rules: Rules) -> None:
 
 
 @pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("posted", [[], [{"context": checks.HEAVY_ROWS, "state": "success"}]])
+@pytest.mark.parametrize("triage", [False, True])
+def test_open_runs_are_neither_red_nor_green_and_order_their_job(rules: Rules, posted: Any, triage: bool) -> None:
+    """The owner's order of 2026-12-28 (ADR-3478): no status is there while a run has no row. From GitHub's answers to
+    the machine: the head is not red, no Ready and no merge follows, not even with an old green status of that name
+    and GitHub's word `clean`, and the job for the runs comes without waiting for a red check."""
+    read = judged([note("warning")])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    read.answers[STATUSES] = {"statuses": posted}
+    found = built(read, triage=triage)
+    assert (found[checks.ROWS], found["checks"], found["red_checks"]) == ("open", "pending", False)
+    assert found["mergeable"] is True
+    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success"}
+    assert ready(found) == (False, True, False)
+    kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, {**found, "draft": False}, True, ())
+    decided = Conditions(merge_order=True)
+    facts = replace(hubfacts.facts_of(kept, decided), review1="clean", review2="clean")
+    assert first_missing(facts, decided, NOW, enabled=True, account=True) == "checks"
+    judge = prflow_facts.assessment_of(facts, NOW, kept.facts)
+    assert (judge.light, judge.merge_allowed, readying.refusal_of(judge)) == ("passed", False, "checks_not_green")
+    ci = store.checks_of(found, triage)
+    assert ci == machine.ROWS_OPEN
+    head = machines.facts(ci=ci, rows_open=True, records=True, review1=machines.clean(1))
+    order = machines.step(head, machine.State()).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("fix_checks", machine.ROWS_OPEN)
+
+
+@pytest.mark.usefixtures("owing")
 def test_rows_nobody_judged_hold_the_head_and_ask_for_no_run(rules: Rules) -> None:
     read = judged(GitHubAppError("unavailable", 502))
     read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
     for triage in (False, True):
         found = built(read, triage=triage)
         assert (found["checks"], found["red_checks"]) == ("pending", False)
-        assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success", "rows": "pending"}
+        assert (found[checks.LIGHT_ALONE], found[checks.ROWS]) == ({"red": False, "checks": "success"}, "pending")
         assert store.checks_of(found, triage) == "pending"
         assert store.wait_of(cast(Any, None), UUID(int=1), found, triage) == (machine.CHECKS_PENDING, None, ())
         assert ready(found) == (False, False, True)
@@ -425,9 +579,8 @@ def test_review_2_waits_while_the_light_checks_run(
 ) -> None:
     """From the workflow runs through the real gate rule, the facts and the wait to the machine: the gate holds a head
     whose light checks are queued or run, and that is no head nothing would turn green. No Review 2 of it is ordered."""
-    if owes:
-        monkeypatch.setitem(cast(Any, heavyrows.WORKFLOWS), REPO.lower(), (CHECK, JOB))
-    found = built(running(status), triage=triage)
+    monkeypatch.setattr(heavyrows, "WORKFLOW", CHECK)
+    found = built(running(status), triage=triage, asked=owes)
     assert found["checks"] == "failure"  # the gate's hold, for the merge
     assert found[checks.RUNNING] is True
     ci, wait = store.checks_of(found, triage), store.wait_of(cast(Any, None), UUID(int=1), found, triage)
@@ -443,9 +596,24 @@ def test_a_head_the_gate_holds_after_its_light_checks_is_held(light_rule: Rules)
     read = running("completed")
     read.answers[RUNS]["workflow_runs"][0]["conclusion"] = "success"
     read.answers[LIGHT] = {"check_runs": [run_("check"), run_("agent/approval", cast(Any, None), status="queued")]}
-    found = built(read)
+    found = built(read, asked=False)
     assert checks.RUNNING not in found
     assert store.wait_of(cast(Any, None), UUID(int=1), found) == (machine.CHECKS_HELD, None, ())
+
+
+@pytest.mark.usefixtures("owing")
+def test_the_setting_decides_who_judges_the_rows(rules: Rules) -> None:
+    """Without the setting the commit status counts as it stands, and no list is asked for the verdict."""
+    read = judged([note("failure")])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_(JOB, ident=22)]}
+    assert (built(read)[checks.ROWS], built(read, asked=False)[checks.ROWS]) == ("failure", "success")
+    read.answers[STATUSES] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": "failure"}]}
+    found = built(read, asked=False)
+    assert (found[checks.ROWS], found["checks"], found[checks.LIGHT_ALONE]["checks"]) == (
+        "failure",
+        "failure",
+        "success",
+    )
 
 
 def test_what_runs() -> None:

@@ -1,0 +1,8 @@
+{
+  "branches": [
+    "main",
+    "Master",
+    "staging",
+    "release-train/eu"
+  ]
+}

@@ -45,6 +45,7 @@ from agent_platform import (
     rules,
     session,
     sessions,
+    subscriptions,
     taskci,
     tasks,
     tickets,
@@ -65,13 +66,15 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import is_email, put_record, read_record, valid_body
+from agent_platform.credentials import ReadFirst, is_email, put_record, valid_body
+from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_platform.subaddresses import token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # `claude connect` and `claude sync`: summary, example, search words, next step.
@@ -212,6 +215,26 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return _with_display_name(result, context)
 
 
+def _subscription_row(account: Account, record: subscriptions.OwnRecord) -> dict[str, Any]:
+    """An own subscription of any registered kind in `status`: what it is, its login (`creds.subscription_summary`) and
+    whom it serves; what a record that does not open holds is null."""
+    header, body, listed = record.header or {}, record.body or {}, record.row or {}
+    login = subscription_summary(record.kind, body)
+    row = {
+        "id": record.id,
+        "kind": record.kind,
+        "version": header.get("version", listed.get("version")),
+        "epoch": header.get("epoch", listed.get("epoch")),
+        "updated_at": listed.get("updated_at"),
+        "token_kind": login["origin"],
+        "expires_at": login["expires_at"],
+        "email": login["email"],
+        "use": record.shown(account) if record.body is not None else None,
+    }
+    body.clear()
+    return row
+
+
 def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if [args.overview, args.attention, args.steps].count(True) > 1:
         raise PlatformError("invalid_argument")
@@ -224,16 +247,13 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
     if args.steps:
         return attention.steps(account)
     me = account.me()
-    credentials = []
-    for item in account.call("GET", "/v1/me/credentials").get("credentials", []):
-        if not isinstance(item, dict):
-            continue
-        row = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
-        if item.get("kind") == claude.KIND:
-            _, body = read_record(account, claude.KIND)
-            row["token_kind"] = None if body is None else body.get("kind")
-            row["expires_at"] = None if body is None else body.get("expires_at")
-        credentials.append(row)
+    credentials = [
+        {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
+        for item in account.call("GET", "/v1/me/credentials").get("credentials", [])
+        if isinstance(item, dict) and item.get("kind") not in SUBSCRIPTION_KINDS
+    ]
+    own = subscriptions.own_records(account, SUBSCRIPTION_KINDS)
+    credentials += [_subscription_row(account, record) for record in own]
     devices = account.call("GET", "/v1/me/devices").get("devices", [])
     return {
         "hub": account.origin,
@@ -386,14 +406,15 @@ def cmd_set_program_subscription(account: Account, args: argparse.Namespace, con
         body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
+    first = ReadFirst()  # both writes are over the one record the first of them read
     try:
-        stored = put_record(account, kind, body, plain=lambda: named)
+        stored = put_record(account, kind, body, plain=lambda: named, first=first)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
         if ref is None or error.fields.get("hub_error") != "params_invalid":
             raise
-        stored = put_record(account, kind, body)
+        stored = put_record(account, kind, body, first=first)
     return {**stored, "kind": kind}
 
 

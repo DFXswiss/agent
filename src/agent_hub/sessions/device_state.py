@@ -198,7 +198,7 @@ from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, settings
 from agent_hub.sessions import (
     controls,
     prompts,
@@ -391,6 +391,21 @@ def _program(
         item["model_required"] = True
 
 
+def _retired(item: dict[str, Any], row: tuple[Any, ...]) -> None:
+    """A model the provider retired is named to no device: `model_id_pref`, `model_required` and the model of `binding`
+    follow the access decision's rule (`access.running`), so the device starts and resumes the session on the model its
+    order was made for."""
+    known = settings.access()
+    catalog = None if known is None else known.catalog
+    model, required = access.running(catalog, (row[9], bool(row[19])), row[25], row[20])
+    if model != row[9]:
+        item["model_id_pref"] = model
+        if not required:
+            item.pop("model_required", None)
+    if row[20] is not None and row[21] is not None:
+        item["binding"]["model_id"] = access.running(catalog, (row[21], True), row[25], row[20])[0]
+
+
 def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
     """Which VM the session takes (module docstring): `vm_dedicated` or `vm_id_pref`; empty for any."""
     if row[18]:
@@ -429,6 +444,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         item["model_required"] = True
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
+    _retired(item, row)
     item.update(_vm(row, pinned=row[1] in mains.pinned))
     if row[13]:
         item["task_closed"] = True

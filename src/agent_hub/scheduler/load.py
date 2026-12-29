@@ -107,7 +107,7 @@ alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -456,29 +456,48 @@ def structural_sql(*, run: bool = False) -> str:
     )
 
 
-def other_structural_sql() -> str:
-    """The statement of `other_structural`: named parameters `wg`, `device` and `features`. One probe of the
-    workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
-    at the first device found (`EXISTS`) that announced every one of `features`."""
+def other_structural_sql(*, among: bool = False) -> str:
+    """The statement of `other_structural`: named parameters `wg`, `device` and `features`, with `among` also `among`.
+    One probe of the workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`,
+    `structural_sql`), stopped at the first device found (`EXISTS`) that announced every one of `features`."""
     return (
         "SELECT EXISTS (SELECT 1"
         + ASSIGNED
         + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
-        " AND d.features @> %(features)s::text[]" + structural_sql() + ")"
+        + (" AND a.device_id = ANY(%(among)s::uuid[])" if among else "")
+        + " AND d.features @> %(features)s::text[]"
+        + structural_sql()
+        + ")"
     )
 
 
-def other_structural(connection: Connection, wg_id: UUID | str, device_id: UUID | str, features: Iterable[str]) -> bool:
+def other_structural(
+    connection: Connection,
+    wg_id: UUID | str,
+    device_id: UUID | str,
+    features: Iterable[str],
+    among: Collection[str] | None = None,
+) -> bool:
     """Whether the workgroup has a device other than `device_id` that announced every one of `features` - the protocol
     feature the child needs, the runtime of the program its task is pinned to (`runtime_of`) and of its own program, as
     `with_runtime` and `inputs` ask them - and that the conditions of `candidates` that do not depend on the moment let
     through (`structural_sql`): it may be offline, closed for new sessions, stale, below the minimum runner version,
     without keys or full now and still take work once that passes, while a device those conditions leave out never does
     (a class that does not offer the workgroup's session VM size, a central certificate, a self-joined device without
-    platform access, a device that does not run the program). One statement (`other_structural_sql`)."""
-    params = {"wg": wg_id, "device": device_id, "features": list(features)}
-    row = connection.execute(other_structural_sql(), params).fetchone()
+    platform access, a device that does not run the program). `among`: only one of these devices counts, those that
+    open an access of the child (`agent_hub.agents.combinations.Combination.devices`; None: every one). One statement
+    (`other_structural_sql`)."""
+    params: dict[str, Any] = {"wg": wg_id, "device": device_id, "features": list(features)}
+    if among is not None:
+        params["among"] = sorted(among)
+    row = connection.execute(other_structural_sql(among=among is not None), params).fetchone()
     return bool(row is not None and row[0])
+
+
+def among(found: list[Candidate], devices: Collection[str] | None) -> list[Candidate]:
+    """The candidates among `devices`, those that open an access of the child
+    (`agent_hub.agents.combinations.Combination.devices`); all of them for None."""
+    return found if devices is None else [item for item in found if item.device_id in devices]
 
 
 def current_sql(*, run: bool = False) -> str:
@@ -961,11 +980,14 @@ def inputs(
     read: list[Candidate] | None = None,
     reserved_now: bool = True,
     own: bool = False,
+    child: bool = False,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet), or
-    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`);
-    `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
+    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`).
+    `child`: a subagent of the task, which is of no session type, so it needs no more of a device than the program's
+    runtime, whatever its task's main sessions need (`with_type`).
+    `switches`: the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
     `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
     absent: read here. `reserved_now` as `candidates` takes it."""
@@ -976,7 +998,7 @@ def inputs(
     )
     found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None or own else runtime_of(connection, task)
-    kept, missing = with_type(connection, found, needed, None if own else task)
+    kept, missing = with_type(connection, found, needed, None if own or child else task)
     if missing is not None:
         return Inputs([], None, missing)
     if task is not None:

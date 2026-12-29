@@ -202,6 +202,7 @@ def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops:
         ({**CLEAN, "checks": "unknown"}, "checks_not_green"),
         ({**CLEAN, "mergeable": "unknown"}, "mergeability_unknown"),
         ({**CLEAN, "mergeable": "conflict"}, "conflict"),
+        ({**CLEAN, "no_change_yet": True}, "no_change_yet"),
     ],
 )
 def test_the_hubs_read_refuses_with_its_reason(ops: Ops, facts: dict[str, Any] | None, reason: str) -> None:
@@ -251,7 +252,17 @@ def test_the_read_keeps_what_holds_the_pull_request_only_while_something_does() 
     assert "waits_for" not in facts  # the hub keeps the wait itself (`agent_hub.personwaits`)
     _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None
-    assert not {"waits_for", "after_pulls"} & set(facts)
+    assert not {"waits_for", "after_pulls", "no_change_yet"} & set(facts)
+
+
+@pytest.mark.parametrize(("mergeable", "empty"), [("MERGEABLE", True), ("CONFLICTING", True), ("UNKNOWN", False)])
+def test_the_read_names_a_head_without_a_changed_file_once_github_judged_it(mergeable: str, empty: bool) -> None:
+    pull = {**ANSWER["repository"]["pullRequest"], "mergeable": mergeable}
+    for count in (0, 1):
+        named = {"repository": {"guard": None, "pullRequest": {**pull, "changedFiles": count}}}
+        _state, facts = outside_read.facts_of(named, REPO, NUMBER)
+        assert facts is not None
+        assert (facts.get("no_change_yet") is True) is (empty and count == 0)
 
 
 def test_an_old_read_or_a_closed_pull_request_refuses(ops: Ops) -> None:

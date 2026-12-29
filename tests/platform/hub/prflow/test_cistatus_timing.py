@@ -105,7 +105,8 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     )
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT %s, n, %s, " + SHA + ", 'develop', '{\"fork\": false}', true, %s, %s"
+        " source_read_at) SELECT %s, n, %s, " + SHA + ", 'develop',"
+        ' \'{"fork": false, "heavy_rows": "success"}\', true, %s, %s'
         " FROM generate_series(1, %s::integer) AS n",
         (repo, ORG, now, now, PULLS),
     )
@@ -338,7 +339,8 @@ def _runs_in_doubt(
 def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
-    """Every statement of the job on the seeded volume, its answers and its plans checked, each run by `_each_call`."""
+    """Every statement of the job on the seeded volume, each run by `_each_call`; checked are the answers of the reads
+    and the plans of the change feed in `_HEADS` and of the first page of `_LEFT`."""
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now, timed = clock(), set()
@@ -401,9 +403,11 @@ def _statements(
 
 
 @pytest.mark.usefixtures("planned")
-def test_every_statement_of_the_job_answers_rightly_and_reads_its_page_by_its_index(
+def test_the_reads_of_the_job_answer_rightly_and_the_feed_and_the_heads_left_behind_are_read_by_index(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
+    """Every read by its answer; by its plan only the change feed in `_HEADS` and the first page of `_LEFT`. The two
+    stores (`_POSTED`, `_FAILED`) only run without an error."""
     _statements(writer, owner, clock, migrated_db)
 
 

@@ -469,7 +469,7 @@ export async function loadQuery(
   const read = async (cursor: string | null): Promise<Page | null> => {
     const params = new URLSearchParams(search);
     if (cursor !== null) params.set('cursor', cursor);
-    const page = await readLinks(context, org, wg, params.toString());
+    const page = await readLinks(context, org, wg, params.toString(), params.get('task'));
     return current() ? page : null;
   };
   const limit = Number(new URLSearchParams(search).get('limit'));

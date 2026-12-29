@@ -14,7 +14,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
 from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public_key_valid, valid_key_id
 from agent_hub import features as feature_file
-from agent_hub.agents import programs
+from agent_hub.agents import programs, retirement
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 from agent_hub.pulls import core_repos
@@ -332,7 +332,8 @@ GUEST_CHANGES_MAX = 64
 (`decisions.model_guest_changes`) holds at most as many entries as its contract (`maxProperties`) and the runner
 (`agent_runner.decisions.MODEL_CHANGES_MAX`) take."""
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
-WITHHELD_REASONS = ("verified_organizations_only", "retired")
+RETIRED = "retired"
+WITHHELD_REASONS = ("verified_organizations_only", RETIRED)
 DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_HOST_NAME = 253
 ACCESS_KINDS = ("platform", "api_key", "subscription")
@@ -370,6 +371,30 @@ class PublicOrigin:
     host: str
 
 
+class Allowed(Mapping[str, tuple[str, ...]]):
+    """The allow-lists of the catalog per access kind without the models whose end day came (`retires`,
+    `agent_hub.agents.retirement`): the one place that takes a retired model of the first program out, as
+    `programs.FamilyModel.runs` does for the others."""
+
+    def __init__(self, listed: Mapping[str, tuple[str, ...]], days: Mapping[str, str]) -> None:
+        self._listed = dict(listed)
+        self._days = {model: day for model, day in days.items() if any(model in kind for kind in listed.values())}
+
+    def ended(self) -> frozenset[str]:
+        """The models an access kind lists whose end day came."""
+        return frozenset(model for model, day in self._days.items() if retirement.ended(day))
+
+    def __getitem__(self, kind: str) -> tuple[str, ...]:
+        listed, ended = self._listed[kind], self.ended()
+        return tuple(model for model in listed if model not in ended) if ended else listed
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._listed)
+
+    def __len__(self) -> int:
+        return len(self._listed)
+
+
 @dataclass(frozen=True)
 class ModelCatalog:
     """The model allow-lists per access kind and the platform default (source of `/v1/config.models`); `withheld` the
@@ -386,9 +411,27 @@ class ModelCatalog:
         when the catalog names them, `label` and `retires`)."""
         return cast(Mapping[str, Mapping[str, Any]], self.document["models"])
 
+    def labels(self) -> dict[str, str]:
+        """The name of every model the catalog names one for, of every provider alike, the withheld ones included: a
+        session on a model that is no longer offered keeps its name (`model_label` of the session rows)."""
+        named = {**cast(Mapping[str, Mapping[str, Any]], self.document.get("withheld", {})), **self.models()}
+        return {model: entry["label"] for model, entry in named.items() if entry.get("label")}
+
     def withheld(self) -> Mapping[str, Mapping[str, str]]:
-        """The models the provider does not offer at all (`withheld` of the catalog; empty without it)."""
-        return cast(Mapping[str, Mapping[str, str]], self.document.get("withheld", {}))
+        """The models the provider does not offer at all: `withheld` of the catalog (empty without it), then with the
+        reason `retired` the models whose end day came (`Allowed`)."""
+        named = cast(Mapping[str, Mapping[str, str]], self.document.get("withheld", {}))
+        ended = self.allowed.ended() if isinstance(self.allowed, Allowed) else frozenset()
+        if not ended:
+            return named
+        gone = ((model, entry) for model, entry in self.models().items() if model in ended)
+        return {**named, **{model: {"label": entry.get("label", model), "reason": RETIRED} for model, entry in gone}}
+
+    def retired(self, model_id: str) -> bool:
+        """The provider retired `model_id`, a model of the first program: the catalog withholds it for that reason, or
+        its end day came."""
+        entry = self.withheld().get(model_id)
+        return entry is not None and entry["reason"] == RETIRED
 
     def first_program_defaults(self) -> Mapping[str, str] | None:
         """The models the first agent program takes for its own Opus and Sonnet choice in a session on `subscription`
@@ -941,7 +984,7 @@ def parse_model_catalog(document: object) -> ModelCatalog:
     _further_program_defaults()
     return ModelCatalog(
         platform_default=platform_default,
-        allowed=MappingProxyType(allowed),
+        allowed=Allowed(allowed, {name: spec["retires"] for name, spec in models.items() if "retires" in spec}),
         document=MappingProxyType(top),
         guest_change_of=MappingProxyType(_guest_changes(models)),
     )

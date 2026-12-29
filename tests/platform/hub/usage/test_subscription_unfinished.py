@@ -5,6 +5,8 @@ of every list at once; the job `subscriptions.unfinished` removes the first, the
 from __future__ import annotations
 
 import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -13,7 +15,8 @@ import psycopg
 import pytest
 from pydantic import ValidationError
 
-from agent_hub.outbox.bodies import QuotaNeed
+from agent_hub.central import store as central_store
+from agent_hub.outbox.bodies import QuotaBody, QuotaNeed
 from agent_hub.subscriptions import jobs, need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
 from agent_hub.subscriptions.unfinished import LOGIN, remove
@@ -21,7 +24,14 @@ from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_need import elect_for_the_organization
-from tests.platform.hub.usage.test_subscription_outcomes import CLAUDE, PROGRAM, _listed, _pending, _record
+from tests.platform.hub.usage.test_subscription_outcomes import (
+    CLAUDE,
+    PROGRAM,
+    _listed,
+    _pending,
+    _record,
+    copy_of,
+)
 
 INCOMPLETE = {"cause": outcomes.INCOMPLETE, "blocker": "manual", "version": 1}
 UNKNOWN = {"cause": outcomes.ADDRESS_UNKNOWN, "blocker": "manual"}
@@ -164,6 +174,22 @@ class Held:
                 self.record, self.owner, at, meter.low.id,
             )  # fmt: skip
 
+    def works(self, at: str, **extra: Any) -> None:
+        """The item of a reading that worked, by the record's ID where the program's items name it."""
+        family = {} if self.kind == CLAUDE else {"family": "openai"}
+        body = {"owner_id": self.owner, "windows": [window("seven_day", 12)], "fetched_at": at, **family, **extra}
+        if self.kind == PROGRAM or not self.primary:
+            body = {"subscription_id": self.record, **body}
+        assert self.meter.status("quota", body, self.meter.low) == ("ok", None)
+
+    def kept(self, cause: str, at: datetime) -> None:
+        """A need of the first version as an earlier hub kept it."""
+        self.meter.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id,"
+            " record_version) VALUES (%s, %s, %s, 'manual', %s, %s, %s, 1)",
+            self.record, self.owner, cause, at, at, self.meter.low.id,
+        )  # fmt: skip
+
     def unread(self) -> None:
         self.meter.execute("DELETE FROM hub.quota_snapshot")
         self.meter.execute("DELETE FROM hub.subscription_quota")
@@ -193,17 +219,120 @@ class Held:
 def test_a_late_report_about_a_removed_record_never_removes_the_login_stored_again(
     meter: Meter, which: tuple[str, bool | None], ahead: int
 ) -> None:
-    """The ID and the version are those of the record before; `ahead`: the seconds the device's clock runs ahead. What
-    really never completed goes with the device's next report."""
+    """The ID and the version are those of the record before; `ahead`: the seconds the device's clock runs ahead. Nor
+    does any later report: a runner that started again may still judge its copy of the record before."""
     held = Held(meter, which)
     late = meter.time(ahead)
     held.again()
     held.report(late)
-    assert held.needs() == (1 if ahead > 2 else 0)
     held.waited()
-    assert held.removed() == 0
+    assert (held.needs(), held.removed()) == (0, 0)
     held.report(meter.time(ahead))
-    assert (held.needs(), held.removed()) == (1, 1)
+    assert (held.needs(), held.removed()) == (0, 0)
+
+
+@EVERY
+def test_a_measurement_from_before_a_record_was_stored_again_says_nothing_about_it(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    held = Held(meter, which)
+    late = meter.time()
+    held.again()
+    for at, kept in ((late, []), (meter.time(), [("unreachable",)])):
+        held.push({"failure": "unreachable", "fetched_at": at})
+        assert meter.rows("SELECT cause FROM hub.subscription_failure") == kept
+
+
+@EVERY
+@pytest.mark.parametrize("renewed", [False, True])
+def test_the_copy_a_device_read_decides_whose_measurement_it_is(
+    meter: Meter, which: tuple[str, bool | None], renewed: bool
+) -> None:
+    """A login stored after a round began and read in it: the time of the item is from before the record. `renewed`:
+    each of the two records got a second version after the device read its first."""
+    held = Held(meter, which)
+    failed, early = {"failure": "unreachable"}, meter.time()
+
+    def read() -> dict[str, Any]:
+        found = copy_of(meter, held.record)
+        if renewed:
+            meter.execute(
+                "UPDATE hub.credential SET version = 2, sig = %s WHERE id = %s", secrets.token_bytes(64), held.record
+            )
+        return found
+
+    former = read()
+    held.again()
+    stored = read()
+    for at, copy, kept in ((meter.time(), former, []), (early, stored, ["unreachable"])):
+        held.push({**failed, "fetched_at": at, **copy})
+        assert [row[0] for row in meter.rows("SELECT cause FROM hub.subscription_failure")] == kept
+
+
+def test_an_item_names_the_copy_of_no_other_record() -> None:
+    body = {"owner_id": new_id(), "failure": "unreachable", "fetched_at": "2026-12-28T12:00:00.000Z"}
+    copy = {"id": new_id(), "sig": "A" * 85 + "Q"}
+    assert QuotaBody.model_validate({**body, "subscription_id": copy["id"], "read_copy": copy}).read_copy is not None
+    long = {**copy, "sig": "A" * 86 + "Q"}
+    refused: list[dict[str, Any]] = [{"subscription_id": new_id()}, {"read_copy": long}, {"read_copy": None}]
+    for wrong in refused:
+        with pytest.raises(ValidationError):
+            QuotaBody.model_validate({**body, "read_copy": copy, **wrong})
+
+
+@EVERY
+@pytest.mark.parametrize("about", ["unfinished", "former"])
+def test_no_record_is_removed_while_a_report_about_it_is_being_kept(
+    meter: Meter, which: tuple[str, bool | None], about: str
+) -> None:
+    """Else the report would be kept for the login stored again in between (`need.COUNTS`, `outcomes.STORED`)."""
+    held = Held(meter, which)
+    owner, record, at = UUID(held.owner), UUID(held.record), meter.hub.clock() + timedelta(seconds=1)
+    with meter.hub.pool.connection() as keeping, keeping.transaction():
+        if about == "unfinished":
+            assert need.counts(keeping, owner=owner, subscription=record, version=1, fetched_at=at, now=at)
+        else:
+            assert not outcomes.of_former(keeping, owner=owner, kind=held.kind, record=record, at=at)
+        with meter.hub.pool.connection() as removing, removing.transaction(force_rollback=True):
+            removing.execute("SET LOCAL lock_timeout = '200ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                removing.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+
+
+def _waits_on_a_lock(meter: Meter) -> None:
+    """Wait until a statement about a credential record waits on a lock; each look is a transaction of its own, since
+    the activity a transaction reads is a snapshot."""
+    waiting = (
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        " AND query LIKE '%hub.credential%'"
+    )
+    deadline = time.monotonic() + 10
+    while True:
+        with meter.hub.pool.connection() as watch:
+            if watch.execute(waiting).fetchone() is not None:
+                return
+        assert time.monotonic() < deadline, "the job never waited for the reading"
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("which", [SHARED, SECOND, ORGANIZATION])
+def test_the_job_waits_for_a_reading_that_is_being_stored(meter: Meter, which: tuple[str, bool | None]) -> None:
+    """Without its own lock (`unfinished.LOCK`) it would judge without the reading and then remove the record."""
+    held = Held(meter, which)
+    held.waited()
+    held.report(meter.time())
+    held.unread()  # what the hub keeps of the refused reading itself
+    with ThreadPoolExecutor(max_workers=1) as pool, meter.hub.pool.connection() as storing:
+        with storing.transaction():
+            storing.execute(
+                "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+                " device_id) VALUES (%s, %s, '[]', false, %s, %s)",
+                (held.record, held.owner, meter.time(), meter.low.id),
+            )
+            job = pool.submit(remove, meter.hub.app.state.hub)
+            _waits_on_a_lock(meter)
+        assert job.result(timeout=30) == 0
+    assert _stored(meter, held.record)
 
 
 @EVERY
@@ -225,16 +354,94 @@ def test_a_report_counts_only_after_the_last_write_and_not_from_the_future(
 
 
 @EVERY
-def test_a_reading_as_new_as_the_report_says_that_there_is_a_login(
+@pytest.mark.parametrize("ahead", [3, 5, 6, SKEW])
+def test_a_reading_that_worked_says_that_there_is_a_login_whatever_the_time_of_the_report(
+    meter: Meter, which: tuple[str, bool | None], ahead: int
+) -> None:
+    """Both times are of a device, whose clock may have run ahead for the one and be right for the other."""
+    held = Held(meter, which)
+    held.read(meter.time(5))
+    held.report(meter.time(ahead))
+    assert held.needs() == 0
+
+
+@EVERY
+@pytest.mark.parametrize("ahead", [1, 60, SKEW])
+def test_a_report_whose_clock_ran_ahead_never_removes_a_later_version(
+    meter: Meter, which: tuple[str, bool | None], ahead: int
+) -> None:
+    """The record was never removed: the device judged its first version, the owner logged in, and the report arrives
+    after that with a time later than the login."""
+    held = Held(meter, which)
+    late = meter.time(ahead)
+    meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", held.record)
+    held.report(late)
+    held.waited()
+    assert (held.needs(), held.removed()) == (0, 0)
+
+
+@EVERY
+def test_the_job_takes_a_reading_that_worked_for_a_login_although_the_report_names_a_later_time(
     meter: Meter, which: tuple[str, bool | None]
 ) -> None:
     held = Held(meter, which)
-    held.read(meter.time(5))
-    for at in (3, 5):
-        held.report(meter.time(at))
-        assert held.needs() == 0
-    held.report(meter.time(6))
+    held.waited()
+    held.report(meter.time(60))
+    held.unread()  # what the hub keeps of the refused reading itself
+    held.read(meter.time(1))
     assert held.needs() == 1
+    assert (held.removed(), held.needs()) == (0, 0)
+
+
+@EVERY
+def test_a_pass_ends_the_report_an_earlier_hub_kept_of_a_record_stored_again(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    """It would keep the login out of every list: nothing removes the record, and no device ends the report."""
+    held = Held(meter, which)
+    held.again()
+    held.push({"failure": "unreachable", "fetched_at": meter.time()})
+    held.kept(outcomes.INCOMPLETE, meter.hub.clock())
+    assert _pending(meter, held.record) == {held.record}
+    assert (held.removed(), held.needs()) == (0, 0)
+    assert _pending(meter, held.record) == set()
+
+
+@EVERY
+@pytest.mark.parametrize("cause", [outcomes.INCOMPLETE, "token_expired"])
+def test_a_reading_that_worked_ends_the_report_of_a_missing_login_whatever_its_time(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, which: tuple[str, bool | None], cause: str
+) -> None:
+    """The clock ran ahead at the report and was set right before the reading: the record is listed at once. Every other
+    need ends only with a report as new as it."""
+    monkeypatch.setattr(central_store, "measuring", lambda _connection, _root: [UUID(meter.low.id)])
+    held = Held(meter, which)
+    held.kept(cause, meter.hub.clock() + timedelta(seconds=SKEW))
+    assert _pending(meter, held.record) == {held.record}
+    held.works(meter.time())
+    assert held.needs() == int(cause != outcomes.INCOMPLETE)
+    assert _pending(meter, held.record) == set()
+
+
+@pytest.mark.parametrize("which", [OWN, SHARED])
+def test_a_reading_that_worked_and_names_another_need_takes_the_place_of_the_missing_login(
+    meter: Meter, which: tuple[str, bool | None]
+) -> None:
+    """Only the readings of the first program carry a need."""
+    held = Held(meter, which)
+    held.kept(outcomes.INCOMPLETE, meter.hub.clock() + timedelta(seconds=SKEW))
+    held.works(meter.time(), need=UNKNOWN)
+    assert meter.rows("SELECT cause FROM hub.subscription_need") == [(outcomes.ADDRESS_UNKNOWN,)]
+
+
+def test_a_reading_of_an_older_runner_that_names_no_record_ends_the_report_too(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(central_store, "measuring", lambda _connection, _root: [UUID(meter.low.id)])
+    held = Held(meter, SECOND)
+    held.kept(outcomes.INCOMPLETE, meter.hub.clock() + timedelta(seconds=SKEW))
+    assert meter.quota(held.owner, window("seven_day", 12), fetched=meter.time(), family="openai") == ("ok", None)
+    assert held.needs() == 0
 
 
 @EVERY
@@ -245,7 +452,9 @@ def test_the_job_checks_the_report_again(meter: Meter, which: tuple[str, bool | 
     held.report(meter.time())
     held.unread()  # what the hub keeps of the refused reading itself
     held.read(meter.time())
-    assert held.removed() == 0
+    assert (held.removed(), held.needs()) == (0, 0)  # the reading ended the report as well
+    held.unread()
+    held.report(meter.time())
     held.unread()
 
     def stamped(at: datetime) -> None:

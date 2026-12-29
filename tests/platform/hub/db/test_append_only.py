@@ -197,6 +197,11 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # the file's notes)
     for table, trigger in TRIGGERS:
         expected.append((table, trigger.name, trigger.enabled, trigger.tgtype, trigger.function))
+    # one trigger of the same name on both tables of a re-run, which no table file can name (its triggers carry the
+    # table's name): before an insert only (4 = insert) it refuses an idempotency key the other table holds, and it
+    # changes or removes no row (migration 20261228190500_workflow_run_outside, ADR-3800)
+    for table in ("workflow_run_outside", "workflow_run_request"):
+        expected.append((table, "workflow_run_key", "O", 1 | 2 | 4, "workflow_run_key"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...

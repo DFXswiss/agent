@@ -65,6 +65,8 @@ class Secret:
 
     value: str
     fields: Mapping[str, Any] = field(default_factory=dict)
+    record: Mapping[str, Any] | None = None
+    """The sealed record `value` was opened from, None for a secret of another store."""
 
     def __repr__(self) -> str:
         return "Secret(<redacted>)"

@@ -201,10 +201,8 @@ def test_every_job_that_runs_pytest_or_vitest_uploads_its_report_also_after_a_fa
     uploads = report_uploads()
     assert {name: file for name, (file, _job, _step) in uploads.items()} == {
         "results-test-${{ matrix.shard }}": "test.yml",
-        "results-test-timing": "test.yml",
         "results-runner-${{ matrix.shard }}": "platform-runner.yml",
         "results-runner-realhub-${{ matrix.part }}": "platform-runner.yml",
-        "results-timing-${{ matrix.part }}": "platform-runner.yml",
         "results-guest-linux": "platform-guest-linux.yml",
         "results-linux-root": "platform-guest-linux.yml",
         "results-vitest": "platform-web.yml",

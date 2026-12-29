@@ -11,12 +11,14 @@ The device decides nothing here (KONZEPT E-76): it verifies and opens what the h
 hub's order, newest first, one event per entry with its run (`ref`) and scope position. It groups nothing, ranks
 nothing and derives no state of a run; the reader does that, as the tab CI does in the browser.
 
-- `checks(call, scope, task_id, wg_id, check_id, before)`: one page of the task's newest `ci.check` events below
+- `checks(call, scope, task_id, wg_id, check_id, run, before)`: one page of the task's newest `ci.check` events below
   `before` (`PAGE` a page), each verified like a pulled event (`refetch.verified`: scope, header, log, the author's
   right) and opened with the workgroup key (`projection.open_body`); an event that does not verify or open, or whose
   body does not have the contract's form (`body_of`), is left out and counted (`unverified`). `next_before` names the
   older ones. With `check_id` (`ck-<12 hex>`, the log reference of a `ci.job` audit row) only the events of that check
-  are passed on, and the pages are read on until one of them is found, at most `PAGES_MAX`.
+  are passed on, and the pages are read on until one of them is found, at most `PAGES_MAX`. With `run` (the `run` of an
+  entry, ADR-889) the hub is asked for that run's events alone, and an event whose signed `ref` is another run is left
+  out and counted: the signature decides, never the hub's filter.
 - A hub that cannot be reached, or answers out of contract, refuses the read `unavailable`; a hub of an older version
   without the route (`404`) as well, never an empty list that would read as "no CI".
 """
@@ -96,11 +98,12 @@ def body_of(body: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {**{name: body[name] for name in FIELDS}, "tail": tail}
 
 
-async def _page(context: Any, task_id: str, before: int | None) -> tuple[list[Any], int | None]:
+async def _page(context: Any, task_id: str, before: int | None, run: str | None = None) -> tuple[list[Any], int | None]:
     sync = runtime(context)
     if sync is None:
         raise HUB_UNAVAILABLE
     query = {"limit": str(PAGE)} | ({} if before is None else {"before": str(before)})
+    query |= {} if run is None else {"ref": run}
     try:
         answer = await sync.client.request("GET", f"/v1/device/tasks/{quote(task_id)}/ci?{urlencode(query)}")
         items, _more = parse_page(answer)
@@ -115,14 +118,21 @@ async def _page(context: Any, task_id: str, before: int | None) -> tuple[list[An
 
 
 async def checks(
-    call: Any, scope: ReadScope, task_id: str, wg_id: str, *, check_id: str | None, before: int | None
+    call: Any,
+    scope: ReadScope,
+    task_id: str,
+    wg_id: str,
+    *,
+    check_id: str | None,
+    before: int | None,
+    run: str | None = None,
 ) -> dict[str, Any]:
     """The `ci` of `get_task` (module docstring): `{events, next_before, unverified}`."""
     book = book_for(call.context)
     found: list[dict[str, Any]] = []
     unverified = 0
     for _ in range(1 if check_id is None else PAGES_MAX):
-        items, before = await _page(call.context, task_id, before)
+        items, before = await _page(call.context, task_id, before, run)
         kept = [
             stored
             for item in items
@@ -133,6 +143,7 @@ async def checks(
             )
             is not None
             and stored.ref is not None
+            and (run is None or stored.ref == run)
         ]
         unverified += len(items) - len(kept)
         async with common.store(call.context) as (conn, key):

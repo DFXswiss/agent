@@ -10,8 +10,8 @@ review child (bounded by its `review` profile alone, like any review subagent), 
 most of them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children
 of their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
 production row was read. The device's report that it refused a child and the reschedule sweep are measured on this
-volume by `test_review_child_refusal_timing.py`, a file of its own so each stays within one part of the job `timing`
-(`scripts/affected_tests.py`, `TIMING_SECONDS`).
+volume by `test_review_child_refusal_timing.py`, a file of its own so each fits a run of its own.
+
 
 The \"before\" figures of ADR-1191 section 6 are taken by this same file on the base branch's source with
 `AGENT_HUB_E87_BEFORE=1`: there only the calls the base has run (`AFTER_ONLY` marks the others). CI never sets it.

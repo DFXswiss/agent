@@ -9,8 +9,8 @@ Measured with every switch of the concept on (the test hub's own state) and with
 platform device, each single request at the hub as ADR-1191 section 2 says (`HubTime`) and every one within 100 ms - no
 percentile. The answer's `limits` carry each switch as the hub has it; the number of SQL statements of one request is
 printed for each state (`pytest -s`), the same in both, since the switches add none. Before the first timed request the
-seeded tables are vacuumed and analyzed (`tests.platform.hub.quiet`). Marked `timing`: CI runs it without the coverage
-tracer (CONTRIBUTING, "Tests marked `timing`")."""
+seeded tables are vacuumed and analyzed (`tests.platform.hub.quiet`). Marked `timing`: it runs only in a measuring run
+(CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

@@ -96,6 +96,10 @@ def test_every_type_a_drain_does_not_hold_outlives_the_restart() -> None:
     assert drain.UNHELD <= drain.RESUMABLE
 
 
+def test_a_drain_still_holds_a_start_and_an_instruction_of_a_subagent() -> None:
+    assert not drain.UNHELD & {"subagent.request", "subagent.instruct"}
+
+
 @pytest.mark.parametrize("value", ["expired", "not a time"])
 def test_an_expired_or_unreadable_marker_holds_nothing(rig: Rig, value: str) -> None:
     async def body(env: Any) -> None:

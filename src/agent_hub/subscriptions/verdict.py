@@ -66,7 +66,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
@@ -588,3 +588,39 @@ def of_records(
         for identity in identities:
             _note(identity)
     return {record: found.get(record, UNVERIFIABLE) for record in asked}
+
+
+@dataclass(frozen=True)
+class Where:
+    """On which kind of device a record verifies (`where`)."""
+
+    there: bool = True
+    """On a platform device."""
+    elsewhere: bool = True
+    """On every other device."""
+
+    def on(self, platform: bool) -> bool:
+        """On a device that is a platform device or, with False, none."""
+        return self.there if platform else self.elsewhere
+
+
+ANYWHERE = Where()
+
+
+def where[R: Hashable, V](
+    verified: Callable[[PlatformState | None], Mapping[R, V]], platform: PlatformState | None, kinds: Collection[bool]
+) -> dict[R, tuple[V, Where]]:
+    """The records that verify on some device of `kinds` - True for a platform device, False for every other one -, each
+    as it was read and with where. The access decision judges a platform device with the verified platform state, whose
+    excluded devices are no writers and which gives the operator's pool, and every other device without it
+    (`agent_hub.models.access.Facts.platform`). So whoever judges for several devices asks per kind of device: the
+    placement (`agent_hub.scheduler.reach`), the choice of a program (`agent_hub.agents.choice`) and that of a hosted
+    orchestrator (`agent_hub.agents.hosted_choice`). `verified` reads what verifies with a state, without one only what
+    is released by name; it is asked once per kind, and once for all while there is no platform state."""
+    if platform is None:
+        return {record: (item, ANYWHERE) for record, item in verified(None).items()} if kinds else {}
+    there = verified(platform) if True in kinds else {}
+    elsewhere = verified(None) if False in kinds else {}
+    return {
+        record: (item, Where(record in there, record in elsewhere)) for record, item in {**elsewhere, **there}.items()
+    }

@@ -208,6 +208,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
         input={{
           program: login.provider,
           subscriptionId: login.key,
+          stored: true,
           mode: login.mailbox ? 'automatic' : 'manual',
           ...(login.mailbox && { ownMailbox: true }),
         }}

@@ -4,8 +4,9 @@
 - `GET /v1/me?passkeys=<n>`: the newest n beside `passkeys_total` (`agent_hub.me.routes.load_me`).
 
 A credential ID has up to 1,023 bytes, more than a cursor holds, so passkeys of the same moment are ordered by the MD5
-digest of their ID, which the cursor names. The total is counted in the statement of the rows, at most
-`tally.TOTAL_MAX` + 1, which says "more than `tally.TOTAL_MAX`".
+digest of their ID, which the cursor names. The total is counted in the statement of the rows and is exact, without the
+bound of the other lists (`tally.TOTAL_MAX`): the client numbers the passkeys by it, and an account holds as many as its
+person registered one by one, all of which `GET /v1/me` lists as well.
 """
 
 from __future__ import annotations
@@ -48,10 +49,7 @@ def page(connection: psycopg.Connection[Any], user: UUID, window: paging.Window)
     params: dict[str, Any] = {"user": user}
     if window.before is not None:
         params |= {"at": window.before[0], "digest": window.before[1]}
-    found = tally.read(
-        connection,
-        window,
-        params,
+    statement = tally.joined(
         count=f"SELECT 1 {_ACTIVE}",
         rows=(
             f"SELECT credential_id, created_at, last_used_at, prf_seen, md5(credential_id) AS digest {_ACTIVE}"
@@ -60,9 +58,12 @@ def page(connection: psycopg.Connection[Any], user: UUID, window: paging.Window)
         columns=_COLUMNS,
         order="r.created_at DESC, r.digest DESC",
     )
-    last = found.rows[-1] if found.more else None
+    values = {**params, "limit": window.limit + 1}
+    total, listed = tally.split(connection.execute(statement, values).fetchall())
+    kept, more = paging.cut(listed, window.limit)
+    last = kept[-1] if more else None
     return {
-        "passkeys": [shown(row) for row in found.rows],
+        "passkeys": [shown(row) for row in kept],
         **window.extra(None if last is None else (last[1], last[4])),
-        **found.fields,
+        "total": total,
     }

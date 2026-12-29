@@ -20,8 +20,9 @@ lane's connection) and max / p99 / median per request. Asserted: the same answer
 before (four at the start) and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement
 and every statement under the route. It is marked `timing` (ADR-3753).
 
-`test_the_feed_answers_in_one_statement` asserts the same answers and the same statements in every test run, on two
-pages of the feed and one read per position."""
+`test_the_feed_answers_in_one_statement` of `test_github_feed_writer.py` asserts the same answers and the same
+statements in every test run, on two pages of the feed and one read per position. It does not stand here, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it."""
 
 from __future__ import annotations
 
@@ -197,13 +198,6 @@ def reads(
     }
     assert {label: feed_statements[label] for label in sorted(feed_statements)} == expected, feed_statements
     return found, durations
-
-
-def test_the_feed_answers_in_one_statement(
-    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    newest = feed_scene(watch, owner, 2 * store.FEED_LIMIT)
-    reads(watch, monkeypatch, newest, rounds=1, warm=1, calls=1)
 
 
 @pytest.mark.timing

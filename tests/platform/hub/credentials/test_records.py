@@ -13,19 +13,14 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.requests.store import CREDENTIAL_KINDS
 from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from agent_hub.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS, SUBSCRIPTIONS
 from agent_hub.subscriptions.reported import by_owner
 from tests.platform.hub.credentials.support import Desk, database_dump
-from tests.platform.hub.credentials.test_device import (
-    LOGIN_BODY,
-    PROGRAM_LOGIN,
-    _device_put,
-    _request,
-    program_device,
-)
-from tests.platform.kind_cases import body_of
+from tests.platform.hub.credentials.test_device import _device_put, _request, program_device
+from tests.platform.kind_cases import body_of, each_kind
 
 NO_CONTRACT = {"contract": False}
 
@@ -82,12 +77,18 @@ def test_update_needs_the_expected_version_and_keeps_the_id(desk: Desk) -> None:
 
 
 def test_version_conflicts(desk: Desk) -> None:
+    """Another version of the stored record is `409`; another record than the stored one is `400` at its ID whatever
+    version the write expects, so no client asks again for it."""
     writer = desk.scene.writer
     first = desk.record(writer)
     assert desk.put(writer, first, 0).status_code == 200
-    again = desk.put(writer, desk.record(writer), 0)
-    assert again.status_code == 409
-    assert again.json() == {"error": "version_conflict", "detail": {"expected": 1}}
+    behind = desk.put(writer, desk.record(writer, record_id=first["header"]["id"], body={"changed": True}), 0)
+    assert behind.status_code == 409
+    assert behind.json() == {"error": "version_conflict", "detail": {"expected": 1}}
+    for expected in (0, 1, 5):
+        another = desk.put(writer, desk.record(writer, version=expected + 1), expected)
+        assert another.status_code == 400
+        assert another.json() == {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
     ahead = desk.put(writer, desk.record(writer, version=6, record_id=first["header"]["id"]), 5)
     assert ahead.json() == {"error": "version_conflict", "detail": {"expected": 1}}
     missing = desk.put(desk.scene.reader, desk.record(desk.scene.reader, version=2), 1)
@@ -102,9 +103,9 @@ def test_an_identical_retry_returns_the_stored_version(desk: Desk) -> None:
     assert len(desk.audit("credential.put")) == 1
 
 
-@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+@each_kind()
 def test_only_a_stored_login_continues_the_waiting_tasks(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
     """A login the owner's device stores, and one the owner stores, continue the tasks that wait for an access once per
     version (ADR-079): a repeat of the stored bytes is answered with its version and continues nothing."""
@@ -112,20 +113,18 @@ def test_only_a_stored_login_continues_the_waiting_tasks(
     continued: list[str] = []
     monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
     program_device(desk, device)
-    if kind == "openai_subscription":
-        request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
-    else:
-        root = _request(desk, writer, device, "claude.login")
-        request_id = _request(desk, writer, device, "claude.login", follows=root)
-    first = desk.record(writer, kind, author=device, body=PROGRAM_LOGIN)
+    [login] = [request for request, kinds in CREDENTIAL_KINDS.items() if subscription_kind in kinds]
+    request_id = _request(desk, writer, device, login)
+    body = body_of(subscription_kind)
+    first = desk.record(writer, subscription_kind, author=device, body=body)
     for _ in range(2):
         assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
-        assert continued == [kind]
+        assert continued == [subscription_kind]
     # the same content sealed again is a new version: a login stored again on purpose counts
-    second = desk.record(writer, kind, version=2, record_id=first["header"]["id"], body=PROGRAM_LOGIN)
+    second = desk.record(writer, subscription_kind, version=2, record_id=first["header"]["id"], body=body)
     for _ in range(2):
         assert desk.put(writer, second, 1).json() == {"version": 2}
-        assert continued == [kind, kind]
+        assert continued == [subscription_kind, subscription_kind]
 
 
 def test_the_version_must_follow_the_expected_version(desk: Desk) -> None:

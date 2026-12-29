@@ -30,6 +30,7 @@
 // control. Nothing missing is shown as 0 %.
 import { type ReactNode, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { orgsOf, servesOwn } from '../../core/credentials/use';
 import { formatNumber } from '../../core/i18n';
 import {
   asksOwner,
@@ -43,7 +44,9 @@ import {
 import { measurementFailed } from '../../core/subscriptions/overview-view';
 import type { Account as Figures, Entry, Factor, Section, Totals } from '../../core/subscriptions/summary';
 import { Info } from '../calm/Info';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { useAppEnv } from '../shell/context';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
@@ -254,14 +257,19 @@ function AccountWindow({
   );
 }
 
-/** Who may use a subscription besides its owner: own sessions, the pool, organizations, or "measure only". */
-function sharing({ t, locale }: Pick<ReturnType<typeof useTexts>, 't' | 'locale'>, row: SubscriptionRow): string {
-  if (row.use === null) return '—';
-  if (row.use === 'own') return t('subscriptions.use.own');
+/** Who may use a subscription: own sessions, the pool, organizations, or "measure only". */
+function Sharing({ use }: Pick<SubscriptionRow, 'use'>) {
+  const { app } = useAppEnv();
+  const { t, locale } = useTexts();
+  const user = useStore((state) => state.me.userId, app.store);
+  if (use === null) return '—';
+  if (use === 'own') return t('subscriptions.use.own');
+  const orgs = orgsOf(use, user).length;
   const parts = [
-    ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
-    ...(row.use.orgs.length === 1 ? [t('subscriptions.use.orgs.one')] : []),
-    ...(row.use.orgs.length > 1 ? [t('subscriptions.use.orgs', { n: formatNumber(row.use.orgs.length, locale) })] : []),
+    ...(servesOwn(use, user) ? [t('subscriptions.use.own')] : []),
+    ...(use.pool ? [t('subscriptions.use.pool')] : []),
+    ...(orgs === 1 ? [t('subscriptions.use.orgs.one')] : []),
+    ...(orgs > 1 ? [t('subscriptions.use.orgs', { n: formatNumber(orgs, locale) })] : []),
   ];
   return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
 }
@@ -314,7 +322,7 @@ export function Account({
   /** The row menu (`SubscriptionRows.tsx`). */
   readonly menu: ReactNode;
 }) {
-  const { t, locale, age, title, detail, netText, statusText, failureLine } = useTexts();
+  const { t, age, title, detail, netText, statusText, failureLine } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -482,7 +490,9 @@ export function Account({
               {/* the status where the line does not say it already (its need, or in place of the figure) */}
               {row.need === null && none !== 'status' && <Fact name="status">{statusText(row)}</Fact>}
               <Fact name="note">{row.note ?? '—'}</Fact>
-              <Fact name="use">{sharing({ t, locale }, row)}</Fact>
+              <Fact name="use">
+                <Sharing use={row.use} />
+              </Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>

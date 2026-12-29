@@ -4,8 +4,9 @@
 // the task page with the other task's number and title and, for a writer, "Remove". A removal reads the range loaded so
 // far again. A link reads its other task when it is shown; while a search is on, the other tasks of every loaded link
 // are read as well (at most 8 at a time), so the search covers what each row says; a link whose task or whose title
-// could not be read just now stays in the search, with the failure and "Read again" above the list. A failed read of a further page is
-// said above the list with "Read again", a failed first read instead of the list. "Add link" stays on the task page.
+// could not be read just now stays in the search, with the failure and "Read again" above the list. The titles are read
+// on, some pages at a time, while one is missing. A failed read of a further page is said above the list with "Read
+// again", a failed first read instead of the list. "Add link" stays on the task page.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { refuse } from '../../../core/org/batch';
@@ -63,12 +64,12 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   const list = usePagedList(read, linkId, round);
   const links = list.rows ?? NO_LINKS;
   const [attempt, setAttempt] = useState(0);
-  const titlesFailed = useLinkTitles(links, attempt);
   const { removing, code, remove } = useRemoveLink(row.task_id, again);
   const [query] = useQueryParam(SEARCH_KEY);
   const [sort] = useQueryParam(SORT_KEY);
   // the search and the order by name need the title of every link
   const searching = query.trim() !== '' || sort === 'name';
+  const titlesFailed = useLinkTitles(links, attempt, searching);
   // what came of these reads by task: until its title is known or refused for good, a link stays in the search, which
   // cannot say yet that it does not match
   const [answers, setAnswers] = useState<ReadonlyMap<string, LinkedRead>>(NO_ANSWERS);

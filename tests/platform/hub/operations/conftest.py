@@ -12,7 +12,7 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.capacity import room as capacity_room
-from agent_hub.device.features import CAPACITY_MOVE
+from agent_hub.device.features import CAPACITY_MOVE, CHILD_PROGRAM
 from agent_hub.operations import limits, placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
@@ -75,6 +75,8 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
             return str(device_id) in running
         if feature == "subagent.beside":
             return str(device_id) in beside
+        if feature == CHILD_PROGRAM:
+            return True
         assert feature == CAPACITY_MOVE
         return str(device_id) not in older
 
@@ -89,6 +91,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(placement, "outdated_devices", outdated)
     monkeypatch.setattr(placement, "outdated_parent", lambda *_args: False)
     monkeypatch.setattr(placement, "_bound", lambda *_args: False)
+    monkeypatch.setattr(placement, "_one_vm", lambda *_args: False)
     monkeypatch.setattr(placement, "below_minimum", lambda _connection, device_id: str(device_id) in old)
     monkeypatch.setattr(load, "inputs", lambda *_args, **_kwargs: load.Inputs(list(found)))
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
@@ -111,8 +114,9 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         placement,
         "other_mover",
-        lambda _connection, _wg, parent, _task=None, *, runtime=None, needs=None: any(
+        lambda _connection, _wg, parent, _task=None, *, runtime=None, needs=None, devices=None: any(
             item.device_id != str(parent)
+            and (devices is None or item.device_id in devices)
             and item.device_id not in older
             and (runtime is None or item.device_id in running)
             for item in found
@@ -128,9 +132,13 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         below: tuple[str, ...] = (),
         runs: tuple[str, ...] | None = None,
         takes: tuple[str, ...] = (),
+        opens: tuple[str, ...] | None = None,
+        own: bool = False,
     ) -> UUID | placement.Waits | None:
         """`runs`: the child runs its own program (ADR-1882), which only these devices announced; None: the task's.
-        `takes`: these devices start a child the hub placed on them after its registration (`subagent.beside`)."""
+        `takes`: these devices start a child the hub placed on them after its registration (`subagent.beside`).
+        `opens`: the devices that open its access (`Combination.devices`); None: any. `own`: the hub chose its
+        program."""
         found[:] = candidates
         older.clear()
         older.update(outdated)
@@ -143,6 +151,6 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         task: Any = type("Task", (), {"wg_id": "wg", "owner_id": "owner", "id": "task"})()
         runtime = None if runs is None else RUNTIME
         connection: Any = None  # every reader of the database is replaced above
-        return placement.device_for(connection, task, UUID(parent), NOW, 30, runtime=runtime)
+        return placement.device_for(connection, task, UUID(parent), NOW, 30, runtime=runtime, own=own, devices=opens)
 
     return run

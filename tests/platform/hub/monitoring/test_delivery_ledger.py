@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_doubles.github import webhooks as gh
@@ -35,6 +36,7 @@ from agent_hub.features import (
 )
 from agent_hub.ghmirror import figures, projector, rebuild
 from agent_hub.ghmirror import store as mirror_store
+from tests.platform.hub.monitoring import test_delivery_ledger_timing as ledger_timing
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH, create, repo, secret_of
@@ -878,6 +880,21 @@ def test_the_route_lists_at_most_50_gaps_newest_first(scene: Scene) -> None:
     body = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()
     assert len(body["gaps"]) == store.MAX_GAPS
     assert body["truncated"] is True
+
+
+def test_the_operator_route_reads_by_key_and_only_bounded_tables(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """The plans of the route's statements on a share of the volume its timing test measures (`ledger_timing.SHARE`),
+    and its answer there: every hook, the newest gaps and that older ones are left out."""
+    ledger_timing._seed_a_share(watch, owner)
+    with watch.hub.app.state.hub.pool.connection() as connection:
+        ledger_timing._route_plans(connection)
+    response = admin(watch).browser.get("/v1/platform/github-mirror")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["hooks"]) == ledger_timing.HOOKS
+    assert len(body["gaps"]) == store.MAX_GAPS
+    assert body["truncated"] is True
+    assert body["mirror"]["behind"] == ledger_timing.RAW // ledger_timing.SHARE  # the projector has read none of them
 
 
 def test_the_route_shows_the_mirror_s_figures_while_its_switch_is_on(scene: Scene) -> None:

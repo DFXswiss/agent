@@ -14,11 +14,12 @@ The mapping:
   request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
   "The record decides"); the rest of the facts stays as built.
 - `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
-  (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
-- `heavy_rows_open`: the check of the rows of the heavy runs is red (`checks.LIGHT_ALONE`, ADR-3478). It is no light
-  check, so `light` is judged without it. The same holds for a row the pull request may not ignore
-  (`agent_hub.automerge.ignores`, ADR-3374), whose reasons are `ignores_refused`: `light` is what the light checks said
-  before that verdict (`ignores.LIGHT_KEY`).
+  (`coordinator.store.UNCHANGED`, the condition the coordinator waits by) or from the build of the facts
+  (`conditions.Facts.no_change_yet`).
+- `heavy_rows_open`: the check of the rows of the heavy runs is red, or a run has no row yet (`checks.ROWS`,
+  `checks.OPEN`, ADR-3478). It is no light check, so `light` is judged without it. The same holds for a row the pull
+  request may not ignore (`agent_hub.automerge.ignores`, ADR-3374), whose reasons are `ignores_refused`: `light` is
+  what the light checks said before that verdict (`ignores.LIGHT_KEY`).
 - `heavy_rows_unjudged`: nobody judged those rows yet, or the build could not read the verdict
   (`agent_hub.automerge.heavyrows`) or the entry of an ignored one. No proof that nothing is missing, so light checks
   that passed are `pending` until it is there, and Ready waits.
@@ -41,10 +42,11 @@ The mapping:
   person's. None as well while the hub's own records of the pull request (`hub.core_pull_change`) hold a draft or ready
   change newer than the Ready the timeline names last (`_outdated`): the timeline then misses events, and the newest
   one may be a person's Ready. Ready and the merge read the hold as before.
-- `waits`: the wait for a person (`agent_hub.personwaits`) or an earlier pull request of the line `Merge order` that is
-  still open (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and
-  the merge from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of
-  the hub that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
+- `waits`: the wait for a person (`agent_hub.personwaits`), an earlier pull request of the line `Merge order` that is
+  still open or a head without a change (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they
+  are now; it keeps Ready and the merge from being allowed and never sends a pull request back to draft either. One
+  exception for all: a Ready of the hub that raced with a new head is taken back while the new head may not be ready
+  (`prflow.ready._reviewed`).
 - `summary_both`: every summary block the repository requires is in the text (`hubfacts.SUMMARY_BOTH`); it keeps Ready
   from being allowed, never the merge.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
@@ -94,19 +96,20 @@ _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}"
+    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}, r.full_name"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The statement while the switch `records_decide` is off: the one from before the switch."""
+"""The statement while the switch `records_decide` is off: the one from before the switch, with the repository's name
+last (`_REPO`)."""
 _FACTS_RECORDED = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
-    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}"
+    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}, r.full_name"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -119,6 +122,9 @@ _IN_SCOPE = 13 + review_columns.COUNT
 _UNCHANGED = 13
 """The column of `_FACTS` that says whether the head adds nothing to its base; in `_FACTS_RECORDED` the one after
 `_IN_SCOPE`."""
+_REPO = -1
+"""The column of both statements with the repository's name, which `hubfacts.fresh` needs to refuse kept facts without
+the evidence a repository owes (`hubfacts.evidenced`, ADR-3826 amendment of 2026-12-29)."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -189,12 +195,13 @@ def _refused(kept: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
 
 def _unjudged(kept: Mapping[str, Any]) -> bool:
     """Nobody judged the rows of the heavy runs yet, or an entry of an ignored one did not read (`ignores.UNREAD`) and
-    none is refused."""
+    none is refused. What the hub holds the head for itself under the same key (`check_details.HUB_REASONS`, ADR-3826)
+    is no such entry."""
     if checks.rows_state(kept) == "pending":
         return True
     details = kept.get(DETAILS)
     found = details.get(ignores.KEY) if isinstance(details, Mapping) else None
-    return bool(found) and not _refused(kept)
+    return ignores.unread(found) and not _refused(kept)
 
 
 def _never_ran(facts: conditions.Facts, pull: Pull, kept: Mapping[str, Any]) -> bool:
@@ -324,7 +331,7 @@ def assessment_of(
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
-        heavy_rows_open=checks.rows_state(kept or {}) == "failure" or bool(refused),
+        heavy_rows_open=checks.rows_state(kept or {}) in ("failure", checks.OPEN) or bool(refused),
         heavy_rows_unjudged=_unjudged(kept or {}),
         ignores_refused=tuple(sorted({reason for _row, reason in refused})),
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
@@ -333,6 +340,7 @@ def assessment_of(
         holds=held,
         send_back=send_back(facts, kept or {}),
         waits=conditions.waits(facts),
+        unchanged=facts.no_change_yet is not False,
         summary_both=facts.summary_both,
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
@@ -383,7 +391,7 @@ class FactsAssessor:
         now = cast(datetime, row[11])
         # with the records, facts of a build without the switch that may carry what a comment decided wait
         recorded = records and row[_IN_SCOPE] is True
-        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != base:
+        if not hubfacts.fresh(row[:10], now, records=recorded, repo=str(row[_REPO])) or row[12] != base:
             return None
         kept = hubfacts.Kept(repo_id, number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
@@ -399,7 +407,7 @@ class FactsAssessor:
             return None
         kept = usable.kept
         found = assessment_of(usable.facts, usable.now, kept, review2_after=usable.after)
-        found = replace(found, unchanged=usable.unchanged)
+        found = replace(found, unchanged=usable.unchanged or found.unchanged)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))

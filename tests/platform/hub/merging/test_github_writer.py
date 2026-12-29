@@ -614,46 +614,197 @@ def test_github_s_refusal_for_the_missing_workflows_permission_is_named(request_
     assert writer(github).merge(request_, "squash").code == "rate_limited"
 
 
-def test_an_enqueue_refused_for_the_missing_workflows_permission_is_named() -> None:
-    refused = {"errors": [{"type": "FORBIDDEN", "message": f"Pull request {WORKFLOW_WORDS} (enqueuePullRequest)"}]}
+ENQUEUE_REFUSED = {"errors": [{"type": "FORBIDDEN", "message": f"Pull request {WORKFLOW_WORDS} (enqueuePullRequest)"}]}
+"""GitHub's error of an enqueue it refuses for the missing permission `workflows`."""
+
+
+def enqueues(github: GitHub) -> list[httpx.Request]:
+    """The enqueue mutations among the requests `github` saw."""
+    return [sent for sent in github.seen if b"enqueuePullRequest" in sent.content]
+
+
+def reads(github: GitHub) -> int:
+    """How often the writer read the pull request at GitHub (`AppWriter._pull`)."""
+    return sum(b"pullRequest(number" in sent.content for sent in github.seen)
+
+
+def test_an_enqueue_refused_for_the_missing_workflows_permission_is_named_without_a_read() -> None:
+    """GitHub's error naming `workflows` is its definite refusal: classed at once, with no read after it (KONZEPT
+    E-93), so neither a read that fails nor one that answers anything hides it; only an error for another reason is
+    settled by the one read as before."""
     github = GitHub()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
-    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), refused, pull())))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), ENQUEUE_REFUSED)))
     found = writer(github).merge(WORKFLOW_HEAD, "squash")
     assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
-    # GitHub's read shows it queued all the same: it is enqueued
-    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), refused, pull("MQE_1"))))
-    assert writer(github).merge(WORKFLOW_HEAD, "squash").outcome == "enqueued"
+    assert reads(github) == 1  # the read before the mutation alone
+    other = {"errors": [{"type": "UNPROCESSABLE", "message": "Pull request is in clean status"}]}
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), other, pull("MQE_1"))))
+    assert writer(github).merge(WORKFLOW_HEAD, "squash").outcome == "enqueued"  # GitHub's read shows it queued
+    assert reads(github) == 2
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    lost = (httpx.Response(200, json=pull()), httpx.Response(200, json=other), httpx.Response(502))
+    github.on("POST", "/graphql", *lost)
+    found = writer(github).merge(WORKFLOW_HEAD, "squash")
+    assert (found.outcome, found.code) == ("enqueued", "unclear")  # the executor's look settles it (`executor._look`)
+    assert reads(github) == 2
 
 
 def test_an_enqueue_refusal_naming_workflows_leads_to_exactly_one_more_enqueue_with_the_larger_token() -> None:
     """At the enqueue as at the merge call: an error naming `workflows` of the enqueue with `merge` leads to exactly one
     enqueue more with `merge.workflows` of the same pinned head; its second such error ends by name, an error for
-    another reason leads to none."""
-    refused = {"errors": [{"type": "FORBIDDEN", "message": f"Pull request {WORKFLOW_WORDS} (enqueuePullRequest)"}]}
+    another reason leads to none. The pull request is read once before the first enqueue and never after an error
+    naming `workflows`."""
     done = {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}
-
-    def enqueues(github: GitHub) -> list[httpx.Request]:
-        return [sent for sent in github.seen if b"enqueuePullRequest" in sent.content]
-
     github, tokens = GitHub(), Tokens()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
-    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), refused, pull(), done)))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), ENQUEUE_REFUSED, done)))
     assert writer(github, tokens).merge(REQUEST, "merge").outcome == "enqueued"
     assert tokens_of(enqueues(github), tokens) == [dict(WRITE), dict(WORKFLOWS)]
     assert [json.loads(sent.content)["variables"]["head"] for sent in enqueues(github)] == [HEAD, HEAD]
+    assert reads(github) == 1
     github, tokens = GitHub(), Tokens()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
-    answers = (pull(), refused, pull(), refused, pull())
+    answers = (pull(), ENQUEUE_REFUSED, ENQUEUE_REFUSED)
     github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in answers))
     found = writer(github, tokens).merge(REQUEST, "merge")
     assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
     assert tokens_of(enqueues(github), tokens) == [dict(WRITE), dict(WORKFLOWS)]
+    assert reads(github) == 1  # a definite second refusal is never read again, so a failed read cannot hide it
     other = {"errors": [{"type": "UNPROCESSABLE", "message": "Pull request is in clean status"}]}
     github, tokens = GitHub(), Tokens()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
     github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), other, pull())))
     found = writer(github, tokens).merge(REQUEST, "merge")
+    assert (found.outcome, found.code) == ("refused", "queue_refused")
+    assert len(enqueues(github)) == 1
+    assert reads(github) == 2
+    assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
+
+
+class Changing(Tokens):
+    """A token source whose answer changes: the asks named in `refused` (counted from 1) are refused with their code,
+    every other ask is given."""
+
+    def __init__(self, refused: Mapping[int, str]) -> None:
+        super().__init__()
+        self.refused = dict(refused)
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
+        found = super().token(repo, permissions, org=org)
+        code = self.refused.get(len(self.asked))
+        if code is not None:
+            raise TokenUnavailable(code)
+        return found
+
+
+@pytest.mark.parametrize(("code", "expected"), [("permission_missing", "refused"), ("throttled", "unclear")])
+@pytest.mark.parametrize("ask", [3, 4])
+def test_the_larger_token_refused_where_the_second_merge_call_is_sent(code: str, expected: str, ask: int) -> None:
+    """The one write more asks its token where it sends (ask 3), and again after GitHub's `401` (ask 4): a refusal for
+    good there ends by name, a passing one is unclear - never `WriterError`, which the executor would record as
+    unwritten and try again without end. Asks: the check of `_chosen` (1), the first merge call (2)."""
+    github, tokens = GitHub(), Changing({ask: code})
+    named = httpx.Response(403, json={"message": WORKFLOW_WORDS})
+    github.on("PUT", MERGE, named, httpx.Response(401, json={"message": "Bad credentials"}))
+    found = writer(github, tokens).merge(REQUEST, "squash")
+    lasting = (expected, WORKFLOWS_REFUSED if expected == "refused" else f"token_{code}")
+    assert (found.outcome, found.code) == lasting
+    assert len(github.seen) == ask - 2  # the refused ask sends nothing
+    assert tokens.asked[2][1] == dict(WORKFLOWS)
+
+
+@pytest.mark.parametrize(("code", "expected"), [("not_granted", "refused"), ("unreachable", "unclear")])
+@pytest.mark.parametrize("ask", [5, 6])
+def test_the_larger_token_refused_where_the_second_enqueue_is_sent(code: str, expected: str, ask: int) -> None:
+    """The same at the enqueue: a refused token of the second enqueue (ask 5, or ask 6 after GitHub's `401`) means it
+    was not sent, so it is never `enqueued`. Asks: `_chosen` (1), the merge call (2), the read (3), the first enqueue
+    (4)."""
+    github, tokens = GitHub(), Changing({ask: code})
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on(
+        "POST",
+        "/graphql",
+        httpx.Response(200, json=pull()),
+        httpx.Response(200, json=ENQUEUE_REFUSED),
+        httpx.Response(401, json={"message": "Bad credentials"}),
+    )
+    found = writer(github, tokens).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == (expected, WORKFLOWS_REFUSED if expected == "refused" else f"token_{code}")
+    assert len(enqueues(github)) == ask - 4
+    assert reads(github) == 1
+
+
+class Revoked(Tokens):
+    """A token source that gives `merge.workflows` for the first `given` asks and refuses it for good after them, as
+    an installation whose organization took `workflows` back between two asks; `merge` stays given."""
+
+    def __init__(self, given: int) -> None:
+        super().__init__()
+        self.given = given
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
+        found = super().token(repo, permissions, org=org)
+        if "workflows" in permissions and len(self.asked) > self.given:
+            raise TokenUnavailable("permission_missing")
+        return found
+
+
+def test_the_larger_token_taken_back_at_the_write_of_a_workflow_head_ends_by_name() -> None:
+    """The same mistake at the first write of a head that changes a workflow file: `_chosen` got `merge.workflows`, the
+    write's second ask after GitHub's `401` is refused for good. Nothing was sent with it, and the rule of `_chosen`
+    decides as before the write: refused by name, never unwritten to be tried again without end."""
+    github, tokens = GitHub(), Revoked(given=2)
+    github.on("PUT", MERGE, httpx.Response(401, json={"message": "Bad credentials"}))
+    found = writer(github, tokens).merge(WORKFLOW_HEAD, "squash")
+    assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
+    assert len(github.seen) == 1
+    # a head whose facts do not tell is decided by GitHub's answer instead: unwritten, asked again
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(401, json={"message": "Bad credentials"}))
+    with pytest.raises(WriterError, match="token_permission_missing"):
+        writer(github, Revoked(given=2)).merge(UNKNOWN_HEAD, "squash")
+
+
+def test_a_refused_token_of_the_first_enqueue_is_unwritten_never_enqueued() -> None:
+    """The mutation's token refused (ask 4) means nothing was sent: `WriterError`, which the executor records as
+    unwritten, never `enqueued`, which would make it wait for a queue entry GitHub never got."""
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", httpx.Response(200, json=pull()))
+    with pytest.raises(WriterError, match="token_throttled"):
+        writer(github, Changing({4: "throttled"})).merge(REQUEST, "squash")
+    assert enqueues(github) == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"text": WORKFLOW_WORDS},
+        [WORKFLOW_WORDS],
+        "refusing to allow a GitHub App to create or update workflow `a.yml` without `workflows` permissions",
+        "without `workflows` permission",
+        "the workflow `a.yml` changed without workflow permission",
+    ],
+)  # fmt: skip
+def test_no_other_message_asks_for_the_larger_token(message: object) -> None:
+    """Only GitHub's own refusal text counts: a message that is no string (its words inside a nested object), a word
+    that only begins like GitHub's (`permissions`) and another wording never lead to the write with `merge.workflows`;
+    the larger token is never asked."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(403, json={"message": message}))
+    found = writer(github, tokens).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("refused", "http_403")
+    assert len(github.seen) == 1
+    assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
+    refused = {"errors": [{"type": "FORBIDDEN", "message": message}]}
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), refused, pull())))
+    found = writer(github, tokens).merge(REQUEST, "squash")
     assert (found.outcome, found.code) == ("refused", "queue_refused")
     assert len(enqueues(github)) == 1
     assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
