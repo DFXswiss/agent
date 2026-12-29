@@ -15,6 +15,7 @@ import { CiChecksScreen, CiRunsScreen } from '../../src/ui/screens/task/CiScreen
 import { buildLog, logWorld, OBJECT } from '../core/logs/world';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 afterEach(() => vi.useRealTimers());
 
@@ -73,14 +74,41 @@ const PATHS = [
   { path: '/o/:org/t/:task/ci/checks', element: <CiChecksScreen /> },
 ];
 
-function show(
-  t: TaskWorld,
-  search = '?tab=ci',
-  events: (() => unknown) | null = () => ({ events: [], next_before: null, head: 0 }),
-) {
+const RUNS = `GET /v1/tasks/${TASK}/ci-runs`;
+
+/** The hub's page of the runs whose events the store holds: newest first by ID, their events already read. */
+function hubRuns(t: TaskWorld, target: string) {
+  const query = new URL(target, 'https://hub.example').searchParams;
+  const entries = [...(t.store.getState().events[t.wg]?.entries.values() ?? [])];
+  const all = [...new Set(entries.map((found) => found.header!.ref as string))].sort().reverse();
+  const older = all.filter((run) => run < (query.get('before') ?? 'g'));
+  const page = older.slice(0, Number(query.get('limit')));
+  return {
+    runs: page.map((run) => ({
+      run,
+      device_id: t.devices[0]!.id,
+      first_at: '2026-12-06T12:00:00.000Z',
+      last_at: '2026-12-06T12:00:00.000Z',
+      events: [],
+      events_total: 1,
+      events_next_before: null,
+    })),
+    next_before: older.length > page.length ? page.at(-1)! : null,
+    total: all.length,
+  };
+}
+
+function show(t: TaskWorld, search = '?tab=ci', runs: () => unknown = () => null) {
   putTasks(t.store, [taskRow(t)]);
-  if (events !== null) t.client.on(`GET /v1/scopes/${t.wg}/events`, events);
+  t.client.on(RUNS, (_body, target) => runs() ?? hubRuns(t, target));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
   return mount(t, PATHS, `/o/${t.org}/t/${TASK}${search}`);
+}
+
+/** The live channel brings `entries`; a run that begins with them is on the page once the hub listed it. */
+async function arrive(t: TaskWorld, entries: readonly EventEntry[]) {
+  act(() => putEvents(t.store, t.wg, entries));
+  await screen.findAllByTestId('ci.run');
 }
 
 const rows = () =>
@@ -96,23 +124,20 @@ describe('task tab CI', () => {
     show(t);
     await waitFor(() => expect(screen.getByTestId('ci.empty')).toHaveTextContent('No CI check has run'));
     const states = ['held', 'queued', 'running', 'passed', 'failed', 'timed_out', 'cancelled', 'error', 'superseded'];
-    act(() =>
-      putEvents(
-        t.store,
-        t.wg,
-        states.map((state, index) =>
-          entry(
-            t,
-            body({
-              check: `c${index}`,
-              state,
-              reason: state === 'superseded' ? 'superseded' : state === 'error' ? 'vm_lost' : null,
-              started_at: index > 1 ? '2026-12-06T12:00:20.000Z' : null,
-              duration_ms: index > 1 ? 125_000 : null,
-              exit_code: state === 'failed' ? 1 : null,
-              summary: state === 'failed' ? { passed: 12, failed: 3, skipped: null, errors: null } : null,
-            }),
-          ),
+    await arrive(
+      t,
+      states.map((state, index) =>
+        entry(
+          t,
+          body({
+            check: `c${index}`,
+            state,
+            reason: state === 'superseded' ? 'superseded' : state === 'error' ? 'vm_lost' : null,
+            started_at: index > 1 ? '2026-12-06T12:00:20.000Z' : null,
+            duration_ms: index > 1 ? 125_000 : null,
+            exit_code: state === 'failed' ? 1 : null,
+            summary: state === 'failed' ? { passed: 12, failed: 3, skipped: null, errors: null } : null,
+          }),
         ),
       ),
     );
@@ -152,12 +177,10 @@ describe('task tab CI', () => {
   it('opens one run by its stable address and goes back to all runs', async () => {
     const { t } = await logWorld();
     const { router } = show(t);
-    act(() =>
-      putEvents(t.store, t.wg, [
-        entry(t, body({ state: 'passed' })),
-        entry(t, body({ sha: 'b'.repeat(40), queued_at: '2026-12-06T13:00:00.000Z', state: 'running' }), NEXT),
-      ]),
-    );
+    await arrive(t, [
+      entry(t, body({ state: 'passed' })),
+      entry(t, body({ sha: 'b'.repeat(40), queued_at: '2026-12-06T13:00:00.000Z', state: 'running' }), NEXT),
+    ]);
     expect(screen.getAllByTestId('ci.run').map((run) => [run.dataset.run, run.dataset.state])).toEqual([
       [NEXT, 'running'],
       [RUN, 'passed'],
@@ -171,41 +194,35 @@ describe('task tab CI', () => {
     expect(pulls.some((target) => target.includes(`ref=${RUN}`) && target.includes('kinds=ci.check'))).toBe(true);
     fireEvent.click(screen.getByTestId('ci.all'));
     await waitFor(() => expect(router.state.location.search).toBe('?tab=ci'));
-    expect(screen.getAllByTestId('ci.run')).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByTestId('ci.run')).toHaveLength(2));
   });
 
-  it('shows ten runs and leads to the page of all of them, with a search and an order', async () => {
+  it('shows ten runs with the number of the hub and leads to the page of all of them, read by its cursor', async () => {
     const { t } = await logWorld();
     const { router } = show(t);
     const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
-    act(() =>
-      putEvents(
-        t.store,
-        t.wg,
-        Array.from({ length: 12 }, (_, n) =>
-          entry(
-            t,
-            body({
-              number: n + 1,
-              sha: n.toString(16).padStart(40, '0'),
-              queued_at: `2026-12-06T12:${String(n).padStart(2, '0')}:00.000Z`,
-              state: 'passed',
-            }),
-            run(n),
-          ),
-        ),
+    await arrive(
+      t,
+      Array.from({ length: 12 }, (_, n) =>
+        entry(t, body({ number: n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
       ),
     );
     const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
     const newest = Array.from({ length: 12 }, (_, n) => run(11 - n));
     expect(shown()).toEqual(newest.slice(0, 10));
-    expect(screen.getByTestId('ci.runs.overview.show-all')).toHaveTextContent('12');
+    expect(screen.getByTestId('ci.runs.overview.show-all')).toHaveTextContent('Show all 12');
+    // the tab reads no more than the ten it shows
+    const asked = () => t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').search);
+    expect(new Set(asked())).toEqual(new Set(['?limit=10&events=20']));
     fireEvent.click(screen.getByTestId('ci.runs.overview.show-all'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/ci`));
     expect(await screen.findByTestId('ci.runs.all')).toBeInTheDocument();
+    await waitFor(() => expect(shown()).toEqual(newest.slice(0, 10)));
+    // the hub has one order only: the page offers no other
+    expect(screen.queryByTestId('ci.runs.all.sort')).toBeNull();
+    readOn('ci.runs.all.rows');
     await waitFor(() => expect(shown()).toEqual(newest));
-    fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'oldest' } });
-    await waitFor(() => expect(shown()).toEqual([...newest].reverse()));
+    expect(asked().at(-1)).toBe(`?limit=10&events=20&before=${run(2)}`);
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'example-repo#12' } });
     await waitFor(() => expect(shown()).toEqual([run(11)]));
     // a run leads to itself on the tab
@@ -218,12 +235,9 @@ describe('task tab CI', () => {
     const { t } = await logWorld();
     const { router } = show(t);
     const names = Array.from({ length: 12 }, (_, n) => `c${String(n).padStart(2, '0')}`);
-    act(() =>
-      putEvents(
-        t.store,
-        t.wg,
-        [...names].reverse().map((check) => entry(t, body({ check, state: 'passed' }))),
-      ),
+    await arrive(
+      t,
+      [...names].reverse().map((check) => entry(t, body({ check, state: 'passed' }))),
     );
     const shown = () => screen.getAllByTestId('ci.check').map((node) => node.dataset.check);
     expect(shown()).toEqual([...names].reverse().slice(0, 10));
@@ -242,7 +256,7 @@ describe('task tab CI', () => {
     let fail = true;
     const { router } = show(t, '/ci', () => {
       if (fail) throw new HubError('unavailable', 503);
-      return { events: [], next_before: null, head: 0 };
+      return null;
     });
     expect(await screen.findByTestId('ci.failed')).toBeInTheDocument();
     fail = false;
@@ -254,16 +268,17 @@ describe('task tab CI', () => {
     );
   });
 
-  it('lists the newest run of a head only and sends an older one to it', async () => {
+  it('lists every run the hub counts, says of an older one of a head that it was replaced and leads to the newest', async () => {
     const { t } = await logWorld();
     const { router } = show(t);
-    act(() =>
-      putEvents(t.store, t.wg, [
-        entry(t, body({ state: 'running' })),
-        entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
-      ]),
-    );
-    expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([NEXT]);
+    await arrive(t, [
+      entry(t, body({ state: 'running' })),
+      entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
+    ]);
+    const [newer, older] = screen.getAllByTestId('ci.run');
+    expect([newer!.dataset.run, older!.dataset.run]).toEqual([NEXT, RUN]);
+    expect(within(newer!).queryByTestId('ci.run.replaced')).toBeNull();
+    expect(within(older!).getByTestId('ci.run.replaced')).toBeVisible();
     await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`));
     expect(screen.getByTestId('ci.run.replaced')).toHaveTextContent('checked again in a newer run');
     fireEvent.click(screen.getByTestId('ci.run.newest'));
@@ -275,15 +290,15 @@ describe('task tab CI', () => {
     const { t } = await logWorld();
     show(t, `?tab=ci&run=${RUN}`);
     const route = `GET /v1/scopes/${t.wg}/events`;
-    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'ready'));
+    // the run alone with all of its events, and one event of each newer run
     const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
-    expect(refs.sort()).toEqual([RUN, null].sort());
-    act(() =>
-      putEvents(t.store, t.wg, [
-        entry(t, body({ state: 'running' })),
-        entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
-      ]),
-    );
+    expect(refs).toEqual([RUN]);
+    expect(t.client.of(RUNS).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/ci-runs?limit=20&events=1`]);
+    await arrive(t, [
+      entry(t, body({ state: 'running' })),
+      entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
+    ]);
     expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([RUN]);
     expect(screen.getByTestId('ci.run.replaced')).toBeInTheDocument();
   });
@@ -302,7 +317,7 @@ describe('task tab CI', () => {
     let fail = true;
     show(t, '?tab=ci', () => {
       if (fail) throw new HubError('unavailable', 503);
-      return { events: [], next_before: null, head: 0 };
+      return null;
     });
     // the shared error of a failed load (`LoadError`): its reason, its code and "Try again"
     await waitFor(() => expect(screen.getByTestId('ci.failed')).toBeInTheDocument());
@@ -315,7 +330,6 @@ describe('task tab CI', () => {
 
   it('waits for the task row before it loads', async () => {
     const { t } = await logWorld();
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
     mount(t, [{ path: '/o/:org/t/:task', element: <Tab /> }], `/o/${t.org}/t/${TASK}?tab=ci`);
     expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'loading');
     expect(screen.getByTestId('ci.loading')).toHaveTextContent('Loading the CI checks');
@@ -329,23 +343,21 @@ describe('task tab CI', () => {
     );
     const built = await buildLog(w, output, { manifest: { ref: JOB_ID } });
     show(w.t);
-    act(() =>
-      putEvents(w.t.store, w.t.wg, [
-        entry(
-          w.t,
-          body({
-            state: 'passed',
-            check_id: CHECK_ID,
-            job_id: JOB_ID,
-            started_at: '2026-12-06T12:00:20.000Z',
-            ended_at: '2026-12-06T12:02:25.000Z',
-            duration_ms: 125_000,
-            exit_code: 0,
-            log: built.source.log,
-          }),
-        ),
-      ]),
-    );
+    await arrive(w.t, [
+      entry(
+        w.t,
+        body({
+          state: 'passed',
+          check_id: CHECK_ID,
+          job_id: JOB_ID,
+          started_at: '2026-12-06T12:00:20.000Z',
+          ended_at: '2026-12-06T12:02:25.000Z',
+          duration_ms: 125_000,
+          exit_code: 0,
+          log: built.source.log,
+        }),
+      ),
+    ]);
     expect(built.source.log.object_id).toBe(OBJECT);
     fireEvent.click(screen.getByTestId('log.open'));
     const text = await screen.findByTestId('log.text');
@@ -386,24 +398,22 @@ describe('task tab CI', () => {
     const w = await logWorld();
     show(w.t);
     const tail = '<script>alert(1)</script>\nFAIL src/example.spec.ts\nTOKEN=[masked]\nTests: 1 failed\n';
-    act(() =>
-      putEvents(w.t.store, w.t.wg, [
-        entry(
-          w.t,
-          body({
-            check: 'red',
-            state: 'failed',
-            check_id: CHECK_ID,
-            job_id: JOB_ID,
-            exit_code: 1,
-            log: { bytes: 29_594, kept: 'nowhere' },
-            tail,
-          }),
-        ),
-        entry(w.t, body({ check: 'lost', state: 'error', reason: 'vm_lost', tail: 'killed\n' })),
-        entry(w.t, body({ check: 'green', state: 'passed', exit_code: 0, tail: null })),
-      ]),
-    );
+    await arrive(w.t, [
+      entry(
+        w.t,
+        body({
+          check: 'red',
+          state: 'failed',
+          check_id: CHECK_ID,
+          job_id: JOB_ID,
+          exit_code: 1,
+          log: { bytes: 29_594, kept: 'nowhere' },
+          tail,
+        }),
+      ),
+      entry(w.t, body({ check: 'lost', state: 'error', reason: 'vm_lost', tail: 'killed\n' })),
+      entry(w.t, body({ check: 'green', state: 'passed', exit_code: 0, tail: null })),
+    ]);
     const row = (name: string) => screen.getAllByTestId('ci.check').find((node) => node.dataset.check === name)!;
     const shown = within(row('red')).getByTestId('ci.check.tail');
     // the calm building block, closed until asked for (ADR-796); nothing of the output is built before
@@ -434,13 +444,11 @@ describe('task tab CI', () => {
       throw new HubError('not_found', 404);
     });
     show(t);
-    act(() =>
-      putEvents(t.store, t.wg, [
-        entry(t, body({ check: 'ended', state: 'passed', job_id: JOB_ID, exit_code: 0 })),
-        entry(t, body({ check: 'without', state: 'failed', exit_code: 1 })),
-        entry(t, body({ check: 'open', state: 'running', job_id: 'j-00000000000b' })),
-      ]),
-    );
+    await arrive(t, [
+      entry(t, body({ check: 'ended', state: 'passed', job_id: JOB_ID, exit_code: 0 })),
+      entry(t, body({ check: 'without', state: 'failed', exit_code: 1 })),
+      entry(t, body({ check: 'open', state: 'running', job_id: 'j-00000000000b' })),
+    ]);
     const row = (name: string) => screen.getAllByTestId('ci.check').find((node) => node.dataset.check === name)!;
     // the button is a lazy chunk; a check without a job (an older runner) and one still running offer nothing
     const open = await within(row('ended')).findByTestId('job.memory.open');

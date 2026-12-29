@@ -636,6 +636,10 @@ describe('workgroup screen', () => {
     fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.sessions.all.show-all'));
     await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(12));
     expect(screen.queryByTestId('workgroups.vm-switch.dialog')).toBeNull();
+    // a search that leaves one later row of the VM leaves "Switch now" with it
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: sessions[11]! } });
+    await waitFor(() => expect(screen.getAllByTestId('workgroups.vms.item')).toHaveLength(1));
+    expect(screen.getAllByTestId('workgroups.vms.menu.more')).toHaveLength(1);
   });
 
   it('says that no VM of the workgroup is outdated, or why the list could not be read', async () => {

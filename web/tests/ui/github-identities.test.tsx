@@ -4,6 +4,7 @@
 // `peer_outdated` with device names), the workgroup default, the identity of a new task and of a task, and the
 // attribution of operations.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -21,6 +22,7 @@ import { nav } from '../../src/ui/screens/github-accounts/nav';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { routes as wgRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { GithubSection } from '../../src/ui/settings/sections/github';
+import { GithubAccounts } from '../../src/ui/settings/sections/github/Accounts';
 import { AccountsScreen } from '../../src/ui/settings/sections/github/AccountsScreen';
 import { signCert } from '../../src/core/crypto/agent';
 import type { LogFields } from '../../src/core/log/entries';
@@ -366,6 +368,43 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('github.accounts.remove'));
     expect(screen.getByTestId('github.accounts.remove.dialog')).toHaveTextContent('octo-11');
+  });
+
+  it('keeps the account being connected again among the ten when a later read moves it behind them', async () => {
+    const { t, hub } = await setup();
+    const ids = many(12);
+    for (const [n, id] of ids.entries())
+      own(hub, id, await sealed(t, { id, body: { ...BODY, login: `octo-${String(n).padStart(2, '0')}` } }), {
+        primary: n === 0,
+      });
+    function Section() {
+      const [changes, setChanges] = useState(0);
+      return (
+        <>
+          <button data-testid="change" onClick={() => setChanges((count) => count + 1)} />
+          <GithubAccounts primaryConnected changes={changes} />
+        </>
+      );
+    }
+    mount(t, [{ path: '/settings', element: <Section /> }], '/settings');
+    const shown = () => screen.getAllByTestId('github.accounts.item').map((item) => item.dataset.identity);
+    await waitFor(() => expect(shown()).toEqual(ids.slice(0, 10)));
+    fireEvent.click(within(screen.getAllByTestId('github.accounts.item')[4]!).getByTestId('github.accounts.reconnect'));
+    fireEvent.click(screen.getByTestId('github.accounts.reconnect-panel.token'));
+    const input = await screen.findByTestId('github.token.input');
+    fireEvent.change(input, { target: { value: 'draft' } });
+    // the account goes to the end of the hub's list, behind the ten the section reads
+    const moved = hub.records.get(ids[4]!)!;
+    hub.records.delete(ids[4]!);
+    hub.records.set(ids[4]!, moved);
+    fireEvent.click(screen.getByTestId('change'));
+    const others = ids.filter((id) => id !== ids[4]);
+    await waitFor(() => expect(shown()).toEqual([...others.slice(0, 9), ids[4]]));
+    // the same field with its draft: the sign-in was never unmounted
+    expect(screen.getByTestId('github.token.input')).toBe(input);
+    expect(input).toHaveValue('draft');
+    fireEvent.click(screen.getByTestId('github.flow.close'));
+    expect(shown()).toEqual(others.slice(0, 10));
   });
 
   it('keeps the accounts on their page when a later read fails, and says when there is none', async () => {

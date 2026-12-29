@@ -3,9 +3,10 @@
 // for a pull request looked up by its address (also one without a link).
 //
 // - `readInvolvement`: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` under every epoch of the workgroup the
-//   browser holds (the tag of each epoch from the pull request; a link whose body does not open is read under its own
-//   epoch and tag only). Every row is opened with the workgroup key of the epoch, bound to the row's workgroup, epoch,
-//   tag, task and origin (`device:<session>` or, for `asked`, `user:<person>`) with its tag recomputed (`openPrLink`):
+//   browser holds (the tag of each epoch from the pull request; a link whose body does not open, and one named by its
+//   place alone, is read under its own epoch and tag only). Every row is opened with the workgroup key of the epoch,
+//   bound to the row's workgroup, epoch, tag, task and origin (`device:<session>` or, for `asked`, `user:<person>`)
+//   with its tag recomputed (`openPrLink`):
 //   a row that does not open or does not fit the row shape is left out and counted (`unverified`). A link in an answer
 //   is an entry too (`openLink`; one whose body does not open is left out and counted like a row): a person's link
 //   `linked`, a device's link `created` (`adopted` when its session found the pull request open already, CI-02)
@@ -93,8 +94,21 @@ export interface Involvement {
   readonly older: boolean;
 }
 
-/** What to read: the pull request of a link (the rows of the views) or one named by its address. */
-export type Target = { readonly link: PullLink } | { readonly ref: PullRef };
+/** The epoch and the tag a link stands under. */
+export interface LinkPlace {
+  readonly epoch: number;
+  readonly tag: string;
+}
+
+/** What to read: the pull request of a link (the rows of the views), one named by its address, or the link at a place
+ *  (the list page of a link whose pull request cannot be read here). */
+export type Target = { readonly link: PullLink } | { readonly ref: PullRef } | { readonly place: LinkPlace };
+
+/** The place an address names, null for anything that is none. */
+export function linkPlace(epoch: string, tag: string): LinkPlace | null {
+  if (!/^[1-9]\d{0,9}$/.test(epoch) || !/^[A-Za-z0-9_-]{1,128}$/.test(tag)) return null;
+  return { epoch: Number(epoch), tag };
+}
 
 const isRole = (value: unknown): value is Role => (ROLES as readonly unknown[]).includes(value);
 
@@ -170,14 +184,15 @@ async function answerOf(
   }
 }
 
-/** The tags to read: every held epoch of the pull request, or the link's own tag when its body did not open. */
+/** The tags to read: every held epoch of the pull request, or the link's own tag when its body did not open or only
+ *  its place is known. */
 async function places(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
   const keys = orgEntry(context.store.getState().orgs, org).keys;
-  const ref = 'ref' in target ? target.ref : target.link.pull;
+  const ref = 'ref' in target ? target.ref : 'link' in target ? target.link.pull : null;
   if (ref === null) {
-    const link = (target as { link: PullLink }).link;
-    const key = keys.get(epochKey(WG, wg, link.epoch));
-    return key === undefined ? [] : [{ wg, epoch: link.epoch, tag: link.tag, key }];
+    const { epoch, tag } = 'link' in target ? target.link : (target as { readonly place: LinkPlace }).place;
+    const key = keys.get(epochKey(WG, wg, epoch));
+    return key === undefined ? [] : [{ wg, epoch, tag, key }];
   }
   const found: Place[] = [];
   for (const epoch of heldEpochs(context.store, org, wg)) {

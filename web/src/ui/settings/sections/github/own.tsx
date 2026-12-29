@@ -15,6 +15,7 @@ import {
   removeIdentity,
 } from '../../../../core/github/identities';
 import { ReleaseNotMoved } from '../../../../core/github/release';
+import { PREVIEW } from '../../../../core/org/pages';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -33,7 +34,7 @@ export const BUTTON =
 
 type Open =
   | { readonly kind: 'add' }
-  | { readonly kind: 'reconnect'; readonly id: string }
+  | { readonly kind: 'reconnect'; readonly identity: OwnIdentity }
   | { readonly kind: 'remove'; readonly identity: GithubIdentity }
   | null;
 
@@ -87,7 +88,12 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
   // to again, whether the mark moved or not
   const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
   // a page of the user holds no company account (only those are owned by an organization)
-  const own = (list.rows ?? NONE).flatMap(({ identity }) => (identity.status === 'company' ? [] : [identity]));
+  const listed = (list.rows ?? NONE).flatMap(({ identity }) => (identity.status === 'company' ? [] : [identity]));
+  // the account being connected again stays, as it was read, when a later read no longer names it on the pages read:
+  // its row holds the open sign-in
+  const connecting = open?.kind === 'reconnect' ? open.identity : null;
+  const gone = connecting !== null && !listed.some((identity) => identity.id === connecting.id);
+  const own = gone ? [...listed, connecting] : listed;
   const refresh = () => {
     setOpen(null);
     list.reload();
@@ -120,7 +126,7 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
       identity,
       label: text(identity),
       busy,
-      connecting: open?.kind === 'reconnect' && open.id === identity.id,
+      connecting: identity.id === connecting?.id,
       setOpen,
       promote: () => void act(() => makePrimary(app.tasks, identity.id)),
       refresh,
@@ -132,6 +138,13 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
     notMoved,
     remove: (identity) => void act(() => removeIdentity(app.tasks, identity.id)),
   };
+}
+
+/** The first ten of `items` for the section: the account being connected again has one of the ten places until its
+ *  sign-in ends, and the last one before it makes way. */
+export function firstOwn(items: readonly OwnItem[]): readonly OwnItem[] {
+  const at = items.findIndex((item) => item.connecting);
+  return at < PREVIEW ? items.slice(0, PREVIEW) : [...items.slice(0, PREVIEW - 1), items[at]!];
 }
 
 export const ownKey = ({ identity }: OwnItem): string => identity.id;
@@ -204,7 +217,7 @@ export function OwnAccountRow({ item }: RowProps<OwnItem>) {
         <button
           type="button"
           className={BUTTON}
-          onClick={() => setOpen({ kind: 'reconnect', id: identity.id })}
+          onClick={() => setOpen({ kind: 'reconnect', identity })}
           data-testid="github.accounts.reconnect"
         >
           {t('identities.reconnect')}

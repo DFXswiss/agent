@@ -13,6 +13,7 @@ import { useI18n } from '../../../i18n';
 import { ConnectPanel } from './ConnectPanel';
 import {
   BUTTON,
+  firstOwn,
   OwnAccountRow,
   ownAttributes,
   OwnDialog,
@@ -48,7 +49,7 @@ export function GithubAccounts(props: {
         testId="github.accounts.overview"
       >
         <OverviewList<OwnItem>
-          items={items}
+          items={firstOwn(items)}
           getKey={ownKey}
           Row={OwnAccountRow}
           rowAttributes={ownAttributes}
