@@ -303,6 +303,9 @@ describe('the task of an operation', () => {
     const select = selectOperationTask(t.wg, OP);
     const now = () => select(t.store.getState());
     expect(now()).toBeNull();
+    // an event of another kind may refer to the operation from any task: it says nothing about the operation's own
+    putEvents(t.store, t.wg, [event(t, 'session.output', {}, { task: TASK })]);
+    expect(now()).toBeNull();
     putEvents(t.store, t.wg, [event(t, 'operation.result', succeeded({}), { task: OTHER_TASK })]);
     expect(now()).toBe(OTHER_TASK);
     expect(now()).toBe(OTHER_TASK);

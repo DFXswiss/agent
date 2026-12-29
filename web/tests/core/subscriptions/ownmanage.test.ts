@@ -258,6 +258,10 @@ describe('an older hub that says later, or never, what the own login of the seco
     expect(keptNeeds(rows, listedRows(list))).toEqual(rows);
     const waiting = listedRows(list);
     expect(mine(withNeeds(waiting, new Map([[MINE, null]]))).status).toBe('measured');
+    // an opened record without a token is not logged in, whatever the figures say or do not say
+    const out = [{ ...mine(rows), status: 'not_logged_in' as const }];
+    for (const found of [null, 'unavailable'])
+      expect(mine(withNeeds(out, new Map([[MINE, found]])))).toMatchObject({ status: 'not_logged_in', need: null });
     // a new version of the record (a login meanwhile) begins without one
     await put(MINE, LOGGED, { own: true, program: true, primary: true, ts: at(1000) });
     const newer = await openSubscriptions(t.context, await listSubscriptions(t.context));

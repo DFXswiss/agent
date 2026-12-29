@@ -1,11 +1,12 @@
 // The age, the responsible person and the hub's figures of the linked pull requests of a workgroup
 // (contracts/changes/PR-AGE-RESPONSIBLE.md): the person rule (the link's own person, else the task's), the filter
 // "Responsible", the figures of a list answer and where the store keeps them.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { isLinkRow, parseCounts, parseStalePeople, refreshCounts, setAssignee } from '../../../src/core/pulls/links';
 import { byAge } from '../../../src/core/pulls/order';
 import { linkPerson, matchesPerson, readPeople, selectLinkPeople } from '../../../src/core/pulls/person';
+import { watchQuery } from '../../../src/core/pulls/queries';
 import {
   linkList,
   listKey,
@@ -222,6 +223,26 @@ describe('the figures and the store', () => {
     await expect(setAssignee(t.context, t.org, own, P1)).resolves.toBeUndefined();
     expect(t.store.getState().pulls.links[`${t.wg} 1 a`]).toEqual(own);
     expect(reads).toBe(0);
+  });
+
+  it('reads the lists on the screen again after a change of the person, not after a sign-out during the figures', async () => {
+    const t = await taskWorld();
+    const own = link('a', { wg: t.wg, personId: TASK });
+    const counts = { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 };
+    listPage(t.store, listKey(t.wg, null), [own], null, true, { counts, stalePeople: [{ person: TASK, count: 1 }] });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/a/assignee`, () => ({ assignee_id: P1, person_id: P1 }));
+    let signOut = false;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      if (signOut) t.store.reset();
+      return { items: [], next_cursor: null, counts, stale_people: [{ person_id: P1, count: 1 }] };
+    });
+    const shown = vi.fn(async () => undefined);
+    watchQuery(t.store, t.wg, shown);
+    await setAssignee(t.context, t.org, own, P1);
+    expect(shown).toHaveBeenCalledTimes(1);
+    signOut = true;
+    await setAssignee(t.context, t.org, own, P1);
+    expect(shown).toHaveBeenCalledTimes(1);
   });
 
   it("reads the hub's old pull requests per person and refuses another form", () => {

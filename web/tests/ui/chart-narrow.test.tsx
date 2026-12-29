@@ -197,6 +197,13 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     expect(screen.getByTestId('monitoring.chart.scale.times')).toHaveTextContent('0/1080010800/10800');
   });
 
+  it('says on the compact card that its line has no value', () => {
+    const data: ChartData = { x: [0, 3600], series: [{ metric: 'open', values: [null, null] }] };
+    render(wrap(<Sparkline {...base} compact data={data} emptyLabel="none" />));
+    expect(screen.getByTestId('monitoring.chart.scale.values')).toHaveTextContent(/none$/);
+    expect(screen.getByTestId('monitoring.chart.scale.values')).not.toHaveTextContent('Open');
+  });
+
   it('names the value range with the axis format, and with the value format where that one names nothing', () => {
     const props = { ...base, formatAxis: (value: number) => (Number.isInteger(value) ? `${value}` : '') };
     expect(scaleTexts(props, 8, [0, 60])).toEqual({ values: '0–8', start: '0/60', end: '60/60' });

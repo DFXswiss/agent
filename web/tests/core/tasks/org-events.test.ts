@@ -232,6 +232,16 @@ describe('writeOrgEvent', () => {
     expect(await rejects(writeOrgEvent(t.context, t.org, 'topic.profile', {}))).toBe('kind_not_allowed');
   });
 
+  it('says the same of a read whose kind an older hub does not know', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('request_invalid', 400);
+    });
+    expect(await rejects(readRefs(t.context, t.org, 'label.profile', [REF]))).toBe('ticketing_unsupported');
+    // the refusal of a read of any other kind stays the hub's
+    expect(await rejects(readRefs(t.context, t.org, 'topic.profile', [REF]))).toBe('request_invalid');
+  });
+
   it('refuses malformed answers', async () => {
     const t = await taskWorld();
     const bad = [
