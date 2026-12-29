@@ -34,6 +34,10 @@ Tests need a real PostgreSQL ≥ 16 (no mocks, never skipped):
   - Variable: `AGENT_RUNNER_TEST_PG`
   - Content: DSN of a disposable cluster (else `initdb` per test session)
 
+A run of the whole Playwright suite in one piece (`npm run test:e2e` without a project or a file) starts seven hubs of about 22 connections each, so its cluster needs `max_connections` of 200.
+A run of single files or of one shard starts only the hubs it needs ([HOT-21](../decisions/HOT-21.md)); with at most four of them (about 88 connections) it stays below PostgreSQL's default of 100.
+`performance.spec.ts` without `--no-deps` brings the whole suite, and with it all seven hubs.
+
 For the hub tests a missing variable fails the suite (`pytest.fail`); the runner tests start their own cluster with `initdb` instead.
 One cluster may serve both.
 Use only loopback clusters you own.

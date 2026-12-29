@@ -20,6 +20,7 @@ import {
   laneDirectorPort,
   laneOrigin,
   lanePort,
+  type LaneProject,
   lanesOf,
   PROBE_DIR,
   PROBE_ORIGIN,
@@ -89,7 +90,8 @@ function startVolumeLane(
   });
 }
 
-export default async function globalSetup() {
+/** Playwright's global setup; its argument is the configuration, whose projects tell the lanes of the named files. */
+export default async function globalSetup(config: { readonly projects: readonly LaneProject[] }) {
   process.chdir(WEB_DIR);
   new CoverageReport(e2eCoverage).cleanCache();
   await buildWeb({ outDir: STATIC_DIR, minify: false });
@@ -105,7 +107,7 @@ export default async function globalSetup() {
   }).then((server) => {
     stops.push(() => server.close());
   });
-  const selected = lanesOf(process.argv);
+  const selected = lanesOf(process.argv, config.projects);
   // one temporary trust directory per lane hub, empty until a spec writes it; the workers read them from the env
   const trustDirs: Record<string, string> = {};
   for (const lane of selected) {
