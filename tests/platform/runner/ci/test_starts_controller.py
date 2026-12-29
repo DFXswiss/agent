@@ -92,8 +92,14 @@ class StartsLink(FakeLink):
         """The reruns a session asked for, which the hub lists apart (`session_reruns`)."""
         self.keys: dict[str, str] = {}
         """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
+        self.lose_check = 0
+        """How many of the next checks the runner starts but whose answer never comes back (`LinkDown`)."""
+        self.schedule: dict[str, Any] | None = None
+        """The hub's retry schedule as the runner hands it on (`retry`)."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "retry" and self.schedule is not None:
+            return {"retry": self.schedule}
         if op == "check" and body["key"] in self.keys and not self.fail.get(op):
             self.calls.append((op, body))
             return {"check_id": self.keys[body["key"]], "cpus": self.cores(body["check"])}
@@ -101,6 +107,9 @@ class StartsLink(FakeLink):
             answer = await super().call(op, **body)
             if op == "check":
                 self.keys[body["key"]] = answer["check_id"]
+                if self.lose_check:
+                    self.lose_check -= 1
+                    raise LinkDown("ConnectionResetError")
             return answer
         self.calls.append((op, body))
         failing = self.fail.get(op)
@@ -903,9 +912,9 @@ def _running(tmp_path: Path) -> tuple[Controller, StartsLink, Any, list[float]]:
     return control, link, github, clock
 
 
-def _end_lint(link: StartsLink, state: str) -> None:
+def _end_lint(link: StartsLink, state: str, reason: str | None = None) -> None:
     begun = [body["check"]["name"] for body in link.ops("check")]
-    link.finish(f"ck-{begun.index('lint') + 1:012x}", state)
+    link.finish(f"ck-{begun.index('lint') + 1:012x}", state, reason=reason)
 
 
 @pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
@@ -998,6 +1007,88 @@ def test_an_unanswered_order_of_the_hub_s_own_starts_no_check_made_heavy_meanwhi
     del link.fail["result"]
     _ticks(control, clock, 4)
     assert _lints(link) == 1
+    assert not control.pending
+
+
+def test_an_unanswered_order_without_names_starts_no_check_made_light_meanwhile(tmp_path: Path) -> None:
+    """It orders heavy checks alone (ADR-889), so on a draft without the label `ci` nothing starts the light check."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.fail["result"] = [LinkDown("x")] * 50
+    link.hub.starts[THIRD] = start(THIRD)
+    _ticks(control, clock, 2)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert ALL_HEAVY + "lint" in control.pending[(REPO.lower(), 7)][1]
+    light = HEAVY_DEFINITION.replace(b'"lint", "kind": "heavy"', b'"lint", "kind": "light"')
+    assert light != HEAVY_DEFINITION
+    github.files["develop"] = light
+    _ticks(control, clock, 2)
+    del link.fail["result"]
+    _ticks(control, clock, 4)
+    assert _lints(link) == 1
+    assert not control.pending
+
+
+def test_an_unanswered_plain_start_beside_a_rerun_starts_the_check_of_a_changed_definition(tmp_path: Path) -> None:
+    """A rerun alone starts no heavy check without a run under the new definition; the plain start does."""
+    control, link, github, clock = _running(tmp_path)
+    link.fail["result"] = [LinkDown("x")] * 50
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 2)
+    assert (link.hub.ended[THIRD][0], link.hub.ended[OTHER][0]) == ("taken", "taken")
+    assert control.pending[(REPO.lower(), 7)][1] == {"lint", "!lint"}
+    github.files["develop"] = HEAVY_DEFINITION.replace(b'"unit"', b'"unit-new"')
+    _ticks(control, clock, 2)
+    del link.fail["result"]
+    _ticks(control, clock, 4)
+    assert _lints(link) == 2
+
+
+def test_the_hub_s_own_retry_fulfils_an_unanswered_start(tmp_path: Path) -> None:
+    """The start is taken while the runner does not answer, and then the schedule runs the cut check again: one run
+    follows, not one more once that one failed before the next poll."""
+    control, link, _github, clock = _running(tmp_path)
+    reasons = ["runner_restarted"]
+    link.schedule = {"attempts": 3, "backoff_s": [0], "reasons": reasons, "heavy": {"attempts": 2, "reasons": reasons}}
+    _ticks(control, clock, 1)
+    _end_lint(link, "error", reason="runner_restarted")
+    link.fail["result"] = [LinkDown("x")]
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 1)
+    assert link.hub.ended[THIRD][0] == "taken"
+    for _ in range(3):
+        _tick(control, poll=False)
+        clock[0] += 10.0
+    assert len(set(_lint_keys(link))) == 2
+    link.finish(link.keys[_lint_keys(link)[-1]], "failed")
+    _tick(control, poll=False)
+    _ticks(control, clock, 4)
+    assert len(set(_lint_keys(link))) == 2
+    assert not control.pending
+
+
+@pytest.mark.parametrize("ended", [True, False], ids=["ended there", "still runs"])
+def test_a_plain_start_waits_for_a_start_whose_answer_was_lost(tmp_path: Path, ended: bool) -> None:
+    """The runner took the first start, its answer was lost, and the check may have failed there already: then the new
+    start runs it again under its next key; one that still runs goes on alone."""
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
+    link.lose_check = 1
+    link.hub.starts[START] = start(checks=("lint",))
+    while not link.keys:
+        _ticks(control, clock, 1)
+    link.fail["check"] = [LinkDown("x")] * 50
+    (first,) = link.keys.values()
+    if ended:
+        link.finish(first, "failed")
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 2)
+    assert link.hub.ended[THIRD][0] == "taken"
+    del link.fail["check"]
+    _ticks(control, clock, 5)
+    assert len(link.keys) == (2 if ended else 1)
     assert not control.pending
 
 
@@ -1192,9 +1283,9 @@ def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path
 
 def test_the_ledger_keeps_a_pending_name_with_its_mark() -> None:
     entry = {"repo": REPO, "number": 7, "sha": SHA}
-    for name in ("lint", "!lint", "+lint", ALL_LIGHT, ALL_HEAVY):
+    for name in ("lint", "!lint", "+lint", "*lint", ALL_LIGHT, ALL_HEAVY):
         assert command_of({**entry, "names": [name]}) == (REPO.lower(), 7, SHA, (name,))
-    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "*lint"):
+    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "**lint"):
         assert command_of({**entry, "names": [name]}) is None
 
 
