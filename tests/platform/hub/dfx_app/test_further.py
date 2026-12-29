@@ -200,7 +200,9 @@ def _merge_keys(made: DfxAppProvider) -> set[int]:
     return {key.installation_id for key in made.kept_keys() if ("contents", "write") in key.permissions}
 
 
-def test_a_permission_withdrawn_from_one_installation_drops_only_its_tokens(world: World, key: rsa.RSAPrivateKey) -> None:
+def test_a_permission_withdrawn_from_one_installation_drops_only_its_tokens(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
     """Finding 6 of Review 2 of #4187 (security): `contents: write` taken back from the further installation drops its
     kept token of `merge` at its next verification, and the provider's own installation keeps its token; taken back
     from the own installation, the own token goes and the further one's stays. Red on develop: both tokens stayed kept

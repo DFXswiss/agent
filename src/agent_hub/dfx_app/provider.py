@@ -933,22 +933,9 @@ class DfxAppProvider:
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
-            # a token of another installation, also of a client made before: only while the verification of this very
-            # installation holds and is fresh (module docstring, "Further installations", "Head read installation");
-            # of the provider's own one only while its verification is fresh, else verified again first (`_fresh`)
-            granted: Mapping[str, str]
-            if key.installation_id in self._further:
-                granted = self._current_further(key.installation_id).permissions
-            elif key.installation_id == self._app.installation_id:
-                granted = self._fresh().permissions
-            else:
-                head = self._current_head()
-                if head.installation_id != key.installation_id:
-                    raise DfxAppError("head_read_mismatch")
-                granted = head.permissions
             # every use of a kept token, also of a client made before, holds only while the installation's present
             # verification grants its permissions (module docstring, "Withdrawn permissions")
-            missing = _missing(granted, key.permissions)
+            missing = _missing(self._granted_now(key.installation_id), key.permissions)
             if missing is not None:
                 self._tokens.pop(key, None)
                 raise DfxAppError("permission_missing", message=missing)
@@ -993,6 +980,20 @@ class DfxAppProvider:
             if _kept(key):
                 self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
+
+    def _granted_now(self, installation_id: int) -> Mapping[str, str]:
+        """The permissions the present verification of `installation_id` shows; called by `_token` under the lock. A
+        token of another installation, also of a client made before, holds only while the verification of this very
+        installation holds and is fresh (module docstring, "Further installations", "Head read installation"); of the
+        provider's own one only while its verification is fresh, else it is verified again first (`_fresh`)."""
+        if installation_id in self._further:
+            return self._current_further(installation_id).permissions
+        if installation_id == self._app.installation_id:
+            return self._fresh().permissions
+        head = self._current_head()
+        if head.installation_id != installation_id:
+            raise DfxAppError("head_read_mismatch")
+        return head.permissions
 
     def installed_repositories(self) -> frozenset[str] | None:
         """The repositories the organization selected for its chosen installation, as GitHub reports them (`GET
