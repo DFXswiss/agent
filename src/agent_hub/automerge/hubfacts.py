@@ -108,8 +108,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   with its own name as old name, a path named twice other than as the removal and addition of a type change, or
   entries that contradict each other, such as two renames from one path) proves no file and moves it as well; a
   build whose own list is out of form judges the notice as for a cut list and compares nothing (`_formed`,
-  `_formed_files`, `_related`, `_judged_files`, Reviews 2 of #4212, #4245 and #4264). GitHub counts the two entries of a type change as
-  one file (`_file_count`, Review 1 of #4264). The next pass builds again from what GitHub answers then.
+  `_formed_files`, `_related`, `_judged_files`, Reviews 2 of #4212, #4245 and #4264). GitHub counts the two entries
+  of a type change as one file (`_file_count`, Review 1 of #4264). The next pass builds again from what GitHub answers
+  then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
   decides it (`agent_hub.automerge.heavyrows`); elsewhere a commit status of that name counts as it stands.
