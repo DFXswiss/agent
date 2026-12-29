@@ -140,14 +140,17 @@ describe('community screen states', () => {
     const loaded = await routes[0]!.lazy!();
     expect(loaded).toMatchObject({ Component: CommunityScreen });
     expect(routes[0]!.path).toBe('/community');
+    expect(await routes[1]!.lazy!()).toMatchObject({ Component: MutesScreen });
+    expect(routes[1]!.path).toBe('/community/mutes');
   });
 
-  it('sends a locked browser to the sign-in and back', async () => {
+  it.each(['/community', '/community/mutes'])('sends a locked browser to the sign-in and back: %s', async (at) => {
     const w = world({ phase: 'locked' });
-    const router = mount(w);
+    const router = mount(w, 'en', at);
     await screen.findByTestId('login');
-    expect(router.state.location.search).toBe(`?next=${encodeURIComponent('/community')}`);
+    expect(router.state.location.search).toBe(`?next=${encodeURIComponent(at)}`);
     expect(w.spies.start).not.toHaveBeenCalled();
+    expect(w.spies.mutes).not.toHaveBeenCalled();
   });
 
   it('starts the client, opens the landing org channel and shows loading', () => {
@@ -847,6 +850,46 @@ describe('muted users', () => {
     // a failed start of the client is said the same way
     act(() => patchCommunity(w.store, { phase: 'error', code: 'unavailable' }));
     expect(screen.getByTestId('community.mutes.page.names-failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('keeps the list page when a later read fails, and reads the further page or the list again from there', async () => {
+    const w = world();
+    ready(w.store, { moderator: true });
+    const muted = many(101);
+    let failing: string | null = 'b1';
+    w.spies.mutes.mockImplementation((_limit, before) => {
+      if (failing === (before ?? 'first')) return Promise.reject(new HubError('unavailable', 503));
+      return Promise.resolve(
+        before == null ? mutesPage(muted.slice(0, 100), 101, 'b1') : mutesPage(muted.slice(100), 101),
+      );
+    });
+    const rows = () => screen.getByTestId('community.mutes.page.rows');
+    mount(w, 'en', '/community/mutes');
+    await screen.findAllByTestId('community.mutes.item');
+    await waitFor(() => toEnd('community.mutes.page.rows'));
+    await waitFor(() => readOn('community.mutes.page.rows'));
+    // the further page failed: its retry reads that page
+    const failed = await screen.findByTestId('community.mutes.page.more-failed');
+    expect(failed).toHaveTextContent('The muted users could not be loaded: Service unavailable');
+    expect(rows()).toHaveAttribute('data-total', '100');
+    failing = null;
+    fireEvent.click(screen.getByTestId('community.mutes.page.more-failed.retry'));
+    await waitFor(() => expect(rows()).toHaveAttribute('data-total', '101'));
+    expect(w.spies.mutes).toHaveBeenLastCalledWith(100, 'b1');
+    expect(screen.queryByTestId('community.mutes.page.more-failed')).toBeNull();
+    // the read after an unmute failed: its retry reads the list from the start
+    failing = 'first';
+    fireEvent.click(screen.getAllByTestId('community.mutes.unmute')[0]!);
+    expect(await screen.findByTestId('community.mutes.page.more-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(rows()).toHaveAttribute('data-total', '101');
+    failing = null;
+    w.spies.mutes.mockClear();
+    fireEvent.click(screen.getByTestId('community.mutes.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('community.mutes.page.more-failed')).toBeNull());
+    expect(w.spies.mutes.mock.calls).toEqual([
+      [100, null],
+      [100, 'b1'],
+    ]);
   });
 
   it('says why the list page has no list', async () => {

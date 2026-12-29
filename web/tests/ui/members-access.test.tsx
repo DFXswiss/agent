@@ -451,6 +451,63 @@ describe('accounts and access', () => {
     const failing = await accessWorld();
     mount(failing, at, `/o/${failing.org}/members/${failing.others.bob.id}/access/session`);
     expect(await screen.findByTestId('members.accounts.entries.failed')).toHaveAttribute('data-code', 'not_found');
+    // the list can be read again in place
+    answer(failing);
+    fireEvent.click(screen.getByTestId('members.accounts.entries.reload'));
+    expect(await screen.findAllByTestId('members.accounts.detail.session')).toHaveLength(7);
+    expect(screen.queryByTestId('members.accounts.entries.failed')).toBeNull();
+  });
+
+  it('waits on the list page of a member for the log of the organization', async () => {
+    const w = await accessWorld();
+    mount(w, at, '/o/other/members/x/access/passkey');
+    expect(screen.getByTestId('members.loading')).toBeVisible();
+    expect(screen.queryByTestId('members.access-list.not-available')).toBeNull();
+    expect(w.client.of('GET /v1/orgs/other/access/x/entries')).toHaveLength(0);
+  });
+
+  it('keeps the entries of a member while a further page fails, and says so', async () => {
+    const w = await accessWorld();
+    const passkey = (number: number) => ({ number, created_at: null, last_used_at: null, sessions: 0 });
+    w.client.on(`GET /v1/orgs/${w.org}/access/${w.others.bob.id}/entries`, (_body, target) => {
+      if (target.includes('before=')) throw new HubError('unavailable', 503);
+      return {
+        user_id: w.others.bob.id,
+        kind: 'passkey',
+        restricted: ['times'],
+        entries: [passkey(1), passkey(2)],
+        next_before: 'next',
+        total: 3,
+      };
+    });
+    mount(w, at, `/o/${w.org}/members/${w.others.bob.id}/access/passkey`);
+    expect(await screen.findAllByTestId('members.accounts.detail.passkey')).toHaveLength(2);
+    expect(screen.queryByTestId('members.accounts.entries.failed')).toBeNull();
+    readOn('members.access-list.rows');
+    expect(await screen.findByTestId('members.accounts.entries.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('members.accounts.detail.passkey')).toHaveLength(2);
+  });
+
+  it.each([
+    ['session', 'No valid browser session'],
+    ['passkey', 'No active access'],
+  ])('says that a member has no entry of the kind %s', async (kind, text) => {
+    const w = await accessWorld();
+    answer(w, { cyBare: true });
+    mount(w, at, `/o/${w.org}/members/${w.others.cy.id}/access/${kind}`);
+    expect(await screen.findByTestId('members.access-list.none')).toHaveTextContent(text);
+  });
+
+  it('opens another action of a member while the figures are there without their access', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => answer(w));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
+    const bob = row(w, 'bob');
+    fireEvent.click(within(bob).getByTestId('members.item.menu.more'));
+    fireEvent.click(within(bob).getByTestId('members.item.remove'));
+    expect(screen.getByTestId('members.remove')).toBeInTheDocument();
+    expect(screen.queryByTestId('members.accounts.dialog')).toBeNull();
   });
 
   it('shows the own sessions with the time until each ends', async () => {
