@@ -2347,7 +2347,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
    replaces it, and every other last word is held.
    It gives way to a newer `success` of another pull request on that context.
-   It also goes once its pull request left the commit and another one reports the context there, or did until its turn ended.
+   It also goes once its pull request left the commit to another open one that reports the context there or has a last
+   word held behind it.
    When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
    words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
    when it is the oldest beyond 200).

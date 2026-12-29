@@ -282,11 +282,11 @@ posted again (`_yields`). Only the `failure` of a heavy check whose base changed
 (`Leftover.stays`): its pull request keeps the commit, and the merge gate refuses it by that result while the check is
 heavy. So nothing older on the context is posted over it: the other pull requests post there only what is new
 (`_protect`), and every other last word is held (`_held`) and goes once GitHub took the `failure`. It gives way to a
-newer `success` of another pull request (`_outdone`), and to the status of another one that reports the context, or did
-until its turn ended, once its own pull request left the commit (`_left`). When it goes that way or is dropped
-(`_drop`), the status of the other followed pull request is posted again, else the held last words, else an `error`, so
-the check does not stay `pending` (`_gone`); no `error` follows a refusal for good or a full list. The link of a last
-word is the head's page, as for every status of a check.
+newer `success` of another pull request (`_outdone`), and once its own pull request left the commit to the status of
+another one there that reports the context or has a last word held behind it (`_left`). When it goes that way or is
+dropped (`_drop`), the status of the other followed pull request is posted again, else the held last words, else an
+`error`, so the check does not stay `pending` (`_gone`); no `error` follows a refusal for good or a full list. The
+link of a last word is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -715,6 +715,9 @@ class Run:
     """The status (`want`) `order` belongs to."""
     order: int = 0
     """The place of that status in the order in which the statuses of all checks arose (`Controller._order`)."""
+    withheld: bool = False
+    """The status was still to be posted when a waiting `failure` stopped it (`Controller._protect`): it is owed again
+    when something else than GitHub's answer ends that wait (`Controller._overtake`)."""
 
     @property
     def suffix(self) -> str:
@@ -1444,9 +1447,9 @@ class Controller:
     again every tick (`_flush`); in memory only, so a restart loses them."""
     orders: int = 0
     """How many statuses of checks arose so far (`_order`)."""
-    passed: dict[tuple[str, str, str], int] = field(default_factory=dict)
-    """By place (`Leftover.place`), while a head of the commit is followed: the order of the newest `success` a check
-    reports there (`_order`), also once its turn ended (`_outdone`)."""
+    passed: dict[tuple[str, str, str], tuple[int, Leftover]] = field(default_factory=dict)
+    """By place (`Leftover.place`), while a head of the commit is followed: the newest `success` a check reports there
+    with its order (`_order`), also once its turn ended (`_outdone`)."""
     settled: set[tuple[str, str, str]] = field(default_factory=set)
     """The places (`Leftover.place`) where GitHub took a `failure` that stayed since the current poll began: a turn that
     ends later in the same poll lets nobody post an older status over it (`_yields`)."""
@@ -1650,7 +1653,7 @@ class Controller:
         self._load_ledger()
         self.settled.clear()
         commits = {(head.repository.key, head.sha) for head in self.heads.values()}
-        self.passed = {place: order for place, order in self.passed.items() if place[:2] in commits}
+        self.passed = {place: newest for place, newest in self.passed.items() if place[:2] in commits}
         if self.advanced_at is None:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         if self.config.org_segment is not None and not self.org_asked:
@@ -2759,8 +2762,14 @@ class Controller:
                 word = run.want if beside or run.want != run.posted else None  # the one GitHub had not taken
                 if reason == "superseded" and word is not None and posts_check(repository, run):
                     failed = note == NEW_DEFINITION and run.check.heavy and word[0] == "failure"
-                    stays = failed and not self._outdone(head, run)
-                    await self._last_word(head, run.check.context, word, stays=stays)
+                    newer = self._outdone(head, run) if failed else None
+                    if newer is not None and not self._reporters(newer, head.number):
+                        # nobody else posts there again: the newer `success` is the last word, not this `failure`
+                        newer = replace(newer, since=self.clock())
+                        self._leave(newer)
+                        await self._flush(newer)
+                        continue
+                    await self._last_word(head, run.check.context, word, stays=failed and newer is None)
                 continue
             if not waited:
                 if run.check_id is not None:
@@ -2937,14 +2946,19 @@ class Controller:
         heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
         without checks, and the last word of another pull request on the same commit while this head's status is
         unchanged. A `failure` that stays for another pull request (`Leftover.stays`), and what is held behind it, goes
-        only with a `success`: every other `state` is no result that could count instead."""
+        only with a `success`: every other `state` is no result that could count instead. Where a `failure` that stayed
+        goes, the statuses it stopped are owed again (`Run.withheld`)."""
         posted = (head.repository.key, head.sha, context)
-        if state != "success" and any(
-            item.place == posted and item.stays not in (None, head.number) for item in self.leftovers
-        ):
+        there = [item for item in self.leftovers if item.place == posted]
+        if state != "success" and any(item.stays not in (None, head.number) for item in there):
+            self.leftovers = [item for item in self.leftovers if item.place != posted or item.stays != head.number]
             return
         self.settled.discard(posted)
         self.leftovers = [item for item in self.leftovers if item.place != posted]
+        for stayed in [item for item in there if item.stays is not None][:1]:
+            for _head, run in self._reporters(stayed, head.number):
+                if run is not None and run.withheld:
+                    run.posted, run.withheld = None, False
 
     def _left(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Drop a waiting `failure` (`Leftover.stays`) whose pull request has left the commit, closed or with a newer
@@ -3741,29 +3755,43 @@ class Controller:
         if run.want != run.counted:
             self.orders += 1
             run.counted, run.order = run.want, self.orders
+            run.withheld = False
             if run.want is not None and run.want[0] == "success" and posts_check(head.repository, run):
-                self.passed[(head.repository.key, head.sha, run.check.context)] = self.orders
+                state, description = run.want
+                passed = Leftover(
+                    head.repository,
+                    head.sha,
+                    run.check.context,
+                    state,
+                    stamped(head.version, description),
+                    self.target(head),
+                    self.clock(),
+                    number=head.number,
+                )
+                self.passed[passed.place] = self.orders, passed
         return run.order
 
-    def _outdone(self, head: Head, run: Run) -> bool:
-        """Whether the check of `run` passed for another pull request on the commit after it failed for `head`, also
-        when that one's turn ended since: the newer `success` counts, as it does when GitHub takes each status at
-        once."""
+    def _outdone(self, head: Head, run: Run) -> Leftover | None:
+        """The `success` of the check of `run` for another pull request on the commit when it is newer than its
+        `failure` for `head`, also when that one's turn ended since: it counts, as it does when GitHub takes each status
+        at once. None when there is none."""
         failed = self._order(head, run)
         for beside in self.heads.values():
             if (beside.repository.key, beside.sha) == (head.repository.key, head.sha):
                 for other in beside.runs:
                     self._order(beside, other)
-        return self.passed.get((head.repository.key, head.sha, run.check.context), 0) > failed
+        newest = self.passed.get((head.repository.key, head.sha, run.check.context))
+        return newest[1] if newest is not None and newest[0] > failed else None
 
     def _protect(self, item: Leftover) -> None:
         """What another followed pull request reports on the context of `item`, a `failure` that stays, is not posted
         any more, also when GitHub had not taken it or `_yields` asked for it again, since that would drop or hide the
         `failure` (`_overtake`): it is older, or no `success` that counts instead (`_outdone`). Only a new status of it
-        is, or this one once the `failure` is gone (`_gone`)."""
+        is, or this one once the `failure` is gone (`_gone`, `_overtake`). A `failure` GitHub has not taken is posted
+        on: it hides nothing, and nobody else says that this check failed."""
         for _head, run in self._reporters(item, item.stays):
-            if run is not None:
-                run.posted = run.want
+            if run is not None and run.want is not None and run.want[0] != "failure" and run.want != run.posted:
+                run.posted, run.withheld = run.want, True
 
     def _reporters(self, item: Leftover, number: int | None) -> list[tuple[Head, Run | None]]:
         """The followed pull requests but `number` that report the context of `item` on its commit, each with the check
