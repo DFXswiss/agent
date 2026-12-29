@@ -1758,7 +1758,8 @@
    "MAX_KEY_BYTES": "size"
   },
   "src/agent_runner/model/operator.py": {
-   "MAX_BYTES": "size"
+   "MAX_BYTES": "size",
+   "USE_ORGS_MAX": "open"
   },
   "src/agent_runner/model/orders.py": {
    "MAX_CHILDREN": "answer",
