@@ -25,6 +25,7 @@ import pytest
 
 from agent_runner import bulkio, sealfile
 from agent_runner.crypto.encoding import format_time
+from agent_runner.errors import RunnerError
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace.source import Keys
@@ -32,7 +33,7 @@ from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import browser_helper, calls, hints, jobs, placed_target, reconcile, records, remote
-from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
+from agent_runner.workvm.manager import PLACED_SCOPE, POOL_CPUS, START_WITHIN, WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.shell import EXIT_REFUSED
 from agent_runner.workvm.work_cap import Cap
@@ -696,16 +697,26 @@ def test_a_test_vm_the_old_hub_placed_runs_on_unknown_through_the_release_of_the
     world.run(body)
 
 
-def test_an_unnamed_order_obtained_under_the_new_hub_is_capped_and_claims_no_purpose(world: World) -> None:
-    """An order without a scope that the new hub lists (a placement from before the scope) starts as an ordinary work
-    VM within the cap, and its samples name no purpose, also at its end."""
+@pytest.mark.parametrize("cpus", [1, 2])
+def test_an_unnamed_order_obtained_under_the_new_hub_is_capped_and_claims_no_purpose(world: World, cpus: int) -> None:
+    """An order without a scope that the new hub lists (a placement from before the scope) is an ordinary work VM: one
+    within the cap starts, and its samples name no purpose, also at its end; one above the cap is refused
+    `vm_size_invalid`, never starts and leaves no purpose behind (Review 1 of 10d5839b)."""
 
     async def body(vms: WorkVms) -> None:
         vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
         vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)  # the bound of a test VM would let 2 through
         reports = Reports()
         target = carrier(vms, reports)
-        target.follow([order(cpus=1)])
+        target.follow([order(cpus=cpus)])
+        if cpus > 1:
+            await over(target)
+            assert reports.life() == [("refused", "vm_size_invalid")]
+            assert await records.live(vms.deps.db) == []
+            assert "start" not in {name for name, _ in world.calls}
+            assert (vms.placed_scopes, vms.placed_unnamed) == ({}, set())
+            return
         await until(lambda: ("started", None) in reports.life())
         (vm,) = await records.live(vms.deps.db)
         assert (vms.placed_scopes, vms.placed_unnamed) == ({vm.id: "task"}, {vm.id})
@@ -714,6 +725,156 @@ def test_an_unnamed_order_obtained_under_the_new_hub_is_capped_and_claims_no_pur
         assert (vms.placed_scopes, vms.placed_unnamed) == ({}, set())
         target.follow([])
         await over(target)
+
+    world.run(body)
+
+
+def test_a_failed_insert_of_a_placed_vm_leaves_no_purpose_behind(world: World) -> None:
+    """Review 1 of 10d5839b: the purpose of a placed VM is registered just before its row is inserted
+    (`placed_scopes`, `placed_unnamed`); an insert that fails takes it back (`WorkVms._unplaced`), so nothing of a VM
+    that never had a row stays in the runner's memory. Red before: both entries stayed."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.names_scope = lambda: True
+
+        async def failing(_row: records.WorkVm) -> records.WorkVm:
+            raise RuntimeError("the insert failed")
+
+        vms._insert = failing  # type: ignore[method-assign,assignment]
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([order(cpus=1)])  # no scope: both `placed_scopes` and `placed_unnamed` get an entry
+        await until(lambda: any(event == "refused" for event, _ in reports.life()))
+        await over(target)
+        assert await records.live(vms.deps.db) == []
+        assert (vms.placed_scopes, vms.placed_unnamed) == ({}, set())
+
+    world.run(body)
+
+
+def warm(vms: WorkVms) -> None:
+    """A warm pool of one entry of `POOL_CPUS` cores, and the bound of a test VM that lets such a VM through."""
+    vms.deps.names_scope = lambda: True
+    vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12, pool_size=1, slots=2)
+
+
+def health_watched(vms: WorkVms, seen: list[tuple[str, str | None]]) -> None:
+    """Every health check of a pool entry (`jobs.list_argv`) records the VM and the purpose a sample of its row would
+    name at that moment (`purpose_of`)."""
+    shell_for = vms.deps.shell_for
+
+    def watched(vm: records.WorkVm) -> Any:
+        shell = shell_for(vm)
+
+        async def call(argv: Sequence[str], **kwargs: Any) -> Any:
+            if list(argv) == list(jobs.list_argv()) and vm.scope == PLACED_SCOPE:
+                seen.append((vm.id, workvm_metrics.purpose_of(vms, vm)))
+            return await shell(argv, **kwargs)
+
+        return call
+
+    vms.deps.shell_for = watched
+
+
+def test_a_placed_test_vm_from_the_warm_pool_names_its_purpose_while_its_health_is_checked(world: World) -> None:
+    """To-do 01a2c306-b8b4-7b7e-841c-41ba1a97e642 of Review 2 of 10d5839b: the running row of a pool entry is visible
+    from its assignment on, and a sample during the health check that follows read it without its purpose. The purpose
+    is registered in the transaction of the row (`_from_pool`, `placed`), so the check already sees `test_run`. Red
+    before: the sample named no purpose."""
+
+    async def body(vms: WorkVms) -> None:
+        warm(vms)
+        assert await vms.pool_pass() == 1
+        seen: list[tuple[str, str | None]] = []
+        health_watched(vms, seen)
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=POOL_CPUS), "scope": "run"}])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        assert any("pooled=1" in line for line in world.logs)
+        assert seen[0] == (vm.id, "test_run")
+        assert workvm_metrics.purpose_of(vms, vm) == "test_run"
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+def test_an_unhealthy_placed_test_vm_from_the_warm_pool_keeps_its_purpose_for_its_end(world: World) -> None:
+    """To-do 01a2c306-b8b4-7b7e-841c-41ba1a97e642: an unhealthy pool entry was deleted before its purpose was ever
+    registered, so the sample of its end named none. Its purpose is there during the check, stays after the deletion
+    for the sample of its end, which takes it out, and the start goes on cold with its cores. Red before: no purpose
+    at the check and none at the end."""
+
+    def heal(w: World) -> None:
+        w.helper_fail.clear()
+
+    async def body(vms: WorkVms) -> None:
+        warm(vms)
+        assert await vms.pool_pass() == 1
+        seen: list[tuple[str, str | None]] = []
+        health_watched(vms, seen)
+        world.helper_fail["list"] = jobs.ShellResult(255, b"", False)
+        world.on_sleep = heal
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=POOL_CPUS), "scope": "run"}])
+        await until(lambda: ("started", None) in reports.life())
+        assert any("pool_unhealthy" in line for line in world.logs)
+        pooled, purpose = seen[0]
+        assert purpose == "test_run"
+        gone = await records.get(vms.deps.db, pooled)
+        assert gone is not None
+        assert gone.state == "deleted"
+        assert vms.placed_scopes.get(pooled) == "run"
+        assert workvm_metrics.purpose_of(vms, gone, ended=True) == "test_run"
+        assert pooled not in vms.placed_scopes
+        (vm,) = await records.live(vms.deps.db)
+        assert (vm.cpus, workvm_metrics.purpose_of(vms, vm)) == (POOL_CPUS, "test_run")
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("outcome", ["taken", "failed", "none"])
+def test_a_pool_assignment_that_fails_or_takes_nothing_leaves_no_purpose_behind(
+    world: World, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """To-do 01a2c306-b8b4-7b7e-841c-41ba1a97e642: the purpose registered while the row of a pool entry is built goes
+    again when the assignment raises - the entry was taken meanwhile (`workvm_exists`, a retryable failure) or the
+    database failed - and none is registered when the pool has no entry. Red before: `_from_pool` took no `placed`."""
+
+    async def body(vms: WorkVms) -> None:
+        warm(vms)
+        if outcome != "none":
+            assert await vms.pool_pass() == 1
+        image = await vms.available()
+        assert image is not None
+        registered: list[str] = []
+
+        def placed(vm_id: str) -> None:
+            vms.placed_scopes[vm_id] = "run"
+            registered.append(vm_id)
+
+        async def raising(_db: Any, _image: str, _memory: int, _disk: int, build: Callable[[str, int], Any]) -> Any:
+            build("pooled", 0)
+            raise RunnerError("workvm_exists") if outcome == "taken" else RuntimeError("the database failed")
+
+        if outcome != "none":
+            monkeypatch.setattr(records, "pool_assign", raising)
+        call = vms._from_pool(session(), PLACED_SCOPE, POOL_CPUS, image, implicit=False, placed=placed)
+        if outcome == "taken":
+            with pytest.raises(OperationFailed):
+                await call
+        elif outcome == "failed":
+            with pytest.raises(RuntimeError):
+                await call
+        else:
+            assert await call is None
+        assert len(registered) == (0 if outcome == "none" else 1)
+        assert (vms.placed_scopes, vms.placed_unnamed) == ({}, set())
 
     world.run(body)
 
