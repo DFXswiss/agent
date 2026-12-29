@@ -745,7 +745,12 @@ ABSENT = {
         State(runs=[*GREEN, ENTRY], statuses=[checks.status(1, "success", 1)]),
         [True, True, True, False],
     ),
-    "the entry as a status, from before ADR-3794": (STATES["light-status"], [True, True, True, False]),
+    # the hub's own statuses are no other word of the list: another one may be lost beside them
+    "the entry of the light checks and a status of the hub": (
+        State(runs=[*GREEN, ENTRY], statuses=[checks.status(1, "success", 1, context=derive.HUB_STATUS)]),
+        [True, False, False, False],
+    ),
+    "the entry as a status, from before ADR-3794": (STATES["light-status"], [True, False, False, False]),
     "a shown run": (STATES["shown"], [True, False, False, False]),
     "no check run": (State(runs=[], flows=[], statuses=[checks.status(1, "success", 1)]), [False] * 4),
     "only a shown run": (

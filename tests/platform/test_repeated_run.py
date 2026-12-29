@@ -199,7 +199,7 @@ def after_the_first_jobs(name: str, *asked: tuple[str, ...], **values: Any) -> d
     for first, outcomes in zip(ds.BRANCH_JOBS[name], asked, strict=True):
         for output, text in ds.branch_outputs(name, first).items():
             for outcome in outcomes:
-                said = outcome if output == "branch" else "yes" * (outcome != "failure")
+                said = outcome if output == "branch" else "yes" * (outcome in ds.ACCEPTED)
                 key = f"needs.{first}.outputs.{output}"
                 found[key] = said or found.get(key, "")
             assert text in (WORKFLOWS / name).read_text(encoding="utf-8")
@@ -235,6 +235,8 @@ def test_a_refused_repeat_leaves_the_earlier_result(name: str, job: str) -> None
         refused = [("failure",)] * (count - 1)
         assert posts(1, *refused, ("success", "failure")) == (False, True, True)
         assert posts(2, *refused, ("failure", "success", "failure")) == (True, True, True)
+        # a shard cut off before it asked ran nothing either, so the refusal of the others stands
+        assert posts(2, *refused, ("", "failure")) == posts(2, *refused, ("failure", "")) == (False, False, False)
 
 
 def test_nothing_of_a_refused_branch_is_checked_out_or_run() -> None:

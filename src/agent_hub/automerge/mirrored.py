@@ -37,9 +37,9 @@ Beyond that each fact has its own condition:
 - **Check runs and statuses of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the
   reader stored.
 - **What the head does not have** (`heldchecks.Head.flows`): its workflow runs, which the reader's state and counts
-  leave out - a run that ends `startup_failure` has no check run at all -, an empty list, a head without any check, and
-  the hub's own displays, the entry of the light checks among them, which no count holds (`derive.counts_as_check`) and
-  a rule reads (`Mirrored._entered`). The reader is no
+  leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
+  the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
+  no count holds (`derive.counts_as_check`) and a rule reads (`Mirrored._entered`). The reader is no
   witness of these: for a head just pushed the hub fills its row from deliveries (`pulls.handoff.head_ci`). So only the
   ledger shows a lost one, and it proves them from `BEFORE_S` before the opening, since a branch can be pushed and
   checked before its pull request, up to the newest change as for the lists, and up to the newest delivery of a check,
@@ -318,8 +318,9 @@ class Mirrored:
         if found is None or self.head is None or self.head.flows:
             return found
         if path.endswith(("/status", "/statuses")):
-            # an empty list says that no status was lost, which only the ledger proves
-            return found if self.head.checks.statuses and self._entered() else None
+            # a list without a status that counts says that none was lost, which only the ledger proves
+            counted = any(derive.counts_as_check("status", item.context) for item in self.head.checks.statuses)
+            return found if counted and self._entered() else None
         if path.endswith("/check-runs"):
             # the hub's own displays alone prove no check, and a missing one shows in no count (ADR-3794)
             proven = any(not display.is_display(run) for run in found) and (bool(query) or self._entered())

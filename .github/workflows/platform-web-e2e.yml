@@ -211,7 +211,7 @@ jobs:
     outputs:
       branch: ${{ steps.branch.outcome }}
       # the last shard that says something wins, and an empty text says nothing: `yes` stays once a shard ran
-      accepted: ${{ steps.branch.outcome != 'failure' && 'yes' || '' }}
+      accepted: ${{ (steps.branch.outcome == 'success' || steps.branch.outcome == 'skipped') && 'yes' || '' }}
     steps:
       - name: Refuse a branch that is not the head of an open pull request
         id: branch

@@ -281,14 +281,19 @@ OWN_NOT_REFUSED = "steps.branch.outcome != 'failure'"
 SHARDED = frozenset({("test.yml", "shard"), ("platform-web-e2e.yml", "shard")})
 """The first jobs with a matrix. Each shard asks for the branch itself, and the job's output is that of the last shard
 that says something: so `branch` alone would call a run refused whose first shard ran and whose last one was refused."""
+ACCEPTED = ("success", "skipped")
+"""The outcomes of the step for the branch with which a shard runs: it found the pull request, or a run
+`heavy-results.yml` calls did not ask."""
 
 
 def branch_outputs(name: str, job_name: str) -> dict[str, str]:
     """The outputs of a first job by which the jobs after it know whether the branch was refused. An empty output
-    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job")."""
+    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job"). A shard cut off
+    before it asked says nothing, so it hides no refusal of another one."""
     found = {"branch": "${{ steps.branch.outcome }}"}
     if (name, job_name) in SHARDED:
-        found["accepted"] = f"${{{{ {OWN_NOT_REFUSED} && 'yes' || '' }}}}"
+        ran = " || ".join(f"steps.branch.outcome == '{outcome}'" for outcome in ACCEPTED)
+        found["accepted"] = f"${{{{ ({ran}) && 'yes' || '' }}}}"
     return found
 
 
