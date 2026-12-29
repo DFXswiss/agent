@@ -881,7 +881,7 @@ def test_an_own_record_without_an_address_gets_it_sealed_in_the_same_write(
     tool: Tool, hub: HubFake, account: User, profile: Profile, command: str
 ) -> None:
     """No subscription is stored without its address (ADR-1892 section 6e): the write that names it in the record also
-    brings it sealed for the user and for the organization the record's use names."""
+    brings it sealed for the user and for every organization of the user."""
     acme = team(tool, "Acme")
     held = _own(hub, account, use={"pool": False, "orgs": [acme]})
     body = {**stored(hub, account, held), "email": None}
@@ -898,7 +898,9 @@ def test_an_own_record_without_an_address_gets_it_sealed_in_the_same_write(
     epoch, blob = put["address"]["epoch"], put["address"]["sealed"]
     key = account.cred_keys[epoch]
     assert open_owner_address(key, owner_id=account.id, epoch=epoch, record_id=held, sealed=blob) == ADDRESS
-    assert [_opened_for(tool, held, item) for item in put["addresses"]] == [(acme, ADDRESS)]
+    opened = dict(_opened_for(tool, held, item) for item in put["addresses"])
+    assert acme in opened  # beside the person's own organization
+    assert opened == {org.id: ADDRESS for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
     assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
     assert len(state_of(hub).puts) == 1
     assert (account.id, claude.KIND) not in hub.credentials
