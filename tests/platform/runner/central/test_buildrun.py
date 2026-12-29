@@ -398,9 +398,7 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     assert len(hub.posted) == 2  # the waiting step reported nothing
 
 
-def _publishing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub
-) -> tuple[Any, test_builds.Registry, Path]:
+def _publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> tuple[Any, test_builds.Registry, Path]:
     """An executor of a root-signed branch rule whose steps run for real against the doubles of GitHub and the registry:
     its context, the registry and its spool."""
     context = _context(tmp_path, monkeypatch, hub)
