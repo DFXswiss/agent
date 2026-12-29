@@ -15,7 +15,7 @@ the permission `workflows` has auto-merge decide again its refusals for the lack
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.dfx_app import shared
@@ -34,7 +34,13 @@ _PENDING: dict[str, datetime] = {}
 """The accounts whose grant of `WORKFLOWS` is new and whose refusals were not decided again yet, with the time of the
 verification that found the grant (`_granted`): kept until the run passed and no link of the account is still `merging`
 with a refused request (`granted.Run.transit`), so a failed statement and a refusal the hub takes over later are decided
-again at the next pass."""
+again at the next pass; a link still `merging` keeps it at most `PENDING_FOR` after that verification."""
+PENDING_FOR = timedelta(hours=1)
+"""How long after the verification that found a grant a link still `merging` on a refusal before it keeps the grant
+pending (`_granted`): the hub's decision takes a refusal over within a minute (`hubdecide.TRIED_SECONDS`), so a link
+`merging` for longer - its pull request closed, the workgroup switched off - ends the wait; its refusal is decided again
+by the next grant or start of the hub, bounded by `MAX_REFUSALS` per head. A failed statement keeps the grant pending
+without this end, since the pass that repeats it needs nothing but the database."""
 _SEEN: dict[str, str | None] = {}
 """The level of `WORKFLOWS` per account at the end of this job's last pass (`_granted`): a pass compares with what the
 job itself saw, so a grant another path's verification kept between two passes still counts as new."""
@@ -88,7 +94,8 @@ def _granted(
     verification that found its grant (`verify`): the provider's own right after `DfxAppProvider.verify`, a further
     one's right after `verify_further`, so a refusal that ends later in the pass is no refusal before this grant. A pass
     that finds no new grant does nothing, so no refusal is ordered again while the permission stays missing; an account
-    whose grant is gone again before its statement passed is dropped. From memory, no call to GitHub (KONZEPT E-93)."""
+    whose grant is gone again before its statement passed is dropped, and one whose link stays `merging` on a refusal
+    longer than `PENDING_FOR` after that verification as well. From memory, no call to GitHub (KONZEPT E-93)."""
     new = [account for account, level in after.items() if level == GRANTED and before.get(account) != GRANTED]
     _SEEN.clear()
     _SEEN.update(after)
@@ -101,14 +108,19 @@ def _granted(
     # auto-merge's own modules; the provider's module stays light
     from agent_hub.automerge import granted, hubdecide  # noqa: PLC0415
 
-    changed = 0
+    changed, ended, now = 0, 0, context.clock()
     try:
         for account, since in sorted(_PENDING.items()):
             run = granted.decide_again(context.pool, [account], since)
             changed += run.changed
-            if not run.transit:
-                del _PENDING[account]  # a link still `merging` keeps the grant for the next pass
+            if run.transit and now - since < PENDING_FOR:
+                continue  # a link still `merging` keeps the grant for the next pass
+            if run.transit:
+                ended += 1  # `merging` for longer than the hub takes to take a refusal over: its wait ends
+            del _PENDING[account]
     finally:  # also when a later account failed: the links already changed are decided at once
+        if ended:
+            LOG.warning("dfx_app.verify workflows_granted transit_ended=%d", ended)
         if changed:
             LOG.info("dfx_app.verify workflows_granted decided_again=%d", changed)
             hubdecide.again(every=True)

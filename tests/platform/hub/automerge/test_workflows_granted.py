@@ -9,11 +9,13 @@ Red on the state of #3831: the facts key held a known lack, so states keyed befo
 the first verification of a start were decided again or stopped as moved; red before it: the link waited `refused`
 until a new head or new facts came. Red at a657b18d: a statement whose links were all left alone under their lock ended
 the run, so the refusals after them waited (`test_a_link_left_alone_under_its_lock_ends_no_run_early`). Every pass here
-is the job's real pass (`jobs.verify`, with a provider of the test), and the hub's next decision after it keeps what the
-hub remembers as the job's wake left it (Review 2 of #4101, finding 7)."""
+is the job's real pass (`jobs.verify`, with a provider of the test), its wake the real one up to the loop of the woken
+job (`fresh_memory`), and the hub's next decision after it keeps what the hub remembers as the job's wake left it
+(Review 2 of #4101, finding 7)."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Iterator
@@ -30,7 +32,9 @@ from agent_hub.automerge import granted, hubdecide, hubfacts, store
 from agent_hub.dfx_app import jobs as verify_jobs
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import Account, DfxAppProvider, Verified
+from agent_hub.jobs import runner as job_runner
 from agent_hub.merging import policy
+from agent_hub.merging.requests import EXECUTE_JOB
 from agent_hub.pulls import told
 from tests.platform.hub.automerge.test_decision import facts, ready
 from tests.platform.hub.automerge.test_executor_handover import core_repo
@@ -44,13 +48,33 @@ MINUTE = timedelta(minutes=1)
 MIGRATIONS = Path(__file__).resolve().parents[4] / "src" / "agent_hub" / "db" / "migrations"
 WOKEN: list[list[str]] = [[]]
 """The jobs the current test woke, in order (`fresh_memory`)."""
+WAKES: dict[str, asyncio.Event] = {}
+"""The event that ends the wait of each wakeable job of the current test (`fresh_memory`)."""
+
+
+class Loop:
+    """The running loop of a wakeable job as the real wake meets it (`agent_hub.jobs.runner.wake`, `_LOOPS`): what it is
+    handed runs at once, and the job's name is noted in `woken`."""
+
+    def __init__(self, name: str, woken: list[str]) -> None:
+        self.name, self.woken = name, woken
+
+    def call_soon_threadsafe(self, callback: Any, *args: Any) -> None:
+        self.woken.append(self.name)
+        callback(*args)
 
 
 @pytest.fixture(autouse=True)
 def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """The jobs the hub's decisions wake run in this process (`job_runner._LOOPS`), so every wake is the real one
+    (`hubdecide.again`, `hubdecide.wake_writers`, `agent_hub.jobs.wake`) and its effect is seen (`WAKES`)."""
     woken: list[str] = []
     WOKEN[0] = woken
-    monkeypatch.setattr(hubdecide, "wake", woken.append)
+    WAKES.clear()
+    for name in (hubdecide.JOB, hubdecide.READY_JOB, EXECUTE_JOB):
+        WAKES[name] = asyncio.Event()
+        loop: Any = Loop(name, woken)  # stands in for the job's event loop
+        monkeypatch.setitem(job_runner._LOOPS, name, (loop, WAKES[name]))
     monkeypatch.setattr(verify_jobs, "_PENDING", {})
     monkeypatch.setattr(verify_jobs, "_SEEN", {})
     hubdecide.TRIED.clear()
@@ -201,9 +225,11 @@ def test_a_new_grant_orders_the_refused_head_again_exactly_once_with_the_same_fa
     # the hub leaves the link alone on the same build (Review 2 of #4101, finding 7: the real path from the job's pass
     # to the new decision, nothing clears that memory but the job's wake)
     assert len(hubdecide.TRIED) == 1
+    assert not WAKES[hubdecide.JOB].is_set()
     # the organization granted it: decided again at once, not after the sweep's wait
     assert verified(checkpoints, None, "write", at(checkpoints, 3)) == [hubdecide.JOB]
     assert hubdecide.TRIED == {}  # the wake of the job's real pass (`hubdecide.again`)
+    assert WAKES[hubdecide.JOB].is_set()  # the real wake ended the wait of the sweep (`agent_hub.jobs.wake`)
     assert kept_state(checkpoints) == ("waiting", "refused", 1, None)  # only its facts key; still one refusal
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]  # the end stays
@@ -412,6 +438,23 @@ def test_a_refusal_taken_over_after_the_grants_run_is_decided_at_the_next_pass(c
     assert verify_jobs._PENDING == {}
     ordered_again(checkpoints)
     assert requests(checkpoints) == 2
+
+
+def test_a_link_merging_for_longer_than_the_hub_takes_ends_the_wait(checkpoints: Checkpoints) -> None:
+    """A link stays `merging` on a refusal before the grant (its pull request closed, the hub's decision never takes it
+    over): the job keeps the grant pending only until `PENDING_FOR` after the verification that found it, then drops
+    it, so no pass runs the statement for it for good. Red before: the grant stayed pending while the link stayed."""
+    ordered(checkpoints)
+    ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))  # the hub never takes it over
+    limit = verify_jobs.PENDING_FOR / MINUTE
+    assert verified(checkpoints, None, "write", at(checkpoints, 2)) == []
+    assert verify_jobs._PENDING == {ACCOUNT: at(checkpoints, 2)}
+    assert verified(checkpoints, "write", "write", at(checkpoints, 1 + limit)) == []  # within the wait: kept
+    assert verify_jobs._PENDING == {ACCOUNT: at(checkpoints, 2)}
+    assert verified(checkpoints, "write", "write", at(checkpoints, 2 + limit)) == []  # the wait ends
+    assert verify_jobs._PENDING == {}
+    assert state_of(checkpoints)[0] == "merging"
+    assert requests(checkpoints) == 1
 
 
 def test_a_grant_without_a_link_in_transit_is_not_kept(checkpoints: Checkpoints) -> None:
