@@ -4,6 +4,8 @@ state (`session_transition` with `resync`), so the hub's state is never left wro
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import psycopg
@@ -218,6 +220,52 @@ def test_usage_a_rolled_back_hub_refuses_for_its_parts_goes_once_more_without_th
             assert [item["body"] for item in env.hub.items()] == [used, plain]
             assert (await position(env), env.sync.pusher.rejected) == (2, 1)
             assert env.log().count("runner.sync usage_again ") == 1
+
+    run(body)
+
+
+class Unconfirmed:
+    """The pool of a store whose confirmation of one commit is lost: of the first transaction with a repeated item."""
+
+    def __init__(self, pool: Any) -> None:
+        self.pool, self.wrote, self.lost = pool, False, 0
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncIterator[Any]:
+        async with self.pool.connection() as conn:
+            yield conn
+        if self.wrote and not self.lost:
+            self.lost += 1
+            raise psycopg.OperationalError("the connection is gone")
+
+
+def test_usage_goes_once_more_only_once_when_the_confirmation_of_its_commit_is_lost(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4447: the store has the repeated item and the position, but the runner only sees an error. The next
+    try writes neither again, or the hub would count the use twice."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.hub.reject = lambda item: "request_invalid" if "parts" in item["body"] else None
+            used, enqueue, pusher = usage_with_parts(), outbox.enqueue, env.sync.pusher
+            store = Unconfirmed(pusher.pool)
+
+            async def noted(*args: Any) -> int:
+                store.wrote = True
+                return await enqueue(*args)
+
+            await env.enqueue("usage", used)
+            monkeypatch.setattr(outbox, "enqueue", noted)
+            monkeypatch.setattr(pusher, "pool", store)
+            with pytest.raises(psycopg.OperationalError):
+                await pusher.drain()
+            assert (store.lost, await position(env)) == (1, 1)
+            await pusher.drain()
+            plain = {name: value for name, value in used.items() if name != "parts"}
+            assert [item["body"] for item in env.hub.items()] == [used, plain]
+            assert await position(env) == 2
 
     run(body)
 

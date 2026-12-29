@@ -484,9 +484,13 @@ export async function entryFrom(
   if (email === null && holdsNone(held, meta.id)) return null;
   // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
   // out: no device then gives it to them, and its use is the one it holds
-  const servesMark = meta.primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
+  // whether it has the mark the record says, which was read after the list: another device may have ended it between
+  // the two; the list counts only where an older hub's record says nothing
+  const primary = (answer as { readonly primary?: unknown }).primary === undefined ? meta.primary : opened.primary;
+  const servesMark = primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
   const item = {
     ...base,
+    primary,
     // the signed kind of an opened record names its provider
     provider: opened.provider,
     status,
@@ -1249,6 +1253,11 @@ async function changeOnce(
     // in the body alone: a use in the request would end the mark of the own sessions
     body.use = soleUse(userId);
   }
+  // without its last name and note a record that left the own sessions out for them alone would serve them, which nobody
+  // chose: the use it had is sealed with it, nobody. The twin of `agent_platform.subscriptions._last_words`
+  const leftOut = (held: Readonly<Record<string, unknown>>) => leavesOwnOut(kindOfProvider(provider), held, userId);
+  if (org === undefined && primary && body.use === undefined && leftOut(opened.body) && !leftOut(body))
+    body.use = { pool: false, orgs: [] };
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const served = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address

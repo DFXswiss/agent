@@ -275,7 +275,7 @@ describe.each([
     fireEvent.click(own().getByTestId('subuse.save'));
     const failed = await own().findByTestId('subuse.failed');
     expect(failed).toHaveAttribute('data-code', 'in_use');
-    expect(failed).toHaveTextContent('The login is being renewed right now.');
+    expect(failed).toHaveTextContent('A device may still store a renewed login of this subscription.');
     fireEvent.click(own().getByTestId('subuse.save'));
     expect(await screen.findByTestId('subuse.saved')).toBeVisible();
     // the organization is added, and the own sessions go on using it

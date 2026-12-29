@@ -1013,6 +1013,7 @@ async def put_sealed(
             return None
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
+                held.clear()  # the hub stored nothing: a login stored again meanwhile stays (`recall`)
                 return None
             raise CredentialUnavailable("refused", refusal.code) from None
         stored = answer.get("version")

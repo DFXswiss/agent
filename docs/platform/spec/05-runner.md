@@ -3755,6 +3755,7 @@ Otherwise the runner provisions the direct form:
   An `openai_subscription` with a name or a note and without a `use` still serves them, because such primary records are in use.
   Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a mailbox changes nothing.
   The clients and the login on the device seal the `use` that names the owner with the first name or note of a primary record of either program.
+  A record that did not serve them for its name or note alone is sealed with a `use` that names nobody when a client takes its last name and note.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with

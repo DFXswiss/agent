@@ -19,7 +19,8 @@ direct call (`push_once`, `drain`) stores it before it returns, and so does the 
 
 An answer that needs a new item (`sync.resync`, `_follow_ups`) is stored at once, the position and the new items in one
 transaction: never one without the other. While that transaction fails both stay in memory and the next push stores
-them first; when the runner ends before it, the items go again and `replayed` leads to the same new items.
+them first, unless the store has the position already (only the confirmation of the commit was lost); when the runner
+ends before it, the items go again and `replayed` leads to the same new items.
 
 Hedged push (ACC-FINAL, ADR-050): a push still unanswered `hedge_after` seconds after it left is sent once more, with
 the same body and a new signature, on another connection of the pool (the first one is busy). The first verified
@@ -361,7 +362,8 @@ class Pusher:
     async def _store_acked(self) -> bool:
         """Store the acknowledged position now, when one waits for the next push's transaction, together with the items
         that follow from the answer (module docstring); True when an item was written. A store failure keeps both in
-        memory and propagates."""
+        memory and propagates. When only the confirmation of the commit was lost, the store has the position and the
+        items already: they are not written once more, since a repeated `usage` would count twice."""
         if self._acked is None:
             return False
         lines: list[str] = []
@@ -370,6 +372,9 @@ class Pusher:
             if self._follow_ups:
                 # before the session rows are read: a transition written meanwhile is never followed by an older state
                 await outbox.order_lock(conn)
+            if (await outbox.pushed_origin_seq(conn) or 0) >= self._acked:
+                written = bool(self._follow_ups or self._again)
+                self._follow_ups, self._again = {}, []
             await outbox.acknowledge(conn, self._acked)
             for session_id, (sent, result) in self._follow_ups.items():
                 line, wrote = await self._follow_up(conn, session_id, sent, result)

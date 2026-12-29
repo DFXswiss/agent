@@ -832,6 +832,16 @@ describe('changes', () => {
     expect(await hub.opened(A)).toEqual(one.login({ name: 'New', note: 'for reviews' }));
   });
 
+  it.each(KINDS)('of a $kind without their last note give the own sessions nothing new', async (one) => {
+    // the note alone, without a use, keeps the first provider's record from them; the second's serves them either way
+    const { t, hub } = await world();
+    await hub.add(A, one.login({ note: 'measured only' }), { kind: one.kind, primary: true });
+    await labelSubscription(t.context, A, { note: '' });
+    const nobody = one.kind === 'claude_subscription' ? { use: NOBODY } : {};
+    expect(await hub.opened(A)).toEqual({ ...one.login({}), ...nobody });
+    expect('use' in hub.puts.at(-1)!.body).toBe(false);
+  });
+
   it.each(KINDS)('of a $kind lose the own sessions they serve only when the person ends them', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;
@@ -874,6 +884,26 @@ describe('changes', () => {
       expect((await hub.opened(A)).use).toEqual(wanted);
       expect(hub.puts.at(-1)!.body.use).toEqual(sent);
     }
+  });
+
+  it.each(KINDS)('of a $kind are shown as the record says once its mark ended after the list', async (one) => {
+    const { t, hub } = await world();
+    const mark = (primary: boolean) => {
+      const list = hub.list();
+      const subscriptions = (list.subscriptions as object[]).map((row) => ({ ...row, primary }));
+      t.client.on('GET /v1/me/subscriptions', () => ({ ...list, subscriptions }));
+    };
+    // another device chose "Only measure" between the list and the record
+    await hub.add(A, one.login({ use: NOBODY }), { kind: one.kind });
+    mark(true);
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: false, use: NOBODY });
+    // the record of an older hub says nothing of it: the list counts
+    hub.rows.clear();
+    await hub.add(A, one.login({}), { kind: one.kind, primary: true });
+    mark(true);
+    const { record } = hub.rows.get(A)!;
+    t.client.on(`GET /v1/subscriptions/${A}`, () => ({ owner_id: t.me.id, record }));
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: null });
   });
 
   it("seals no change the contract of the record's program refuses", async () => {
