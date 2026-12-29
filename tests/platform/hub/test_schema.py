@@ -263,6 +263,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
+            # 20261229120000_owner_head_writes)
+            ("core_head_chain",),
             ("core_pull_changed",),
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
@@ -767,6 +770,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
         "deploy_target_ask_total",  # migration 20261228124942_deploy_target_ask_total
+        "core_head_chain",  # migration 20261229120000_owner_head_writes
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

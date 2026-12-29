@@ -59,6 +59,7 @@ from tests.platform.hub.contexts.conftest import (
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_readying_register import EveryOrg
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
@@ -451,8 +452,9 @@ def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories
         _owner_jobs(ops, took)
     for case, found in took.items():
         print(f"{case}: {len(found)} calls, slowest {max(found):.1f} ms, median {sorted(found)[len(found) // 2]:.1f}")
-    slowest = max(max(found) for found in took.values())
-    assert slowest <= BOUND_MS, f"a statement took {slowest:.1f} ms ({took})"
+    # the two statements with `owners.OUTSIDE` as pieces of measured work (ADR-3753, Review 1 of #4172, finding 3)
+    measured_work("merge_owners.outside_build_due", max(took["owner build due"]) / 1000, "outside_merge.BUILD_DUE")
+    measured_work("merge_owners.outside_row", max(took["owner row"]) / 1000, "outside_merge.ROW")
 
 
 def _owner_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
@@ -478,7 +480,7 @@ def _owner_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         row = found.fetchone()
         took.setdefault("owner row", []).append(ms)
         assert row is not None
-        assert row[outside_merge.OWNED] is True
+        assert row[outside_merge.OWNED] is False  # outside the core repositories never (`owners.OUTSIDE`, #4172)
 
 
 def _report(

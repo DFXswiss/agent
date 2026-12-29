@@ -415,13 +415,16 @@ class VmStateBody(Strict):
 
 
 class WrittenHead(Strict):
-    """The head a succeeded `github.push` or `github.rebase` published on a listed core repository of the core
-    organization (`agent_hub.automerge.heads`): the repository, the branch and the head, in the clear as the device
-    names a pull request of such a repository in its involvement rows (ADR-1137 section 6)."""
+    """The head a succeeded `github.push`, `github.rebase` or `github.create_branch` published on a listed core
+    repository of the core organization (`agent_hub.automerge.heads`): the repository, the branch, the head and the head
+    the branch was at before (`before_sha`: null when the write created the branch, absent when the device cannot name
+    it), in the clear as the device names a pull request of such a repository in its involvement rows (ADR-1137 section
+    6)."""
 
     repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
     branch: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     head_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+    before_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
 
 
 class NoHead(Strict):

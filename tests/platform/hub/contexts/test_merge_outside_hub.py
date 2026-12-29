@@ -1083,34 +1083,26 @@ def _pushed(ops: Ops, *, admin: bool, linked: bool = True) -> None:
 
 
 @pytest.mark.parametrize(
-    ("pusher", "outcome"),
-    [
-        (None, "asked"),  # the owner's ordinary case: the owner's task registered the present head
-        ("member", "protected_path"),
-        ("admin", "protected_path"),
-        ("member's head", "protected_path"),
-        ("admin's head", "protected_path"),
-    ],
+    "pusher",
+    [None, "member", "admin", "member's head", "admin's head"],  # None: only the owner's task wrote
 )
-def test_an_owners_protected_path_outside_is_asked_until_somebody_else_pushes(
-    ops: Ops, pusher: str | None, outcome: str
-) -> None:
-    """The owner's decision of 2026-12-28 outside the core repositories (`owners.OUTSIDE`): a protected path no longer
-    waits for a person, unless a task of anybody else wrote to the pull request through a link, or the present head the
-    hub keeps was named by a task of anybody else (red on 17649965: the exemption rested on the links' involvement rows
-    alone, which a device sends for another task's push up to two days late)."""
+def test_an_owners_protected_path_outside_waits_as_everybody_elses(ops: Ops, pusher: str | None) -> None:
+    """Review 1 of #4172 at 983641ed, finding 2: outside the core repositories the hub keeps only the newest registered
+    head and its task, so it cannot prove that nobody else committed below it; the exemption never holds there
+    (`owners.OUTSIDE`), and a protected path waits for a person as for everybody else (red before: the owner's task's
+    registration of the present head lifted it)."""
     task, _session = kept(ops)
     read(ops, READ)
     built(ops, guardless(protected=True))
     _merge_owner(ops, task)
     if pusher is not None:
         _pushed(ops, admin=pusher.startswith("admin"), linked=not pusher.endswith("head"))
-    assert merged(ops) == {outcome: 1}
+    assert merged(ops) == {"protected_path": 1}
 
 
-def test_an_owners_head_held_for_a_person_is_built_again_once_they_are_named(ops: Ops, builder: list[Any]) -> None:
-    """`BUILD_DUE`: a build held for a person (`held:person`, a head in no class) is not rebuilt for its age, and is
-    once its pull request is an owner's, after the naming; held for a person again, it is not rebuilt for its age."""
+def test_an_owners_head_held_for_a_person_is_not_built_again_for_the_naming(ops: Ops, builder: list[Any]) -> None:
+    """`BUILD_DUE`: a build held for a person (`held:person`, a head in no class) is not rebuilt for its age, also once
+    its creator is named a merge owner: outside the core repositories the naming lifts nothing (`owners.OUTSIDE`)."""
     task, _session = kept(ops)
     read(ops, READ)
     built(ops, guardless(change_class="none"))
@@ -1120,10 +1112,6 @@ def test_an_owners_head_held_for_a_person_is_built_again_once_they_are_named(ops
     assert build(ops) == 0
     ops.hub.clock.advance(1)
     _merge_owner(ops, task)
-    assert build(ops) == 1
-    # held for a person once more after the naming (as a fork or a base outside the list keep it): built once is enough
-    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:person'")
-    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
     assert build(ops) == 0
 
 
@@ -1145,15 +1133,16 @@ def test_an_owners_fork_stays_with_a_person_and_a_hold_after_the_naming_stays_un
         assert build(ops) == 0
 
 
-def test_who_can_merge_an_owners_held_head_is_the_hub(ops: Ops) -> None:
-    """`_left_to_a_person`: a protected path leaves an owner's head to nobody but the hub once the rest passes."""
+def test_who_can_merge_an_owners_held_head_outside_is_a_person(ops: Ops) -> None:
+    """`_left_to_a_person`: outside the core repositories a protected path leaves an owner's head to a person as
+    everybody else's (`owners.OUTSIDE`)."""
     task, _session = kept(ops, review2=False)
     read(ops, READ)
     built(ops, guardless(protected=True))
     assert merged(ops) == {"review2": 1}
     assert shown(ops) == ("review2", "person")
     _merge_owner(ops, task)
-    assert shown(ops) == ("review2", "hub")
+    assert shown(ops) == ("review2", "person")
 
 
 def _ended(ops: Ops) -> None:

@@ -647,7 +647,7 @@ core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
 core_head_write: corepulls | operation_id:uuid org_id:uuid task_id:uuid repo_id:uuid branch:clear head_sha:code
-  at:time
+  before_sha:code created:flag at:time
 core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clear seen_sha:code seen_at:time
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time

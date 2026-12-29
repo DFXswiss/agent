@@ -362,6 +362,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         forked, url = await fork.ensure(github, repo, routed)
         repo = forked
     current = await head(github, repo, branch)
+    before = _before(ctx.operation.id, current, sha)
     compared: dict[str, Any] = {}  # the commits the fast-forward's compare lists, taken by `brought`
     try:
         ahead = current is None
@@ -387,8 +388,31 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
         )
         commits = await brought(github, repo, sha, current, mine, compared=compared)
-    result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
+    _BEFORE.pop(ctx.operation.id, None)
+    result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits, "before": before}
     return result if forked is None else {**result, "fork": forked}
+
+
+_BEFORE: dict[str, str | None] = {}
+"""Operation ID -> the head the branch was at when an attempt of the operation read it, other than the commit: the head
+a later attempt names as `before` when it finds the branch at the commit already, because the earlier attempt moved it
+and its answer was lost (`_before`). Kept in this process until the operation succeeds, at most `BEFORE_KEPT`."""
+BEFORE_KEPT = 1000
+"""The most operations `_BEFORE` keeps; the oldest goes first."""
+
+
+def _before(operation: str, current: str | None, sha: str) -> str | None:
+    """The head the branch was at before this push moved it (`before` of the result, ADR-695 addendum of 2026-12-29,
+    `agent_runner.contexts.involvement.written`): `current` when the push moves or creates it (None: no branch yet);
+    at the commit already, the head an earlier attempt of the same operation in this process read (`_BEFORE`), else
+    the commit itself - the push moved nothing, so it names no head before."""
+    if current != sha:
+        _BEFORE.pop(operation, None)
+        _BEFORE[operation] = current
+        while len(_BEFORE) > BEFORE_KEPT:
+            _BEFORE.pop(next(iter(_BEFORE)))
+        return current
+    return _BEFORE.get(operation, sha)
 
 
 async def _set(github: GitHubClient, repo: str, branch: str, current: str | None, sha: str) -> None:

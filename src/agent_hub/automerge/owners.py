@@ -23,23 +23,22 @@ organization that is not private the person who created it, while that person is
   resolved_conflicts) may name a task whose owner is not such a person. A member's or another admin's session that
   pushed to, rebased or fixed the owner's pull request makes it nobody's, so the pull request keeps today's rules
   (`admins`, protected paths); a second task of the owner does not. The hub's own acts write no row and never count.
-- **The present head is the owner's, proven by the hub's own record** (`HEAD_OWN`; ADR-695, addendum of 2026-12-29):
-  the rows above name a push or rebase only once its device found the pull request, up to two days later, and they
-  never see a write that did not report its end. So in both ways the exemption holds only while a push or rebase of a
-  task of such a person published exactly the pull request's present head (`hub.core_head_write`, kept from the
-  operation's `succeeded` transition, `agent_hub.automerge.heads`), no task of anybody else published that head, and no
-  task of anybody else published a head on its branch since `RESOLVE_WINDOW` before it was opened. The absence of a
-  record of somebody else proves nothing: a head the hub holds no such record of - a write of an offline device, of a
-  stalled outbox, of an operation that ended `failed` or `expired` after its push reached GitHub, of a runner from
-  before, of the hub's own write path for employees, or a push made directly on GitHub - keeps the rules of everybody
-  else until a recorded write of the owner's task publishes the next head. The merge is written for exactly the head
-  decided (`sha` of GitHub's merge), so a head that moves meanwhile is never merged under the proof of the one before.
-- **Outside the core repositories** only (a) counts, through the names of the links (`OUTSIDE`, as `admins.OUTSIDE`),
-  and the present head the hub keeps (`hub.pull_record_pull.head_sha`) must be named by a task of such a person
-  (`task_id`, the task of the registered write that named the head, `agent_hub.records.outside`): the hub's own record
-  of the head, as `HEAD_OWN` reads it in the core repositories. A pull request there that no platform task created has
-  no row of the hub at all, so the hub cannot decide it and never merges it at once, even when the owner opened it on
-  github.com.
+- **The present head and every head before it are the owner's, proven by the hub's own record** (`HEAD_OWN`; ADR-695,
+  addendum of 2026-12-29): the rows above name a push or rebase only once its device found the pull request, up to two
+  days later, and they never see a write that did not report its end. So in both ways the exemption holds only while
+  the recorded writes of the branch (`hub.core_head_write`, kept from each operation's `succeeded` transition with the
+  head it published and the head the branch was at before, `agent_hub.automerge.heads`) lead from the present head back
+  to the write that created the branch without a break, every one of them a task of such a person's
+  (`hub.core_head_chain`), and no task of anybody else wrote to the branch since `RESOLVE_WINDOW` before it was opened.
+  The absence of a record of somebody else proves nothing: a head the hub holds no such record of - a write of an
+  offline device until its report arrives, of a stalled outbox, of an operation that ended `failed` or `expired` after
+  its push reached GitHub, of a runner from before, of the hub's own write path for employees, or a push made directly
+  on GitHub - breaks the way back, so neither it nor any head on top of it carries the exemption: a commit somebody else
+  put on the branch never rides on the owner's next head. A merge of the base branch by the owner's task is a push from
+  the head before like any other and keeps the way. The merge is written for exactly the head decided (`sha` of GitHub's
+  merge), so a head that moves meanwhile is never merged under the proof of the one before.
+- **Outside the core repositories** it never holds (`OUTSIDE`): the hub keeps no record of the heads a branch had there,
+  so it cannot prove that nobody else committed below the present head.
 - In doubt it is nobody's: the fact is false wherever nobody read it (`conditions.Facts.from_owner`).
 
 **What falls away** for such a pull request (`agent_hub.automerge.conditions`): `not_admin`, `not_eligible` (the class)
@@ -133,11 +132,14 @@ def _owner_task(task: LiteralString) -> LiteralString:
     )
 
 
+CHAIN_MAX = 200
+"""The most writes the way back from a head follows (`hub.core_head_chain`, migration
+`20261229120000_owner_head_writes`): a branch with more has no proven head."""
 HEAD_OWN: LiteralString = (
-    "(SELECT (SELECT COALESCE(bool_and("
+    "(SELECT COALESCE((SELECT bool_and("
     + _owner_task("h.task_id")
-    + "), false) FROM (SELECT DISTINCT hh.task_id FROM hub.core_head_write hh"
-    " WHERE hh.repo_id = c.repo_id AND hh.head_sha = c.head_sha) h) AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT"
+    + ") FROM unnest(hub.core_head_chain(c.repo_id, c.head, c.head_sha)) h (task_id)), false)"
+    " AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT"
     " hw.task_id FROM hub.core_head_write hw WHERE hw.repo_id = c.repo_id AND hw.branch = c.head"
     " AND hw.at >= c.created_at - "
     + RESOLVE_WINDOW
@@ -146,12 +148,14 @@ HEAD_OWN: LiteralString = (
     + ") FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
 )
 """The present head of the core pull request `p` (with `org_id`, `repo_id` and `number`; its row `c` by the unique key
-`(repo_id, number)`, so a caller's narrower projection of the row serves) is proven to be such a person's (module
-docstring, "The present head is the owner's"; `agent_hub.automerge.heads`): at least one recorded push or rebase
-published it, every task that did is such a person's, and no task of anybody else published a head on its branch since
-`RESOLVE_WINDOW` before it was opened (a head on top of such a commit). Without a record of the head it is false. Two
-ranges of the indexes `core_head_write_head` and `core_head_write_branch`, which carry the task: many writes of one
-task are asked once, each distinct task by the keys of `_TASK`."""
+`(repo_id, number)`, so a caller's narrower projection of the row serves) is proven to be such a person's, together
+with every head its branch had since it was created (module docstring, "The present head is the owner's";
+`agent_hub.automerge.heads`): the way back over the recorded writes reaches the write that created the branch without a
+break, every task of a write on it is such a person's (`hub.core_head_chain`, null on a break, so false), and no task of
+anybody else wrote to its branch since `RESOLVE_WINDOW` before it was opened. Without a record of the head it is false.
+The function follows the head by `core_head_write_head`, at most `CHAIN_MAX` writes, each distinct task asked once by
+the keys of `_TASK`; the branch is one range of `core_head_write_branch`, which carries the task. A function of its
+own, so no caller's estimate passes `jit_above_cost` for it."""
 CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
@@ -186,18 +190,13 @@ ADMIN_OR_OWNER: LiteralString = (
 by itself (`hubdecide.BY_ADMIN`, `mergerules.FACT`, `reads`, `prflow.ready`): a task of such a person is always an
 admin's (a row counts only while its person is an admin), so with `created` rows it is `admins.CORE`, which a push of
 somebody else never changed, and without one it is (b). A member's pull request costs one range of `_BY_TASK`."""
-OUTSIDE: LiteralString = (
-    "((SELECT COALESCE(bool_and(" + _TASK + ") AND bool_or(by.role = 'created' AND ln.source = 'device'), false)"
-    " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
-    " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
-    " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role IN " + WRITES + ")"
-    " AND " + _owner_task("p.task_id") + ")"
-)
-"""The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`, with `task_id`),
-through the names of its links as `admins.OUTSIDE` reads them: a device named a creation of such a person, every task
-that wrote to it through a named link is such a person's, and the task whose registered write named the row's head is
-such a person's (module docstring, "Outside the core repositories"); (b) does not apply there, the hub mirrors no author
-outside them. The task by the keys of `_TASK`."""
+OUTSIDE: LiteralString = "false"
+"""The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`): never (module
+docstring, "Outside the core repositories"). The hub keeps no record of the heads a branch had there
+(`hub.core_head_write` names only listed core repositories), so it can prove no head on top of which nobody else
+committed; the names of the links and the task of the newest registered write (`p.task_id`) show who pushed last, not
+who wrote what that push carried. The column stays in every statement that reads it, so a later record of those heads
+changes one expression."""
 NAMED_SINCE: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
     " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"

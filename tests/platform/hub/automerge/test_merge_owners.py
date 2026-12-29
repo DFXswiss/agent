@@ -92,9 +92,9 @@ def named(checkpoints: Checkpoints, person: str, *, ended: bool = False, proved:
 
 
 def proof(checkpoints: Checkpoints, person: str, *, number: int = NUMBER) -> str:
-    """A push of a task of `person` - its task of the pull request, else a new one - published the present head of the
-    pull request `number`, as the hub keeps it from the push's `succeeded` transition (`hub.core_head_write`,
-    `owners.HEAD_OWN`); the task."""
+    """A push of a task of `person` - its task of the pull request, else a new one - created the branch at the present
+    head of the pull request `number`, as the hub keeps it from the push's `succeeded` transition
+    (`hub.core_head_write`, `created`, `owners.HEAD_OWN`); the task."""
     desk = checkpoints.outbox.desk
     found = desk.rows(
         "SELECT t.id::text FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
@@ -115,8 +115,8 @@ def proof(checkpoints: Checkpoints, person: str, *, number: int = NUMBER) -> str
             person,
         )
     desk.execute(
-        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)"
-        " SELECT %s, %s, %s, repo_id, head, head_sha, created_at FROM hub.core_pull WHERE number = %s",
+        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created, at)"
+        " SELECT %s, %s, %s, repo_id, head, head_sha, true, created_at FROM hub.core_pull WHERE number = %s",
         str(uuid7()),
         desk.org,
         task,

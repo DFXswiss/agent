@@ -2935,12 +2935,19 @@ Deltas of different subscriptions are not merged.
   due again, and the device sets no default (ADR-820 §4, §5).
   The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
   release.
-  The head of a write (ADR-695 addendum of 2026-12-29): a push or rebase does not wait for its pull request to be tied
-  to its head; its `succeeded` transition names `written` (`involvement.written`, `operations.pipeline`): the
-  repository, branch and head for a listed core repository of the core organization of the hub's newest list in this
-  process (`LAST_CORE`), `{}` for any other repository or an up-to-date rebase, and nothing while the process has read
-  no list yet.
-  The hub keeps the head as proof of who wrote it; a head without that proof gets no merge owner's exemption.
+  The head of a write (ADR-695 addendum of 2026-12-29): a push, rebase or creation of a branch does not wait for its
+  pull request to be tied to its head; its `succeeded` transition names `written` (`involvement.written`,
+  `operations.pipeline`): the repository, branch, head and the head the branch was at before for a listed core
+  repository of the core organization, `{}` for any other repository or an up-to-date rebase.
+  The pipeline reads the hub's list for it whenever the list of the process is older than `CORE_FRESH_S` (five
+  minutes), also right after a restart before any round (`involvement.core_known`), so no write waits for a round with
+  work; only without any list and without the hub's answer the field is left out, with one log line
+  (`pr_involvement_written_list`).
+  The head before is `before` of `github.push` (null for a branch it created, the commit itself when the branch was at
+  it already; a repeated attempt of the same operation in the process names the head the first attempt read), `old_sha`
+  of `github.rebase`, and null for `github.create_branch`.
+  The hub keeps the head as proof of who wrote it; a head without that proof, and every head on top of it, gets no merge
+  owner's exemption.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff

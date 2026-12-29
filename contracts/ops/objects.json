@@ -963,6 +963,17 @@
             "$ref": "#/$defs/commit_verification"
           },
           "maxItems": 100
+        },
+        "before": {
+          "description": "the head the branch was at before the push: null when the push created the branch, the commit itself when the branch was at it already (ADR-695 addendum of 2026-12-29); absent from runners before it",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

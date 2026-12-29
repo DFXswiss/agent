@@ -19,7 +19,10 @@ requests of the hub's own pass on 1,000 heads:
 - the hub's own selections of finished pull requests that ask `owners.ADMIN_OR_OWNER`, `hubdecide._FINISHED_PULLS` and
   with the switch `hub_self_merge` `_REVIEWED_ONCE` under a rule for admins' pull requests, each statement by itself
   with the parameters of the hub's call `hubdecide._candidates`, also with no creating task, so `owners.HEAD_OWN` is
-  asked of every one (`candidates`).
+  asked of every one (`candidates`);
+- every other statement that asks `owners.HEAD_OWN`, on a pull request whose present head a way back of
+  `owners.CHAIN_MAX` less one write proves (`sites`): the decision's and the merge policy's row under both switches, the
+  facts of the pull request flow, the device's review facts, a page of the replay and the attention's first statement.
 
 Every timed call is measured, none is left out as a warm-up (`every_call`). The maximum, 99th percentile and
 median are printed only as an aid for reports. The test judges no time (ADR-3753): the slowest call of each statement
@@ -37,11 +40,17 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import pulls as attention_pulls
 from agent_hub.automerge import heads, hubdecide, hubfacts, owners, reads, selfmerge, unlinked
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide, replay
+from agent_hub.mergepolicy import engine
 from agent_hub.merging import requests as merge_requests
 from agent_hub.outbox import bodies
+from agent_hub.prflow import facts as prflow_facts
 from agent_hub.prflow import ready as prflow_ready
+from agent_hub.pulls import device_reviews
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge.test_hubdecide_timing import CALLS, FINISHED, SEEDED, role
 from tests.platform.hub.conftest import HubDatabase
@@ -79,18 +88,30 @@ WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND p.number <= 80
 """
 """The merge owners, their accounts, the mirror's rows and the ended requests of the hub's own pass (module
 docstring)."""
+UNIQUE = """
+UPDATE hub.core_pull SET head_sha = md5(id::text) || repeat('0', 8),
+  mergeable_head_sha = md5(id::text) || repeat('0', 8)
+WHERE org_id = %(org)s AND number %% 4 = 0;
+UPDATE hub.core_pull_facts f SET head_sha = p.head_sha FROM hub.core_pull p
+WHERE p.repo_id = f.repo_id AND p.number = f.number AND p.org_id = %(org)s AND p.number %% 4 = 0
+"""
+"""A head of its own for every finished pull request, as GitHub gives each branch, beside the seed's one head of all
+(`test_pulls_read_timing.SEED`): the way back follows heads by `core_head_write_head`, which a head shared by a thousand
+pull requests would make a range instead of a probe."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 HEADS = f"""
-INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created, at)
 SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id
   AND ct.number = p.number ORDER BY ct.at LIMIT 1), p.repo_id, COALESCE(p.head, 'feature-' || p.number),
   CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END,
+  CASE WHEN a < {PUSHES} THEN md5(p.id::text || '-' || (a + 1)) || repeat('0', 8) END, a = {PUSHES},
   %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0
 """
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
-pull request, one of them its present head, which proves it to be the owner's (`owners.HEAD_OWN`)."""
+pull request, the first of them created the branch, each further one names the head before it, the last is its present
+head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`)."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -114,6 +135,12 @@ WORKS = (
     ("heads.published", "merge_owners.heads_published"),
     ("hubdecide._FINISHED_PULLS", "merge_owners.finished_pulls"),
     ("hubdecide._REVIEWED_ONCE", "merge_owners.reviewed_once"),
+    ("decide.row_statement", "merge_owners.decide_row"),
+    ("engine.row_statement", "merge_owners.engine_row"),
+    ("prflow.facts", "merge_owners.prflow_facts"),
+    ("device_reviews", "merge_owners.device_reviews"),
+    ("replay.DECISIONS", "merge_owners.replay_decisions"),
+    ("attention.pulls.lacks_sent", "merge_owners.attention_follows"),
 )
 """The piece of measured work of each figure (`tests/platform/hub/measured.py`, ADR-3753), by the start of its name: one
 row `WORK <name>` per statement or read, which takes the slowest of its figures (`measured-work.csv`)."""
@@ -182,7 +209,7 @@ def heads_of(
     wg = UUID(str(scene_.wg))
     measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
     [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
-    head = bodies.WrittenHead(repo=str(name), branch="feature-new", head_sha="d" * 40)
+    head = bodies.WrittenHead(repo=str(name), branch="feature-new", head_sha="d" * 40, before_sha="e" * 40)
 
     def published() -> None:
         with connection.transaction(force_rollback=True):
@@ -238,6 +265,108 @@ def candidates(
                 measured[f"{name}, {case}"] = every_call(lambda c=connection, s=sql: c.execute(s, params).fetchall())
 
 
+LONG = f"""
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created, at)
+SELECT {V7}, p.org_id, w.task_id, p.repo_id, w.branch,
+  CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-long-' || a) || repeat('0', 8) END,
+  CASE WHEN a < %(chain)s THEN md5(p.id::text || '-long-' || (a + 1)) || repeat('0', 8) END, a = %(chain)s,
+  %(now)s - make_interval(secs => a)
+FROM hub.core_pull p CROSS JOIN generate_series(1, %(chain)s) a
+JOIN LATERAL (SELECT task_id, branch FROM hub.core_head_write h WHERE h.repo_id = p.repo_id
+  AND h.head_sha = p.head_sha AND h.branch = p.head LIMIT 1) w ON true
+WHERE p.repo_id = %(repo)s AND p.number = %(number)s
+"""
+"""A second way back of the measured pull request's present head, the longest that proves it (`owners.CHAIN_MAX` less
+one write), beside its way of `PUSHES` writes: `hub.core_head_chain` follows both."""
+
+
+def sites(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: Any,
+    org: str,
+    one: tuple[UUID, int, Any],
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """Every other statement that asks `owners.HEAD_OWN` (Review 1 of #4172 at 983641ed, finding 3), each by itself on
+    the pull request `one`, whose present head the way back proves over `owners.CHAIN_MAX` less one write (`LONG`), with
+    no creating task, so `owners.ADMIN_OR_OWNER` asks the way of each pull request (after `candidates`): the decision's
+    row (`evaluation.decide.row_statement`) and the merge policy's (`mergepolicy.engine.row_statement`) under both
+    switches each, the facts of the pull request flow (`prflow.facts`), the device's review facts
+    (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`), a page of the replay of the decisions (`evaluation.replay.DECISIONS`)
+    and the first statement of the attention's pull requests of 100 tasks (`attention.pulls.lacks_sent`)."""
+    repo, number, _built = one
+    owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX - 1, "now": now})
+    owner.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %s", (org,))
+    quiet(database, "hub.core_head_write", "hub.core_repo")
+    [(name, head)] = owner.execute(
+        "SELECT r.full_name, p.head_sha FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        " WHERE p.repo_id = %s AND p.number = %s",
+        (repo, number),
+    ).fetchall()
+    [(request,)] = owner.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at, ended_at) SELECT %s, %s, wg_id, lower(%s), %s,"
+        " 'develop', %s, 'hub', 'owner', 'owner-sites', 'refused', 'policy_changed', %s, %s, %s"
+        " FROM hub.merge_request WHERE org_id = %s LIMIT 1 RETURNING id",
+        (UUID(uuid7()), org, name, number, head, now, now, now, org),
+    ).fetchall()
+    quiet(database, "hub.merge_request")
+    tasks = [  # the tasks with the most links to the owners' finished pull requests first
+        row[0]
+        for row in owner.execute(
+            "SELECT task_id FROM hub.core_pull_task WHERE org_id = %s AND number %% 4 = 0 GROUP BY task_id"
+            " ORDER BY count(*) DESC, task_id LIMIT %s",
+            (org, attention_jobs.BATCH),
+        )
+    ]
+    reviews = {"org": org, "name": name, "head": head, "number": number, "same": device_reviews.SAME_HEAD}
+    page = {"repo": UUID(int=0), "number": 0, "since": now - timedelta(days=30), "limit": replay.PAGE}
+    with hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT hub.core_head_chain(%s, (SELECT head FROM hub.core_pull WHERE repo_id = %s AND number = %s), %s)",
+            (repo, repo, number, head),
+        ).fetchone()
+        assert found is not None
+        assert found[0], "the long way back proves the head"
+        statements: list[tuple[str, str, Any]] = []
+        for classes in (False, True):
+            for records in (False, True):
+                switches = f"finding_classes {classes}, records_decide {records}"
+                statements.append(
+                    (
+                        f"decide.row_statement, {switches}",
+                        decide.row_statement(classes=classes, records=records),
+                        (repo, number),
+                    )
+                )
+                statements.append(
+                    (
+                        f"engine.row_statement, {switches}",
+                        engine.row_statement(classes=classes, records=records),
+                        (request,),
+                    )
+                )
+        statements += [
+            ("prflow.facts._FACTS", prflow_facts._FACTS, (repo, number)),
+            ("prflow.facts._FACTS_RECORDED", prflow_facts._FACTS_RECORDED, (repo, number)),
+            ("device_reviews.BY_NUMBER", device_reviews.BY_NUMBER, reviews),
+            ("device_reviews.BY_HEAD", device_reviews.BY_HEAD, reviews),
+            ("replay.DECISIONS, a page", replay.DECISIONS, page),
+        ]
+        for label, sql, params in statements:
+            print("rows", label, len(connection.execute(sql, params).fetchall()))
+            measured[label] = every_call(lambda c=connection, s=sql, p=params: c.execute(s, p).fetchall())
+        for name, count in (("jobs.PULLED", attention_jobs.PULLED), ("jobs.BATCH", attention_jobs.BATCH)):
+            some = tasks[:count]
+            print("tasks with an open pull request", name, len(attention_pulls.lacks_sent(connection, some, now)()))
+            measured[f"attention.pulls.lacks_sent, {name} tasks"] = every_call(
+                lambda c=connection, s=some: attention_pulls.lacks_sent(c, s, now)
+            )
+
+
 @pytest.mark.timing
 def test_the_statements_of_the_merge_owners_are_measured(
     checkpoints: Checkpoints,
@@ -252,7 +381,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
     role(owner, scene_, "admin")  # the seed's tasks belong to one person, a merge owner below
-    for statement in (*OWNED.split(";"), *HEADS.split(";")):
+    for statement in (*UNIQUE.split(";"), *OWNED.split(";"), *HEADS.split(";")):
         if statement.strip():
             owner.execute(statement, values)
     quiet(migrated_db, *SEEDED, *OWNED_TABLES)
@@ -306,6 +435,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
         measured["owners.put, an end rolled back"] = every_call(saved)
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
+    sites(owner, hub, now, org, one, database=migrated_db, measured=measured)
     report(measured)
 
 

@@ -63,6 +63,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             "sha": first,
             "url": f"{PUBLIC}/{REPO}/tree/work",
             "commits": [{"sha": first, "verification": valid}],
+            "before": None,  # the push created the branch (ADR-695 addendum of 2026-12-29)
         }
         assert SCHEMAS.errors("ops/github.push.result.json", created.result) == []
         # the repository's answer the checkout read is still fresh: the commit's writes are writes of content (#2272,
@@ -84,6 +85,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         ]
         assert forward.result is not None
         assert forward.result["commits"] == [{"sha": second, "verification": valid}]
+        assert forward.result["before"] == first  # the head the fast-forward moved the branch from
         assert refs(github)["refs/heads/work"] == second
         third = await committed(r, sid, "work", "three\n", checkout=False)
         refs(github)["refs/heads/side"] = third  # so the next commit's parent is `third`, which no push read yet
@@ -102,6 +104,8 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})
         assert same.state == "succeeded"
+        assert same.result is not None
+        assert same.result["before"] == second  # at the commit already: it names no head before
         assert r.journal()[start:] == [TIP]
         start = len(r.journal())
         back = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
