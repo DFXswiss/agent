@@ -113,6 +113,7 @@ Asked which way to go, the owner decided on
       `own_subscription` (the primary record of the session's owner), `shared` (a record released to the session's
       organization), else by the runner's `access_origin` and the session's `model_access`: `platform`, `own_key`,
       `own_subscription`, `unknown` for an older runner that names nothing.
+      Corrected on 2026-12-29: a named record that may not serve the session, for example because its release ended before the usage arrived, counts as `unknown` and no longer by `access_origin`, which says only what the session ran on when the runner handled the usage.
       The runner is unchanged: every field was
       already in the item.
       The migration takes the rows of `subscription_usage` over slot by slot; the use on any other

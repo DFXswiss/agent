@@ -5565,7 +5565,7 @@ No subscription of either agent program is stored without the e-mail address of 
   The hub names no row of another owner without a stored address.
 - No row is shown without its address, of an own, an organization's or a shared subscription of either program, on no page that lists subscriptions ("My subscriptions", "Manage subscriptions", "Credentials", the organization's section, usage, sessions, consumption and AI value), and no count of the client holds one.
   The hub leaves them out of its lists; the client checks it as well (`holdsNone`): a record that names no address and for which the hub's list holds none, and a row of another owner without `address`.
-  An own subscription that a session or the usage names and that neither the reader's list nor the own login of the second program holds is left out as well (`useOwnProgram`).
+  An own subscription that a session or the usage names and that the reader's list does not hold is left out as well.
   An answer without the list of addresses says nothing about them, so its rows stay.
 - No text stands in place of the address: a subscription whose address is only not readable yet - the list is still read or its read failed, a key is not here yet, the record does not verify - is titled with its record ID alone.
 - A record from before whose login works and whose account nobody can name is in no list until its owner logs it in, no answer of the hub names a need of it, and no change or move of it is sent.

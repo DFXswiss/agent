@@ -21,6 +21,7 @@ import {
   ownKeys,
   putCredential,
   sealRecord,
+  storeCredential,
   summarize,
   validBody,
 } from '../../../src/core/credentials/records';
@@ -620,13 +621,18 @@ describe('putCredential', () => {
     const login = NEW_LOGIN[kind];
     const nobody = { pool: false, orgs: [] };
     const own = { pool: false, orgs: [t.me.id] };
-    // one with a name and no use may be measured only: a new token does not release it to the own sessions
-    for (const former of [{ name: 'Seat' }, { name: 'Seat', use: nobody }, { name: 'Seat', use: own }, {}]) {
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const stored = () => openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
+    const serves = async () => !('ownSessions' in (await stored()).summary);
+    const formers = [{ name: 'Seat' }, { note: 'n' }, { name: 'Seat', use: nobody }, { name: 'Seat', use: own }, {}];
+    for (const former of formers) {
       await seed(t, kind, { ...login, ...former });
-      await putCredential(t.context, kind, login);
-      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
-      const { body } = await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
-      expect(body).toEqual({ ...login, ...former });
+      const before = await serves();
+      expect(await storeCredential(t.context, kind, login)).toEqual({ version: 2, ownSessions: before });
+      expect(await serves()).toBe(before);
+      // one with a name or a note that serves its owner without a use says so from now on; any other stays without
+      const said = 'use' in former || Object.keys(former).length === 0 || !before ? {} : { use: own };
+      expect((await stored()).body).toEqual({ ...login, ...former, ...said });
     }
     // the request itself names none: it would end the mark of the primary record
     const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
@@ -639,7 +645,7 @@ describe('putCredential', () => {
       const t = await credWorld();
       t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
       t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
-      const words = { name: 'Seat', note: 'team', mailbox: MAILBOX };
+      const words = { name: 'Seat', note: 'team', mailbox: MAILBOX, use: { pool: false, orgs: [t.me.id] } };
       await seed(t, kind, { ...NEW_LOGIN[kind], ...words });
       const next = { ...NEW_LOGIN[kind], token: 'another-token', email: 'new@example.com' };
       expect(await putCredential(t.context, kind, next)).toBe(2);

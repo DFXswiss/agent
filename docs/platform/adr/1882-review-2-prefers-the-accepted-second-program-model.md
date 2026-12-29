@@ -969,6 +969,8 @@ Two people with one subscription each could therefore not lend it, while a secon
    A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
    The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
    The empty use ("only measure") serves nobody.
+   With the preference `auto` an own API key comes before a subscription whose use names organizations alone, and is charged while it is free.
+   The order of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (own subscription, own API key, the organization's subscriptions) does not change.
 3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
    A block is not taken over, because every new version of a record ends one.
 4. No renewal on a device holds this write back: a claim is for devices alone ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
@@ -1344,11 +1346,12 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    Without this check the hub could give the own sessions a subscription its owner only measures or released to an organization.
    The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
    The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
-   A pasted login of either program keeps the use of the record it replaces and adds none, for the same reason.
+   A token of either program entered by hand keeps the use of the record it replaces and never widens it; where a name or a note stands without a use and the own sessions run on the record, it seals the use that names the owner ("Built: a token entered by hand seals whom it serves" below).
    A choice of the use ends that permission together with the mark.
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
    A refused record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
    One of the second program without a use still serves, because primary ones with a name and without a use are in use; this difference ends when no such record is left.
+   Each token entered by hand over such a record ends it for that one.
 2. **The agent tool changes it by its ID**: `mailbox`, `rename`, `note`, `logout` and `login` take the primary record of either program.
    The write goes to the endpoint of its kind, and an edit that leaves the login alone says so (`same_login`).
 3. **A login without an ID takes the record's own mailbox and address**, for both programs by one rule, and keeps its name, note, use and mailbox.
@@ -1435,6 +1438,43 @@ A hub from before answers the move of the first program's primary record with `4
 No feature token changes; the new fields are `logout` (`contracts/changes/SUBSCRIPTION-LOGOUT-SAID.md`, by ID `contracts/changes/SUBSCRIPTION-LOGOUT-BY-ID-SAID.md`), `own_words` with the answer `own_sessions` (`contracts/changes/SUBSCRIPTION-WAY-BACK-SAID.md`), and `renewed` (`contracts/changes/SUBSCRIPTION-RENEWAL-SAID.md`).
 The migration `20261229033535_access_limit_without_session` lets a limit name no session.
 
+### Built: a token entered by hand seals whom it serves (2026-12-29)
+
+After a token was entered by hand, a second read decided what the answer said of the login, so a failed read or another login that took its place at once made it wrong.
+The answer also named the subscription, its use and the command that changes it for the first program alone.
+
+1. **The answer comes from the body that was sealed.**
+   The write that the hub stored, the last one after `version_conflict`, says whom the login serves, also when only an address is still due (`credentials.Told` of the agent tool, `storeCredential` of the web).
+   A failed read of the records after a save leaves the web's notice in place.
+2. **One answer for both programs.**
+   It names the record, its address and `use` with the command that changes it, or `own_sessions` false with what the person does then.
+   The first program's `claude connect`, `claude sync` and `claude setup-token` give the same one.
+3. **A record with a name or a note that serves the own sessions says so with a use after such a write.**
+   Only there a missing use means something else for each program (`operator.serves_owner`).
+   Where the own sessions run on the record, the agent tool and the web seal the use that names the person alone.
+   Where they do not, the record stays without a use.
+   A sealed nobody is a choice of its owner, which a move to an organization keeps; a record without a use serves the organization it moves to.
+   So a record of either program serves the organization after a token by hand and a move, and only one its owner set to nobody stays measured only.
+   `claude connect`, `claude sync` and `claude watch` write by the same rule.
+   So nobody's use changes, and the runner and the hub read stored records as before.
+   Every runner takes such a body: an older one takes the first program's record with a name for a further one already, with or without a use, and none misreads the second program's.
+4. **A record without a name, a note and a use stays without a use.**
+   It serves the own sessions for both programs and at every runner.
+   With a use a runner without `subscriptions.own_words` would take the first program's record for a further one, and the own sessions would lose the login there.
+5. **Without a primary record a token goes into the person's own further record of the same account, for both programs.**
+   The agent tool writes that record by its ID (`agent_platform.ownlogins`), and the answer names it with whom it serves.
+   It is the one of the same token, else one of the same address and no two different account IDs.
+   Of several, one with the same kind of login comes first, and a full login, which renews itself, comes last.
+   Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
+   Only the state that was compared is written; when it changed, the records are compared again, three times at most.
+   Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.
+   An organization's record is never written this way.
+   The hub refuses an account that already is an organization's (`subscription_duplicate_account`) at the write of a primary record alone, for both programs.
+   A further record is no such duplicate, since it never comes first in the selection.
+
+What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
+The web writes the primary record of either program and looks for no further one.
+
 ## What remains before the preferred model applies
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
@@ -1503,6 +1543,7 @@ The primary records are alike since the sections above; this one closes what was
    Since pull request #4294 the row at the hub keeps the kind it was handed over with, and a hand-over of either program names the login it belongs to.
 4. **A token of either program is entered by hand.**
    The one of the first names no account, so its address is required, and no expiry, so none is taken.
+   The answer and what is sealed are the same for both ("Built: a token entered by hand seals whom it serves").
 5. **A login writes one record.**
    A login request of either program that names a record writes no other one (`requests.store.login_record`), and one without a name is bound to the record its first write stored (`bind_record`).
 

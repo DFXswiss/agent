@@ -1498,6 +1498,14 @@ path is removed only after every running session moved over by itself.
    A request without a generation comes from an older runner: the hub tells it how it ended only while no record of this ID was ever deleted, because later nobody can tell which login it means; keeping a row that ended costs a repeated request, deleting one that did not costs the login.
    For the same reason a runner deletes nothing on the word of a hub that does not know generations (`central.api` below 4).
    The row keeps the subscription kind of the moment it was handed over, and an executor without `central.program_renewal` is listed no row of the second kind or of an unknown one, also after its record was deleted or its ID is used by the other kind.
+   Since pull request #4309 the database holds the rule against the hub code of before as well: a confirmation names the generation it ends (`confirmed_generation`), and a trigger skips one that does not (hub migration `20261229090300_renewal_proof`).
+   The code of before confirms by sender, record and version alone, so during a deployment or after a rollback it could have ended the renewal of the next login.
+   A skipped confirmation costs a repeated one, a wrong one costs the login; for the same reason the migration opens again, once, the confirmed rows it cannot assign to one generation.
+   An executor that takes a row opened again never writes an older access token over a newer one: when the provider kept the refresh token and the record was renewed again since, the row ends as `superseded` (`renewal.outdated`).
+   The trigger also skips the confirmations of the hub code of pull request #4294, which chooses its rows by the generation but does not store the name.
+   So after a rollback to that code a hand-over with a generation stays listed although it ended; eight such rows fill an executor's page, and later hand-overs wait until the new hub is back.
+   No token is lost meanwhile: the runner device keeps its row until it is told `confirmed`, and the executor's confirmations count again once the new hub runs.
+   The hub knows the kind of a renewal before it stores it: a generation that is the present record's has that record's kind, and where nobody can be listed the renewal the hub answers `handed: false`.
    **Not yet,
     and where:** the platform key's spend and the DFX key issuer stay on
     the runner devices that hold these files until P3 imports them as records (the operator's token files stayed there likewise until 2026-12-27, section 5a); a client may still address a login or a
