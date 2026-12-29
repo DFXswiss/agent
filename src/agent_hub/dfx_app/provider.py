@@ -1281,16 +1281,10 @@ class DfxAppProvider:
             self._further_open = still if verified else still | this
             return result
         if ask < self._further_decided.get(installation_id, 0):
-            if isinstance(result, Further) == verified:
-                return result
-            self._further_open = still | this
-            return "further_overtaken"
+            return self._not_taken(installation_id, result, agrees=isinstance(result, Further) == verified)
         if isinstance(result, Further) and ask < self._further_withdrawn.get(installation_id, 0):
             # never a widening after a newer answer's withdrawal: the kept, narrowed verification stays
-            if verified:
-                return result
-            self._further_open = still | this
-            return "further_overtaken"
+            return self._not_taken(installation_id, result, agrees=verified)
         self._further_decided[installation_id] = ask
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
@@ -1300,6 +1294,14 @@ class DfxAppProvider:
             self._end_further(installation_id)
             self._further_open = still - this if ask == self._further_asks[installation_id] else still | this
         return result
+
+    def _not_taken(self, installation_id: int, result: Further | str, *, agrees: bool) -> Further | str:
+        """Under the lock: the answer to a result `_take_further` does not take. One that `agrees` with what is kept is
+        answered as it is; any other leaves the installation open, to be asked again soon (`further_overtaken`)."""
+        if agrees:
+            return result
+        self._further_open = (self._further_open or frozenset()) | frozenset({installation_id})
+        return "further_overtaken"
 
     def verify_further(self) -> dict[int, Further | str]:
         """Verify the further installations the organization named (module docstring, "Further installations"), each on
