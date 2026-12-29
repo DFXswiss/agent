@@ -276,7 +276,7 @@ def test_a_token_entered_by_hand_keeps_whom_a_named_login_serves(
     """The token takes over the name, the note and the use of the login it replaces, so the owner's sessions get it as
     before. A named record without a use may be one its owner only measures: the token releases it to nobody."""
     use = {"use": {"pool": False, "orgs": [account.id]}} if sealed else {}
-    held = {**primary_body(subscription_kind), **use}
+    held = {**{name: value for name, value in primary_body(subscription_kind).items() if name != "use"}, **use}
     seal(hub, account, subscription_kind, held)
     before = operator.serves_owner(account.id, subscription_kind, held)
     family = BY_KIND[subscription_kind].family

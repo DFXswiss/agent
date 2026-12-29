@@ -515,7 +515,8 @@ def store(
     rules = _guard(replace, only_changed)
     own: list[OwnLogin] = []
     fresh = uuid7()  # the ID of the record when none is stored
-    refill, unknown, target = [False], [False], [fresh]
+    # `first`: every comparison writes over the one record the first of them read
+    refill, unknown, target, first = [False], [False], [fresh], ReadFirst()
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
         own[:], unknown[0] = [], False
@@ -554,7 +555,6 @@ def store(
             raise _Skipped(OWN_UNREADABLE)
         return {} if ref is None else {"account_ref": ref}
 
-    first = ReadFirst()  # every comparison writes over the one record the first of them read
     for _attempt in range(COMPARISONS):
         try:
             result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first)
