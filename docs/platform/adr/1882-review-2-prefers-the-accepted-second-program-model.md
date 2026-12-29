@@ -1302,6 +1302,8 @@ It also found that a login was taken back although the record it was compared wi
    A hub that does not know `expected_sig` stores nothing then, and both end with `signature_hub_outdated`: the hub must be updated first.
    A write by the kind needs it too (from Review 1 of #4243): the hub refuses a record with another ID there, but takes one created again under the same ID and version.
    Only a runner still writes again without `expected_sig` at such a hub, held by the version alone as before (`cache.send_expecting`).
+   It keeps that second write (decided on 2026-12-29), because it can meet a hub from before the field (#3715): a way back of the hub starts the image before while the runners stay, and a release that raises the minimum runner version releases its runners first (ADR-1299 section 6).
+   Such a hub stores nothing, so without the second write the runner would lose a login or a renewal whose former refresh token the provider no longer takes.
    So at such a hub a person's own logins cannot be changed or logged out until it is updated; a first login, over no stored record, names no signature and is stored as before.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 6. **The agent tool repeats a refused write only over a later version of the record it read** (amendment of 2026-12-29, from Review 2 of #4243).

@@ -726,6 +726,31 @@ def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(stor
     run(store_dsn, gh, body)
 
 
+@pytest.mark.parametrize(("release_wg", "expected"), [(None, None), (WG_WAITING, {"wgs": [WG_WAITING]})])
+def test_a_reconnect_over_an_older_version_never_signs_a_withdrawn_release_anew(
+    store_dsn: str, gh: GitHub, release_wg: str | None, expected: Json | None
+) -> None:
+    """The owner withdrew the release with version 2, which this device holds, and the hub serves version 1 again. The
+    device refuses it, so the reconnect goes over it and carries neither its release nor its signing key."""
+
+    async def body(env: Env) -> None:
+        former = {**kit.github_body(token=OCTO, released=(kit.RELEASED_WG,)), "signing_key": b64u_encode(new_seed())}
+        released = make_record(former)
+        record_id = str(released["header"]["id"])
+        withdrawn = make_record(kit.github_body(token=OCTO, released=None), version=2, record_id=record_id)
+        env.hub.records[(ALICE, "github")] = withdrawn
+        await cache.fetch(env.context, ALICE, "github")
+        env.hub.records[(ALICE, "github")] = released
+        request: Json = {"token": OCTO_REPO} if release_wg is None else {"token": OCTO_REPO, "release_wg": release_wg}
+        (answer,) = await connect(env, request)
+        assert answer == done("octo-user", record_id)
+        assert primary(env)["header"]["version"] == 2
+        stored = await primary_body(env)
+        assert (stored["token"], stored.get("use"), "signing_key" in stored) == (OCTO_REPO, expected, False)
+
+    run(store_dsn, gh, body)
+
+
 def test_a_connection_made_for_a_waiting_operation_is_released_to_its_workgroup(store_dsn: str, gh: GitHub) -> None:
     """ADR-636 (`release_wg`): the waiting card's connect stores the connection released to the task's workgroup, so
     the held operation goes on with it - added to the primary record's release, which a reconnect carries over, sorted,

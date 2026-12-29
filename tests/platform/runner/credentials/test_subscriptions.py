@@ -23,7 +23,7 @@ from agent_runner.sessions import service as session_service
 from agent_runner.sync.http import HubRefusal
 
 from .identity_kit import ORG_A
-from .kit import ALICE, BOB, WALL, Env, Stored, ck, kit_env, make_record, opened_addresses, seal_request
+from .kit import ALICE, BOB, WALL, Env, Stored, ck, kit_env, make_record, ms, opened_addresses, seal_request
 from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
@@ -426,6 +426,71 @@ def test_a_write_over_a_login_a_faster_clock_signed_begins_no_generation(
         _offer(hub, record, kind, 5, at=60, primary=primary)
         assert await _read(env, record, kind, primary=primary) == 6
         assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("at", [0.0, 60.0], ids=["same-time", "clock-ahead"])
+def test_a_write_knows_the_time_of_a_login_that_left_the_cache(
+    store_dsn: str, kind: str, primary: bool, at: float
+) -> None:
+    """The next version is signed no earlier than it. A version that is not above it stores the deleted record again and
+    is signed after it, also when both clocks name the same millisecond."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, login = uuid7(), subscription_body("double-subscription-token-own")
+        _offer(hub, record, kind, 5, at=at, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 5
+        del hub.served[record]
+        env.hub.records.pop((ALICE, kind), None)
+        assert await _read(env, record, kind, primary=primary) is None
+        for version, signed in ((5, ms(WALL + at)), (0, ms(WALL + at + 0.001)), (4, ms(WALL + at + 0.001))):
+            sealed = await cache.seal(env.context, ALICE, kind, record, version=version, body=login)
+            assert (sealed["header"]["version"], sealed["header"]["ts"]) == (version + 1, signed)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["owner-first", "id-first"])
+def test_a_write_knows_the_later_login_of_the_other_cache(store_dsn: str, first: bool) -> None:
+    """The primary record of the first program is kept in both; only one of them holds the login signed last."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, login = uuid7(), subscription_body("double-subscription-token-own")
+        for version, at, primary in ((5, 0.0, first), (6, 60.0, not first)):
+            _offer(hub, record, KIND, version, at=at, primary=True)
+            assert await _read(env, record, KIND, primary=primary) == version
+        for version, signed in ((6, ms(WALL + 60)), (5, ms(WALL + 60.001))):
+            sealed = await cache.seal(env.context, ALICE, KIND, record, version=version, body=login)
+            assert sealed["header"]["ts"] == signed
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@pytest.mark.parametrize("at", [0.0, 60.0], ids=["same-time", "clock-ahead"])
+def test_a_login_that_stores_a_deleted_record_again_begins_a_generation(store_dsn: str, kind: str, at: float) -> None:
+    """This device writes version 1 under the ID of the version 5 it held. Every reader tells the two apart by the time:
+    this device refuses version 4 from before, and one that missed the deletion takes the login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 5, at=at, primary=False)
+        assert await _read(env, record, kind, primary=False) == 5
+        former = hub.served.pop(record).record
+        login = subscription_body("double-subscription-token-own")
+        assert await subscriptions.store_login(env.context, ALICE, record, login, _login_request(env), kind=kind) == 1
+        again = hub.served[record].record
+        assert cache.stored_again(former, again)
+        began = await env.rows("SELECT began FROM runner.subscription_generation WHERE id = %s", record)
+        assert began == [(again["header"]["ts"],)]
+        _offer(hub, record, kind, 4, at=-10, primary=False)
+        assert await _read(env, record, kind, primary=False) == 1
 
     run(store_dsn, body)
 

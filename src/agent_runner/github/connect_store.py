@@ -17,7 +17,8 @@ request, and returns the record ID of the identity it filled:
 
 A reconnect of the same GitHub account (`user_id`) without a new signing key carries the replaced version's
 `signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it. Another account
-takes nothing over, and a version that does not verify or open on this device carries nothing. The owner's release to
+takes nothing over, and a version this device refuses, also as older than the one it holds, or cannot open carries
+nothing. The owner's release to
 workgroups (`use`, ADR-636) lives on the primary record only (it covers every own record, `credentials.acting`): a
 write of the primary record carries it over for the same account, and `release_wg` (a connection made for an operation
 that waits for it) is added to it, so it acts in that task's workgroup at once (`_release`, at most `MAX_RELEASE`
@@ -190,15 +191,15 @@ async def _cache(flow: Flow, identity_id: str) -> None:
 
 async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any] | None]:
     """`(version, record ID, signature, carried fields)` of the user's primary record as the hub holds it now: the
-    fields of `_primary_body`, None when it does not verify or open on this device (its version and ID still count, as
-    in `cache.current_slot`); `(0, new ID, None, None)` without one."""
-    try:
-        record = await cache.fetch(flow.context, flow.user, KIND)
-    except RecordRefused:
-        record = await cache.current_record(flow.context, flow.user, KIND)
+    fields of `_primary_body`, None when this device refused it (`cache.replaceable`) - an older version of the one it
+    holds may name a release the owner withdrew - or it does not open (its version and ID still count, as in
+    `cache.current_slot`); `(0, new ID, None, None)` without one."""
+    record, refused = await cache.replaceable(flow.context, flow.user, KIND)
     if record is None:
         return 0, uuid7(), None, None
     header = record["header"]
+    if refused:
+        return cast(int, header["version"]), str(header["id"]), cache.signature(record), None
     previous: dict[str, Any] | None
     try:
         # the body of this very record, never of one a fetch cached in its place meanwhile
