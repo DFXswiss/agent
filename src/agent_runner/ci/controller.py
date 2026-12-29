@@ -279,8 +279,9 @@ reason=<expired|full|kind>`). A followed head that posts a status drops the one 
 restart and reports the context itself, its earlier turn posts no last word there (`_reported`). Where
 another pull request reports the context on the same commit, a last word gives way to it and the other one's status is
 posted again (`_yields`). So that this never loses a result the merge gate refuses a pull request by, a head whose base
-changed the definition ends only once GitHub took the `failure` of its heavy checks, at the latest after
-`LEFTOVER_KEEP_S` (`_followed`). The link of a last word is the head's page, as for every status of a check.
+changed the definition ends only once GitHub took the `failure` of its heavy checks or refused it for good, at the
+latest after `OUTDATED_KEEP_S` (10 min, `_followed`). The link of a last word is the head's page, as for every status
+of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -887,6 +888,10 @@ posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERM
 new status on the same commit and context (`Controller._overtake`)."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
+OUTDATED_KEEP_S = 600.0
+"""How long at most a head stays under a definition its base changed, until GitHub took the `failure` of a heavy check
+(`Controller._followed`): far below the hour after which the hub lets a start expire that waits for the new one
+(`cistart.store.OPEN_FOR_S`)."""
 PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
 """Refusals that a later post does not change (the commit is gone, GitHub refuses the status for good, or the client
 refuses its text, ADR-657)."""
@@ -2391,7 +2396,10 @@ class Controller:
     async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:
         for key, head in list(self.heads.items()):
             if head.repository.key == repository.key and head.number not in open_numbers:
-                await self._end_head(head, "closed")
+                if head.outdated_at is None:
+                    await self._end_head(head, "closed")
+                else:  # its base's change ended it but for the wait (`_followed`): the same last words, it may reopen
+                    await self._end_head(head, "superseded", NEW_DEFINITION)
                 del self.heads[key]
         for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
             del self.refused[key]
@@ -2718,10 +2726,8 @@ class Controller:
         head's digest (`definition.stamped`). A check whose `error` end waits for the hub's retry decision
         (`Run.awaiting`) had ended and was audited already: nothing is cancelled, the decision is dropped (the schedule
         no longer applies to a head that is not checked any more), and its status is that of an open check. An ended
-        check of a superseded head keeps its final status, posted now when GitHub had not taken it. A closed head posts
-        nothing more, except the `failure` of a heavy check it waited with under a changed definition (`_followed`):
-        the pull request may be reopened on the same commit. A status GitHub refuses here is posted again on later
-        ticks (`_last_word`)."""
+        check of a superseded head keeps its final status, posted now when GitHub had not taken it. A status GitHub
+        refuses here is posted again on later ticks (`_last_word`)."""
         repository = head.repository
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
@@ -2729,8 +2735,7 @@ class Controller:
             waited, run.awaiting = run.awaiting is not None, None
             if run.state in FINAL and not waited:
                 word = run.want if run.want != run.posted else None  # the final status GitHub had not taken
-                kept = reason == "superseded" or (head.outdated_at is not None and owes_failure(run))
-                if kept and word is not None and posts_check(repository, run):
+                if reason == "superseded" and word is not None and posts_check(repository, run):
                     await self._last_word(head, run.check.context, word)
                 continue
             if not waited:
@@ -2845,15 +2850,14 @@ class Controller:
         changed the definition ends (`superseded`): False, so the pull request is decided anew. It ends at once, except
         while GitHub has not taken the `failure` of a heavy check yet: the merge gate refuses the pull request by it
         also under the new definition (`merge.failed_earlier`), so the head stays as it is and posts it on every tick
-        (`_post`), for at most `LEFTOVER_KEEP_S`, and not when GitHub refuses it for good (`owes_failure`). Commands and
+        (`_post`), for at most `OUTDATED_KEEP_S`, and not when GitHub refuses it for good (`owes_failure`). Commands and
         starts wait for the new definition then."""
         head = self.heads.get(key)
         if head is None:
             return False
         read, raw = await self._definition(repository, pull.base_ref)
-        if not read and head.outdated_at is not None:
-            return True  # a pending command waits for the new definition
-        if not read or raw == head.definition:
+        # once the change was seen, a failed read neither ends the wait nor extends it, and gives the head no command
+        if raw == head.definition if read else head.outdated_at is None:
             head.outdated_at = None
             head.light = light_allowed(pull)
             # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
@@ -2869,7 +2873,7 @@ class Controller:
         if any(owes_failure(run) for run in head.runs):
             if head.outdated_at is None:
                 head.outdated_at = self.clock()
-            if self.clock() - head.outdated_at < LEFTOVER_KEEP_S:
+            if self.clock() - head.outdated_at < OUTDATED_KEEP_S:
                 return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
         del self.heads[key]
