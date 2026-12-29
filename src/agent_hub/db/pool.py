@@ -197,17 +197,33 @@ WARM_COUNT: LiteralString = "SELECT count(*)" + _WARM_TABLES
 """The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`)."""
 
 
+_COLD_TABLE: LiteralString = "'hub.task'::regclass"
+
+_COLD_INDEXES: LiteralString = f"SELECT indexrelid FROM pg_index WHERE indrelid = {_COLD_TABLE}"
+
+
 COLD_READS: tuple[LiteralString, ...] = tuple(
-    f"SET LOCAL lock_timeout = '{WARM_LOCK_TIMEOUT}'; EXPLAIN {read}"
+    f"SET LOCAL lock_timeout = '{WARM_LOCK_TIMEOUT}'; {read}"
     for read in (
-        "SELECT 1 FROM hub.task WHERE id = '00000000-0000-0000-0000-000000000000'",
-        "SELECT s.task_id, count(*) FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+        f"SELECT {_COLD_TABLE}",
+        f"SELECT count(indkey) FROM pg_index WHERE indrelid = {_COLD_TABLE}",
+        f"SELECT count(atttypid) FROM pg_attribute WHERE attrelid = {_COLD_TABLE} OR attrelid IN ({_COLD_INDEXES})",
+        f"SELECT (SELECT count(tgtype) FROM pg_trigger WHERE tgrelid = {_COLD_TABLE}),"
+        f" (SELECT count(contype) FROM pg_constraint WHERE conrelid = {_COLD_TABLE}),"
+        f" (SELECT count(adbin) FROM pg_attrdef WHERE adrelid = {_COLD_TABLE})",
+        f"SELECT sum(pg_relation_size(indexrelid)) FROM ({_COLD_INDEXES} ORDER BY indexrelid LIMIT 12) i",
+        f"SELECT sum(pg_relation_size(indexrelid)) FROM ({_COLD_INDEXES} ORDER BY indexrelid OFFSET 12) i",
+        "EXPLAIN SELECT 1 FROM hub.task WHERE id = '00000000-0000-0000-0000-000000000000'",
+        "EXPLAIN SELECT s.task_id, count(*) FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " WHERE s.ended_at IS NULL AND s.created_at >= now() GROUP BY s.task_id ORDER BY 1",
     )
 )
-"""What a connection lent without the warm-up plans first (`configure_cold`): a lookup, then a join with a count, each
-one simple query, so its `lock_timeout` ends with it. They read no row, and between them the system catalogs that nearly
-every statement of the hub needs."""
+"""What a connection lent without the warm-up reads first (`configure_cold`), each one simple query, so its
+`lock_timeout` ends with it. The two plans, a lookup and a join with a count, need the system catalogs that nearly every
+statement of the hub needs. `hub.task` has the most indexes and triggers of them, so with an empty page cache its plan
+alone read as much from the disk as the statement it relieves (V16.PR4284 of the hub call inventory). The six reads
+before it take that in parts: the rows of the catalogs, each counted by a column no index holds so that the row is read,
+and the files of the table's indexes, which a plan opens as well. None of them waits for the lock of a table."""
 
 
 def warm_part(offset: int) -> LiteralString:

@@ -111,7 +111,7 @@ def test_broken_connections_are_replaced_before_a_borrower_meets_one(
     served: HubPool, server: _Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A restart of the database only: nobody borrows, and both lanes are full again with new connections, none of them
-    warmed beyond the two small reads of `COLD_READS`; the hub never holds more than its twenty."""
+    warmed beyond the small reads of `COLD_READS`; the hub never holds more than its twenty."""
     sent: list[str] = []
     real = pool_module._session
 

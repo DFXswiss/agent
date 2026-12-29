@@ -452,6 +452,11 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
                 assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
                 assert not connection.autocommit
                 assert connection.execute("SHOW lock_timeout").fetchone() == ("0",)
+                connection.rollback()
+                read_alone = [read for read in pool_module.COLD_READS if "EXPLAIN" not in read]
+                assert len(read_alone) == len(pool_module.COLD_READS) - 2
+                for read in read_alone:  # also while the table is locked: only the two plans need its lock
+                    pool_module._session(connection, read)
         holder.rollback()
     pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
     try:
