@@ -440,6 +440,7 @@ Size limits from `04-crypto.md` E8.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
   - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
     A statement takes at most 25 tasks and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    A task with more than 25 of them is read in parts of 25, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
@@ -3038,7 +3039,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Since then, against the newer naming winning below: a measurement of the account an upload named leaves that row, a measurement of another account replaces it, and an upload replaces a stored naming also when its `seen_at` is ahead of the hub's time.
   - Since 2026-12-28, for both kinds: a record other than a person's primary one makes an own login a duplicate only while its naming is of its current version (`version` 1, or `seen_at` not before the record's `updated_at`), so a logged-out record blocks nobody (`agent_hub.subscriptions.accounts.NAMED_NOW`, ADR-081 §8).
   - A measurement that names the copy it read (`quota.read_copy`) names the record only while the stored record is that copy, with the version's time as `seen_at` whatever the device's clock says; it replaces every naming but an upload's of the same account of a person's primary record.
-  - One without it (an older runner) names such a record only from one minute after a new version on; both also over an upload's naming of the same account.
+  - One without it (an older runner) names a record that can be an organization's subscription (every one but a person's primary one, of either kind) only from one minute after a new version on, its first version at once; both also over an upload's naming of the same account.
+  - A person's primary record, of either kind, knows no such minute: there the newer naming wins, and a measurement of the account its upload named leaves the upload's naming as it is.
   - A device's renewal or re-seal, a transfer and a key rotation keep the login, so `seen_at` of a naming of the current version moves on with the new version (`accounts.login_renewed`, `accounts.logins_kept`).
   - Notes: the account behind each subscription record, Claude or ChatGPT, as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
 - Table: `subscription_transfer`

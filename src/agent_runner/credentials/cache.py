@@ -21,7 +21,8 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 - `opened_present(context, owner, kind)`: the record and its decrypted body for one use, always fetched first.
 - `put(context, owner, kind, body, request_id)`: a record authored by this device while answering a device request
   of the owner (`PUT /v1/device/credentials/{owner}/{kind}`): encrypted under the newest `CK` epoch the device holds,
-  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). The current
+  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times, only while the
+  record read first stands there: another one in its place is refused, `ReadFirst`). The current
   record is only read for its version and ID (`current_slot`), so a record whose author no longer verifies (a removed
   device) can be replaced by a new connection. With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read
   or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
@@ -42,7 +43,7 @@ The cache never goes back to an older version of a record (the upsert keeps a ne
 under the compare-and-swap on the cached ID, so a newer version stored meanwhile is never rolled back; and, for a kind
 of `gives_way`, a fetched or written record of another ID than the cached one, which takes its place under the
 cached row's lock (`fetch`, `_written`; ADR-1882 amendment, ADR-3819): another record of the owner's kind, not an older
-version of the same one. A fetch whose caller names the cached record as `gone` replaces it by the same step.
+version of the same one.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
 the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
@@ -79,6 +80,7 @@ from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key, newest_held
 from agent_runner.sessions.records import time_text
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
@@ -413,7 +415,7 @@ async def verify_record(context: Any, owner: str, kind: str, record: object) -> 
     return header, key
 
 
-async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None) -> dict[str, Any] | None:
+async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     """Fetch, verify and cache one record; None after a `404` (purged). Hub refusals other than `404` and transport
     errors propagate; a refused record raises `RecordRefused` (logged and counted).
 
@@ -423,13 +425,11 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     the organization's login back and another login moved to it, ADR-1882 amendment; a person who disconnected GitHub
     and connected it again, ADR-3819) - and takes the cached one's place whatever its version, in one transaction
     under the cached row's lock (`_take`, the step of `replace`). That takes no protection away: the guard by version
-    never kept a hub from serving a deleted record, because a `404` before it empties the cache. Every other kind keeps
-    the guard by version alone (the
-    Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
-    owner's list proved that it is the primary record no more (`subscriptions.read_primary`; `quota.renewal`, step 7).
-    The fetches of one record run one after the other on this device (`_fetch_lock`: the read of the hub and the
-    change of the cache under one lock), so the answer of an earlier read never replaces that of a later one; the purge
-    of a `404` is decided under it as well, its listeners run after it."""
+    never kept a hub from serving a deleted record, because a `404` before it empties the cache. Every other kind
+    keeps the guard by version alone (the Telegram bridge replaces its record itself, `replace`). The fetches of one
+    record run one after the other on this device (`_fetch_lock`: the read of the hub and the change of the cache
+    under one lock), so the answer of an earlier read never replaces that of a later one; the purge of a `404` is
+    decided under it as well, its listeners run after it."""
     sync = _sync(context)
     purged: Gone | None = None
     record: dict[str, Any] | None = None
@@ -443,7 +443,7 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
             refused(context).pop((owner, kind), None)
         else:
             record = cast(dict[str, Any], answer.get("record"))
-            await _fetched(context, sync, owner, kind, record, gone=gone)
+            await _fetched(context, sync, owner, kind, record)
     if record is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
@@ -452,9 +452,7 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     return record
 
 
-async def _fetched(
-    context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any], *, gone: str | None
-) -> None:
+async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any]) -> None:
     """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged, counted and audited) when it is refused."""
     try:
         header, _key = await verify_record(context, owner, kind, record)
@@ -466,7 +464,7 @@ async def _fetched(
                 (owner, kind),
             )
             current = await cur.fetchone()
-            if current is not None and current[1] != header["id"] and (gives_way(kind) or current[1] == gone):
+            if current is not None and current[1] != header["id"] and gives_way(kind):
                 await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
                 _line(context, f"record_changed owner={owner} kind={kind} version={version}")
             elif current is not None and int(current[0]) > version:
@@ -499,8 +497,8 @@ under the organization's credential key. Its further records of the kind are kep
 
 def gives_way(kind: str) -> bool:
     """Whether the cached record of `kind` gives way to one of another ID, also at a lower version (`fetch`,
-    `_written`): a person's GitHub connection and the kinds of `ORG_KINDS`."""
-    return kind == "github" or kind in ORG_KINDS
+    `_written`): a person's GitHub connection and a subscription of either kind."""
+    return kind == "github" or kind in SUBSCRIPTION_KINDS
 
 
 REFUSED = "credentials_refused"
@@ -748,11 +746,43 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     return sealed
 
 
+ANOTHER_RECORD = "request_invalid"
+"""The hub's refusal of a write by kind whose record is not the stored one (`agent_hub.credentials.records`)."""
+
+
+@dataclass
+class ReadFirst:
+    """The record a write read first, over all its attempts: a later attempt that finds another record in its place is
+    refused (`ANOTHER_RECORD`) and writes nothing, since this write was never meant for that one. An attempt that finds
+    none creates a record."""
+
+    read: bool = False
+    id: str | None = None
+
+    def hold(self, version: int, record_id: str) -> None:
+        """`version`, `record_id`: what this attempt read; version 0 without a record."""
+        found = record_id if version > 0 else None
+        if not self.read:
+            self.read, self.id = True, found
+        elif found is not None and found != self.id:
+            raise CredentialUnavailable("refused", ANOTHER_RECORD)
+
+
 async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str, str | None]:
-    """`(version, record ID, signature)` of the hub's current record, `(0, new ID, None)` without one. Only the header
-    form is checked: the values only feed `expected_version` and `expected_sig` (checked by the hub) and the ID of the
-    replacing record, so a record whose author can no longer be verified (e.g. a removed device) does not block a new
-    connection."""
+    """`(version, record ID, signature)` of the hub's current record (`current_record`), `(0, new ID, None)` without
+    one."""
+    record = await current_record(context, owner, kind)
+    if record is None:
+        return 0, uuid7(), None
+    header = record["header"]
+    return cast(int, header["version"]), str(header["id"]), signature(record)
+
+
+async def current_record(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
+    """The hub's current record, None without one. Only the header form is checked: its values only feed
+    `expected_version` and `expected_sig` (checked by the hub) and the ID of the replacing record, so a record whose
+    author can no longer be verified (e.g. a removed device) does not block a new connection. Who reads its body opens
+    exactly this record (`open_record`), which verifies it."""
     # the read and the purge of a `404` under the record's fetch lock, like a fetch: a record a fetch or write cached
     # after this read is never deleted by it; the purge's listeners run after the lock
     answer: Mapping[str, Any] | None = None
@@ -767,13 +797,13 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str, s
     if answer is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
-        return 0, uuid7(), None
+        return None
     record = answer.get("record")
     try:
-        header = credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
+        credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
     except CryptoError:
         raise CredentialUnavailable("invalid") from None
-    return cast(int, header["version"]), str(header["id"]), signature(record)
+    return cast(dict[str, Any], record)
 
 
 async def _transient[T](
@@ -822,9 +852,11 @@ async def put(
 ) -> int:
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
     `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
-    attempt instead of `body` (module docstring)."""
+    attempt instead of `body` (module docstring). Every attempt writes over the record the first one read
+    (`ReadFirst`)."""
     from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
 
+    first = ReadFirst()
     send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
     if await newest_epoch(context, owner) is None:
         raise CredentialUnavailable("key_missing")
@@ -836,6 +868,7 @@ async def put(
             )
         else:
             version, record_id, sig, built = await _transient(context, slot, delays, sleep, "read")
+        first.hold(version, record_id)
         body_out = await _request(context, owner, kind, record_id, version=version, body=built, request_id=request_id)
         # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no

@@ -345,8 +345,8 @@ the command is refused before the page opens (`email_required`).
 is already an organization's subscription).
 `subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
-`subscriptions list` marks an older copy `duplicate`;
-remove it with `subscriptions remove --id <id>`.
+`subscriptions list` marks an older copy `duplicate`.
+It still serves your user's sessions on a device that cannot open the organization's subscription, so remove it with `subscriptions remove --id <id>` only when every device their sessions run on opens that one.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 `login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
 Claude Code in again, then repeat the command.
@@ -2879,7 +2879,9 @@ that reading), unless the measuring device stored a need of its own or the provi
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
 A primary one gets the same login command as `next` as every other one, whichever its provider.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
+So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62

@@ -116,10 +116,10 @@ class Combination:
     whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
     No part of the row: two combinations are equal whatever they need."""
     devices: frozenset[str] | None = field(default=None, compare=False)
-    """The devices a new child may go to, None where any device of the program will do: for a reviewer those that open
-    one of its subscriptions (`agent_hub.subscriptions.opening`), for a subagent the hub chose another program for
-    (`agent_hub.agents.choice.for_child`) those a session on the access that won can run on - they run the program,
-    open the record and their runners did not refuse it. No part of the row either."""
+    """The devices a new child may go to, None where any device of the program will do, an empty set where none does:
+    for a reviewer those that open one of its subscriptions (`agent_hub.subscriptions.opening`), for a subagent the
+    hub chose another program for (`agent_hub.agents.choice.for_child`) those a session on the access that won can run
+    on - they run the program, open the record and their runners did not refuse it. No part of the row either."""
     by_hub: bool = field(default=False, compare=False)
     """The hub chose the program among those the task may run (`agent_hub.agents.choice`), nobody named it: the task's
     subagents that name no model take part in the same choice (ADR-1027 section 5). No part of the row either."""

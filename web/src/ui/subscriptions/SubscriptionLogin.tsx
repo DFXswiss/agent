@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LoginInput,
   loginDevices,
+  loginMode,
   type NoDeviceCause,
   orgLoginDevices,
   type Program,
@@ -250,7 +251,8 @@ export function SubscriptionLogin({
         <LoginRequest
           program={input.program}
           prepared={phase.prepared}
-          stored={input.stored === true}
+          // only an automatic login of a stored record is compared with the account it had
+          stored={input.stored === true && loginMode(input) === 'automatic'}
           onDone={done}
           onRetry={retry}
         />

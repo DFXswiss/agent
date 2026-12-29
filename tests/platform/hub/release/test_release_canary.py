@@ -411,7 +411,9 @@ def test_a_refused_own_subscription_bars_the_paid_access_until_the_person_may_cr
     if own == "duplicate":
         asked = None if program == combinations.CLAUDE_CODE else family
         monkeypatch.setattr(
-            opening, "yields_in", lambda _connection, _owner, of, *_where: opening.Yields(everywhere=of == asked)
+            opening,
+            "yields_in",
+            lambda _connection, _owner, of, *_where, **_switch: opening.Yields(everywhere=of == asked),
         )
     else:
         crossing(desk)

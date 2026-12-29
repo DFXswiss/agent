@@ -66,8 +66,9 @@ NEXT: dict[str, str] = {
         "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
         "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
         "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
-        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
-        "with `agent-platform subscriptions remove --id <id>`."
+        "another account. An older copy is marked `duplicate` in `agent-platform subscriptions list`: it still serves "
+        "where a device cannot open the organization's, so remove it with `agent-platform subscriptions remove --id "
+        "<id>` only when every device your sessions run on opens that one."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "

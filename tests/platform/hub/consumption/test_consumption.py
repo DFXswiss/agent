@@ -10,10 +10,11 @@ monitoring series of the same sessions, before and after the totals are folded a
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -30,8 +31,10 @@ from agent_hub.monitoring.rollup import (
     prune_bound,
     roll_up,
 )
+from tests.platform.hub.measured import measured
 from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.seeding import seeding
 
 OPUS = "claude-opus-5-5"
 SONNET = "claude-sonnet-5-5"
@@ -898,6 +901,154 @@ def test_a_batch_is_bounded_by_its_tasks_and_their_live_entities(monkeypatch: py
     }
     assert list(figures._batches(tasks, live)) == [tasks[0:3], tasks[3:5], tasks[5:6], tasks[6:7], tasks[7:8]]
     assert list(figures._batches([], live)) == []
+
+
+def _large(watch: Watch) -> Scene:
+    """The scene with egress of its main session and of three more work VMs, one of them without a CPU figure."""
+    scene = build(watch)
+    gib = 2**30
+    _egress_price(watch.hub, 120_000_000_001, scene.start - timedelta(hours=1))
+    for number, cpu in enumerate((0.3, None, 0.7)):
+        for bucket in (0, 1):
+            at = scene.start + timedelta(seconds=300 * bucket)
+            sent = (bucket + 1) * gib // (number + 3)
+            add_samples(
+                scene, "workvm", f"wvm-0000000{number}", at, [(cpu, 100)], session_id=scene.main, net_tx_bytes=sent
+            )
+    scene.roll()
+    return scene
+
+
+def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: a task with more live entities than `ENTITIES` is read in parts, each of one statement with at most
+    that many; its figures are those of one statement and of the tab "Consumption", live, half folded and folded."""
+    scene = _large(watch)
+    named = figures._named
+    parts: list[int] = []
+
+    def counted(entities: Any) -> Any:
+        parts.append(len(entities))
+        return named(entities)
+
+    monkeypatch.setattr(figures, "_named", counted)
+    clear = (
+        "UPDATE hub.task_figure SET tokens = 0, value_micro_usd = 0, core_ms = NULL, memory_peak_bytes = NULL,"
+        " runtime_ms = 0, equivalent_micro_usd = 0"
+    )
+
+    def kept(entities: int) -> dict[str, Any]:
+        _execute(watch.hub, clear)
+        parts.clear()
+        monkeypatch.setattr(figures, "ENTITIES", entities)
+        return _kept(watch, scene.task)
+
+    def same_in_parts() -> dict[str, Any]:
+        whole = kept(1000)
+        assert len(parts) == 1
+        for entities in (1, 3):
+            assert kept(entities) == whole, entities
+            assert max(parts) <= entities
+        total = scene.body()["total"]
+        assert whole["equivalent"] == total["equivalent"]["total_micro_usd"]
+        assert whole["core_time"] == round(total["cpu"]["core_seconds"] * 1000)
+        assert whole["memory_peak"] == total["memory"]["peak_bytes"]
+        return whole
+
+    live = same_in_parts()
+    assert live["equivalent"] > live["value"]  # the egress is in
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        assert fold(connection, scene.start + timedelta(seconds=300)) > 0
+    assert same_in_parts() == live
+    # figures that did not change are not written again; a sum measured in no part stays null
+    with watch.hub.pool.connection() as connection:
+        assert figures.refresh(connection, [UUID(scene.task)], watch.hub.clock()) == 0
+    _execute(watch.hub, "UPDATE hub.metric_rollup SET cpu_ratio_avg = NULL, mem_used_bytes_max = NULL")
+    _execute(watch.hub, "DELETE FROM hub.metric_total")
+    unmeasured = kept(1)
+    assert (unmeasured["core_time"], unmeasured["memory_peak"]) == (None, None)
+
+
+def test_the_parts_of_a_task_are_one_snapshot(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fold that commits between two parts moves rollups into the stored totals: they count once."""
+    scene = _large(watch)
+    monkeypatch.setattr(figures, "ENTITIES", 2)
+    expected = _kept(watch, scene.task)
+    _execute(watch.hub, "UPDATE hub.task_figure SET core_ms = 0, equivalent_micro_usd = 0")
+    named = figures._named
+    folded: list[int] = []
+
+    def folding(entities: Any) -> Any:
+        if len(folded) == 1:  # before the second part
+            folded.append(scene.roll(timedelta(hours=8)))
+        elif not folded:
+            folded.append(0)
+        return named(entities)
+
+    monkeypatch.setattr(figures, "_named", folding)
+    assert _kept(watch, scene.task) == expected
+    assert folded[1] > 0
+
+
+def test_a_task_that_is_gone_keeps_no_figures(watch: Watch) -> None:
+    with watch.hub.pool.connection() as connection:
+        entities = [("session", new_id(), UUID(int=1))]
+        assert figures._refresh_large(connection, UUID(int=1), entities, watch.hub.clock()) == 0
+
+
+def test_the_statements_for_a_task_with_hundreds_of_live_work_vms(watch: Watch) -> None:
+    """Every statement of the job for one task with 400 running sessions and 400 work VMs, each with 7 h of rollups not
+    folded yet (67,200); the time of each statement is printed and judged by no test (ADR-3753)."""
+    hub, many = watch.hub, 400
+    task, start = add_task(watch), bucket_start(watch.now() - timedelta(hours=7))
+    _egress_price(hub, 120_000_000_000, start - timedelta(hours=1))
+    with seeding(hub.pool) as connection:
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " SELECT gen_random_uuid(), %s, %s, %s, %s, %s, 0, 'working', %s FROM generate_series(1, %s)",
+            (task, watch.mine.id, watch.mine.default_wg, watch.admin.id, watch.own.id, start, many),
+        )
+        connection.execute(
+            "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)"
+            " SELECT e.kind, CASE e.kind WHEN 'session' THEN s.id::text ELSE 'wvm-' || left(md5(s.id::text), 8) END,"
+            " %s, %s, CASE e.kind WHEN 'workvm' THEN s.id END, 'running'"
+            " FROM hub.session s CROSS JOIN (VALUES ('session'), ('workvm')) e (kind) WHERE s.task_id = %s",
+            (watch.now(), watch.own.id, task),
+        )
+        connection.execute(
+            "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+            " cpu_ratio_max, mem_used_bytes_avg, mem_used_bytes_max, net_tx_bytes, reachable, state)"
+            " SELECT l.entity_kind, l.entity_id, %s + n * interval '5 minutes', l.device_id, 20, 0.5, 1, 1000, 2000,"
+            " (n + 1) * 1048576, true, 'running' FROM generate_series(0, 83) n CROSS JOIN hub.metric_latest l",
+            (start,),
+        )
+        connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s", (start,))
+    with seeding(hub.pool) as connection:
+        connection.execute("ANALYZE hub.session")
+        connection.execute("ANALYZE hub.metric_rollup")
+        connection.execute("ANALYZE hub.metric_latest")
+    taken: list[float] = []
+
+    class Timed:
+        """The connection of the job, each statement timed."""
+
+        def __init__(self, connection: Any) -> None:
+            self.transaction = connection.transaction
+            self._execute = connection.execute
+
+        def execute(self, *values: Any, **named: Any) -> Any:
+            began = time.perf_counter()
+            answer = self._execute(*values, **named)
+            taken.append(time.perf_counter() - began)
+            return answer
+
+    with hub.pool.connection() as connection:
+        figures.refresh(connection, [UUID(task)], hub.clock() - timedelta(minutes=1))  # warm
+        assert figures.refresh(cast(Any, Timed(connection)), [UUID(task)], hub.clock()) == 1
+    # each entity: 84 buckets of 300 s at half a core, and 83 increases of 1 MiB beside the first count
+    kept = _rows(hub, "SELECT core_ms, memory_peak_bytes FROM hub.task_figure WHERE task_id = %s", task)
+    assert kept == [(2 * many * 84 * 150 * 1000, 2000)]
+    assert len(taken) > 2 * many / figures.ENTITIES
+    measured("consumption.task_figures", max(taken), "the slowest statement")  # row `WORK consumption.task_figures`
 
 
 def test_a_pass_holds_no_transaction_between_its_statements(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
