@@ -1644,6 +1644,53 @@ def test_the_next_attempt_of_a_chosen_subagent_runs_the_tasks_program_where_no_d
 
 
 @both
+@pytest.mark.parametrize("anywhere", [False, True])
+def test_a_waiting_attempt_of_a_chosen_subagent_is_placed_once_no_device_opens_its_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, anywhere: bool
+) -> None:
+    """The attempt waits for the one device that opens the subscription until that one's runner refuses it as well:
+    then no wait would end it, so it is placed as before and its access decision names what is missing."""
+    better, _child, attempt = _turned_away(keys, kind, keys.issuer)
+    hub, wg = _desk(keys).hub.app.state.hub, UUID(_desk(keys).wg)
+    monkeypatch.setattr(load, "child_anywhere", lambda: anywhere)
+    assert reschedule.reschedule(hub, [wg]) == 0
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, None)
+    _refused(keys, better, keys.device)
+    assert reschedule.reschedule(hub, [wg]) == 1
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, keys.issuer.id)
+    assert _order(keys, attempt)[0] is None
+
+
+@both
+def test_a_chosen_subagent_keeps_its_program_while_a_device_that_takes_attempts_opens_a_subscription(
+    keys: Keys, kind: str
+) -> None:
+    """The freer subscription opens only on the parent's device, which takes no child placed later: it does not decide
+    whether a device could ever start the attempt. The other device opens the second one, so the attempt waits for its
+    room on that one."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    better = _shared(keys, OTHER[kind], 0)
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child) == (PROGRAM[OTHER[kind]], None, keys.device.id)
+    second = _shared(keys, OTHER[kind], 50)
+    _elsewhere(keys)
+    _desk(keys).online(keys.issuer, {**ROOM, "memory_free_mib": 0})
+    _refused(keys, better, keys.issuer)
+    _desk(keys).walk(child, "vm_assigning")
+    _desk(keys).transition(child, "failed", "capacity_exhausted")
+    [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, None)
+    keys.hub.clock.advance(1)
+    _desk(keys).online(keys.issuer, ROOM)
+    assert reschedule.reschedule(_desk(keys).hub.app.state.hub, [UUID(_desk(keys).wg)]) == 1
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, keys.issuer.id)
+    assert _order(keys, attempt)[:3] == ("subscription", SHARED, second)
+
+
+@both
 def test_a_subagent_leaves_its_tasks_program_only_for_one_that_has_something_free(keys: Keys, kind: str) -> None:
     """Neither program is a default: with no access left at all the subagent stays with its task's program."""
     scene, config = keys.bill.scene, keys.hub.config

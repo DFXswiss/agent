@@ -314,6 +314,7 @@ def _inputs(
                 task=task.id,
                 reserved_now=False,
                 own=own,
+                child=True,
             ),
             load.task_model(connection, task.id),
         ),

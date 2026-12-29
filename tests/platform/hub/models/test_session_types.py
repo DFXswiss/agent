@@ -31,9 +31,10 @@ from agent_hub.device.features import (
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
+from agent_hub.operations import placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reach, reschedule, settings
-from agent_hub.sessions import model_kinds, model_retry, recovery, retry, rows
+from agent_hub.sessions import child_retry, model_kinds, model_retry, recovery, retry, rows
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -181,6 +182,29 @@ def test_a_window_is_placed_only_where_its_program_has_a_terminal(keys: Keys, na
     assert _changes(keys)[session] == (session_types.CHANGE if second else None)
     assert desk.prompt(keys.bill.scene.writer, task).status_code == 200
     assert _changes(keys)[session] is None
+
+
+@BOTH
+def test_a_subagent_of_a_window_goes_wherever_its_program_runs(keys: Keys, bound: None, named: dict[str, str]) -> None:
+    """A subagent is of no session type: its first placement and its next attempt take a device that runs the program
+    of its task without the terminal the main session of the window needs, for either program."""
+    desk, second = _desk(keys), named is CODEX_LOGIN
+    _obeying(keys, AGENT_CODEX)
+    desk.offline(keys.issuer)
+    assert _put(keys, named).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    task, now = _window(keys).json()["task"]["task_id"], keys.hub.clock()
+
+    def online(found: list[Any]) -> list[str]:
+        return [item.device_id for item in found if item.online]
+
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        window_goes = online(load.inputs(connection, desk.wg, now, 60, task=task).candidates)
+        assert window_goes == ([] if second else [keys.device.id])
+        assert online(placement._inputs(connection, row, now, 60).candidates) == [keys.device.id]
+        assert online(child_retry.of_task(connection, row, now)) == [keys.device.id]
 
 
 def test_only_a_main_session_of_the_second_program_is_asked_for_its_type(keys: Keys) -> None:

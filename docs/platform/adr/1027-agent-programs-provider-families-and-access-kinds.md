@@ -232,6 +232,7 @@ The accesses of the first and of the second agent program are treated the same: 
   A device whose runner refused that access, or that does not open it, never takes the child, its parent's device included.
   The same choice decides each next attempt of such a subagent, at once and from the queue, among the accesses of its program and the devices with room for it now; while only a device without room, a closed one or one that is offline can use an access, the attempt waits.
   When no device of the workgroup could ever use one, the next attempt runs its task's program, and one that waited already is placed as before, so its start names the missing access.
+  Only the devices whose runner takes a next attempt (`subagent.retry`, the parent's own one with `subagent.beside`) count for that, and the choice is made among the accesses they open: an access only another device opens never keeps the attempt waiting, nor does it hide one of theirs.
   Neither program is a default there: without a free access of the other program the subagent stays with its task's.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
   A subagent that names a model of its task's family runs that model, in either program.
@@ -527,6 +528,7 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
 - **Devices.**
   A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
+  A subagent of such a session is of neither type: its first placement and every next attempt ask only for its program's runtime (`agent_hub.scheduler.load.inputs`, `child`).
   The device state names the guest change a window needs (`guest_change`), and the runner starts it only in a VM whose guest holds it.
 - **The web app.**
   A task of the second program has the first program's terminal tab (`?tab=terminal`, 06-web.md §5.2a) under its own name, and a task started on it, an analysis and the orchestrator's page open there; only a task of the third program opens the chat instead.

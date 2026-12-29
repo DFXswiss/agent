@@ -390,14 +390,13 @@ def for_child(connection: Connection, asked: Asked, pinned: Combination) -> Comb
     return replace(_of(choice.program, kind), needs=choice.needs, devices=choice.devices)
 
 
-def again(connection: Connection, asked: Asked, program: str, among: Collection[str] | None) -> frozenset[str]:
+def again(connection: Connection, asked: Asked, program: str, among: Collection[str]) -> frozenset[str]:
     """The devices of `among` that can use the access which wins now for the next attempt of a subagent the hub chose
     `program` for: the choice of its first placement (`for_child`) among that program's accesses of the kind
     `asked.kind`, as those devices open them, online or not. While none of them is free, the devices of the one that is
-    first to be: the attempt waits for it there. `among` None: every device a session of the workgroup could ever run
-    on. Empty while none of the devices opens an access."""
+    first to be: the attempt waits for it there. Empty while none of the devices opens an access."""
     asked = replace(asked, only=program)
-    ahead = _ahead(connection, asked, among=lambda device: among is None or device.id in among)
+    ahead = _ahead(connection, asked, among=lambda device: device.id in among)
     held = API_KEYS[program] in ahead.facts.records
     if not ahead.devices or (asked.kind == combinations.API_KEY and not held):
         return frozenset()

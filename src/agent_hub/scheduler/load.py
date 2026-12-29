@@ -961,11 +961,14 @@ def inputs(
     read: list[Candidate] | None = None,
     reserved_now: bool = True,
     own: bool = False,
+    child: bool = False,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet), or
-    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`);
-    `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
+    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`).
+    `child`: a subagent of the task, which is of no session type, so it needs no more of a device than the program's
+    runtime, whatever its task's main sessions need (`with_type`).
+    `switches`: the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
     `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
     absent: read here. `reserved_now` as `candidates` takes it."""
@@ -976,7 +979,7 @@ def inputs(
     )
     found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None or own else runtime_of(connection, task)
-    kept, missing = with_type(connection, found, needed, None if own else task)
+    kept, missing = with_type(connection, found, needed, None if own or child else task)
     if missing is not None:
         return Inputs([], None, missing)
     if task is not None:

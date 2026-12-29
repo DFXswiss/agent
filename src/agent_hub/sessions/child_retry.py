@@ -211,7 +211,7 @@ def needed(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
     return None if found is None else found.needs
 
 
-def _able(connection: Connection, reviewer: Reviewer, among: Collection[str] | None, now: datetime) -> frozenset[str]:
+def _able(connection: Connection, reviewer: Reviewer, among: Collection[str], now: datetime) -> frozenset[str]:
     """`choice.again` for the attempt of a subagent the hub chose the program for."""
     known = settings.access()
     assert known is not None  # the hub chose its program by them
@@ -249,14 +249,23 @@ def _placeable(
     return found
 
 
+TAKES_SQL = (
+    "SELECT a.device_id::text FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
+    " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND d.state = 'active' AND %(retry)s = ANY(d.features)"
+    " AND (a.device_id <> %(parent)s OR %(beside)s = ANY(d.features))"
+)
+"""The devices of a workgroup whose runner takes an attempt (`taking`), online or not: one statement over the
+workgroup's own devices, as `agent_hub.device.features.other_announced`."""
+
+
 def _ever(connection: Connection, reviewer: Reviewer, parent_device: str, now: datetime) -> bool:
     """Whether a device of the workgroup, online or not, with room or not, could ever start the attempt of a subagent
-    the hub chose the program for: it uses the access that wins among all of them and takes an attempt (`taking`)."""
-    able = _able(connection, reviewer, None, now)
-    able -= frozenset(outdated_devices(connection, able, SUBAGENT_RETRY))
-    return bool(able - {parent_device}) or (
-        parent_device in able and announced(connection, parent_device, SUBAGENT_BESIDE)
-    )
+    the hub chose the program for: of the devices that take an attempt (`TAKES_SQL`) one uses the access that wins
+    among them. An access only another device opens takes no part: it would never serve the attempt (ADR-1027 section
+    5)."""
+    values = {"wg": reviewer.wg, "retry": SUBAGENT_RETRY, "parent": parent_device, "beside": SUBAGENT_BESIDE}
+    takes = [str(row[0]) for row in connection.execute(TAKES_SQL, values).fetchall()]
+    return bool(takes) and bool(_able(connection, reviewer, takes, now))
 
 
 @dataclass(frozen=True)
@@ -367,6 +376,7 @@ def of_task(connection: Connection, task: TaskRow, now: datetime, *, own: bool =
             task=task.id,
             reserved_now=False,
             own=own,
+            child=True,
         ),
         load.task_model(connection, task.id),
     ).candidates
