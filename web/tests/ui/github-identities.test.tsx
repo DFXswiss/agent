@@ -184,6 +184,42 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
   });
 
+  it('reads only the page shown after a change, never every account', async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
+    settings(t);
+    await screen.findAllByTestId('github.accounts.item');
+    const lists = () => t.client.of('GET /v1/me/github-identities').map(({ target }) => target);
+    const whole = () => lists().filter((target) => !target.includes('?')).length;
+    const [before, read] = [whole(), lists().length];
+    fireEvent.click(screen.getByTestId('github.accounts.make-primary'));
+    await waitFor(() => expect(lists().length).toBeGreaterThan(read));
+    expect(t.store.getState().githubIdentities).toMatchObject({ status: 'unknown', changes: 1 });
+    expect(whole()).toBe(before);
+  });
+
+  it('keeps a sign-in opened while "make primary" of another account runs, with its draft', async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let done!: (value: unknown) => void;
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => new Promise((resolve) => (done = resolve)));
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    await waitFor(() => expect(done).toBeDefined());
+    fireEvent.click(within(screen.getAllByTestId('github.accounts.item')[0]!).getByTestId('github.accounts.reconnect'));
+    fireEvent.click(screen.getByTestId('github.accounts.reconnect-panel.token'));
+    const input = await screen.findByTestId('github.token.input');
+    fireEvent.change(input, { target: { value: 'draft' } });
+    await act(async () => done({}));
+    await waitFor(() => expect(t.store.getState().githubIdentities.changes).toBe(1));
+    expect(screen.getByTestId('github.token.input')).toBe(input);
+    expect(input).toHaveValue('draft');
+  });
+
   it('names the release that could not follow the primary mark (ADR-636)', async () => {
     const { t, hub } = await setup();
     const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });

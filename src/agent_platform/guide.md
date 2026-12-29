@@ -345,8 +345,8 @@ the command is refused before the page opens (`email_required`).
 is already an organization's subscription).
 `subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
-`subscriptions list` marks an older copy `duplicate`;
-remove it with `subscriptions remove --id <id>`.
+`subscriptions list` marks an older copy `duplicate`.
+It still serves your user's sessions on a device that cannot open the organization's subscription, so remove it with `subscriptions remove --id <id>` only when every device their sessions run on opens that one.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 `login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
 Claude Code in again, then repeat the command.
@@ -501,11 +501,12 @@ agent-platform task ci-rerun --task <task_id> --run <run> # its failed or aborte
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+A session gets the whole output of a check that is no whole suite by running it again with `test.run` and `files`, and printing that file in a later run with `files_from`; its topic `ci` (`get_reference`) names the command and the variables it needs.
 The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
 The CI controller takes it on its next poll, and the checks appear under the same run, or under a new run of the head when the controller started anew since: `task ci --task <task_id>` names it.
-A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_run`, `ci_before`), newest first and not grouped into runs, and starts ended checks of the current head again with its operation `ci.rerun`.
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
@@ -1417,7 +1418,8 @@ For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` a
 The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
 There every pull request into `main`, `master` and `staging` is refused (`release_base`); your user does it on github.com.
 The answer is `merged` or `ready` with `own_account`, `passed_over` and `verified`, `blocked` (nothing was ordered), `failed` (GitHub or the executor refused it), `unclear` (look at the pull request before you try again) or `pending`.
-Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`).
+Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`), and one a rule of the branch excludes is a condition your user passes over (`method_ruled`).
+Without an own GitHub account your user connected, every such act is refused before they are asked (`account_unknown`); a connected one whose record this tool cannot open is no such case, and only a re-run needs the record opened (`account_unopened`).
 `workflow-run rerun --own-account` runs a run again the same way, in every repository (the failed jobs; `--all`: every job); the hub knows no run outside the ones it keeps, so GitHub decides.
 An agent acting as a session is refused (`mode_needs_instruction`).
 
@@ -2880,7 +2882,9 @@ that reading), unless the measuring device stored a need of its own or the provi
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
 A primary one gets the same login command as `next` as every other one, whichever its provider.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
+So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2922,8 +2926,8 @@ or that a device may still store a renewal of it: finish the login or wait until
 `--job <transfer_id>`.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
-`use_not_taken` in an entry of `moved`: the subscription moved, but this hub is older and did not take whom it serves,
-so its list may show another use; check it with `subscriptions list` and set it again once the hub is updated.
+`signature_hub_outdated` on a change or a move of a subscription: this hub is older and could not tell a subscription
+that was created again under the same ID, so that write changed nothing; run the command again once the hub is updated.
 `subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job

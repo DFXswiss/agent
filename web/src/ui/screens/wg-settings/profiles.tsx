@@ -1,6 +1,6 @@
 // The rights profiles of a workgroup as the section of its settings and their list page show them (ADR-094 section 2):
 // the hub's list by name, read again after every change, and the row menu that deletes a profile the reader may delete.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type AgentProfile,
   deleteProfile,
@@ -36,13 +36,20 @@ export function useProfiles(org: string, wg: string, limit?: number) {
   // why the last change failed, and why the last read did: only a read is tried again
   const [failed, setFailed] = useState<string | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
+  // answers can arrive out of order (a slow read, then one after a change): only the newest read's outcome counts
+  const latest = useRef(0);
   const reload = useCallback(() => {
+    latest.current += 1;
+    const read = latest.current;
     listProfiles(app.tasks, wg, limit).then(
       (found) => {
+        if (read !== latest.current) return;
         setList(found);
         setUnread(null);
       },
-      (caught: unknown) => setUnread(sendErrorCode(caught)),
+      (caught: unknown) => {
+        if (read === latest.current) setUnread(sendErrorCode(caught));
+      },
     );
   }, [app, wg, limit]);
   useEffect(reload, [reload]);

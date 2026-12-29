@@ -302,9 +302,11 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     monkeypatch.setattr(limits, "active", lambda *_: {})
     monkeypatch.setattr(shared, "org_further", lambda *_: ())
     _opening(monkeypatch)  # no device opens a further or a released record
-    monkeypatch.setattr(opening, "yields_in", lambda *_: opening.Yields())  # the own login is no duplicate
-    monkeypatch.setattr(opening, "of_org", lambda *_: [])
-    monkeypatch.setattr(opening, "serving", lambda *_: None)
+    # the own login is no duplicate, and the one device opens every record
+    monkeypatch.setattr(opening, "yields_in", lambda *_, **_switch: opening.Yields())
+    device = frozenset({"device"})
+    monkeypatch.setattr(opening, "of_org", lambda *_: [opening.Machine("device", frozenset(), False)])
+    monkeypatch.setattr(opening, "reach", lambda *_: opening.Reach(device, device))
     everywhere = {org: {record: verdict.ANYWHERE}} if "org" in holds.split() else {org: {}}
     monkeypatch.setattr(review_child, "_verified", lambda *_: everywhere)
     monkeypatch.setattr(review2_fallback, "judged", judged)
@@ -344,8 +346,8 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         # one that verifies on no device the organization has serves no reviewer
         (False, True, (True,), None),
         (True, False, (False,), None),
-        # without any device it is judged as on one that is no platform device
-        (False, True, (), set()),
+        # without any device it is judged as on one that is no platform device, and no device takes the reviewer
+        (False, True, (), None),
     ],
 )
 def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noqa: PLR0917 - the cases
@@ -357,8 +359,8 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noq
 ) -> None:
     """The walk judges a platform device with the verified platform state and every other one without it. A reviewer of
     the first program meets that verdict on its device alone; the second program's subscriptions are judged before the
-    reviewer exists, so for each kind of the organization's devices. Red before: with the platform state alone, so a record that
-    verifies on the organization's own devices led to the fallback."""
+    reviewer exists, so for each kind of the organization's devices. Red before: with the platform state alone, so a
+    record that verifies on the organization's own devices led to the fallback."""
     from agent_hub.models import access  # noqa: PLC0415
     from agent_hub.subscriptions import opening, shared, verdict  # noqa: PLC0415
 
@@ -381,11 +383,11 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noq
     monkeypatch.setattr(access, "has_record", lambda *_: False)
     found, why = review_child._access(object(), CODEX, task=UUID(int=14), owner=owner, org=org, model=ASTRA, now=None)  # type: ignore[arg-type]
     if devices is None:
-        assert (found, why) == (None, "credential")
+        assert (found, why) == (None, "credential" if kinds else "no_device")
         return
     assert found is not None
     assert (found.kind, why) == ("subscription", None)
-    assert (found.devices or set()) == devices
+    assert found.devices == devices
 
 
 def test_a_record_of_the_pool_alone_is_judged_with_the_platform_state_only(monkeypatch: pytest.MonkeyPatch) -> None:

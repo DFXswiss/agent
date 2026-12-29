@@ -1,13 +1,16 @@
 // The words of an act of a person on GitHub (ADR-3726): what the hub names as open before it, why it is refused, and
 // why nothing came of it, with the code on request (calm pages C8). A condition is a code, or for a release a check that
 // did not pass as `<state>: <name>` (`agent_hub.release.exception.label`).
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { AddressChanges } from '../../core/calm/query';
 import { reasonKey, reasonValues } from '../../core/merges/model';
 import { type Account, readAccount } from '../../core/personacts/acts';
 import { CHECK_STATES } from '../../core/release/overview';
+import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { useI18n } from '../i18n';
 import { PageButtons, type PlacePages } from '../lists/PlacePages';
+import type { RowProps } from '../lists/WindowedList';
 import { SETTINGS_PAGES } from '../settings/pages';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/acts';
@@ -26,6 +29,7 @@ export const OWN = [
   'run_unread',
   'node_mismatch',
   'method_not_allowed',
+  'method_ruled',
   'nothing_failed',
   'facts_missing',
   'conditions_changed',
@@ -144,34 +148,76 @@ export function Unproven() {
   );
 }
 
-/** Everything the person passes over, ten at a time (`shown`: `usePlacePages` of its codes). `confirms`: a button waits
- *  for the last page (`shown.all`), which is said while it does. */
-export function Conditions({
-  shown,
+/** The lines of the conditions shown, below how many there are (`total`); `children`: the way to the others. */
+function Lines({
+  codes,
+  total,
   testId,
-  confirms = false,
+  children,
 }: {
-  readonly shown: PlacePages;
+  readonly codes: readonly string[];
+  readonly total: number;
   readonly testId: string;
-  readonly confirms?: boolean;
+  readonly children: ReactNode;
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid={testId} data-count={shown.total}>
-      <span className="font-medium text-amber-900">{t('acts.open', { count: String(shown.total) })}</span>
+    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid={testId} data-count={total}>
+      <span className="font-medium text-amber-900">{t('acts.open', { count: String(total) })}</span>
       <ul className="m-0 flex min-w-0 list-disc flex-col gap-1 pl-5">
-        {shown.shown.map((code) => (
+        {codes.map((code) => (
           <li key={code} className="min-w-0 [overflow-wrap:anywhere]" data-testid={`${testId}.item`} data-code={code}>
             {reasonText(t, code)}
           </li>
         ))}
       </ul>
+      {children}
+    </div>
+  );
+}
+
+/** Everything the person passes over, ten at a time (`shown`: `usePlacePages` of its codes). The button of the act waits
+ *  for the last page (`shown.all`), which is said while it does. Only for a list a person has to see to the end before
+ *  an act; every other one shows its first ten (`FirstConditions`). */
+export function Conditions({ shown, testId }: { readonly shown: PlacePages; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <Lines codes={shown.shown} total={shown.total} testId={testId}>
       <PageButtons pages={shown} testId={testId} />
-      {confirms && !shown.all && (
+      {!shown.all && (
         <p className="m-0 text-amber-900" data-testid={`${testId}.unseen`}>
           {t('acts.conditions.unseen')}
         </p>
       )}
-    </div>
+    </Lines>
   );
+}
+
+/** The first ten conditions and the way to the page of all of them (`allTo` with `filters`), where nothing waits for the
+ *  person to have seen every one. The hub's answer holds the whole list, so its length is the hub's number. */
+export function FirstConditions({
+  codes,
+  allTo,
+  filters,
+  testId,
+}: {
+  readonly codes: readonly string[];
+  readonly allTo: string;
+  readonly filters: AddressChanges;
+  readonly testId: string;
+}) {
+  return (
+    <Lines codes={codes.slice(0, OVERVIEW_LIMIT)} total={codes.length} testId={testId}>
+      <Overview total={codes.length} allTo={allTo} filters={filters} testId={`${testId}.overview`} />
+    </Lines>
+  );
+}
+
+/** One condition as a row of its list page. */
+export const conditionKey = (code: string): string => code;
+export const conditionAttributes = (code: string) => ({ 'data-testid': 'acts.condition', 'data-code': code });
+
+export function ConditionRow({ item }: RowProps<string>) {
+  const { t } = useI18n();
+  return <p className="m-0 min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]">{reasonText(t, item)}</p>;
 }

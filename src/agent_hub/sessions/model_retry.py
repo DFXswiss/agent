@@ -401,10 +401,11 @@ def after_org_credential(connection: Connection, org: UUID, kind: str, now: date
 
 def after_own_record(connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects) -> None:
     """Continue the owner's tasks that wait for an access, after a login of the owner's own subscription of `kind` was
-    stored in a record by its ID, which serves whom its use names: mark the owner in this transaction (`OWN_MARK_SQL`,
-    one statement however many tasks wait) and leave the attempts to the scheduler's worker right after the answer
-    (`continue_later`), which judges for each task whether the record serves it (`_served`: one released to nobody
-    starts nothing). The audit row was appended before, as for `after_org_credential`."""
+    stored in a record by its ID, by a client or a device, which serves whom its use names: mark the owner in this
+    transaction (`OWN_MARK_SQL`, one statement however many tasks wait) and leave the attempts to the scheduler's
+    worker right after the answer (`continue_later`), which judges for each task whether the record serves it
+    (`_served`: one released to nobody starts nothing). The audit row was appended before, as for
+    `after_org_credential`."""
     if kind not in SUBSCRIPTION_KINDS:
         return
     if connection.execute(OWN_MARK_SQL, {"owner": owner, "kind": kind, "now": now}).fetchone() is not None:

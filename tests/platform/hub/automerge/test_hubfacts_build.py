@@ -276,8 +276,9 @@ def test_a_head_without_a_changed_file_is_a_fact_only_once_github_counted(rules:
     assert kept["no_change_yet"] is True
     found = hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, kept, True, ()), Conditions())
     assert found.no_change_yet is True
-    read.pulls = [pull(changed_files=0, draft=True, mergeable=None)]
-    assert "no_change_yet" not in build(read).facts
+    for mergeable, state in ((None, "unknown"), (True, "unknown"), (None, "draft")):
+        read.pulls = [pull(changed_files=0, draft=True, mergeable=mergeable, mergeable_state=state)]
+        assert "no_change_yet" not in build(read).facts
 
 
 def test_a_missing_summary_block_is_a_fact_of_its_own(rules: Rules) -> None:

@@ -53,11 +53,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    token after the other. One whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All
    of this belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its
    place gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before
-   its time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
-   timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) says nothing about the
-   login: no need is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
-   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round; that the reading failed
-   is told as after any other failure (`outcome`).
+   its time only when it still is the refused version. When another login stands in its place by the end of the
+   renewal, also one without a refresh token of its own, nothing is recorded of either and the new one is read next
+   (`Outcome.REPLACED`). A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any
+   other answer, a hub that is not reached) says nothing about the login: no need is reported, what was reported stays,
+   only the monitoring counts the time (`need.Watch.waits`), and the reading is tried again soon (`EARLY_RETRY_S`),
+   once per outage, then with every round; that the reading failed is told as after any other failure (`outcome`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -68,14 +69,13 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    `/v1/device/credentials/{owner}/claude_subscription`, written with `renewal: true` (`cache.put_renewal`). Its
    pending row stands in `runner.credential_renewal` (one per owner and kind) and is not handed over, as the second
    program's primary one; the sessions of this device take the new version from the cache, so step 3a does not concern
-   it. As its write names no ID, another record in its place shows in three ways: the hub refuses the write
-   (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
-   older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
-   old record its row goes (one it names without the mark is step 8), and in both cases the new record takes the place
-   of the old one in the cache whatever its version, so it is measured and renewed. Without a row the read of step 1
-   shows it as `OLDER`, with the same proof (`_recreated`); a login this device does not renew is replaced with the next
-   list of its owner (`subscriptions.sync_owner`). A row whose owner the hub no longer names this device for is
-   written as well (`pending_primaries`), as the second program's.
+   it. As its write names no ID, another record in its place shows in two ways: the hub refuses the write
+   (`REPLACED`), or the record read after a `version_conflict` has another ID. Each asks the owner's list as in step 4;
+   only when it no longer names the old record its row goes (one it names without the mark is step 8). The new record
+   takes the place of the old one in the cache with its first read, whatever its version (`cache.fetch`), so it is
+   measured and renewed; without a row that is the read of step 1, and for a login this device does not renew the next
+   change notice or list of its owner (`subscriptions.sync_owner`). A row whose owner the hub no longer names this
+   device for is written as well (`pending_primaries`), as the second program's.
 8. **The primary record becomes a further one** when its owner chooses its use (ADR-1882), also while a renewal of it
    waits or is under way. Its write by the owner finds no such record then, and the list names the ID without the mark
    (`subscriptions.FURTHER`): the row moves to the table of the further records (`_further`) and is written by its ID
@@ -123,6 +123,8 @@ class Outcome(Enum):
     """A new version was written: it is read next."""
     WAITS = "waits"
     """The renewal failed, and the provider did not refuse it: nothing is known of the login yet."""
+    REPLACED = "replaced"
+    """Another login took the place of the refused one meanwhile: nothing is said of it, and it is read next."""
     SETTLED = "settled"
     """The reading counts as it is."""
 
@@ -149,8 +151,6 @@ REPLACED = "request_invalid"
 """The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
 UNFILE_PRIMARY = "DELETE FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s"
 """The pending row of the owner's primary record of a program goes."""
-OLDER = "version_conflict"
-"""The code of `RecordRefused` for a fetched record that is older than the cached one (`credentials.cache.fetch`)."""
 
 
 @dataclass(frozen=True)
@@ -393,7 +393,6 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
         asks = exc.code in subscriptions.NOT_HELD or (item.primary and exc.code == REPLACED)
     elif isinstance(exc, RecordRefused):
         detail = f" code={exc.code}"
-        asks = item.primary and exc.code == OLDER
     if asks:
         held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=item.primary)
         if held == subscriptions.FURTHER:
@@ -408,18 +407,6 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
         detail += f" record={held or 'gone'}"
     _line(context, f"pending_kept id={item.id} error={type(exc).__name__}{detail}")
     return False
-
-
-async def _recreated(context: Any, item: Subscription, exc: Exception) -> bool:
-    """The read of a primary record failed because another one stands in its place at a lower version, and the new
-    one is cached now: this device missed the `404` between them, and no pending row asks for the proof. The former one
-    is gone or a further record of its owner now."""
-    if not (item.primary and isinstance(exc, RecordRefused) and exc.code == OLDER):
-        return False
-    held = await subscriptions.held_at_hub(context, item.owner, item.id, primary=True)
-    if held not in (None, subscriptions.FURTHER):
-        return False
-    return await subscriptions.read_primary(context, item.owner, item.record)
 
 
 def follows(base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int) -> bool:
@@ -532,8 +519,7 @@ class Renewer:
             body = await _body(self.context, current)
         except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError) as exc:
             _line(self.context, f"renew_failed id={item.id} stage=record error={type(exc).__name__}")
-            if not await _recreated(self.context, item, exc):
-                self._hold(item.id, now)
+            self._hold(item.id, now)
             return False
         try:
             expiry = expires(body)
@@ -650,8 +636,14 @@ class Renewer:
                     return False
                 marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
                 marked["relogin"] = RELOGIN
-                stored = await _write(self.context, current, marked)
-                marked.clear()
+                try:
+                    stored = await _write(self.context, current, marked)
+                except CredentialUnavailable as exc:
+                    if not (current.primary and exc.code == REPLACED):
+                        raise
+                    stored = None  # another record in its place: the read below caches it
+                finally:
+                    marked.clear()
                 if stored is not None:
                     _line(self.context, f"relogin id={current.id} version={stored}")
                     return True

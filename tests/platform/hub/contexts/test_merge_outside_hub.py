@@ -735,6 +735,18 @@ def test_a_build_held_for_good_is_built_again_only_once_the_row_changed(ops: Ops
     assert build(ops) == 1
 
 
+def test_a_build_held_for_a_head_without_a_change_is_built_again_once_the_read_counts_one(
+    ops: Ops, builder: list[Any]
+) -> None:
+    ready(ops, seen={**READ, "no_change_yet": True})
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:no_change_yet'")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_built_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert build(ops) == 0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET facts = facts - 'no_change_yet'")
+    assert build(ops) == 1
+
+
 def test_a_build_held_for_an_earlier_pull_request_is_built_again_once_that_one_is_closed(
     ops: Ops, builder: list[Any]
 ) -> None:

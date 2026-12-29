@@ -4,17 +4,35 @@
     ["account_id", "bigint"],
     ["named_at", "timestamp with time zone"],
     ["confirmed_at", "timestamp with time zone"],
-    ["proven_account", "bigint"]
+    ["proven_account", "bigint"],
+    ["proof_account", "bigint"],
+    ["proof_record", "uuid"],
+    ["proof_sig", "bytea"]
+  ],
+  "checks": [
+    ["github_account_proof", "CHECK ((num_nulls(proof_account, proof_record, proof_sig) = ANY (ARRAY[0, 3])))"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["github_account_proof", "A", ["row", "before", "insert", "update"], "github_account_proof"]
+  ],
   "notes": {
     "columns": [
       "the GitHub account of a person's own record (ADR-3726, migration 20261228123000_person_acts)",
-      "proven_account: the account GitHub named for the person's own token (ADR-3819, migration",
-      "20261228191500_person_acts_any_repository)"
+      "proven_account: the proof without a record (ADR-3819, migration 20261228191500_person_acts_any_repository);",
+      "dead since migration 20261228231500_person_proof_record, whose trigger keeps it null",
+      "proof_account, proof_record and proof_sig: the account GitHub named, and the ID and the signature of the record",
+      "GitHub was asked with (migration 20261228231500_person_proof_record)"
+    ],
+    "checks": [
+      "a proof names its record (ADR-3819, migration 20261228231500_person_proof_record)"
     ],
     "writer": [
       "named by the person's client, confirmed by the central executor, never deleted (E-66, migration 20261228123000_person_acts)"
+    ],
+    "triggers": [
+      "no write stores the dead proof, and another account than the proven one ends the proof (ADR-3819, migration",
+      "20261228231500_person_proof_record)"
     ]
   }
 }

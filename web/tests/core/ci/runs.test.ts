@@ -49,16 +49,16 @@ const entryOf = (t: TaskWorld, seq: number, event: unknown): EventEntry =>
 /** The world whose event reader enters what it gets into the store. */
 async function world(): Promise<TaskWorld> {
   const t = await taskWorld();
-  t.context.ingest.mockImplementation(async (_org: string, scope: string, items: readonly StoredEvent[]) => {
-    putEvents(
-      t.store,
-      scope,
-      items.map((item) => ({
+  t.context.ingest.mockImplementation(
+    async (_org: string, scope: string, items: readonly StoredEvent[], each?: (entry: EventEntry) => void) => {
+      const entries = items.map((item) => ({
         ...entryOf(t, item.scope_seq, item.event),
         header: (item.event as { header: EventEntry['header'] }).header,
-      })),
-    );
-  });
+      }));
+      entries.forEach((entry) => each?.(entry));
+      putEvents(t.store, scope, entries);
+    },
+  );
   return t;
 }
 
@@ -84,9 +84,9 @@ describe('readCiRuns', () => {
     expect(t.client.of(ROUTE)[0]!.target).toBe(
       `/v1/tasks/${TASK}/ci-runs?limit=${RUNS_PAGE}&events=${RUN_EVENTS}&before=${runId(15)}`,
     );
-    expect(answer.rows.map(({ run, entries }) => [run, entries.map((entry) => entry.scopeSeq)])).toEqual([
-      [runId(9), [30]],
-      [runId(8), [20, 11]],
+    expect(answer.rows.map(({ run, entries, whole }) => [run, entries.map((entry) => entry.scopeSeq), whole])).toEqual([
+      [runId(9), [30], true],
+      [runId(8), [20, 11], true],
     ]);
     expect([answer.nextBefore, answer.total]).toEqual([runId(8), RUNS_COUNTED + 1]);
     const older = t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => query(call.target));
@@ -112,7 +112,44 @@ describe('readCiRuns', () => {
     }
   });
 
-  it('fails rather than show a run without a check when the store lost an event, and after a sign-out', async () => {
+  it('says of a run with more events than it reads that it is not whole', async () => {
+    const t = await world();
+    t.client.on(ROUTE, () => page([listed(runId(9), [stored(runId(9), 500)], 500), listed(runId(8), [])]));
+    let seq = 500;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      seq -= 1;
+      return { events: [stored(runId(9), seq)], next_before: seq, head: 500 };
+    });
+    const { rows } = await readCiRuns(t.context, t.org, t.wg, TASK, null);
+    expect(rows.map(({ run, entries, whole }) => [run, entries.length, whole])).toEqual([
+      [runId(9), 1 + RUN_PAGES, false],
+      [runId(8), 0, true],
+    ]);
+  });
+
+  it('takes an event as the reader settled it when the full store evicts it at once', async () => {
+    const t = await world();
+    t.client.on(ROUTE, () => page([listed(runId(9), [stored(runId(9), 30)], 30)]));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({
+      events: [stored(runId(9), 1)],
+      next_before: null,
+      head: 9000,
+    }));
+    // the store holds as many newer events of the workgroup as it may
+    const of = header('x', 'task.meta');
+    const full = Array.from({ length: MAX_EVENTS }, (_, index) => ({
+      ...entryOf(t, index + 1000, { header: of }),
+      header: of,
+    }));
+    putEvents(t.store, t.wg, full as EventEntry[]);
+    const { rows } = await readCiRuns(t.context, t.org, t.wg, TASK, null);
+    expect(t.store.getState().events[t.wg]!.entries.has(1)).toBe(false);
+    expect(rows.map(({ entries, whole }) => [entries.map((entry) => entry.scopeSeq), whole])).toEqual([
+      [[30, 1], true],
+    ]);
+  });
+
+  it('fails rather than show a run without a check when an event was not settled, and after a sign-out', async () => {
     const t = await world();
     t.client.on(ROUTE, () => page([listed(runId(9), [stored(runId(9), 30)])]));
     t.context.ingest.mockImplementation(async () => undefined);
@@ -138,12 +175,13 @@ describe('readCiRun', () => {
       next_before: null,
       head: 90,
     }));
-    const entries = await readCiRun(t.context, t.org, t.wg, TASK, runId(6));
+    const { entries, whole } = await readCiRun(t.context, t.org, t.wg, TASK, runId(6));
     expect(entries.map((entry) => entry.scopeSeq)).toEqual([60, 61, 90, 80, 70]);
+    expect(whole).toBe(true);
     expect(t.client.of(ROUTE).map((call) => query(call.target).get('events'))).toEqual(['1', '1']);
   });
 
-  it('reads no more pages than its bounds', async () => {
+  it('reads no more pages than its bounds and says that the run is not whole', async () => {
     const t = await world();
     let at = 1000;
     t.client.on(ROUTE, () => {
@@ -155,7 +193,7 @@ describe('readCiRun', () => {
       seq -= 1;
       return { events: [stored(runId(2), seq)], next_before: seq, head: 1000 };
     });
-    await readCiRun(t.context, t.org, t.wg, TASK, runId(2));
+    expect((await readCiRun(t.context, t.org, t.wg, TASK, runId(2))).whole).toBe(false);
     expect(t.client.of(ROUTE)).toHaveLength(NEWER_PAGES);
     expect(new Set(t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => query(call.target).get('ref')))).toEqual(
       new Set([runId(2)]),

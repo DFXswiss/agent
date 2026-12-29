@@ -54,6 +54,9 @@
       "merge",
       "squash"
     ],
-    "method": "merge"
+    "method": "merge",
+    "ruled": [
+      "squash"
+    ]
   }
 }

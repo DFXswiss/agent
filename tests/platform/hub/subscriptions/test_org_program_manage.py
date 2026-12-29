@@ -45,6 +45,7 @@ from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscription_addresses import SEALED, org_address, own_address
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions import test_records as persons
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_subscription import (
@@ -1840,3 +1841,34 @@ def test_the_use_of_a_primary_record_marks_its_owner_only_for_whom_it_did_not_se
         assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
         scheduler_signals.wait()
         assert studio.rows("SELECT owner_id::text, writes FROM hub.model_retry_due") == marked
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_a_login_of_a_person_on_a_device_marks_the_person_whose_task_waits(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The same for a person's own record a device stores by its ID, of either program (`model_retry.after_own_record`):
+    the login marks its owner once, the repeat of the stored bytes and a renewal mark nobody."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    task, _session = studio.scene.start_session()
+    failed = "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s"
+    studio.execute(failed, task)
+    writer, device, record_id = studio.scene.writer, studio.scene.device, str(uuid7())
+    marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due"
+
+    def write(version: int, request_id: str | None) -> None:
+        answer = persons._device_put(desk.client(device), writer, versions[version], version - 1, request_id)
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        assert studio.rows(marks) == [(writer.id, 0, [kind])]  # `writes` counts those after the first
+
+    versions = {
+        version: desk.record(writer, kind, record_id=record_id, version=version, author=device) for version in (1, 2)
+    }
+    request = persons._login(desk, writer, device, kind, record_id)
+    assert studio.rows(marks) == []
+    write(1, request)
+    write(1, request)
+    _online(studio, device)
+    write(2, None)

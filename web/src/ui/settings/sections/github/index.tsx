@@ -16,7 +16,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
-import { loadIdentities } from '../../../../core/github/identities';
+import { forgetIdentities } from '../../../../core/github/identities';
 import { GithubAccounts } from './Accounts';
 import { GithubConnect } from './Connect';
 import { GithubRelease } from './Release';
@@ -74,7 +74,7 @@ export function GithubSection() {
     setDisconnected(null);
     setChanges((count) => count + 1);
     load();
-    loadIdentities(app.tasks).catch(() => undefined);
+    forgetIdentities(app.tasks);
   }, [load, app]);
   const revocable = connection.status === 'connected' && connection.revocable;
   const disconnect = async () => {
@@ -83,7 +83,7 @@ export function GithubSection() {
     try {
       await disconnectGithub(app.tasks);
       setChanges((count) => count + 1);
-      loadIdentities(app.tasks).catch(() => undefined);
+      forgetIdentities(app.tasks);
       setDisconnected(revocable ? 'revoked' : 'kept');
       setConfirming(false);
     } catch (error) {

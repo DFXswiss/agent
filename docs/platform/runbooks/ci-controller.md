@@ -429,8 +429,11 @@ Who may read the task reads the page; nobody else.
   `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
   the task reads it with `get_task` and `ci` (or `ci_check`).
   The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
-  To see more than the tail, run the command of the check again as a `test.run`, whose tail the
-  result keeps.
+  To see more than the tail of a check that is no whole suite, a session runs its command again as a `test.run` on the same commit, with the output in a file that `files` names ([ADR-2488](../adr/2488-a-test-run-hands-over-result-files.md)).
+  The command is the one `.agent/ci.json` of the base branch names, with the `AGENT_CI_*` variables of the head set as the platform sets them (`images/harness/topics/ci.md`).
+  The platform keeps the file for a day on the device of that session, and a later `test.run` of the session reads it with `files_from`, part by part.
+  A whole suite is not run again for its output (`images/harness/topics/tests.md`).
+  No log of the check itself is kept anywhere: not at the hub (ADR-080) and not on a runner device ([KONZEPT E-96](../KONZEPT.md#e-96)).
 - **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
   `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
   each accepted head an `accepted` row and each refused one a `refused` row.
@@ -801,6 +804,11 @@ current definition, the only one it can restore; when the pull request has a new
 A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
 definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now with
 `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
+Where the pull request is followed again and already reports one of these statuses under the new definition, for example
+because the check runs again, that status stays and gets no such `error`.
+Where another pull request has the same commit, the statuses it reports get no such `error` either: it posts its own
+again, but no `success` older than a `failure` GitHub took on that check, and nothing older while the `failure` of a
+heavy check still waits for GitHub after a changed definition.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

@@ -209,21 +209,23 @@ def test_nothing_starts_and_nothing_is_an_error_where_no_start_belongs(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Out-of-date facts start nothing the fresh ones would not: a fork's head, a person's hold, light checks that ran
-    already on the head, a merge blocker, and a repository whose light checks the platform runs itself."""
+    already on the head, a merge blocker, a head without a change, and a repository whose light checks the platform
+    runs itself."""
     now = datetime.now(UTC)
-    fork, held, ran, blocked = (_scene(writer, owner, AGENT) for _ in range(4))
+    fork, held, ran, blocked, empty = (_scene(writer, owner, AGENT) for _ in range(5))
     platform = _scene(writer, owner, "dfxswiss/backend")
     owner.execute("UPDATE hub.core_repo SET alias = 'api' WHERE id = %s", (platform.repo,))  # its chain is by alias
     _facts(owner, fork, "aged", fork=True)
     _facts(owner, held, "aged", draft_hold="held")
     _facts(owner, ran, "aged", light_missing=False)
     _facts(owner, blocked, "aged")
+    _facts(owner, empty, "aged", no_change_yet=True)
     _facts(owner, platform, "aged")
-    for scene in (fork, held, ran, platform):
+    for scene in (fork, held, ran, empty, platform):
         decide(writer, review(scene, at=now), FLOW, now=now)
     decide(writer, review(blocked, Finding("merge_blocker", "security"), at=now), FLOW, now=now)
     assert _passes(hub_pool, now, monkeypatch, Dispatching(listed=LISTED), first=0, last=240) == {}
-    assert [_asked(owner, scene) for scene in (fork, held, ran, blocked, platform)] == [[], [], [], [], []]
+    assert [_asked(owner, scene) for scene in (fork, held, ran, blocked, empty, platform)] == [[]] * 6
 
 
 UNREAD: dict[str, tuple[str, str]] = {
@@ -412,7 +414,15 @@ def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
     released = start.kept(owner, pull)
     assert released is not None
     assert (released.holds, released.review1) == ((), "clean")
-    assert (released.ready_allowed, released.merge_allowed) == (False, False)
+    assert (released.ready_allowed, released.merge_allowed, released.unchanged) == (False, False, False)
+    _facts(owner, scene, "aged", no_change_yet=True)
+    empty = start.kept(owner, pull)
+    assert empty is not None
+    assert empty.unchanged is True
+    _facts(owner, scene, "moved", no_change_yet=True)  # of an earlier head: it says nothing of this one
+    moved = start.kept(owner, pull)
+    assert moved is not None
+    assert moved.unchanged is False
 
 
 @pytest.mark.parametrize(
@@ -469,7 +479,7 @@ def test_a_missing_start_is_an_error_only_where_a_start_belongs(
     assert start.overdue(owner, pull, chain, found, late) is None  # the conflict and the others above were just seen
     start.BLOCKED.clear()
     assert start.overdue(owner, pull, chain, found, late) is not None
-    for changes in ({"review1": "missing"}, {"light": "passed"}, {"holds": ("draft_hold:held",)}):
+    for changes in ({"review1": "missing"}, {"light": "passed"}, {"holds": ("draft_hold:held",)}, {"unchanged": True}):
         other: Any = replace(found, **changes)
         assert start.overdue(owner, pull, chain, other, late) is None, changes
 

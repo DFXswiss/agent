@@ -209,7 +209,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     of_head = [[check.kind, check.name, check.status, check.conclusion]
                for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
     fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
-    held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now)
+    held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now, repo=repo)
     current = facts if isinstance(facts, dict) and built_head == head else {}
     counted, head_at = current.get("approvals"), current.get("head_at")
     wanted = strictest(row[12])

@@ -15,6 +15,7 @@ import pytest
 from agent_hub.agents import combinations, programs, relay, retirement
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import AGENT_CODEX
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models import routes as model_routes
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
@@ -282,19 +283,28 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
 def test_an_own_login_of_an_account_the_organization_holds_offers_nothing_of_its_own(keys: Keys, kind: str) -> None:
     """The rule of the walk in the picker, for either program (`opening.yields_in`): such a login is no own access.
     It offers nothing itself, and the organization's subscription of the account is offered without the setting to
-    cross; one of another account keeps the organization's away."""
-    from tests.platform.hub.models.test_access import _account, org_credential, org_further  # noqa: PLC0415 - as above
+    cross; one of another account keeps the organization's away, and so does one of its account while a device that runs
+    sessions opens the own login but not the organization's (the scene's other device holds no key of it)."""
+    from tests.platform.hub.models.test_access import _account, org_further  # noqa: PLC0415 - as above
 
+    keys.execute("UPDATE hub.device SET features = features || %s::text[]", [AGENT_CODEX])
     second = kind == "openai_subscription"
     listed = [item.model_id for item in programs.FAMILY_MODELS["openai"] if combinations.SUBSCRIPTION in item.kinds]
     model = listed[0] if second else "claude-opus-4-8"
     writer, admin = str(keys.bill.scene.writer.id), keys.bill.scene.admin
     _record(keys, writer, kind)
     [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, kind)
-    held = org_credential(keys, keys.org, kind, primary=True) if second else org_further(keys, admin, 20, kind)
+    held = org_further(keys, admin, 20, kind, primary=second)
     offered = _access(_models(keys), model)
-    assert (offered["subscription"], offered["operator"]) == ((True, None, None), (False, "dfx_setting", None))
+    own_stays = (True, None, None), (False, "dfx_setting", None)
+    assert (offered["subscription"], offered["operator"]) == own_stays
     _account(keys, own, held)
+    offered = _access(_models(keys), model)
+    assert (offered["subscription"], offered["operator"]) == own_stays
+    keys.execute(
+        "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s AND unassigned_seq IS NULL",
+        keys.issuer.id,
+    )
     offered = _access(_models(keys), model)
     assert (offered["subscription"], offered["operator"]) == ((False, "no_access", None), (True, None, None))
 

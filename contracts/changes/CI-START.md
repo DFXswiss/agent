@@ -70,6 +70,18 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner does not read it.
   From an older hub it is missing, and a newer controller then holds only a start with names whose list did not tell the hub's own starts apart: one it saved before it knew the list `automatic`, or one of a hub from before that list.
 
+## Addendum 2026-12-29: a session runs ended checks again (ADR-889)
+
+- `ops/ci.rerun.params.json` and `ops/ci.rerun.result.json`: the new operation type `ci.rerun` with its entries in `ops/INDEX.json`, `ops/classes.json` (`write`), `ops/objects.json` and `events/objects.json`.
+- `api/device-operations.request.json`: new optional field `ci_rerun` (`{repo, number, head_sha, checks}`), exactly for a `ci.rerun` that passed the local checks.
+- `api/device-operations.response.json`: new optional field `ci_start` of an accepted `ci.rerun`: the stored start, or `{error, reason?}`.
+- `audit/pr.ci_start.json`: new `reason` `not_ended`: a session named a check without a final result `agent/<name>` on the head, which it may not start for the first time; a member's rerun is never refused for it.
+- Platform tool `get_task`: the optional input `ci_run` (the `run` of an entry of `ci`) reads the events of that run alone; the device route `GET /v1/device/tasks/{task}/ci` takes the run as `ref` for it.
+  The runner checks the signed `ref` of each event itself, so an answer of a hub that does not know the parameter holds no event of another run.
+- An older runner refuses the type as unknown; an older hub refuses the registration, so the hub is deployed first.
+- `api/device-ci-starts.response.json`: new required list `session_reruns` in the form of `reruns`: the starts of `ci.rerun`, which stand in no other list; the four lists together hold at most 20.
+  An older runner or controller does not read it, so a controller from before the rule that a rerun never starts a heavy check for the first time takes no session's rerun: it stays open for a newer one or expires after an hour.
+
 ## Addendum 2026-12-29: ended checks run again (ADR-889)
 
 - `api/workgroup-ci-starts-post.request.json`: new optional field `rerun` (boolean); true needs at least one name in `checks` (`400 request_invalid` otherwise, a rule of the hub's model, not of the schema) and runs each named check again on the same head whatever its end was.
@@ -80,4 +92,4 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `hub.ci_start.rerun` (boolean, default false; migration `20261228231658_ci_start_rerun`).
 - A rerun needs write rights and the current head of the open pull request.
   It is never refused `review1_missing`, needs no linked task for a release pull request of the repository's own branches that no task leads (one that only tasks of other workgroups lead is `404 not_found`), and is a `duplicate` only of an open rerun of the same workgroup that names one of its checks.
-  The controller takes it only for the workgroup that bears the head's run and refuses every other one `unknown_check`.
+  The controller takes it only for the workgroup that bears the head's run and refuses every other one `unknown_check`, and so a rerun that names a heavy check without a run on the head under its current definition.

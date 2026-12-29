@@ -1293,10 +1293,10 @@ class Estate:
                 # that waits for its first read (migration 20261228191500_person_acts_any_repository)
                 "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
                 " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id, waiting, stale, frozen,"
-                " methods, method, acts) VALUES"
+                " methods, method, acts, ruled) VALUES"
                 " (%s, %s, 'dfxswiss/example', 172, %s, %s, 'read', 101, 'admin', 'open', true, 'develop',"
                 " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101, false, false, false,"
-                " ARRAY['squash'], 'squash', '[]')",
+                " ARRAY['merge', 'squash'], 'squash', '[]', ARRAY['merge'])",
                 (writer.id, org, now, now),
             ),
             (
@@ -1312,9 +1312,10 @@ class Estate:
                 (new_id(), new_id(), org, writer.id, now, now),
             ),
             (
-                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account)"
-                " VALUES (%s, 101, %s, %s, 101)",
-                (writer.id, now, now),
+                # `proven_account` is always null (migration 20261228231500_person_proof_record)
+                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account,"
+                " proof_record, proof_sig) VALUES (%s, 101, %s, %s, 101, %s, %s)",
+                (writer.id, now, now, new_id(), bytes(64)),
             ),
             (
                 "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) SELECT id, 101, org_id,"

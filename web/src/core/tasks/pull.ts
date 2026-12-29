@@ -16,6 +16,7 @@ import { NEWEST, PAGE_MAX } from '../net/pages';
 import { readEvents } from './org-events';
 import type { SignedClient } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
+import type { EventEntry } from '../store/slices/events';
 import type { Store } from '../store/store';
 
 export interface TasksContext {
@@ -23,8 +24,14 @@ export interface TasksContext {
   readonly client: Pick<SignedClient, 'request'>;
   /** Runs the log verification job of `org`; true when it completed. */
   readonly refreshLog: (org: string) => Promise<boolean>;
-  /** Reads pulled events of a scope of `org` into the `events` slice. */
-  readonly ingest: (org: string, scopeId: string, items: readonly StoredEvent[]) => Promise<void>;
+  /** Reads pulled events of a scope of `org` into the `events` slice; `each` gets every one as the reader settled it,
+   *  also one the bounded slice evicts at once. */
+  readonly ingest: (
+    org: string,
+    scopeId: string,
+    items: readonly StoredEvent[],
+    each?: (entry: EventEntry) => void,
+  ) => Promise<void>;
   readonly now: () => number;
 }
 

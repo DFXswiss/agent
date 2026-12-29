@@ -165,6 +165,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
 from agent_runner.operations import (
     checks,
+    ci_rerun,
     contentfree,
     drain,
     failures,
@@ -255,6 +256,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[register.CAPTURE_ANSWER] = decision.capture  # ADR-2778: the executor returns it
     if decision.note is not None and op.type in pull_note.TYPES:
         kept[pull_note.ANSWER] = decision.note  # ADR-2925: the executor returns it, a list with the opened texts
+    if decision.ci_start is not None and op.type == ci_rerun.TYPE:
+        kept[ci_rerun.ANSWER] = decision.ci_start  # ADR-889: the executor returns it, or fails with its error
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:

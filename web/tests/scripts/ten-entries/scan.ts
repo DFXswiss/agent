@@ -63,18 +63,14 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
 export const UNSHOWN: Readonly<Record<string, string>> = {
   'src/core/pulls/responsible.ts | lookupPull':
     'the one responsible task of every workgroup of the reader; the list beside it is its own read of ten',
-  'src/core/github/identities.ts | loadIdentities':
-    'the choices of a field and the names of the accounts; the list of the accounts is its own read of ten',
   'src/core/work/types.ts | loadTypes': 'the names of the task types and the choices of a field',
 };
 
 /** The lists paged where they stand, each with the reason why no page of their own can show them. */
 export const IN_PLACE: Readonly<Record<string, string>> = {
   'src/ui/personacts/ActDialog.tsx': 'what the person passes over: the button waits until every page was opened',
-  'src/ui/personacts/PersonActs.tsx': 'what the person passes over: the button waits until every page was opened',
   'src/ui/settings/sections/confirmations/rows.tsx':
     'what the person passes over: the button waits until every page was opened',
-  'src/ui/release/ReleaseSection.tsx': 'what the person passes over: the button waits until every page was opened',
   'src/ui/release/ReleaseSign.tsx': 'what the person passes over: the button waits until every page was opened',
   'src/ui/subscriptions/NotComparedNote.tsx':
     'only the open flow of this browser knows these records: to leave the page would end it',

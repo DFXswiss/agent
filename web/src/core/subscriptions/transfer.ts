@@ -24,6 +24,8 @@
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
+// - The write replaces only the record that was opened, by its signature. A hub that does not compare it stores nothing
+//   and the move ends `signature_hub_outdated` (`newer.ts`).
 import { newHeader, sealCredential } from '../crypto/credential';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
@@ -48,7 +50,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { readStoredAddress } from './addresses';
-import { putKnown, unknownField } from './newer';
+import { putKnown } from './newer';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -230,17 +232,17 @@ async function staysFurther(context: RequestsContext, provider: Program): Promis
  *  further one (`OWN_FIELDS` of `agent_platform.orgsubs`); the hub cannot read whether a sealed body holds one. */
 const OWN_FIELDS: readonly string[] = ['name', 'note', 'use'];
 
-/** What the hub did not do as the sealed record says, and what it left (`Moved`). */
-type Stored = Pick<Moved, 'useNotTaken' | 'noOwnLogin'>;
+/** What the hub says of a stored item (`Moved`). */
+type Stored = Pick<Moved, 'noOwnLogin'>;
 
-/** Seals the opened record for its new owner and stores it as the job's item, or `outdated` when a newer version
- *  is stored. */
+/** Seals the opened record for its new owner and stores it as the job's item, only over the record that was opened
+ *  (`putKnown`); null when another one is stored. */
 async function store(
   context: RequestsContext,
   move: Move,
   job: string,
   login: OpenedLogin,
-): Promise<Stored | 'outdated'> {
+): Promise<Stored | null> {
   const body: Record<string, unknown> = { ...(await servedBy(context, move, login.body)), email: login.email };
   const { epoch, key } = await targetKey(context, move);
   const toOrg = move.direction === 'to_org';
@@ -269,21 +271,13 @@ async function store(
   const mirrored = !toOrg && isUseOf(body.use, move.userId) ? {} : body;
   const use = measured ? {} : mirrorOfUse(mirrored, toOrg ? move.org : undefined);
   const words = toOrg ? {} : { own_words: OWN_FIELDS.some((field) => field in body) };
-  let useNotTaken = false;
   try {
-    // a hub from before 2026-12-29 knows no `own_words`, one from before 2026-12-28 no `expected_sig` here and one from
-    // before 2026-12-27 no `use` either
-    const newest = { ...item, ...use, ...words };
-    const answer = await putKnown(context, path, newest, ['own_words', 'expected_sig']).catch((error: unknown) => {
-      if (use.use === undefined || !unknownField(error)) throw error;
-      useNotTaken = true;
-      const { expected_sig: _unknown, ...known } = item;
-      return context.client.request('PUT', path, { body: known });
-    });
+    // a hub from before 2026-12-29 knows no `own_words`
+    const answer = await putKnown(context, path, { ...item, ...use, ...words }, ['own_words']);
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
-    return { useNotTaken, noOwnLogin: answer.own_sessions === false };
+    return { noOwnLogin: answer.own_sessions === false };
   } catch (error) {
-    if (error instanceof HubError && error.code === 'version_conflict') return 'outdated';
+    if (error instanceof HubError && error.code === 'version_conflict') return null;
     throw error instanceof HubError ? exists(error, move) : error;
   }
 }
@@ -297,24 +291,20 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
     await orgAddresses(context.store.getState(), login.id, login.email, [move.org]);
   }
   const job = await startJob(context, move, login.id);
-  let stored = await store(context, move, job, login);
-  if (stored === 'outdated') {
-    // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
-    const newest = await open(context, move, login.id);
-    checkRenewal(context, newest);
-    stored = await store(context, move, job, newest);
-  }
-  if (stored === 'outdated') throw new RequestError('version_conflict');
-  return stored;
+  const stored = await store(context, move, job, login);
+  if (stored !== null) return stored;
+  // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
+  const newest = await open(context, move, login.id);
+  checkRenewal(context, newest);
+  const again = await store(context, move, job, newest);
+  if (again === null) throw new RequestError('version_conflict');
+  return again;
 }
 
 /** What a finished move leaves to say. */
 export interface Moved {
   /** The organization's records of the provider the login was not compared with. */
   readonly notCompared: readonly NotCompared[];
-  /** The hub is from before 2026-12-27 and did not take whom the subscription serves, so its list may show another
-   *  use than the sealed record names. */
-  readonly useNotTaken: boolean;
   /** It came back and the user's own sessions have no login of its provider: it serves others, or it has a name or a
    *  note and a device of the user runs an older runner. */
   readonly noOwnLogin: boolean;

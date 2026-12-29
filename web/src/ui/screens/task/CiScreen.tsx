@@ -24,6 +24,7 @@ import {
   useCheckColumns,
   useCiRun,
   useCiRuns,
+  useReadingWord,
 } from '../../task-tabs/ci/CiTab';
 import { LoadError } from '../errors/pages';
 import { useTaskWords } from './work/parts';
@@ -41,9 +42,12 @@ const runText = ({ run }: RunItem): string =>
 function RunsPage({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const task = useTaskWords(row);
-  const { load, runs, paging, again } = useCiRuns(row.org_id, row.task_id);
+  const { load, runs, unreadable, paging, again } = useCiRuns(row.org_id, row.task_id);
   const tab = taskPath(row);
-  const items = useMemo(() => runs.map((run): RunItem => ({ run, org: row.org_id, tab })), [runs, row.org_id, tab]);
+  const items = useMemo(
+    () => runs.map((item): RunItem => ({ ...item, org: row.org_id, tab })),
+    [runs, row.org_id, tab],
+  );
   return (
     <FullListPage<RunItem>
       title={t('ci.runs.all.title', { task })}
@@ -64,7 +68,7 @@ function RunsPage({ row }: { readonly row: TaskRow }) {
       onLoadMore={paging.loadMore}
       {...(items.length > 0 &&
         load.status === 'failed' && { intro: <LoadError code={load.code!} testId="ci.failed" retry={again} /> })}
-      empty={<CiNothing load={load} again={again} none={t('ci.empty')} />}
+      empty={<CiNothing load={load} again={again} none={t(unreadable ? 'ci.unreadable' : 'ci.empty')} />}
       testId="ci.runs.all"
     />
   );
@@ -98,7 +102,8 @@ function CheckRow({ item }: RowProps<CheckItem>) {
 function ChecksPage({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const id = runParam(useLocation().search);
-  const { load, run, again } = useCiRun(row.org_id, row.task_id, id);
+  const { load, run, reading, again } = useCiRun(row.org_id, row.task_id, id);
+  const word = useReadingWord();
   const items = useMemo(() => (run === null ? [] : run.checks.map((check) => ({ run, check }))), [run]);
   const sorts = useListSorts(items, itemKey, { given: { label: t('ci.checks.all.sort.given') }, name: itemName });
   const tab = `${taskPath(row)}?tab=ci`;
@@ -121,7 +126,17 @@ function ChecksPage({ row }: { readonly row: TaskRow }) {
       rowAttributes={itemAttributes}
       ready={run !== null}
       {...(run !== null &&
-        load.status === 'failed' && { intro: <LoadError code={load.code!} testId="ci.failed" retry={again} /> })}
+        reading !== 'whole' && {
+          intro: (
+            <>
+              {load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
+              {/* a check that is missing below may have failed */}
+              <p className="text-sm text-gray-600" data-testid="ci.checks.reading" data-state={reading}>
+                {word(reading)}
+              </p>
+            </>
+          ),
+        })}
       empty={<CiNothing load={load} again={again} none={t('ci.run.missing')} />}
       testId="ci.checks.all"
     />

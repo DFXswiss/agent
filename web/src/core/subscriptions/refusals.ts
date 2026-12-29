@@ -39,6 +39,8 @@ export const REFUSALS = [
   /** The first name or note of the own login, while a device of the person has a runner that would then take it for a
    *  further one (`checkOwnWords`). */
   'own_words_device_outdated',
+  /** A hub that does not compare the signature could replace a record created again under the same ID (`newer.ts`). */
+  'signature_hub_outdated',
   /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
   'use_changed',
 ] as const;

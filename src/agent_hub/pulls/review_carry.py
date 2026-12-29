@@ -63,8 +63,9 @@ list, file or switch names one.
   (`hub.pull_record_comparison`, SHAs and codes only, E-67) and, when it proved the review, the carried record
   (`records.store.carry_record`), which then decides as a review record does (`records.store.decide_review`, outside
   the core repositories `records.outside_light.mark`): Ready, the merge decision, the page, a device's question and the
-  start of the light checks read it. A review of the head itself counts instead of it (`records.lists.DECIDING`,
-  `DECIDING_OUTSIDE`).
+  start of the light checks read it. A head that adds nothing to its base inherits none, by the comparison itself
+  (`Reads.empty`) and by the reader's count (`agent_hub.pulls.unchanged`): it is kept as `own_change`. A review of
+  the head itself counts instead of it (`records.lists.DECIDING`, `DECIDING_OUTSIDE`).
 - **Pending** (`pending`): the runs of a head whose comparison is still to come; the coordinator gives no review job for
   them meanwhile (`coordinator.machine.Facts.comparing`).
 
@@ -90,6 +91,7 @@ from agent_hub.features import RECORDS_DECIDE
 from agent_hub.pulls import own_change
 from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RestAnswer
+from agent_hub.pulls.unchanged import unchanged
 
 OUTSIDE_WINDOW = timedelta(days=1)
 """How long after its head was named a pull request outside the core repositories is due (`DUE_OUTSIDE`)."""
@@ -181,12 +183,16 @@ PENDING: LiteralString = (
     + _UNCOMPARED.replace("{pull}", "c.repo_id = p.repo_id AND c.number = p.number").replace("{head}", "%(head)s")
 )
 LOCK: LiteralString = (
-    "SELECT p.head_sha, p.base, " + ELIGIBLE + " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
-    " FOR NO KEY UPDATE"
+    "SELECT p.head_sha, p.base, " + ELIGIBLE + ", " + unchanged("p") + " FROM hub.core_pull p"
+    " WHERE p.repo_id = %s AND p.number = %s FOR NO KEY UPDATE"
 )
 """The pull request's row, held to the end as `records.store.LOCK_PULL` (key `core_pull_repo_id_number_key`): its head,
-its base and whether its reviews can still stay valid."""
-LOCK_OUTSIDE: LiteralString = "SELECT head_sha, '', true FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
+its base, whether its reviews can still stay valid and whether the head adds nothing to its base
+(`agent_hub.pulls.unchanged`)."""
+LOCK_OUTSIDE: LiteralString = (
+    "SELECT head_sha, '', true, coalesce(facts ->> 'no_change_yet' = 'true' AND facts ->> 'head_sha' = head_sha, false)"
+    " FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
+)
 """`LOCK` outside the core repositories (primary key), where the row names no base; GitHub just named the pull request
 open and into the default branch (`Reads.pull`)."""
 INSERT: LiteralString = (
@@ -405,6 +411,10 @@ class Reads:
         if base is None:
             raise Unproven(UNREADABLE)
         return base
+
+    async def empty(self, sha: str) -> bool:
+        """Whether a commit adds nothing to the base branch: GitHub's comparison of the two names no file."""
+        return not _files((await self.with_base(sha)).get("files"))
 
     async def own(self, sha: str, merged: str) -> OwnChange:
         """The change of a commit against its merge base with the commit `merged`, whole or not at all."""
@@ -644,7 +654,7 @@ async def _merged(reads: Reads, merge: Merge, work: list[int]) -> tuple[str | No
 async def judge(app: GitHubApp, item: Due) -> Judged:
     """The comparison of one head (module docstring, "Judged"); a failed read is raised. The merge bases it names are
     the old one of the oldest merge and the new one of the last merge it judged; without a merge both are that of the
-    head."""
+    head. A head that adds nothing to the base branch inherits no review, whatever the comparison proved."""
     try:
         if item.outside:
             item = replace(item, base=await Reads(app, item).pull())
@@ -661,6 +671,8 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             bases += [old_base, new_base]
             if proof is None:
                 break
+        if None not in proofs and await reads.empty(item.head):
+            proofs, own = [None], True  # nothing is left to review, so no reduced review either
         if await reads.retargeted():
             return Judged(None, RETARGETED, bases[0], bases[-1])
         if None in proofs:
@@ -698,7 +710,8 @@ def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: date
     """Store the comparison and carry the record over when it proved the review (module docstring, "Kept"); whether a
     record was carried. Nothing is stored for a head that moved, a pull request that is no longer open or no longer goes
     into the compared base branch, a run the head has a review of its own for and while the newest record of either run
-    names a merge blocker."""
+    names a merge blocker. A head that adds nothing to its base inherits no review: its comparison is stored as
+    `OWN_CHANGE`, whatever it proved, because the change that was reviewed is gone."""
     from agent_hub.records import store as records  # noqa: PLC0415 - the records import the pulls area
 
     if item.outside:
@@ -707,8 +720,10 @@ def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: date
     else:
         row = connection.execute(LOCK, (item.repo_id, item.number)).fetchone()
         own = records.review_recorded(connection, item.repo_id, item.number, item.head, item.run)
-    if row is None or tuple(row) != (item.head, item.base, True) or own is not None:
+    if row is None or tuple(row[:3]) != (item.head, item.base, True) or own is not None:
         return False
+    if row[3]:
+        judged = Judged(reason=OWN_CHANGE, old_base=judged.old_base, new_base=judged.new_base)
     if item.outside:
         blocked = connection.execute(BLOCKED_OUTSIDE, (item.repo_id,)).fetchone()
     else:

@@ -912,7 +912,8 @@ def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
 
     assert full("DFX2") < full("dfx10") < full("dfx10a")
     for name in ("é" * 100, "\U0001f600" * 100, '"' * 100, "1 " * 50, "x" * 100):
-        assert len(ordered.cursor((*fleet_pages._name_place(full(name)), -(2**128)))) <= paging.CURSOR_MAX
+        beginning, _ = fleet_pages._name_place(full(name))
+        assert len(ordered.cursor((beginning, 2 + (2**64 - 1), -(2**128)))) <= paging.CURSOR_MAX  # the longest mark
     # names that differ only behind what a cursor holds, and at the character where it ends
     names = [
         "é",
@@ -972,6 +973,11 @@ def test_a_build_between_two_pages_by_name_moves_no_device(direction: str) -> No
         for gone in ({n: name for n, name in named.items() if n != last}, {**named, last: "a"}):
             again = page(gone, after, limit=200)[0]
             assert {number for number in behind if number in gone} <= {*again, last}
+            assert set(again) <= {*behind, *long}
+        # another name with the same beginning, further back or further on: every device behind it still comes
+        for end in ("0", "zz"):
+            again = page({**named, last: "x" * 99 + end}, after, limit=200)[0]
+            assert set(behind) <= {*again, last}
             assert set(again) <= {*behind, *long}
     # the same for a name a cursor holds whole: the devices of one name go on behind the ID of the one that left
     _, after = page(named, limit=order.index(6) + 1)

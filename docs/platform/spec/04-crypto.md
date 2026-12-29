@@ -2464,7 +2464,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: An admin's re-run in a repository outside the list the hub coordinates (ADR-3800, `hub.workflow_run_outside`): the repository, the run's ID and attempt, its branch, workflow file and commit as far as the hub's mirror holds them, whether only the failed jobs run again,
   who asked with which agent, the key that marks a repetition (`idempotency_key`, chosen by the caller), the state with its reason and the times
   - Purpose: judging the request, telling a repetition from a new request, sending it to GitHub once, showing its state to the user who asked and to the organization's admins
-- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, the allowed merge methods, and when it was asked and read; never a title, a text or a file name
+- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge,
+  the author's account number, the role of the person's account, the allowed merge methods and those a rule excludes, and when it was asked and read; never a title, a text or a file name
   - Purpose: judging that person's act there; shown to that person alone
 - Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
   - Purpose: the person confirms exactly this act; the envelope is never answered

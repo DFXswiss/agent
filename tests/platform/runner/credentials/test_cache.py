@@ -16,9 +16,9 @@ from agent_runner.credentials.reconcile import STEPS
 from agent_runner.orgs import audit
 from agent_runner.reconcile.wire import ResponseInvalid
 from agent_runner.sync.http import HubRefusal
-from tests.platform.kind_cases import KINDS
+from tests.platform.kind_cases import KINDS, body_of, each_kind
 
-from .kit import ALICE, BOB, Env, github_body, kit_env, make_record, pid, seal_request
+from .kit import ALICE, BOB, WALL, Env, github_body, kit_env, make_record, pid, seal_request
 
 Body = Callable[[Env], Awaitable[None]]
 
@@ -158,13 +158,92 @@ def test_a_record_written_by_this_device_verifies_with_the_device_key(store_dsn:
 
 def test_an_older_version_than_the_cached_one_is_refused_as_a_rollback(store_dsn: str) -> None:
     async def body(env: Env) -> None:
-        env.hub.records[(ALICE, "github")] = make_record(github_body(), version=2)
+        newer = env.hub.records[(ALICE, "github")] = make_record(github_body(), version=2)
         await cache.fetch(env.context, ALICE, "github")
-        env.hub.records[(ALICE, "github")] = make_record(github_body(), version=1)
+        older = make_record(github_body(), version=1, record_id=newer["header"]["id"])
+        env.hub.records[(ALICE, "github")] = older
         with pytest.raises(RecordRefused) as refused:
             await cache.fetch(env.context, ALICE, "github")
         assert refused.value.code == "version_conflict"
         assert [row[2] for row in await env.cache_rows()] == [2]
+
+    run(store_dsn, body)
+
+
+def test_a_new_connection_replaces_the_cached_record_also_at_a_lower_version(store_dsn: str) -> None:
+    """The person disconnected GitHub and connected it again while this device missed the `404` in between. Red before:
+    `version_conflict` for good, so the device opened nothing of the new connection."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.records[(ALICE, "github")] = make_record(github_body(), version=3)
+        await cache.fetch(env.context, ALICE, "github")
+        present = env.hub.records[(ALICE, "github")] = make_record(github_body(login="other-user"), version=1)
+        async with cache.opened_present(env.context, ALICE, "github") as (record, opened):
+            assert (record["sig"], opened["login"]) == (present["sig"], "other-user")
+        assert [(row[2], row[3]) for row in await env.cache_rows()] == [(1, present)]
+
+    run(store_dsn, body)
+
+
+def test_another_record_that_does_not_verify_takes_no_place(store_dsn: str) -> None:
+    async def body(env: Env) -> None:
+        kept = env.hub.records[(ALICE, "github")] = make_record(github_body(), version=3)
+        await cache.fetch(env.context, ALICE, "github")
+        env.hub.records[(ALICE, "github")] = make_record(github_body(), version=1, author="bob")
+        with pytest.raises(RecordRefused) as refused:
+            await cache.fetch(env.context, ALICE, "github")
+        assert refused.value.code == "wrap_unauthorized"
+        assert [row[3] for row in await env.cache_rows()] == [kept]
+
+    run(store_dsn, body)
+
+
+def test_a_record_this_device_wrote_takes_the_place_of_another_cached_one(store_dsn: str) -> None:
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(github_body(), version=3)
+        await cache.fetch(env.context, ALICE, "github")
+        written = make_record(github_body(), version=1, author="rdev")
+        await cache._written(env.context, ALICE, "github", 1, written)
+        assert [(row[2], row[3]) for row in await env.cache_rows()] == [(1, written)]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", ["github", *KINDS])
+def test_only_a_subscription_signed_later_takes_the_place_of_a_higher_version(store_dsn: str, kind: str) -> None:
+    """One removed and stored again under its ID while the device was away begins at version 1 again."""
+
+    async def body(env: Env) -> None:
+        former = env.hub.records[(ALICE, kind)] = make_record(github_body(), kind=kind, version=3)
+        record_id = former["header"]["id"]
+        await cache.fetch(env.context, ALICE, kind)
+        for ts in (WALL - 1, WALL, WALL + 1):
+            found = make_record(github_body(), kind=kind, record_id=record_id, ts=ts)
+            env.hub.records[(ALICE, kind)] = found
+            if kind != "github" and ts > WALL:
+                assert await cache.fetch(env.context, ALICE, kind) == found
+                assert [row[2:] for row in await env.cache_rows()] == [(1, found)]
+                continue
+            with pytest.raises(RecordRefused, match="version_conflict"):
+                await cache.fetch(env.context, ALICE, kind)
+            assert [row[2:] for row in await env.cache_rows()] == [(3, former)]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_login_written_over_one_stored_again_replaces_the_former_one_here(store_dsn: str, kind: str) -> None:
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        former = env.hub.records[(ALICE, kind)] = make_record(github_body(), kind=kind, version=3, ts=WALL - 2)
+        await cache.fetch(env.context, ALICE, kind)
+        again = make_record(github_body(), kind=kind, record_id=former["header"]["id"], ts=WALL - 1)
+        env.hub.records[(ALICE, kind)] = again
+        request_id = env.hub.add_request(seal_request("claude.login", {"mode": "manual"}))
+        login = {"token": "t", "email": "team@example.com", "kind": "oauth_login"}
+        assert await cache.put(env.context, ALICE, kind, login, request_id) == 2
+        assert [row[2:] for row in await env.cache_rows()] == [(2, env.hub.records[(ALICE, kind)])]
 
     run(store_dsn, body)
 
@@ -382,5 +461,40 @@ def test_the_cache_never_goes_back_to_an_older_version(store_dsn: str) -> None:
             await cache._store(conn, ALICE, "github", 3, newer)
             await cache._store(conn, ALICE, "github", 2, older)  # a concurrent, slower fetch
         assert [row[2] for row in await env.cache_rows()] == [3]
+
+    run(store_dsn, body)
+
+
+@each_kind()
+@pytest.mark.parametrize("older", [False, True])
+def test_put_never_replaces_another_record_that_took_the_place_of_the_one_it_read(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, older: bool
+) -> None:
+    """The login was made for the record read first. The owner deletes it and stores another one before the write: the
+    hub refuses at the ID and the device does not ask again. A hub from before that comparison answers with the version
+    first; the device reads the slot again, finds another ID and writes nothing."""
+
+    async def body(env: Env) -> None:
+        request_id = env.hub.add_request(seal_request("claude.login", {}))
+        await env.add_ck()
+        slot = (ALICE, subscription_kind)
+        fields = {**body_of(subscription_kind), "email": "seat@example.com"}
+        env.hub.records[slot] = make_record(fields, kind=subscription_kind)
+        another = make_record({**fields, "name": "another"}, kind=subscription_kind)
+        read = cache.current_slot
+
+        async def replaced(*args: Any) -> Any:
+            found = await read(*args)
+            env.hub.records[slot] = another
+            return found
+
+        monkeypatch.setattr(cache, "current_slot", replaced)
+        if older:
+            env.hub.put_refusals.append((409, {"error": "version_conflict", "detail": {"expected": 1}}))
+        with pytest.raises(CredentialUnavailable) as refused:
+            await cache.put(env.context, ALICE, subscription_kind, fields, request_id)
+        assert (refused.value.reason, refused.value.code) == ("refused", cache.ANOTHER_RECORD)
+        assert env.hub.records[slot] == another
+        assert len([r for r in env.hub.requests if r.method == "PUT"]) == 1
 
     run(store_dsn, body)

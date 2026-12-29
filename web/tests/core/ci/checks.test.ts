@@ -203,6 +203,45 @@ describe('ciRuns', () => {
     ]);
   });
 
+  it('knows a run only while every event of it could be read and belongs to it', () => {
+    const known = (value: unknown, options: Parameters<typeof entry>[1] = {}) =>
+      ciRuns([entry(body()), entry(value, options)], [], WG, TASK).find((run) => run.run === RUN)!.known;
+    expect(known(body({ check: 'lint' }))).toBe(true);
+    // an event of another run, task or kind says nothing of this one
+    expect(known(body(), { ref: NEXT, status: 'unverifiable' })).toBe(true);
+    expect(known(null, { task: '0190f000-0000-7000-8000-000000000002' })).toBe(true);
+    // one that did not verify or cannot be opened, a body off the contract, one of another head
+    for (const status of ['unverifiable', 'locked', 'pending']) expect(known(body(), { status })).toBe(false);
+    expect(known({ ...body(), command: 'x' })).toBe(false);
+    expect(known(body({ sha: 'b'.repeat(40) }))).toBe(false);
+    // an event without a readable header names no run
+    const broken = { ...entry(body(), { status: 'unverifiable' }), event: { header: null } } as unknown as EventEntry;
+    const none = { ...entry(body(), { status: 'unverifiable' }), event: null } as unknown as EventEntry;
+    expect(ciRuns([entry(body()), broken, none], [], WG, TASK)[0]!.known).toBe(true);
+  });
+
+  it('takes an event that did not verify from the store too, and says while one is still being checked', () => {
+    const read = (...live: EventEntry[]) => {
+      const store = createStore();
+      putEvents(store, WG, live);
+      const { known, checking } = runsOf(store.getState())[0]!;
+      return { known, checking };
+    };
+    const failed = body({ check: 'lint', state: 'failed' });
+    expect(read(entry(body()))).toEqual({ known: true, checking: false });
+    expect(read(entry(body()), entry(failed, { status: 'unverifiable' }))).toEqual({ known: false, checking: false });
+    expect(read(entry(body()), entry(failed, { status: 'pending' }))).toEqual({ known: false, checking: true });
+    // one that will not be read decides, and another task says nothing of this run
+    const both = [entry(failed, { status: 'pending' }), entry(failed, { status: 'locked' })];
+    expect(read(entry(body()), ...both)).toEqual({ known: false, checking: false });
+    const other = { status: 'unverifiable', task: '0190f000-0000-7000-8000-000000000002' };
+    expect(read(entry(body()), entry(failed, other))).toEqual({ known: true, checking: false });
+    // an event the view holds stays read while the store checks it once more
+    const held = entry(body());
+    const again = { ...held, status: 'pending', header: null, body: null } as unknown as EventEntry;
+    expect(ciRuns([held], [again], WG, TASK)[0]).toMatchObject({ known: true, checking: false });
+  });
+
   it('names the newest run of the same head in every older one (a restarted controller)', () => {
     const store = createStore();
     const third = '0190f000-0000-7000-8000-00000000e003';
@@ -230,6 +269,7 @@ describe('ciRuns', () => {
     const [run] = runsOf(store.getState());
     expect(run!.checks.map((check) => check.check)).toEqual(names.slice(0, CHECKS_MAX));
     expect(run!.checks[0]!.state).toBe('passed');
+    expect(run!.known).toBe(false); // the check left out may have failed
   });
 
   it('never lets a run of another device replace one: both stay', () => {

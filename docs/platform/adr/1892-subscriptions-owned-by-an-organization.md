@@ -364,7 +364,7 @@ It holds for both agent programs and for every record of an owner alike, in ever
   An earlier version counts while its record was not removed since; the hub finds it in its kept rows by the signature (index `row_history_credential_sig`).
 - The hub decides this once per report: a dropped one ends no limit of the access either (`ItemContext.dropped`).
 - The readings of the model relay name the record whose token was sent as well, at most one per minute and login.
-- A device keeps nothing of a login for another one stored under the same ID after its removal, although both begin at version 1: a refusal, a need, a wait after a failed renewal, the account and the unknown address each belong to one signature (`agent_runner.quota.replaced`).
+- A device keeps nothing of a login for another one stored under the same ID after its removal, although both begin at version 1: a refusal, a need, a wait after a failed renewal, the account, the unknown address, the judgment of the address round and the failures to open each belong to one signature (`agent_runner.quota.replaced`, `need`, `addresses`, `unopened`).
   Only the wait the usage endpoint demanded stays, since it is about the device's requests.
 - A word that a device could not open a record (`unopened`) carries no copy, so its time decides: one from before the stored record was created is dropped.
 - Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.
@@ -451,7 +451,7 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
   Each pass of the job first ends the kept reports that count no more, also those an earlier hub kept, since a device tells only once that such a need ended.
   A report about a record whose ID was removed before changes nothing whatever its time, by the history row every removal leaves: a runner that does not read the record again before each report may judge its copy of the one before, also after a restart.
   A login that never completes under such an ID is therefore never removed by the platform; it stays listed as a record without a login until its owner logs it in or removes it.
-- A device that finds such a login in place of the record it judged reads its quota in the same round and reports no missing login for it.
+- A device that finds such a login in place of the record it judged reports no missing login for it and reads its quota once the address round judged it.
   A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s, since each try of a refused record leaves an audit row.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 

@@ -34,13 +34,14 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
   placement's calls stream opens (`agent_hub.workplace.stream.admitted`, one statement over the primary key), called
   directly after `report started` of each unlocked sequence.
 - `poll of an unoffered size, once placed` (`UNOFFERED`, a test of its own with the switch off again): an open ticket of
-  `UNOFFERED_CPUS` cores, which the caller's class does not offer and whose placement ended, judged under the placement
-  lock and again under `, placement lock held` (`agent_hub.capacity.later`); `starts._unoffered_placed` settles both.
+  `UNOFFERED_CPUS` cores, which the caller's class does not offer and whose placement ended, ended by the request itself
+  without a judgement (`later.left`), alone and again under `, placement lock held`; `starts._unoffered_placed` settles
+  both.
   The statement that finds the placement among the ended ones (`starts.PLACED_SQL`) is timed by itself in each request.
 
-The admission that places a work VM takes the placement lock and is left to the hub's worker while another placement
-holds it (`agent_hub.capacity.later`, measured in `test_work_start_lock_wait_timing.py`): here it is measured without a
-held lock.
+No request makes the admission that places a work VM: the hub's worker does after the answer, and the next poll tells
+the placement (`agent_hub.capacity.later`, V23). The figure of an admission is the slower one of these two requests
+(`told.Told`), without a held lock; under one it is measured in `test_work_start_lock_wait_timing.py`.
 
 The write log (`agent_hub.http.readlog`, a window of 300 s per key) writes one row for the first request of a key and
 counts the repeats in its window. The test keeps the windows open for its whole run, except under the held lock: there,
@@ -77,6 +78,7 @@ from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
+from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
@@ -199,6 +201,7 @@ def switches() -> Switches | None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("work_starts_left")
 def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
@@ -223,7 +226,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    source, target = fleet.client(scene.device), fleet.client(scene.other_device)
+    source, target = Told(fleet.client(scene.device), hub_time), fleet.client(scene.other_device)
     figures: dict[str, list[float]] = {}
     client: dict[str, list[float]] = {}
     answers: dict[str, list[str]] = {}
@@ -236,7 +239,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
         client.setdefault(name, []).append(time.perf_counter() - started)
         assert status == 200, (name, answer)
         assert answer["state"] in expected, (name, answer)
-        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        assert len(hub_time.seconds) == before + 1, "a measured call leaves exactly one figure"
         figures.setdefault(name, []).append(hub_time.seconds[-1])
         answers.setdefault(name, []).append(str(answer.get("placement_state") or answer["state"]))
         return answer
@@ -395,7 +398,7 @@ def _probes(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-@pytest.mark.usefixtures("work_start_tries")
+@pytest.mark.usefixtures("work_starts_left")
 def test_the_poll_of_an_unoffered_size_the_hub_once_placed_answers_within_100_ms_at_production_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:

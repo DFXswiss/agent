@@ -139,6 +139,11 @@ def test_a_review_record_outside_is_decided_against_the_row(ops: Ops) -> None:
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
     # another head than the row's stays refused (D3)
     assert told(ops.register(verdict(ops, session, **facts, head_sha=NEWER)).json()) == refused("stale_head")
+    # the hub's read of exactly this head found no changed file; one of another head says nothing of it
+    empty = "UPDATE hub.pull_record_pull SET facts = jsonb_build_object('no_change_yet', true, 'head_sha', %s::text)"
+    ops.desk.execute(empty, HEAD)
+    assert told(ops.register(verdict(ops, session, **facts)).json()) == refused("no_change_yet")
+    ops.desk.execute(empty, NEWER)
     # a session of another task: accepted without a record, the review stays a comment (D2)
     _other, stranger = ops.session()
     assert told(ops.register(verdict(ops, stranger, **facts)).json()) == stored_none("not_core")
