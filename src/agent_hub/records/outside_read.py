@@ -107,6 +107,7 @@ QUERY = (
     " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
     " pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable"
+    " changedFiles"
     " body"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
     f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
@@ -321,9 +322,11 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
 def _holds(pull: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
     """What GitHub says of the holds of the pull request (`agent_hub.automerge.holds`): `after_pulls`, the numbers of
     the earlier pull requests its text names, only while there is one, so the facts of every other pull request stay as
-    they were. Whether it waits for a person the hub keeps itself (`agent_hub.personwaits`)."""
+    they were; and `no_change_yet`, only where the head changes no file and GitHub has computed the merge state. Whether
+    it waits for a person the hub keeps itself (`agent_hub.personwaits`)."""
     after = holds.after_pulls(pull.get("body"), repo, number)
-    return {holds.AFTER_PULLS: after} if after else {}
+    empty = pull.get("changedFiles") == 0 and str(pull.get("mergeable")) in _MERGEABLE
+    return {**({holds.AFTER_PULLS: after} if after else {}), **({holds.NO_CHANGE_YET: True} if empty else {})}
 
 
 def _branch(name: object) -> str | None:

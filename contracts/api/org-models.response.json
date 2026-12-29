@@ -47,7 +47,8 @@
             "$ref": "../common.json#/$defs/model_id"
           },
           "label": {
-            "$ref": "../common.json#/$defs/label_text"
+            "$ref": "../common.json#/$defs/label_text",
+            "description": "the model's name from the model catalog, its id when the catalog does not name it"
           },
           "retires": {
             "anyOf": [
@@ -77,7 +78,7 @@
                 "type": "null"
               }
             ],
-            "description": "null for a model of a further program's family: the family's table names no output limit"
+            "description": "the output limit from the model catalog, null when the catalog names none"
           },
           "price_per_mtok": {
             "anyOf": [

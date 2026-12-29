@@ -22,7 +22,7 @@ one workgroup, 200 of them open, whose list and total never read the ended ones 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
 the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
 measured. The hub's own recording of every statement (`agent_hub.http.timing`) must hold the bound as well, and the test
-prints the figures the pull request names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
+prints the figures the pull request names. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests
 marked `timing`")."""
 
 from __future__ import annotations

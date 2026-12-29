@@ -9,10 +9,11 @@
 //   one of them may have followed the same head again (`replaced_by`). It reads their pages until it meets the run, at
 //   most `NEWER_PAGES`.
 //
-// The events go through the event reader into the store like streamed ones, and are taken from there right after: the
-// store is bounded and evicts its oldest events first, so a list that reads back keeps the ones of its rows itself. An
-// event that was evicted before it could be taken leaves a check unknown, so the read fails rather than say that a run
-// passed (`keepCiEvents` makes that rare).
+// The events go through the event reader into the store like streamed ones. The store is bounded and evicts its oldest
+// events first, also right when they come in, so a read takes each event from the reader as it is settled and a list
+// keeps the ones of its rows itself. An event the reader could not settle leaves a check unknown: the read fails rather
+// than say that a run passed. A run with more events than `RUN_PAGES` pages hold is not read to its end (`whole`), and
+// the page names no state of it.
 import { isUuid7 } from '../encoding/ids';
 import { ascending, isSeq, isStored, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
@@ -42,7 +43,12 @@ export const NEWER_RUNS = 20;
 export interface ListedRun {
   readonly run: string;
   readonly entries: readonly EventEntry[];
+  /** Every event of the run was read; false: it has more than are read at most. */
+  readonly whole: boolean;
 }
+
+/** The events of one run, with whether they are all of them (`ListedRun.whole`). */
+export type ReadRun = Pick<ListedRun, 'entries' | 'whole'>;
 
 export const listedRun = (row: ListedRun): string => row.run;
 
@@ -83,7 +89,7 @@ async function askRuns(
   return { runs: answer.runs, next, total: countedTotal(answer.total) };
 }
 
-/** Enters `events` into the store and takes them as the reader entered them (module comment). */
+/** Enters `events` into the store and takes them as the reader settled them (module comment). */
 async function take(
   context: TasksContext,
   org: string,
@@ -94,16 +100,18 @@ async function take(
   // an answer after a sign-out writes nothing into the next person's store
   if (context.store.generation !== generation) throw new HubError('unauthorized', 401);
   if (events.length === 0) return [];
-  await context.ingest(org, wg, ascending(events));
+  const settled = new Map<number, EventEntry>();
+  await context.ingest(org, wg, ascending(events), (entry) => settled.set(entry.scopeSeq, entry));
   const entries = context.store.getState().events[wg]?.entries;
   return events.map((event) => {
-    const entry = entries?.get(event.scope_seq);
+    // the store's entry first: a read that began later may have replaced the one settled here
+    const entry = entries?.get(event.scope_seq) ?? settled.get(event.scope_seq);
     if (entry === undefined) throw new HubError('unavailable', 200);
     return entry;
   });
 }
 
-/** The events of `run` below `before`, newest pages first. */
+/** The events of `run` below `from`, newest pages first, and whether they reach its first one. */
 async function readOlder(
   context: TasksContext,
   org: string,
@@ -112,7 +120,7 @@ async function readOlder(
   run: string,
   from: number | null,
   generation: number,
-): Promise<EventEntry[]> {
+): Promise<ReadRun> {
   const found: EventEntry[] = [];
   let before = from;
   for (let page = 0; page < RUN_PAGES && before !== null; page += 1) {
@@ -120,7 +128,7 @@ async function readOlder(
     found.push(...(await take(context, org, wg, read.events, generation)));
     before = read.nextBefore;
   }
-  return found;
+  return { entries: found, whole: before === null };
 }
 
 /** One page of the runs of `task`, newest first (module comment). */
@@ -136,7 +144,8 @@ export async function readCiRuns(
   const rows = await Promise.all(
     page.runs.map(async ({ run, events, events_next_before: older }): Promise<ListedRun> => {
       const newest = await take(context, org, wg, events, generation);
-      return { run, entries: [...newest, ...(await readOlder(context, org, wg, task, run, older, generation))] };
+      const rest = await readOlder(context, org, wg, task, run, older, generation);
+      return { run, entries: [...newest, ...rest.entries], whole: rest.whole };
     }),
   );
   return { rows, nextBefore: page.next, truncated: false, total: page.total };
@@ -158,19 +167,20 @@ async function readNewer(context: TasksContext, org: string, wg: string, task: s
   return found;
 }
 
-/** The events of the run `run` of `task`, and of the runs that may have replaced it (module comment). */
+/** The events of the run `run` of `task`, with whether they are all of its own, and of the runs that may have replaced
+ *  it (module comment). */
 export async function readCiRun(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
   run: string,
-): Promise<readonly EventEntry[]> {
+): Promise<ReadRun> {
   const [own, newer] = await Promise.all([
     readOlder(context, org, wg, task, run, NEWEST, context.store.generation),
     readNewer(context, org, wg, task, run),
   ]);
-  return [...own, ...newer];
+  return { entries: [...own.entries, ...newer], whole: own.whole };
 }
 
 /** Has the store keep the checks of `task` while a view shows them, until the returned function is called: other events

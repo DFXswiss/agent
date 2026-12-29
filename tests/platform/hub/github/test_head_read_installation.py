@@ -207,7 +207,8 @@ def _pass(context: Any, rule: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     the rule's task and the decision after the reads are the test's (they are tested with the central builds)."""
     seen: dict[str, Any] = {}
 
-    def decide(_connection: Any, _root: bytes, heads: Any, _now: Any, _online: int) -> Any:
+    def decide(_connection: Any, _root: bytes, heads: Any, _now: Any, _online: int, *, ordering: bool) -> Any:
+        assert ordering  # the switch `central_builds` is on
         seen.update(heads)
         return SimpleNamespace(told=set(), rows=0)
 

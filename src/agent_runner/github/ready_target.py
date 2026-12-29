@@ -138,6 +138,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "The line Merge order of the pull request's text names an earlier pull request that is still open, so it stays"
         " a draft; it is free once the earlier one is merged or closed, or the text no longer names it."
     ),
+    "no_change_yet": (
+        "The head of this pull request changes no file against its base, so there is nothing to review or to merge and"
+        " it stays a draft: push the change of the task, then have that head reviewed."
+    ),
     "summary_missing": (
         "The pull request text lacks the English or the German summary block, or breaks another rule its repository"
         " states for the text (CONTRIBUTING.md): correct it with github.update_pull_request, then ask again; it is no"

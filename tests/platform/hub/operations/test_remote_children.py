@@ -503,6 +503,9 @@ def test_the_routability_of_a_child_of_its_own_program_asks_for_that_program(ops
     _close(ops, other)
     ops.desk.offline(other)
     assert answers() == [True, True]
+    with ops.hub.pool.connection() as connection:  # and only one of the devices that open its access
+        for devices, could in ((frozenset({other.id}), True), (frozenset({ops.device.id}), False)):
+            assert placement.other_mover(connection, wg, parent, runtime=AGENT_CODEX, devices=devices) is could
 
 
 def _pinned(ops: Ops, task: str, monkeypatch: pytest.MonkeyPatch) -> None:

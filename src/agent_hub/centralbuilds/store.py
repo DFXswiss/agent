@@ -57,9 +57,13 @@ version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
 with its organization, workgroup and main session (`with_owners`), the kind of the rule (which fixed build command
 runs), the cores, the time limit, the size limit, the head and the placement, and `replace_refused` (the hub takes
-`refused` with the placement, `REPLACES`) - no repository, branch, path, image or tag. While the switch
-`central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`) both lists are empty and no build is read
-(`agent_hub.central.device_state.provide`); the executor still reads the rules.
+`refused` with the placement, `REPLACES`) - no repository, branch, path, image or tag.
+
+**The switch.** While the switch `central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`) the job reads no head, so
+no head becomes a build, and a pass leaves every waiting build `waiting` (`decide` without `ordering`): nothing new is
+ordered. A build that runs already (`loop.RUNNING`) is finished: its losses, retries and placements are decided, its
+orders stand in both desired states, its reports count and its image is published, as a newer head never cancels a
+running build either. Switched on again, the next pass judges the heads of then and starts the waiting builds.
 
 **Published images** (`published`): the newest `published` row of every external rule with the signed digest and the
 revision tag the executor reported (ADR-538 section 4c, amendment of #1632), which `GET /v1/platform/build-rules`
@@ -361,6 +365,14 @@ def views(connection: Connection) -> dict[str, RuleView]:
 def to_read(connection: Connection) -> list[RuleView]:
     """The rules in force, whose branch head the job reads."""
     return [view for view in views(connection).values() if not view.removed]
+
+
+def unfinished(connection: Connection, *, ordering: bool) -> bool:
+    """Whether a pass without a head has a build to decide (`jobs.run`): the newest build of a rule, removed ones
+    included, runs or - while the hub orders builds (`ordering`) - waits. One read of the rules and one probe of the
+    index `central_build_rule` per rule (`NEWEST`), whatever their history holds."""
+    states = loop.RUNNING | {loop.WAITING} if ordering else loop.RUNNING
+    return any(build.state in states for build in newest(connection, views(connection)).values())
 
 
 def lock(connection: Connection) -> bool:
@@ -739,24 +751,38 @@ def _losses(
 
 
 def decide(
-    connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
+    connection: Connection,
+    root_key: bytes,
+    heads: Mapping[str, Read],
+    now: datetime,
+    online_seconds: int,
+    *,
+    ordering: bool = True,
 ) -> Changes:
     """One pass of the loop over what the job read (module docstring). Its audit rows are kept and appended together
     last (`agent_hub.audit.chain.held`), so the pass takes the audit lock only at its end (module docstring,
     **Locks**). While another pass runs (a second hub process) it writes nothing and leaves the builds to that pass and
-    the job's next one: both decide from the same rows, so it never waits for it."""
+    the job's next one: both decide from the same rows, so it never waits for it. `ordering` false (the switch
+    `central_builds` off, whose job reads no head): the pass leaves every waiting build as it is and decides the running
+    ones as ever (module docstring, **The switch**)."""
     if not lock(connection):
         LOG.info("centralbuilds.loop pass left to the pass that runs")
         return Changes()
     with audit_kept(connection):
-        changes = _pass(connection, root_key, heads, now, online_seconds)
+        changes = _pass(connection, root_key, heads, now, online_seconds, ordering=ordering)
     if not changes.rows:
         recorder.unchanged()
     return changes
 
 
 def _pass(
-    connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
+    connection: Connection,
+    root_key: bytes,
+    heads: Mapping[str, Read],
+    now: datetime,
+    online_seconds: int,
+    *,
+    ordering: bool,
 ) -> Changes:
     rules = views(connection)
     found_builds = _newest(connection, rules)
@@ -766,7 +792,7 @@ def _pass(
         first=dict(builds),
         times={build.id: at for build, _seq, at in found_builds.values()},
     )
-    executors = serving(connection, root_key, now, online_seconds)
+    executors = serving(connection, root_key, now, online_seconds) if ordering else []  # only a waiting build asks
     _losses(connection, builds, root_key, now=now, online_seconds=online_seconds, changes=changes)
     lasts = last_reads(connection, (rule.id for rule in rules.values() if not rule.removed and rule.id in heads))
     for rule in sorted(rules.values(), key=lambda view: view.id):
@@ -781,7 +807,7 @@ def _pass(
         last = current if current is not None and current.state in loop.ENDED else None
         for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
             changes.put(builds, rule.id, row)  # a report that holds or changed the active build: the next pass judges
-    own = _advance(connection, rules, builds, executors, changes=changes)
+    own = _advance(connection, rules, builds, executors, changes=changes, ordering=ordering)
     for rule_id, build in sorted(builds.items()):
         again = loop.retry(build)
         if again is not None:  # step 5: the step reported `unreachable` is ordered again now, not at the report
@@ -810,10 +836,13 @@ def _advance(
     executors: list[UUID],
     *,
     changes: Changes,
+    ordering: bool,
 ) -> dict[str, RuleView | None]:
     """Step 3 of the module docstring and the ends before step 4: a waiting build to its executor, a build of a removed
     rule or of a task without owners ended - kept (`Changes.put`), without a lock. Answers the own rule version of every
-    placing and placed build, which the placements at the pass's end use (`_place`)."""
+    placing and placed build, which the placements at the pass's end use (`_place`). `ordering` false: no waiting build
+    is touched (module docstring, **The switch**)."""
+    decided = (loop.WAITING, loop.PLACING) if ordering else (loop.PLACING,)
     own = _versions_of(  # the build's own rule version, as its device order names it (`device_orders`), not the newest
         connection,
         rules,
@@ -831,7 +860,7 @@ def _advance(
             changes.put(builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER))
     for rule_id, build in sorted(builds.items()):
         view = rules.get(rule_id)
-        if build.state not in (loop.WAITING, loop.PLACING):
+        if build.state not in decided:
             continue
         if view is None or view.removed:
             changes.put(builds, rule_id, loop.ended(build, loop.SUPERSEDED, RULE_REMOVED))
@@ -996,14 +1025,12 @@ def _items_of(
     return found
 
 
-def executor_section(
-    connection: Connection, executor: UUID, *, ordering: bool = True
-) -> dict[str, list[dict[str, Any]]]:
+def executor_section(connection: Connection, executor: UUID) -> dict[str, list[dict[str, Any]]]:
     """`central.builds` and `central.build_rules` of the executor's desired state from one read of the rules (module
-    docstring, **Orders**); `ordering` false (the switch `central_builds` off): no build, and no read of one."""
+    docstring, **Orders**)."""
     rules = views(connection)
     return {
-        "builds": executor_orders(connection, executor, rules) if ordering else [],
+        "builds": executor_orders(connection, executor, rules),
         "build_rules": [dict(view.item) for view in sorted(rules.values(), key=lambda view: view.id)],
     }
 

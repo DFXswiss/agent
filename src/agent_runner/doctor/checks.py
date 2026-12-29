@@ -240,6 +240,7 @@ CREDENTIAL_TABLES = (
     "github_identity_cache",
     "github_minted",
     "subscription_cache",
+    "subscription_generation",
     "program_renewal",
     "subscription_renewal",
     "credential_renewal",

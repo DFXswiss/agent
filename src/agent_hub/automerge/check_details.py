@@ -9,12 +9,13 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
   well stays a check.
 - `time_limit`: GitHub's IDs of the check runs the time limit of their job stopped. GitHub concludes such a run like one
   a person cancelled; only its annotation says why (`agent_hub.coordinator.checks.time_limited`).
-- `ignores`: the rows of the list of test runs the pull request ignores and may not, as `[row, reason]`
-  (`agent_hub.automerge.ignores`, ADR-3374); only there when it ignores one longer than `develop` does. `light` beside
-  it is what the light checks alone say, without that verdict (`ignores.LIGHT_KEY`).
-- `notice` (`NOTICE`): the control check the hub judged itself and that did not pass, as `[[name, reason]]`
-  (`agent_hub.automerge.rules.database_notice`, ADR-3826); only there when it did not pass. `light` beside it is what
-  the light checks alone say, without that judgement.
+- `ignores` (`HELD`): what the hub judged itself and holds the head, as `[name, reason]`: the rows of the list of test
+  runs the pull request ignores and may not (`agent_hub.automerge.ignores`, ADR-3374; only there when it ignores one
+  longer than `develop` does), and, by a reason of `HUB_REASONS` (ADR-3826), the control check the hub judged and that
+  did not pass (`agent_hub.automerge.rules.database_notice`) and the aggregate status of the platform's light checks
+  that does not count (`agent_hub.automerge.hubfacts`, "Light checks the platform runs"). `light` beside it is what the
+  light checks alone say, without these verdicts (`ignores.LIGHT_KEY`). The tree of the merge conditions shows each
+  entry where it shows the rows (`agent_hub.mergepolicy.tree.Tree.ignores`), so its request computes nothing for them.
 
 It holds names and IDs of checks, which `hub.core_check` keeps as well, and names of rows of a list the hub keeps
 (E-67).
@@ -25,13 +26,36 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
-from agent_hub.automerge.rules import checks
+from agent_hub.automerge.rules import checks, database_notice
 
 KEY = "check_details"
-NOTICE = "notice"
-"""The key of the control check the hub judged and that did not pass (module docstring)."""
+HELD = "ignores"
+"""The key of what the hub judged itself and holds the head (module docstring; `agent_hub.automerge.ignores.KEY`)."""
+NOTICE_MISSING = database_notice.MISSING
+"""A control check the hub judged did not pass: the text lacks the line it asks for."""
+AGGREGATE_FOREIGN = "aggregate_foreign"
+"""The aggregate status of the light checks stands on the head, but none of the CI controller's account."""
+AGGREGATE_EARLIER = "aggregate_earlier"
+"""The CI controller's newest aggregate status of the head judged another definition of the checks than the base's
+current one (or names none): the controller checks the head again under the current one."""
+AGGREGATE_UNREAD = "aggregate_unread"
+"""The account of the CI controller, the base's definition of the checks or the statuses of the head did not read."""
+HUB_REASONS = frozenset({NOTICE_MISSING, AGGREGATE_FOREIGN, AGGREGATE_EARLIER, AGGREGATE_UNREAD})
+"""The reasons of `HELD` that are no row of the list of test runs (module docstring)."""
 HELPERS = 100
 """The most names of helper jobs one head keeps."""
+
+
+def hold(details: dict[str, Any], name: str, reason: str) -> None:
+    """Keep under `HELD` that the hub holds the head for `name` with one of `HUB_REASONS`."""
+    details.setdefault(HELD, []).append([name, reason])
+
+
+def held(details: object, reason: str) -> bool:
+    """Whether `details` (a kept value of `KEY`) hold the head for `reason`."""
+    found = details.get(HELD) if isinstance(details, Mapping) else None
+    pairs = found if isinstance(found, list) else ()
+    return any(isinstance(one, list) and len(one) == 2 and one[1] == reason for one in pairs)
 
 
 def not_started(

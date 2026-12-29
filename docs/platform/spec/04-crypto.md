@@ -497,7 +497,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `ci.check` (`task`, `session` set; `ref` = the run, one pull request head as the CI controller follows it; ADR-691)
   - Scope: wg
   - Author: device
-  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device (or ran there until the hub moved it) or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`)
+  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`).
+    A session the hub moved off the author device still counts as running there (`LATE_KINDS`).
 
 ### 4.4 Credential record **(new)**
 
@@ -528,7 +529,8 @@ The rotation of `CK` (§5.10) seals them again like every primary record.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
-the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
+the user's local Claude Code login by the agent tool, ADR-056; also `oauth_login` and the further fields of its
+contract, for the primary record like every other one, ADR-1882 as amended on 2026-12-29), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
@@ -558,7 +560,14 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+The web client signs a new version of a subscription record at the later of its own time and the verified `ts` of the version it replaces, and a new record and every record of another kind at its own time.
 Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
+For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
+From then on it refuses every version of the ID signed before that one, however high its number, also after a restart.
+A former version signed by a clock that was ahead can still take the place of a newer login when the hub serves it, and a device that holds nothing of the record takes what the hub serves first.
+The device forgets the start once, for 90 days, neither of its caches held the record and the hub served no former version of it; from then on it is a device that holds nothing of the record.
+Where the hub hides from the device that a record was stored again, the device keeps the former login.
+In each case it is a record a permitted author of the owner signed.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the
@@ -2376,7 +2385,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078);
   for a GitHub App company record its public `app {app_id, slug}` (hub table `github_app`, ADR-681 – the App's public page is `github.com/apps/<slug>`; never the private key, a token or a person's login)
   - Purpose: lifecycle, identity choice, naming the kind and slug of a company account
-- Data: The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note
+- Data: The number of a user's subscriptions per provider and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note
   - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only an ID: a person's through an organization both are active members of, ADR-754, the organization's for one it owns, ADR-1892)
 - Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
   - Purpose: returning each row's address with the row and telling the writers where one is due
@@ -2457,10 +2466,13 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
 - Data: The run a session's `github.rerun` names (ADR-3800, `rerun_target` of the registration), of any repository: the repository, the run's ID, the event, the branch and the workflow file, and whether the run is of a pull request of the task or of a fork; the hub decides on them and stores none of them
   - Purpose: deciding whether the session may re-run the run (check H4d)
+- Data: The release branches of an organization (ADR-3800, amendment of 2026-12-29, `hub.org_release_branches`): at most 10 names of branches, no repository, with the admin who set them and when; the audit row `org.release_branches` names them before and after
+  - Purpose: deciding whether a session may re-run a run (check H4d)
 - Data: An admin's re-run in a repository outside the list the hub coordinates (ADR-3800, `hub.workflow_run_outside`): the repository, the run's ID and attempt, its branch, workflow file and commit as far as the hub's mirror holds them, whether only the failed jobs run again,
   who asked with which agent, the key that marks a repetition (`idempotency_key`, chosen by the caller), the state with its reason and the times
   - Purpose: judging the request, telling a repetition from a new request, sending it to GitHub once, showing its state to the user who asked and to the organization's admins
-- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, the allowed merge methods, and when it was asked and read; never a title, a text or a file name
+- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge,
+  the author's account number, the role of the person's account, the allowed merge methods and those a rule excludes, and when it was asked and read; never a title, a text or a file name
   - Purpose: judging that person's act there; shown to that person alone
 - Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
   - Purpose: the person confirms exactly this act; the envelope is never answered

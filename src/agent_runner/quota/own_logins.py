@@ -1,6 +1,7 @@
 """The platform's own logins of the subscriptions one poller attends (05-runner.md section 10.6a, `login.unattended`),
-alike for both agent programs: `further.FurtherPoller` (the first program's further subscriptions) and
-`program_renewal.ProgramRenewer` (every record of the second program) take this class.
+alike for both agent programs: `subscription.SubscriptionPoller` (the first program's primary records),
+`further.FurtherPoller` (its further ones) and `program_renewal.ProgramRenewer` (every record of the second program)
+take this class.
 
 - `can_sign_in`: the platform holds a mailbox to sign the record in with (read once per version and `POLL_S`);
 - `start`: a login in the background, one per record at a time, and none before `RETRY_S` of the blocker of the last
@@ -27,7 +28,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.quota import refusals
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.reader import POLL_S
 
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
@@ -157,10 +158,17 @@ class OwnLogins:
         self.broken.pop(item.id, None)
         return True
 
-    async def login_refused(self, item: subscriptions.Subscription, now: float) -> None:
+    async def login_refused(self, item: subscriptions.Subscription, now: float, renewed: int | None) -> None:
         """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
-        the next one waits for its time (`RETRY_S`) instead of starting with every refusal."""
-        if self.relogged.pop(item.id, None) is None:
+        the next one waits for its time (`RETRY_S`) instead of starting with every refusal. An own login is stored as
+        the version after the one it started for (`unattended._store`), and the renewal after its first `401` as the
+        next one, which is `renewed` (`refusals.Known.renewed`, read before the refusal settled). Any later version
+        counts as another login, whose refusal is no failure of the own one, also when it was stored before the outcome
+        of that one was taken (`ended`). That includes the owner's edit of the record (name, note, use) right after the
+        own login: the refusal is then not counted as that login's failure, so the next own login may start without the
+        wait."""
+        started = self.relogged.pop(item.id, None)
+        if started is None or item.version > started + (2 if renewed == item.version else 1):
             return
         blocker, retry_at = unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED]
         self.failed[item.id] = (item.version, blocker, retry_at)

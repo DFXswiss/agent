@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.release_branches.json",
+  "title": "audit detail org.release_branches",
+  "description": "detail of audit rows with action org.release_branches: an admin changed the organization's release branches (target the organization; ADR-3800, amendment of 2026-12-29); before and after are the names joined by commas, empty for an empty list, before null when the organization had no setting. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "before": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$",
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "after": {
+      "type": "string",
+      "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$",
+      "maxLength": 256
+    }
+  },
+  "required": [
+    "before",
+    "after"
+  ],
+  "additionalProperties": false
+}

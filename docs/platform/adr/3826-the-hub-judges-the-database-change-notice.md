@@ -56,3 +56,121 @@ It amends the facts of auto-merge of [ADR-1316](1316-hub-work-runs-only-on-the-h
 - A finished head of the private API repository with `agent/ci` passed and no migration, or a migration with the line in its text, has `checks` `success`, and the hub's decision orders its merge.
 - An edit of the pull request text changes GitHub's `updated_at` of the pull request, which moves `hub.core_pull.changed_at`, so the kept facts are stale and built again with the new text.
 - When the private API repository changes its rule, this copy changes in the same way; its test holds the cases of the repository's test.
+
+## Amendment of 2026-12-28: a merge rule, the controller's own aggregate and nothing in the request
+
+On the findings of Review 2 of its pull request.
+Points 2, 3, 4 and 5 of the decision change as follows and point 6 is new; the rest stands.
+
+1. **Where it applies is a merge rule (replaces point 2).**
+   Whether the hub judges the notice is the field `database_notice` of the organization's merge rule per repository and base (`hub.core_merge_rule`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)), no constant of the code.
+   It is a policy setting, no feature switch: false without a row, kept by a save that does not name it, refused for `main`, audited in `org.merge_rule` with the values before and after, and set on the page "When the hub merges" and with `agent-platform repo merge-rule set --database-notice on|off`.
+   The build reads the bases of the repository once when it is taken (`mergerules.noticing`); a pull request into another base of a repository with such a rule passes, as the workflow passes it.
+   The facts, the light-check rule of the gate and the coordinator read that one selection: the build judges from it, the gate gets the workflow path only with it, and the coordinator's job names the step of the line only when the kept facts hold a failed judgement (`Facts.notice`, `Order.notice`), never by the name of a repository.
+   The migration `20261228201500_merge_rule_database_notice` seeds `develop` of the private API repository, so the judgement holds from the first start.
+   It names that repository because the database holds nothing it could be derived from: the trusted file that requires the workflow lives in the repository and is read per head, kept facts name the check only for a pull request built recently, and the companion change of that repository takes the workflow out of its trusted file after the rollout.
+   The judgement is right in both states of that file: while it still requires the workflow with exactly that one check, the judgement stands in for the missing run; once the workflow is taken out, nothing waits for a run and the judgement alone holds a migration without the line.
+2. **The stand-in only for exactly the implemented check (amends point 4).**
+   The judgement lifts the workflow and stands in for its run only where the lifecycle names exactly the one check the judgement implements for that workflow (`database_notice.stands_for`); a workflow that requires more, or names its checks otherwise, stays required with its run, in the facts, the lifecycle and `gate.light_passes` alike.
+3. **The aggregate counts only from the CI controller (amends point 5).**
+   Of the statuses `agent/ci` of the head only the newest one of the CI controller's account counts (the account of the platform's GitHub App, `light.controller`), and only when its description carries the digest of the base's current `.agent/ci.json` (`gate.version_in`, `gate.version_of`, as the controller stamps it).
+   A status of another account, one of an earlier definition and a list, definition or account that does not read count none: the head stays held and the tree names why (`aggregate_foreign`, `aggregate_earlier`, `aggregate_unread`).
+   A finished head is not held for ever: when the base's definition changes, the controller ends the head's checks with `new_definition` and attributes the head anew on its next poll (`agent_runner.ci.controller._followed`), so a new aggregate under the new digest follows without anybody starting it.
+   The build judges one consistent state, and a build whose evidence does not agree is neither counted nor remembered:
+   - the definition is read at the base's SHA that the build's own answer of the pull request names (`hubfacts._definition`), never by the base's name, whose answer the builds of a pass share for up to 30 seconds;
+   - GitHub's list of the head's statuses is read newest first, page by page and only until the controller's newest status of the context is found, within ten pages (`hubfacts._newest_own`); GitHub documents that order, and the build checks it: every ID falls below the one before, across pages too, else nothing counts;
+   - that check alone does not prove that no status is left out: each page is asked only after the one before it was answered, so a status posted in between shows an item twice and breaks the order; no page after the first is asked ahead (`hubfacts._ahead`, `learn` keeps none for `warm`), as one answered early could miss the item a newer status pushed down;
+   - the newest status of the context in that list must be the one the head's combined status shows, or the hub's mirror in its place, by GitHub's ID and state (`hubfacts._agrees`); where they disagree the head counts no better than the worst of them, is held as unread, and the build notes the fault `disagreed`, so it is not remembered and is built again at the waits of a passing failure;
+   - an aggregate that did not read (the controller's account, the definition, the list or its order) notes the fault `aggregate_unread` (`hubfacts.UNREAD`) likewise, so the head is not held by a remembered build after the cause is gone, and a lasting cause costs only the waits of `told.AGAIN_S` (0, 4, 15 and 60 seconds), no loop of builds.
+4. **Nothing is computed in the request (amends point 3).**
+   The failed judgement and the reasons of the aggregate stand in the kept facts where the refused rows of the list of test runs stand (`check_details.HELD`), so the merge conditions read them as they read those rows; `GET …/merge-conditions` and the tree are as before this decision but for the four words of the tree.
+   The link of each held entry is chosen by the fixed map `tree.HELD_LINKS` from its stored word alone: `notice_missing` to the pull request, whose text is repaired, every `aggregate_*` to its checks, and a row of the list of test runs to its files as before; a lookup, nothing counted or judged in the request.
+   A failed judgement keeps the triage's runs to start again and whether a check still runs.
+5. **The last read decides (new).**
+   The build raises `Moved` when its last read of the pull request shows another head, text, base or number of changed files than it began with, so no kept judgement stands on a text that changed during the build; the next build reads the new state, and an edit delivered during a build whose answer the deliveries proved makes the facts due again.
+   A build that judged the notice or the aggregate asks GitHub for that last read whatever the deliveries prove (`hubfacts._last_read`): the deliveries prove that the pull request is open at the same head, not its text or the SHA of its base.
+   Such a build also compares GitHub's figures of the files, and where the base moved during the build it reads the definition at the new SHA: a different definition raises `Moved`, the same one keeps the build, so a busy `develop` starves no build (`hubfacts._definition_moved`).
+   A build of any other repository asks nothing more than before.
+6. **Every stored rule counts (new).**
+   An admin's save leaves an organization at most 100 rules, but a migration that seeds a rule adds it whatever was stored, so an organization at the bound holds more.
+   The readers of one repository's rules that a build enforces (`mergerules.gated`, `repairing`, `noticing`) take no bound; every read of all rules is bounded by `mergerules.STORED_MAX`, the 100 and the at most 10 rules the migrations seed, which a test counts from the migrations.
+
+## Amendment of 2026-12-29: unproven evidence, a moved merge base and kept facts of an earlier judgement
+
+On the findings of Review 2 of #3884.
+Points 3 and 5 of the amendment of 2026-12-28 change as follows, and point 7 is new; the rest stands.
+
+1. **An entry whose creator does not read is unproven (amends point 3).**
+   In GitHub's list of the head's statuses, an entry of the context `agent/ci` above the CI controller's newest one whose creator does not read (no `creator`, no login, or a login that is no text) may be the controller's own newer failure.
+   It is no longer passed over: the list answers nothing (`hubfacts._newest_own`), the head is held as `aggregate_unread` and the build notes that fault, so it is neither counted nor remembered.
+   An entry that reads as another account's is passed over and never counts, as before.
+2. **A moved base proves the judged files (amends point 5).**
+   GitHub lists the files of a pull request since the merge base of its base and its head.
+   A base that moves during a build can bring another merge base, with an ordinary file swapped for a migration while the number of files, the added and deleted lines and the definition of the checks stay the same.
+   A build whose base the notice's rule selects therefore compares, where its last read names another base SHA than its first, the new base's SHA with the head (`GET …/compare/{base}...{head}`) and raises `Moved` unless that comparison names exactly the files it judged, by name, old name and state (`hubfacts._files_moved`).
+   A comparison that does not read, names another number of files or cannot name them all on its one page (more than 300 files) moves the build as well; the next build reads the new list.
+   The comparison of two SHAs is kept for good (`SETTLED`), so it costs one request per new base and head, and only such a build asks it: a base that did not move, a cut list (judged as the worst case already) and every other build read nothing more.
+3. **Kept facts carry the version of the judged evidence (new, point 7).**
+   Facts that a hub before the current judgement kept as green may say green where the current build holds the head.
+   Every build that judges the aggregate or the notice keeps the version of that judgement (`hubfacts.EVIDENCE_CHECK`, `EVIDENCE_VERSION`), following the precedent of the state of the rows of the heavy runs ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+   No decision takes facts of another version, nor facts without one of a repository whose light checks the platform runs (`hubfacts.fresh`, `decidable`, `evidenced`).
+   Every deciding reader therefore names the pull request's repository: `kept_many`, the merge executor and its assessment, the constraints, the hub's own path for pull requests without a link, the coordinator, and the assessor of Ready and the pull request flow (`agent_hub.prflow.facts`).
+   `due` builds such facts at once, ranked like aged ones (`hubfacts._UNNAMED`), so after a deployment that changes the version the facts of the hub before it are rebuilt in the first passes instead of standing until they age.
+   The version is no part of the facts key, so no attempt is ordered again for it alone.
+   A change of what the judgement accepts takes a new version.
+
+## Second amendment of 2026-12-29: forms of a login and of a file entry, and the repositories of the notice
+
+On the findings of Review 2 of #4212.
+Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
+
+1. **A login no account can have is no login (amends point 1).**
+   A creator login that is only whitespace, holds a space or another sign or letter, or is longer than 39 characters can be no GitHub account (`agent_hub.automerge.rules.reviews.LOGIN_RE`, the form the hub reads logins by elsewhere).
+   Such an entry above the controller's newest status reads as an unidentified creator: the list answers nothing and the head is held as `aggregate_unread`.
+   A login of that form, a bot's `name[bot]` included, still reads as another account's; a hyphen at its start or end is kept as such, since the hub does not know every login GitHub allowed in the past.
+2. **An entry out of form proves no file (amends point 2).**
+   A file entry that is no object, has no name or state as a text that is not empty, or has an old name of another kind proves nothing (`hubfacts._formed`).
+   One in the comparison of the moved base, or in the judged list, moves the build, also where both sides name the same one.
+   A build whose own list has such an entry judges the notice as for a cut list and compares nothing at its last read (`_judged_files`), as for a list that does not read, so the same answer never moves the build again and again.
+3. **A repository the notice selects owes the mark (amends point 3).**
+   Every build of a repository a rule with `database_notice` selects judges the notice and keeps the mark, so facts without it there are of a hub before the mark or of a build before the rule.
+   Each deciding statement adds the rule as it is now to the facts it reads (`mergerules.NOTICE_OWED`, through `holds.FACTS` or `mergerules.with_notice`): the few rules of the notice and their repositories, read once per statement and probed for each row, in the statement it already runs.
+   `hubfacts.evidenced` refuses facts without the mark there as for the platform's repositories, and `due` makes them due at once (`hubfacts._OWED` with `mergerules.NOTICED`, the rules read once per statement).
+   Facts of every other repository stay as they are, and the fact is no part of the facts key.
+   The merge outside the core repositories asks `evidenced` as well (`records.outside_merge.facts_of`); such a repository takes no rule of the notice, so it refuses only another version.
+   The view of the merge conditions now carries what `fresh` reads of the facts (the state of the rows, the mark and the notice); without them it never held kept facts fresh.
+4. **A new version.**
+   The judgement accepts less than before, so the version is new (`login-form-formed-files` after `unidentified-creator-moved-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
+
+## Third amendment of 2026-12-29: the states of a changed file, and the view of the conditions
+
+On the findings of Review 2 of #4245, Reviews 1 and 2 of #4264 and Review 1 of #4277.
+Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
+
+1. **A file proves itself only in a form GitHub sends (amends point 2).**
+   GitHub's diff entry names one of seven states (`added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`) and an old name (`previous_filename`) for a renamed or copied file only.
+   An entry proves its file only as such: a name that is a text and not empty, a documented state, and an old name as such a text exactly where the state is `renamed` or `copied` (`hubfacts._formed`, `MOVED_STATES`, `PLACED_STATES`).
+   A renamed or copied file without its old name (absent, null, empty or of another kind) may hide a migration renamed away, since the notice reads the old name too; before, a missing key read as an old name and both sides of the comparison proved the files.
+   An old name on another state, and an unknown state, say what GitHub does not and prove nothing either; the hub keeps a key of a file only where GitHub sent it, so a form GitHub sends is never held.
+   A list that names a path twice proves no file, since GitHub lists each path once (`_formed_files`); a new file at the old path of a renamed one is two paths and proves its files.
+   The one exception is a type change (a regular file to a symbolic link or back): git splits it into a removal and an addition of the same path, and GitHub lists both entries while `changed_files` counts the path once (`TYPE_CHANGED`).
+   GitHub's documentation does not state this; it is observed on 2026-12-29 by GitHub's public API.
+   pingdotgg/t3code#7171 has `changed_files` 1 with two entries, `removed` and `added` of one path, in its file list and in the comparison of its base and head.
+   yotamleo-org/Himmel#3867 has `changed_files` 52 with 55 entries for 52 paths in both.
+   In both, the added and deleted lines of the entries add up to the pull request's figures.
+   A type change combined with a rename, such as a symbolic link replaced by the content of a deleted file, comes as the removal of the path and a rename (or copy) onto it (`_remade`).
+   So a path may stand twice exactly when one entry is `removed` and the other `added`, `renamed` or `copied` to it; every other repetition (the same state twice, three entries, a pair with another state) stays out of form.
+   The hub facts count the observed pair of `removed` and `added` as one file (`_file_count`) in three places that set a list against `changed_files`: the read of `GET /pulls/{n}/files` (`changed_files`), the comparison that stands in for it (`_file_facts`), and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
+   How GitHub counts a removal with a rename or copy onto the same path is not observed: the read of the list counts it as two, so neither answer makes a complete list look cut, and the comparison of a moved base accepts one or two for it (`_remade_count`), so a count that differs only there does not move the build.
+   Not covered: `rules/pull_text.markdown_only` still compares the plain length, since it must give the device's answer for the same input (`test_text_parity`); there a type change makes the list look one entry longer, which holds no pull request.
+   The notice judges both entries, so a type change of a migration needs the line.
+   A renamed or copied entry whose old name is its own name says what no rename or copy is and is out of form (`_formed`).
+   The entries of a list are not judged against each other: git's detection of renames and copies lists a file split in two as two renames from one path, files swapped as crossing renames, a chain of renames, a new file or a symbolic link at the old path of a renamed one, and a copy of a file that is changed as well.
+   Both sides are compared entry by entry and the notice reads every name, so no rule between entries adds safety.
+   A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
+2. **The view reads the facts as the enforcement does (amends point 3).**
+   The view of the merge conditions takes each key of the kept facts it reads (`merging.conditions.VIEWED`) exactly as the facts have it: absent where they lack it, a JSON null as null.
+   The enforcement reads a key with null as present, so dropped nulls showed constraints as held that the enforcement refuses.
+3. **A new version (amends point 4).**
+   The judgement accepts less than before, so the version is new (`login-form-file-states` after `login-form-formed-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
+   The type change of point 1 takes one more (`login-form-type-changes`): a list one file short behind the second entry of a type change was read before and is cut now, so the judgement accepts less there as well.

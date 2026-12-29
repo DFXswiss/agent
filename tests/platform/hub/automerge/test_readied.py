@@ -588,10 +588,10 @@ def before_the_last_look(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], 
     """Something `happens` in the next build right before it looks whether the head moved (`AppRead.fresh`)."""
     plain, once = hubfacts.AppRead.fresh, [happens]
 
-    async def fresh(read: hubfacts.AppRead, path: str, params: Any = None) -> Any:
+    async def fresh(read: hubfacts.AppRead, path: str, params: Any = None, *, whole: bool = False) -> Any:
         if once:
             once.pop()()
-        return await plain(read, path, params)
+        return await plain(read, path, params, whole=whole)
 
     monkeypatch.setattr(hubfacts.AppRead, "fresh", fresh)
 

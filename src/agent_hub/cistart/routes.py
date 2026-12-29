@@ -122,6 +122,7 @@ def _create(context: HubContext, principal: Principal, wg: UUID, body: StartRequ
                     number=body.number,
                     head_sha=body.head_sha,
                     checks=body.checks,
+                    rerun=body.rerun,
                     now=now,
                     session=session_agent(connection, principal),
                     records=context.config.features.enabled(RECORDS_DECIDE),

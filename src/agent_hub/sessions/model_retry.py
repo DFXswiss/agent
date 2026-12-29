@@ -27,16 +27,21 @@ by itself; nobody repeats the instruction.
   after a growing back-off, at most `MAX_RETRIES` times per write. A write that leaves nothing marks an open row of the
   owner done.
 - `after_org_credential(connection, org, kind, now, effects)` runs in the transaction that stores a login of an
-  organization's own subscription: the hosted orchestrators of its members run on those (`model_kinds.pooled`), so it
-  marks every active member who has one that failed for want of an access and creates no attempt itself; the worker
-  continues them right after the answer as the rest of a member's own write. The mark names the kind as the
-  organization's (`ORG_KIND`), so the login continues no other task of the member.
+  organization's own subscription, or a use or a transfer that releases it further: the hosted orchestrators of its
+  members run on those (`model_kinds.pooled`), so it marks every active member who has one that failed for want of an
+  access and creates no attempt itself; the worker continues them right after the answer as the rest of a member's own
+  write. The mark names the kind as the organization's (`ORG_KIND`), so the login continues no other task of the
+  member.
+- `after_own_record(connection, owner, kind, now, effects)` runs in the transaction that stores a login in a person's
+  own record by its ID, or a use or a transfer that releases it further: it marks the owner while one of the owner's
+  tasks failed for want of an access and creates no attempt itself; the worker continues those the record serves by
+  its use (`model_kinds.released`).
 - `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
   lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a
-  credential write that left tasks writes a mark: a key rotation, a device's renewal of a stored login, an org-owned
-  subscription moving to a user or the re-seal of an org's key moves the credential's `updated_at` but writes none, so
-  none of them continues a task that already waits.
+  credential write that left tasks writes a mark: a key rotation, a device's renewal of a stored login, a transfer
+  after which a subscription serves nobody new or the re-seal of an org's key moves the credential's `updated_at` but
+  writes none, so none of them continues a task that already waits.
 - The worker and the job mark a row done once no task remains after its cursor, no task it remembers as raised waits
   for a retry and no write came during their pass (`writes`); the row is never deleted (KONZEPT E-66).
 - All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
@@ -212,6 +217,17 @@ ORG_MARK_SQL = (
 """The marks of a login of the organization's own subscription, each as `MARK_SQL`: one for every active member with a
 hosted orchestrator that failed for want of an access, in the order of the members, so two writes take the rows alike.
 It reads a member's failed tasks alone (`task_access_failed`)."""
+OWN_MARK_SQL = (
+    "INSERT INTO hub.model_retry_due (owner_id, written_at, kinds)"
+    " SELECT %(owner)s::uuid, %(now)s::timestamptz, pg_catalog.jsonb_build_object(%(kind)s::text, %(now)s::timestamptz)"
+    " WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.owner_id = %(owner)s::uuid AND"
+    + _TASK_WITHOUT_ACCESS
+    + ")"
+    + _MARKS
+    + " RETURNING owner_id"
+)
+"""The mark of a login in a person's record by its ID (`after_own_record`), as `MARK_SQL`: none while no task of the
+owner failed for want of an access (`task_access_failed`)."""
 DONE_SQL = f"UPDATE hub.model_retry_due SET done_at = %s, kinds = {_CLOSED} WHERE owner_id = %s AND done_at IS NULL"
 """A credential write that left nothing continued every task an open mark of its owner named; its kinds go
 (`_CLOSED`)."""
@@ -384,6 +400,19 @@ def after_org_credential(connection: Connection, org: UUID, kind: str, now: date
         effects.signal(RETRY_SIGNAL, owner_id=owner)
 
 
+def after_own_record(connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects) -> None:
+    """Continue the owner's tasks that wait for an access, after a login of the owner's own subscription of `kind` was
+    stored in a record by its ID, by a client or a device, which serves whom its use names: mark the owner in this
+    transaction (`OWN_MARK_SQL`, one statement however many tasks wait) and leave the attempts to the scheduler's
+    worker right after the answer (`continue_later`), which judges for each task whether the record serves it
+    (`_served`: one released to nobody starts nothing). The audit row was appended before, as for
+    `after_org_credential`."""
+    if kind not in SUBSCRIPTION_KINDS:
+        return
+    if connection.execute(OWN_MARK_SQL, {"owner": owner, "kind": kind, "now": now}).fetchone() is not None:
+        effects.signal(RETRY_SIGNAL, owner_id=owner)
+
+
 def _attempt(
     context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection, TaskRow], bool]
 ) -> int | None:
@@ -541,8 +570,9 @@ def catch_up(context: Any) -> int:
     of `continue_later`), and runs one pass of each owner as the worker does
     (`continue_later`: at most `RETRY_BATCH` tasks from the mark's cursor; while more remain it queues the owner on the
     worker, and the job's next run continues it as well). Nothing else starts an attempt here: a credential whose
-    `updated_at` moved without a write that left tasks (a key rotation, an org-owned subscription moving to a user, the
-    re-seal of an org's key) wrote no mark. Run by the job `scheduler.reschedule` every 15 s. The number created."""
+    `updated_at` moved without a write that left tasks (a key rotation, a transfer after which a subscription serves
+    nobody new, the re-seal of an org's key) wrote no mark. Run by the job `scheduler.reschedule` every 15 s. The
+    number created."""
     with transaction(context.pool) as connection:
         found = connection.execute(CATCH_UP_SQL, (_Cursor.last, CATCH_UP_BATCH)).fetchall()
     _Cursor.last = UUID(str(found[-1][0])) if len(found) == CATCH_UP_BATCH else _FIRST

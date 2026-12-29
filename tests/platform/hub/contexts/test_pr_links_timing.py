@@ -7,7 +7,7 @@ The bound holds for every single request of `WARMUP` and `RUNS` reads, each read
 `LIMIT`), in one round without a repetition, by the hub's own clock and not rounded (ADR-1191 section 2: the time in the
 hub counts, the client's does not; `agent_hub.http.timing`). The seed is the test's own bulk SQL, written by the
 fixture `opened` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`). Marked
-`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

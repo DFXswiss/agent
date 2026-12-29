@@ -88,9 +88,10 @@ def test_the_catalog_names_the_real_models() -> None:
     assert a38_models.provider_of("other-model") is None
     assert a38_models.expected("other-model") is None
     assert a38_models.expected("claude-unknown-9") is None
-    # the second program's models stand in the catalog with their prices only: what a record may name is unchanged
+    # the models of every provider have their label in the catalog: a record names the one its session ran with
     assert real("gpt-6.3-astra") == {"provider": "OpenAI", "model": "GPT-6.3 Astra", "model_number": "gpt-6.3-astra"}
-    assert a38_models.expected("gpt-5.2-codex") is None
+    codex = {"provider": "OpenAI", "model": "GPT-5.2-Codex", "model_number": "gpt-5.2-codex"}
+    assert real("gpt-5.2-codex") == codex
 
 
 @pytest.mark.parametrize(

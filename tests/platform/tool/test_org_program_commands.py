@@ -76,6 +76,7 @@ class Routes:
         self.refusal: PlatformError | None = None
         self.removed_kind: str | None = PROGRAM
         self.hidden = False
+        self.knows_signature = True  # False: a hub before `expected_sig`
         self.meanwhile: Callable[[], object] | None = None  # runs once before the next write (another writer)
         self.unlisted: set[str] = set()  # in the sealed records, not in the list: no outcome of a measurement yet
         self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
@@ -127,7 +128,8 @@ class Routes:
 
     def _put(self, held: dict[str, Json], rid: str, body: Json) -> Json:
         # a field an older hub does not know: it points at the body
-        if self.hub.older and body.keys() & {"compared", "expected_sig"}:
+        names = {*(["compared"] if self.hub.older else []), *([] if self.knows_signature else ["expected_sig"])}
+        if body.keys() & names:
             unknown = PlatformError("hub_refused", hub_error="request_invalid")
             unknown.detail = {"pointers": [""]}
             raise unknown
@@ -262,6 +264,18 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     assert list(routes.hub.program) == [other]
     # a repeat is no failure; nobody knows any more whose login it was, so no provider's page is named
     assert _run(found, "remove", "--id", rid) == {"subscription_id": rid, "status": "removed"}
+
+
+@BOTH_KINDS
+def test_a_hub_that_does_not_compare_the_signature_changes_no_record(routes: Routes, kind: str) -> None:
+    """A record removed and created again under its ID has the same version: without the signature a change could
+    replace the login of another account, so nothing is sent without it."""
+    rid = routes.hold(_of(kind, "seat@example.com"), kind=kind)
+    before = routes._held(rid)[rid]
+    routes.knows_signature = False
+    for argv in (("rename", "--id", rid, "--name", "Seat"), ("logout", "--id", rid), ("use", "--id", rid, "--measure")):
+        assert _reason(routes.account, *argv) == ("hub_refused", sublist.SIGNATURE_OUTDATED)
+    assert (routes._held(rid)[rid], routes.puts) == (before, [])
 
 
 @pytest.mark.parametrize("primary", [True, False])
@@ -761,9 +775,8 @@ def test_a_login_written_after_the_comparison_is_never_taken_back(
         return _program(found, kind=kind, plain=body_json(body), version=number, rid=new, ts=TS)
 
     new = routes.logins["r1"] = routes.hold(twin, kind=kind, version=version)
-    # a login of another account, as the next version, and as the same version of a record created again (an older hub
-    # compares the version of a write alone)
-    for number in (version + 1, version) if version == 1 or not routes.hub.older else (version + 1,):
+    # a login of another account, as the next version, and as the same version of a record created again
+    for number in (version + 1, version):
         routes.keep(held(twin, version))
         newer = held(_of(kind, "other@example.com", name="Newer"), number)
         routes.meanwhile = partial(routes.keep, newer)

@@ -282,3 +282,12 @@ def test_a_run_of_a_deleted_fork_is_named_a_fork_s(store_dsn: str, tmp_path: Pat
         assert posted == []
 
     run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_the_sentence_of_a_release_branch_names_the_setting() -> None:
+    """ADR-3800, amendment of 2026-12-29: which branches release is the organization's setting, so the sentence names
+    no list of its own but the command that shows it, and the words of the hard deny."""
+    sentence = rerun_facts.SENTENCES["release_branch"]
+    assert "agent-platform repo release-branches show" in sentence
+    assert not any(name in sentence for name in ("main,", "master", "staging"))
+    assert all(word in sentence for word in ("deploy", "release", "prd", "prod", "publish"))

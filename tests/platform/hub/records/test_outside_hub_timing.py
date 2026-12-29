@@ -22,8 +22,8 @@ and the statements of the hub's merge
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person.
 Every request and every statement must hold the bound, no percentile
-(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
-coverage tracing."""
+(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
+measuring run."""
 
 from __future__ import annotations
 

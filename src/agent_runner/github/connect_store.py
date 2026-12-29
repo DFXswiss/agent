@@ -17,7 +17,8 @@ request, and returns the record ID of the identity it filled:
 
 A reconnect of the same GitHub account (`user_id`) without a new signing key carries the replaced version's
 `signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it. Another account
-takes nothing over, and a version that does not verify or open on this device carries nothing. The owner's release to
+takes nothing over, and a version this device refuses, also as older than the one it holds, or cannot open carries
+nothing. The owner's release to
 workgroups (`use`, ADR-636) lives on the primary record only (it covers every own record, `credentials.acting`): a
 write of the primary record carries it over for the same account, and `release_wg` (a connection made for an operation
 that waits for it) is added to it, so it acts in that task's workgroup at once (`_release`, at most `MAX_RELEASE`
@@ -190,29 +191,34 @@ async def _cache(flow: Flow, identity_id: str) -> None:
 
 async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any] | None]:
     """`(version, record ID, signature, carried fields)` of the user's primary record as the hub holds it now: the
-    fields of `_primary_body`, None when it does not verify or open on this device (its version and ID still count, as
-    in `cache.current_slot`); `(0, new ID, None, None)` without one."""
-    try:
-        record = await cache.fetch(flow.context, flow.user, KIND)
-    except RecordRefused:
-        return *await cache.current_slot(flow.context, flow.user, KIND), None
+    fields of `_primary_body`, None when this device refused it (`cache.replaceable`) - an older version of the one it
+    holds may name a release the owner withdrew - or it does not open (its version and ID still count, as in
+    `cache.current_slot`); `(0, new ID, None, None)` without one."""
+    record, refused = await cache.replaceable(flow.context, flow.user, KIND)
     if record is None:
         return 0, uuid7(), None, None
     header = record["header"]
+    if refused:
+        return cast(int, header["version"]), str(header["id"]), cache.signature(record), None
     previous: dict[str, Any] | None
     try:
-        async with cache.opened(flow.context, flow.user, KIND) as opened:
-            previous = {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
+        # the body of this very record, never of one a fetch cached in its place meanwhile
+        opened = await cache.open_record(flow.context, flow.user, KIND, record)
     except CredentialUnavailable:
         previous = None
+    else:
+        previous = {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
+        opened.clear()
     return cast(int, header["version"]), str(header["id"]), cache.signature(record), previous
 
 
-async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None) -> str:
+async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None, first: cache.ReadFirst) -> str:
     """The legacy write of the user's primary record; its record ID. Every attempt reads the primary record again,
     carries its signing key and release into a copy of `body` (`_carry`, `_release`) and writes that copy pinned to the
     version it was read from (`cache.put` with `slot`): a release a device changed meanwhile - also one withdrawn - is
-    read again and kept, never overwritten (ADR-636)."""
+    read again and kept, never overwritten (ADR-636). Every attempt, the first one too, writes only over the record
+    `store` decided on (`first`): another one that took its place, also a new one where there was none, is refused
+    (`cache.ANOTHER_RECORD`) and stays."""
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         version, record_id, sig, previous = await _primary_slot(flow)
@@ -221,7 +227,17 @@ async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str |
         _release(built, release_wg)
         return version, record_id, sig, built
 
-    await cache.put(flow.context, flow.user, KIND, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep, slot=slot)
+    await cache.put(
+        flow.context,
+        flow.user,
+        KIND,
+        body,
+        flow.id,
+        delays=RESPOND_DELAYS,
+        sleep=flow.sleep,
+        slot=slot,
+        first=first,
+    )
     async with session(flow.context.pool) as conn:
         found = await cache.cached(conn, flow.user, KIND)
     assert found is not None  # `put` caches what it stored
@@ -270,9 +286,11 @@ async def store(
     primary_version, primary_id, _sig = await _again(
         flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read"
     )
+    first = cache.ReadFirst()
+    first.hold(primary_version, primary_id)  # the login is meant for this record, or for the empty slot
     if identity_id is not None:
         if primary_version > 0 and identity_id == primary_id:
-            return await _put_primary(flow, body, release_wg)
+            return await _put_primary(flow, body, release_wg, first)
         found = await identity_record(flow, identity_id)
         if found is None:
             raise CredentialUnavailable("missing")
@@ -280,10 +298,10 @@ async def store(
         await put_identity(flow, identity_id, body, found[0])
         return identity_id
     if primary_version == 0:
-        return await _put_primary(flow, body, release_wg)
+        return await _put_primary(flow, body, release_wg, first)
     previous = await _primary_body(flow)
     if replace_primary or _account(previous) in (None, body["user_id"]):
-        return await _put_primary(flow, body, release_wg)
+        return await _put_primary(flow, body, release_wg, first)
     created = uuid7()
     _carry(body, None, primary=False)
     await put_identity(flow, created, body, 0)

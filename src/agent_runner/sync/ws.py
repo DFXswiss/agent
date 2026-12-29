@@ -210,6 +210,7 @@ FEATURES = (
     "child.program",
     "work.placed",
     "login.program_options",
+    "subscriptions.own_words",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -325,7 +326,12 @@ device;
 `work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
 device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
 (`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
-devices that announced it."""
+devices that announced it;
+`subscriptions.own_words` - the owner's primary subscription of the first program stays the login of the own sessions
+with a name or a note and a sealed use that names the owner, and a login without an ID keeps the name, note, use and
+mailbox of the stored one (`model.operator`, `login.requests`, ADR-1882 as amended on 2026-12-29), so the clients give
+that record its first name or note only while every device of the owner announced it, and send that login only to such
+a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -352,13 +358,16 @@ PLACED_CHECK = "ci.placed_check"
 MEASURING = "ci.measuring"
 """Announced by a device with a CI area: it hosts the VMs of the measuring runs the hub places on it (ADR-2852,
 `features`; `agent_runner.ci.measuring.FEATURE`)."""
-CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
+CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.program_renewal", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
-`mailbox.check`), the measurement and renewal of subscriptions, and the revocation of the GitHub tokens the runner
-devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
-gives a device those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so
-the announcement alone makes no device a central executor (ADR-820 section 3)."""
+`mailbox.check`), the measurement and renewal of subscriptions, the pending renewals of either kind a runner device
+hands over (`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
+first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), and the revocation of the GitHub
+tokens the runner devices minted (`agent_runner.central.minted`). A capability of the release, announced by every
+runner of it: the hub gives a device those functions only while a valid central certificate names it
+(`agent_hub.central.store.serving`), so the announcement alone makes no device a central executor (ADR-820 section
+3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and
@@ -403,7 +412,10 @@ PROGRAM_LOGIN = "login.program"
 """Announced while this device runs the second agent program's subscription login (`program.login`, the owner decision
 of 2026-12-14; `program_login_ready`, only where the first program's login is offered too): the hub offers the purpose
 `program_login` only to such a device and stores a `program.login` only for it
-(`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
+(`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included. Every runner that knows the login announces
+`login.program_options` (`FEATURES`), so a device that announces that one without `login.program` says that a login
+program is missing there, as `LOGIN_CLI_MISSING` says it of the first: the clients name the same cause
+(`login_cli_missing`). A feature of its own would make one more device differ from another (KONZEPT E-78)."""
 PROGRAM_LOGIN_KIND = "program.login"
 
 

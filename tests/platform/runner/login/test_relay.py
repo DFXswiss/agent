@@ -15,9 +15,8 @@ import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.cli import authorize_url
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, program_records
 from agent_runner.login import pty
-from agent_runner.login import requests as login_requests
 from agent_runner.login.relay import LoginSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -453,7 +452,7 @@ def test_a_failed_credential_write_is_answered(
     async def refuse(*_args: object, **_options: object) -> int:
         raise error
 
-    monkeypatch.setattr(login_requests, "put", refuse)
+    monkeypatch.setattr(program_records, "store_login", refuse)
 
     async def check(run: Run) -> None:
         await run.wait_bodies(1)

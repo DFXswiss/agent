@@ -15,8 +15,9 @@ and the pins of a person (a pinned task is listed first).
   card) its listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` null while a
   task of the creator has no group), null in a cut read (`more` or `sessions_cut`); `sessions` lists the sessions of
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
-  and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
-  (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
+  (with its name in the model catalog, `rows.model_label`) and start time (`start_session`), at most `SESSIONS_MAX`,
+  taken task by task in the order of the list, so a cut (`sessions_cut`) leaves out the sessions of the last tasks,
+  never of the pinned or most active ones.
   `limit` lists fewer tasks (1 to `TASKS_MAX`, the default) and `before`, the `next_before` of the page before, the
   tasks after them in the same order; `next_before` is null on the last page and `total` the number of tasks of the
   whole list, the same on every page. `total` and `more`, the tasks after the page, are counted up to `COUNT_MAX`,
@@ -24,8 +25,9 @@ and the pins of a person (a pinned task is listed first).
   list. `before` has no meaning beside `task` (`400 request_invalid`).
   `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the hub over every
   session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the number of
-  sessions and per model (`model` null: none known) its number, most used first, then by model. An uncut read counts
-  them from the sessions it took; only a cut read asks the database for them (one statement more).
+  sessions and per model (`model` null: none known; `model_label` its name) its number, most used first, then by
+  model. An uncut read counts them from the sessions it took; only a cut read asks the database for them (one statement
+  more).
 - The creator of a task: a task a session captured with `person.request` or `task.capture`
   (`task.request_operation_id`, `agent_hub.tasks.requests`) was created by that session for the person it acts for,
   the task's owner - `kind` `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as
@@ -170,6 +172,7 @@ def start_session(row: tuple[Any, ...]) -> dict[str, Any]:
         "task_id": str(task_id),
         "parent_session_id": None if parent is None else str(parent),
         "model_id": model,
+        "model_label": rows.model_label(model),
         "created_at": format_time(created),
     }
 
@@ -333,7 +336,7 @@ def starts(
     else:
         by_model = list(Counter(row[3] for row in taken).items())
     models = sorted(
-        ({"model": model, "count": int(count)} for model, count in by_model),
+        ({"model": m, "model_label": rows.model_label(m), "count": int(count)} for m, count in by_model),
         key=lambda item: (-item["count"], item["model"] or ""),
     )
     tasks = [

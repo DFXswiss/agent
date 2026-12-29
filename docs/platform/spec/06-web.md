@@ -525,7 +525,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
   - Screen: the page a release is approved on: every line of the release text with the approval's one button, and above it the open checks an admin releases in spite of (§5.6b, ADR-1821); only while the hub has `merge_requests` on.
-    As steps (`?step=`), without search and sort (the exception of C4, §12.3c): every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`)
+    As steps (`?step=`), without search and sort (the exception of C4, §12.3c): every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`), every approval given (`approvals`) and every open condition the person's own act passes over (`conditions`)
   - Right: user (the overview and the approvals: wg:read; the approval: a live release grant, or wg:write with the person's own act of ADR-3726)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
@@ -647,8 +647,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/merge-rules`, `…/all`
-  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374; ADR-3478)
-    The form offers the release gate for `main` alone, and the repair of ignored test runs and the verified verdict on the heavy test rows for every other branch.
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374; ADR-3478; ADR-3826, amendment of 2026-12-28)
+    The form offers the release gate for `main` alone, and the repair of ignored test runs, the verified verdict on the heavy test rows and the hub's judgement of the database change notice for every other branch.
+    Below the first rules the card of the organization's release branches, whose runs a session never re-runs: the names, and for an admin one line that saves the whole list, an empty one only with its own check mark (ADR-3800, amendment of 2026-12-29)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
@@ -2443,8 +2444,8 @@ table (`TableView`) or the board as further modes of the same view:
   request at a time, and says how many tasks it has read.
   While grouped it does the same to count the groups, also in a hub order.
   The hub's order of a query part over the number, urgency, creation or last activity, which ADR-906 invariant 7 makes
-  the table's (WM-25), is not sent yet: no index serves it, so each page reads and sorts every task of the workgroup
-  (hub-call-inventory `V16`), and the table keeps these sorts until the hub's repair.
+  the table's (WM-25), is not sent yet, and the table keeps these sorts; the hub repaired the order's cost with #4177
+  (hub-call-inventory `V16`).
   Texts sort as the agent tool
   sorts them: numbers before texts, texts in the one rule of case by code point (`compareKeys`).
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
@@ -2905,6 +2906,7 @@ the look of Claude Code started locally.
   `Timeline look="claude"`):
   - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
     the working directory (`countdown`);
+    a session of another agent program has the same rows with that program's name and its own logo (`parts/Logo.tsx`, one for every program of the registry of the subscriptions);
   - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
     as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's
     `undelivered` mark of section 5.2 as a line below in the warning colour), and in the conversation once it was
@@ -3090,9 +3092,9 @@ The task list links here
   task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
   of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
-  it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
+  it is bound to with its provider family ("Claude Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
   words `session show` uses; "default model" for a
-  binding without a model), else the model it runs on (`core/sessions/binding.ts`).
+  binding without a model), else the model it runs on (`core/sessions/binding.ts`), each by the hub's name for it (`model_label`).
   Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8").
   Only the task's owner
@@ -3102,6 +3104,7 @@ The task list links here
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`).
   A change applies to the task's next session, a session keeps the model it was started on until it ends (ADR-791);
   the card says no sentence about it.
+  The line of the agent program, its provider and its access stands on the task for every program alike, also while `multi_agent` is off; only an older hub that names none shows no line (`TaskCombination`).
   A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog.
   Everyone but the owner sees
@@ -3641,8 +3644,8 @@ The list page has the same columns, a search over the session's name, state and 
 A new session appears live in both; the hub's page and number are read again one second later, and after every reconnect.
 One selector delivers the task's sessions and their usage.
 The reachability of the sessions' devices is read once for the list
-(`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
-10 000 is read), not per row.
+(`useDevicePresence`: each shown device once by its ID, `GET /v1/orgs/{org}/devices?device=&limit=1`, ten reads at a
+time), not per row.
 Every row's sheet, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
@@ -3683,6 +3686,8 @@ its task is listed (the hub names `creator.session` apart from the capped `sessi
 shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
 a known name keep their ID behind the copy control of `NameWithId`.
 The header names the time of the data and the number of sessions, in total and per model.
+A model of every provider has the name the hub sends with it (`model_label`) and the same look; without that name the page shows the one it can form from the model's ID, else the ID.
+The list of a task's sessions, a session's page and the head of its conversation name it alike.
 Structure only: no prompt, answer, brief or tool call.
 
 The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
@@ -3965,18 +3970,20 @@ Until the setting names a task no run can start, and the page says so.
   records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
   a refusal of that record never fails the send.
 - **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
-  every task and session that took part in the pull request (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
-  under every epoch the browser holds, rows and links opened and bound like links): one row per task (at most 100) with
+  the tasks and sessions that took part in the pull request, the ten tasks that took part last
+  (`GET /v1/me/pr-involvement?limit=10` with the tag under every epoch the browser holds, rows and links opened and bound
+  like links) and "Show all {n}" with the hub's total to their list page, which reads on with `before`: one row per task with
   its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
   session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
   per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task
   took no part ("N more sessions of the task took no part").
   Rows and links that do not verify are counted, never
-  shown; a list the hub cut, or more than 100 tasks, says so; a failed read can be repeated.
+  shown; a task whose entries or sessions the hub cut says so; a failed read can be repeated.
+  The number of a review and the time of the first one come from the hub, for a page does not hold every review.
   "Who worked on a pull request?" of the workgroup
   view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
   of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
-  not record it yet (every read answered `404`).
+  not record it yet (the read answered `404`).
 - **Auto-merge** (ADR-695 §10, `ui/pulls/AutoMerge.tsx`, `core/pulls/autoMerge.ts`): a row whose link carries the
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
@@ -4038,7 +4045,8 @@ Until the setting names a task no run can start, and the page says so.
   left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
-  then the tasks of other workgroups that took part; then who worked on it in this workgroup from the same read.
+  then the tasks of other workgroups that took part; then who worked on it in this workgroup, the first ten of their own
+  list (`limit=10`).
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4167,6 +4175,10 @@ Until the setting names a task no run can start, and the page says so.
   The verified, decrypted events are what the page shows (`core/ci/checks.ts`); the live channel adds later states, and a run that begins meanwhile has the list read again.
   A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
+  A run shows its state only once every one of its events was read and verified, since a check that is missing may have failed.
+  Until then the page says "Being read…" / "Wird gelesen …" in its place (`data-state="reading"`).
+  After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
+  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away.
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4179,6 +4191,7 @@ Until the setting names a task no run can start, and the page says so.
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
 - **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
+  The link stands also when none of the ten newest runs can be opened here: older ones may (`ci.unreadable`).
   That page reads ten runs at a time by the hub's cursor while scrolling, in the hub's one order, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
@@ -4187,7 +4200,8 @@ Until the setting names a task no run can start, and the page says so.
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
-  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`).
+  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
+  `ci.checks.reading` (`data-state`: `reading`, `unread`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 
@@ -4211,7 +4225,7 @@ Until the setting names a task no run can start, and the page says so.
   Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
-  Its steps `?step=required` and `?step=approvals` show every check GitHub requires and every approval given for the request, whose first ten the card shows.
+  Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
@@ -4219,7 +4233,7 @@ Until the setting names a task no run can start, and the page says so.
 - Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
 - While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
 - For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
-- Below it the newest five starts of the workgroup with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+- Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
 - That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub while scrolling (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
 - Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.remainder`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
@@ -4228,13 +4242,13 @@ Until the setting names a task no run can start, and the page says so.
   The blockers stand under "Still missing" as a plain list, one line each, never in the words of the merge requests (§5.6), whose reasons are other codes.
   A code that is the same condition in auto-merge (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`) has the words of auto-merge (`pulls.auto-merge.reason.<code>`), every other code (`DECISION_BLOCKERS`) words of its own (`records.decision.blocker.<code>`).
   The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
-  `waits_for` and `earlier_open` name what the pull request waits for (ADR-695, addendum of 2026-12-25).
+  `waits_for` and `earlier_open` name what the pull request waits for (ADR-695, addendum of 2026-12-25), `no_change_yet` that its head changes no file (addendum of 2026-12-29).
   A pull request of no admin (`not_admin`) is no blocker of the stored decision, whose verdict is then `person`; the card of its link names the reason.
   A merge owner's pull request (ADR-695, addendum of 2026-12-28) has neither `not_admin` nor `protected_path`; the decision tree names the fact `from_owner` (`merge.tree.found.from_owner`) and a merge request the hub ordered for one without a link the origin `owner` (`merge.origin.owner`).
   The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
   The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
-  Ten blockers stand on the page at a time; with more, "Back" and "Next" turn the pages in the same place (`ui/lists/PlacePages.tsx`), because the blockers belong to the decision they stand below and have no page of their own.
+  The first ten blockers stand on the page; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order, with a search over the words.
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
@@ -4268,10 +4282,10 @@ Until the setting names a task no run can start, and the page says so.
   While visible the card looks for a newer note every 30 seconds and offers it as one line with "Show"; where no note is shown yet, the first one appears by itself.
 - Test IDs of the notes: `notes.section` (`data-org`), `notes.info`, `notes.org`, `notes.fresh` (`.show`), `notes.list`, `notes.note` (`data-note`, `data-class`, `data-head`), `notes.class`, `notes.head`, `notes.task`, `notes.at`, `notes.loading`, `notes.sealed`, `notes.text`, `notes.whole` (`.text`), `notes.failed`, `notes.retry`.
 - Test IDs of their list page and the link to it: `notes.show-all` (`data-total`), `notes.all` (`.back`, `.title`, `.read` with `data-count`, `.rows` with `.older`, `.newer`, `.retry`), `notes.all.empty`, `notes.all.failed`, `notes.all.retry`, `notes.all.invalid`.
-- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.back`, `.blockers.range`, `.blockers.next`, `.note`).
+- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.overview` with `.show-all`, `.note`).
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
-- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all` and `records.findings.all` (`.back`, `.title`, `.rows`).
+- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all`, `records.findings.all` and `records.decision.blockers.all` (`.back`, `.title`, `.rows`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
@@ -4306,10 +4320,13 @@ Until the setting names a task no run can start, and the page says so.
   Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
-  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819).
+  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819), also when it shows several organizations.
+  Afterwards it names the pull request to the hub again.
   When that comes to nothing, it says so and links the connection (`acts.connect`).
-  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones.
+  The dialog names the base branch the order pins, and keeps it when the page reads anew behind it.
+  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones, and a method a rule of the branch excludes adds its condition (`method_ruled`).
   While it stays open the page asks for a new read once a minute; the runs of the branch are there for a kept repository only.
+  For any other repository the page takes the number of a run instead and offers all its jobs (`acts.outside.again`) or the failed ones (`acts.outside.failed`), and shows what came of it (`acts.outside.made`); it starts no workflow there.
   A finished run with a failed job also has "Run failed jobs again" (`acts.run.failed`).
   In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
@@ -4655,6 +4672,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
   The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the list page `/o/:org/devices/:device/vms` (`?vm=` for one VM), which lists every one.
   The list page reads the hub's pages of the device's VMs (`part=device`) or, with `?vm=`, of the sessions of that VM (`part=vm`) with its cursor, so it also reaches sessions the bounded overview of the organization leaves out.
+  With `?session=` it lists every work VM of that session (`part=session`), by ID; the link below the work VMs of a session leads there, on the page of the sessions of a VM only below a session with more than the 100 its page holds.
   A read that failed for one opened VM stays named until that VM is read or closed; the answer for another VM does not take it away.
   The retired devices are the organization's own ones (`?retired=only&kind=org`), so their number is the number of the list; the page of one device asks for that device alone (`?device=&limit=1`).
   While the log names a platform device, the page also reads the ten newest retired ones among them (`?retired=only&kind=platform&limit=10`), only to leave them out of its list; while the hub has more of them, the list shows only the devices the hub names.
@@ -5130,7 +5148,7 @@ one; login, source, scopes, signing key yes/no – never the token): "make prima
 signing key" (`signing_key:true`, outcome shown).
 It asks the hub for the first ten of the user's own (`owner` and `limit=10`) and reads no other record; "Show all {n}", with the hub's total, leads to the list page `/settings/connections/github` (list `settings.github`) with a search and an order.
 The list page reads page by page.
-Workgroups whose release did not follow a change of the primary account are named ten at a time, page by page in the message itself.
+Workgroups whose release did not follow a change of the primary account are named in a message, the first ten with "Show all {n}" to their list page `/settings/connections/github?list=release-again`; the message stays until the next change of an account or a saved release.
 When a later read fails, the accounts read before stay and the failure stands above them with "Try again".
 The screen **GitHub** of an organization (`/o/:org/github`) lists
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
@@ -5229,7 +5247,7 @@ Its actions are one group: one primary button "Log in now" where a login is need
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
 The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
-Of the Claude one the use alone is changed here, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
+It has the actions of every other subscription on its line as well (ADR-1882 as amended on 2026-12-29).
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
@@ -5338,26 +5356,37 @@ German addresses the person as "du" and says "Session".
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
-  The device choice offers only
-  devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
-  new subscription and of the agent tool's login), never one whose login program is missing (it announced
+  The login names no record, so the device choice offers only
+  devices that keep the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`: `GET /v1/me/devices?purpose=subscription_parallel`, of these the ones that announced `subscriptions.own_words`, the choice
+  of `claude login` of the agent tool), never one whose login program is missing (it announced
   `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
-  when a device of the user announced it.
-- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
-  `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
+  when a device of the user announced it, or that a newer release of the device is needed.
+  When the device the hub prefers is an older one, the first online one in the hub's order is preselected; the start checks the device once more (`no_device_available`, nothing is sent).
+  A login keeps the record's use.
+  When that use does not name the person, or the first provider's record has a name or a note and no use, the section says after the login, and as long as it is so, that the own sessions do not run on it and that the person chooses its use again on "My subscriptions" (`credentials.login.choose-use`), for either provider.
+  Alternatively its long-lived token (`claude setup-token`) is pasted (password type) with the address of its account, a required field, because this token does not name it; the (i) of that field says so.
+  The browser stores it as `setup_token`, without an expiry, in the same form as the token of a ChatGPT login (`ProgramSubscription.tsx`).
+- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
+  mailbox of the subscription's record, for either provider; then
+  `claude.login` with "automatic" mode (a check for humans waits for the person, `extended`); progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
-  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
+  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`primaryLoginDevices`:
   `GET /v1/me/devices?purpose=program_parallel`, a device that announced `login.program`, `login.program_options` and
   `subscriptions.addresses`; when the user's devices can't,
-  the section says that a newer release of the device is needed) and sends the device request
+  the section names the cause as for the Claude login) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
   It is the dialog of the Claude login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
+  Both logins use the same words, and the (i) beside the link to the login page says that the device stores the login encrypted and that it never reaches the page.
+  Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
+  A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
+  The next login ends that message.
+  A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
-  Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
+  Both keep the name, the note and the use of the record they replace (PR-3381), and so does a pasted Claude token; the address of a pasted token replaces the stored one.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).
@@ -5481,7 +5510,7 @@ with provider, status, address and note, which the full list filters by provider
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`, for a stored subscription `purpose=subscription_parallel`:
 online, able to run the login by its announced features, rule E-58) – no device choice; without such a device the flow says so and names a missing login
-program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+program of either provider (`noDeviceCause`, as "Add several" and the check of a
 subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
@@ -5494,7 +5523,7 @@ log one of them needs, is missing is "Noch nicht geprüft" and offers nothing un
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
 The login of the second provider in the credentials section offers and preselects only such devices as well, also while no record is stored.
-A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the login of a stored subscription names another confirmed account as the likely reason (`login-check.not-stored`), any other one `login-check.not-stored.new`.
+A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the automatic login of a stored subscription, which alone is compared with the account it had, names another confirmed account as the likely reason (`login-check.not-stored`), any other one, also a manual one of a stored subscription, `login-check.not-stored.new`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
@@ -5508,6 +5537,7 @@ No subscription of either agent program is stored without the e-mail address of 
 - Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
   A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
+- The first name or note of the person's own login of the first provider is refused (`own_words_device_outdated`) while a device of the person did not announce `subscriptions.own_words`; an older runner would take it for a further subscription (ADR-1882 as amended on 2026-12-29).
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
 - The client writes no record before its login is complete, and the device stores the record with the address the account itself has, never one somebody typed.
   The one exception is the setup-token login of the own first subscription: it names no account, so the device stores the address entered for it.
@@ -5555,18 +5585,31 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A device that does not keep the records of the provider by their ID is refused with its reason before anybody signs in.
   After a login, once its record is listed, the page checks whether the organization already has that account at the same provider (`refuseSameAccount`).
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
+  An older hub that refuses the way back (`signature_hub_outdated`) leaves the second login stored: the page says that the organization already has the account, and not that it could not check.
   Subscriptions that do not open in this browser, or of which one of the two logins names no address, were not compared: the page names the first ten with their short ID, provider and reason, and the number of all when there are more, after the login, until the admin closes the message.
   A login without an address is never taken for a second one and never refused.
   A move of a subscription of either provider to the organization compares the account before it starts and says the same, also of one that names no address, or of all of them when the moved one names none.
+  When the login was renewed before the write, the move compares the account again before its second write.
 - The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
+- "Move to an organization" is an action on the card of every own subscription, the one of the own sessions included, on this page alone (rule E-61).
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
+  A subscription with a name or a note then holds the person's permission for the own sessions in its sealed use, but not one that stays beside a login of the own sessions or, for the first provider, one that an older device would misread.
+  When it leaves the person's own sessions without a login of the provider (`own_sessions` false), the page says so and what to do, until the person closes the message.
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
   the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
+- A change of a stored subscription, by its ID or by its kind, and a move replace only the record the page read, by its signature (`expected_sig`).
+  A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
+  So at such a hub a person's own login that is written by its kind can be neither changed nor logged out until the hub is updated.
+  A first login, where no record is stored, names no signature and is stored there as before.
+  A stored subscription without a signature the hub can compare is never replaced by a pasted login (`signature_invalid`), and nothing is sent.
+- After a concurrent write the page tries once more, and only over a continuation of the login it read first (`core/subscriptions/replaced.ts`), for both programs alike: the unchanged record, or a later version of the same kind with the same login or of the same account.
+  The same account is the same address and no two different accounts, as the opened records name them; the agent tool decides by the same rule (`continues` of `agent_platform/subscriptions.py`).
+  An equal version with another signature, a lower version, a later one with neither the login nor the account, a record with another ID, one that does not open and a login stored where there was none are a replacement.
+  Then nothing is written, and the page says that the subscription was replaced meanwhile and nothing was changed (`subscription_replaced`); a subscription removed meanwhile is not created again (`not_found`).
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"
@@ -7901,6 +7944,12 @@ A search in sealed texts goes on by itself while scrolling, in bounded steps, an
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
 "Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
 The guard of this rule (`web/tests/scripts/ten-entries.test.ts` over the sources, the volume suite over the shown pages) has no exceptions.
+It also finds a read without a limit on a page that shows anything else as well, and a list paged where it stands.
+Two short tables name what is neither, each with its reason: the reads whose entries no list shows (names, choices of a field), and the lists that belong to the place itself.
+The latter are two kinds, each shown ten at a time in its place.
+What a person passes over before an act stays beside the button of that act (`ActDialog.tsx`, `ReleaseSign.tsx`, the confirmations), and the button waits until every page was opened.
+The subscriptions a login or a move could not be compared with (`ui/subscriptions/NotComparedNote.tsx`) are known only to the open flow of this browser: to leave the page for a list of them would end the flow that names them.
+Where no button waits for the person to have seen them - below an act that was done, and on the card of the release - conditions are a list like every other: the first ten and one link to their list page (`/github/:owner/:repo/pull/:number/all?list=passed&org=&act=`, and the step `?step=conditions` of the approval's page).
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least

@@ -68,7 +68,7 @@ export function Progress({ view, testId }: { readonly view: ProgressView; readon
   );
 }
 
-export interface ActionDialogProps {
+export interface ActionDialogProps<T> {
   readonly title: string;
   /** The (i) of the title (`SheetProps.info`). */
   readonly info?: ReactNode;
@@ -79,16 +79,17 @@ export interface ActionDialogProps {
   /** Inputs complete (the confirm button is enabled). */
   readonly ready?: boolean;
   readonly children?: ReactNode;
-  /** Runs the change and reports progress; resolves when it was accepted. */
-  readonly run: (progress: (step: SubmitProgress) => void) => Promise<unknown>;
-  readonly onDone: () => void;
+  /** Runs the change and reports progress; resolves when it was accepted, with what `onDone` is to have of it. */
+  readonly run: (progress: (step: SubmitProgress) => void) => Promise<T>;
+  /** Takes what `run` resolved to: this is the callback of the click, so a state `run` sets is not in it yet. */
+  readonly onDone: (made: T) => void;
   readonly onClose: () => void;
   /** What a refusal says when the caller has sentences of its own (a code outside the error catalog, e.g. a reason of
    *  `detail`); default: the title of the error catalog. */
   readonly errorText?: (code: string) => ReactNode;
 }
 
-export function ActionDialog(props: ActionDialogProps) {
+export function ActionDialog<T>(props: ActionDialogProps<T>) {
   const { title, testId, confirmLabel, danger = false, ready = true, children, run, onDone, onClose } = props;
   const { errorText, info } = props;
   const { t, error } = useI18n();
@@ -97,14 +98,15 @@ export function ActionDialog(props: ActionDialogProps) {
   const confirm = async () => {
     setCode(null);
     setView(NO_PROGRESS);
+    let made: T;
     try {
-      await run((step) => setView(advance(step)));
+      made = await run((step) => setView(advance(step)));
     } catch (failure) {
       setView(null);
       setCode(actionErrorCode(failure));
       return;
     }
-    onDone();
+    onDone(made);
   };
   const busy = view !== null;
   return (

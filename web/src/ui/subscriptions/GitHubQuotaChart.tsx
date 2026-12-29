@@ -108,15 +108,18 @@ function useQuotaRead<T extends { readonly kept: Kept }>(on: boolean, range: str
           const { state, until, then } = answer.kept;
           if (until === null || then === null) return;
           const left = until - Date.now();
-          if (left <= 0) outdate(answer, then); // it ended while its pages were read
-          if (state === 'renewing' || left <= 0) readIn(RENEW_MS);
-          else {
-            if (left > AHEAD_MS) readIn(left - AHEAD_MS);
-            end = setTimeout(() => {
-              outdate(answer, then);
-              void read();
-            }, left);
+          if (left <= 0) {
+            outdate(answer, then); // it ended while its pages were read
+            readIn(RENEW_MS);
+            return;
           }
+          if (state === 'renewing') readIn(RENEW_MS);
+          else if (left > AHEAD_MS) readIn(left - AHEAD_MS);
+          // whatever is read before it, `renewing` ends at its time as every other state does
+          end = setTimeout(() => {
+            outdate(answer, then);
+            void read();
+          }, left);
         },
         (failure: unknown) => {
           if (!newest(number)) return;

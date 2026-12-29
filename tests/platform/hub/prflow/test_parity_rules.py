@@ -2901,17 +2901,25 @@ def test_the_fix_of_a_review_2_holds_the_steps_of_a_red_check(name: str, more: R
     [
         (_both(-250, -100, "failure"), WAITED),
         (_both(-250, 5, "failure"), WAITED),  # a red job shows the check red before its run ends
-        (_both(-250, -100), NOTHING),
-        ((), NOTHING),
+        # no light run was red, so the job was for another red check of the head, whose end no row keeps
+        (_both(-250, -100), ("not_judged", "reason_not_kept")),
+        ((), ("not_judged", "reason_not_kept")),
+        (_both(-30, 5, "failure"), WAITED),  # red for all of the judged time, though only after the job
+        (_both(10, 20, "failure"), ("not_judged", "reason_not_kept")),  # red only within the judged time
+        ((*_both(-250, -100, "failure"), *_both(-250, -70, attempt=2)), NOTHING),
         ((*_both(-250, -100, "failure"), *_both(-250, 30, attempt=2)), NOTHING),
         ((*_both(-250, -100, "failure"), *_both(-250, 89, attempt=2)), WAITED),
         (None, ("not_judged", "reason_not_kept")),
     ],
 )
-def test_the_fix_of_a_red_check_holds_a_review_1_while_the_check_is_red(
-    runs: tuple[Run, ...] | None, expected: tuple[str, str]
+@pytest.mark.parametrize("own", ["fix_checks", "rerun"])
+def test_the_job_of_a_red_check_holds_a_review_1_while_the_check_is_red(
+    own: str, runs: tuple[Run, ...] | None, expected: tuple[str, str]
 ) -> None:
-    history = _history("review_1", _intent("review_1"), LEFT, drives=_fixes("fix_checks"), runs=runs)
+    drives = _fixes(own)
+    if own == "rerun":
+        drives = (Drive((Standing(_at(-60), "rerun", "rerun_pending", None, A, own),)),)
+    history = _history("review_1", _intent("review_1"), LEFT, drives=drives, runs=runs)
     assert _judged("review_1", history) == [expected]
     if runs is not None:
         platform = replace(history, platform_runs=True)

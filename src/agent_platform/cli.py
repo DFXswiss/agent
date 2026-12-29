@@ -45,6 +45,7 @@ from agent_platform import (
     rules,
     session,
     sessions,
+    subscriptions,
     taskci,
     tasks,
     tickets,
@@ -65,13 +66,15 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import is_email, put_record, read_record, valid_body
+from agent_platform.credentials import ReadFirst, is_email, put_record, valid_body
+from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
-from agent_platform.subaddresses import token_address
+from agent_platform.subaddresses import add_stored, token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # `claude connect` and `claude sync`: summary, example, search words, next step.
@@ -212,6 +215,26 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return _with_display_name(result, context)
 
 
+def _subscription_row(account: Account, record: subscriptions.OwnRecord) -> dict[str, Any]:
+    """An own subscription of any registered kind in `status`: what it is, its login (`creds.subscription_summary`) and
+    whom it serves; what a record that does not open holds is null."""
+    header, body, listed = record.header or {}, record.body or {}, record.row or {}
+    login = subscription_summary(record.kind, body)
+    row = {
+        "id": record.id,
+        "kind": record.kind,
+        "version": header.get("version", listed.get("version")),
+        "epoch": header.get("epoch", listed.get("epoch")),
+        "updated_at": listed.get("updated_at"),
+        "token_kind": login["origin"],
+        "expires_at": login["expires_at"],
+        "email": login["email"],
+        "use": record.shown(account) if record.body is not None else None,
+    }
+    body.clear()
+    return row
+
+
 def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if [args.overview, args.attention, args.steps].count(True) > 1:
         raise PlatformError("invalid_argument")
@@ -224,16 +247,13 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
     if args.steps:
         return attention.steps(account)
     me = account.me()
-    credentials = []
-    for item in account.call("GET", "/v1/me/credentials").get("credentials", []):
-        if not isinstance(item, dict):
-            continue
-        row = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
-        if item.get("kind") == claude.KIND:
-            _, body = read_record(account, claude.KIND)
-            row["token_kind"] = None if body is None else body.get("kind")
-            row["expires_at"] = None if body is None else body.get("expires_at")
-        credentials.append(row)
+    credentials = [
+        {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
+        for item in account.call("GET", "/v1/me/credentials").get("credentials", [])
+        if isinstance(item, dict) and item.get("kind") not in SUBSCRIPTION_KINDS
+    ]
+    own = subscriptions.own_records(account, SUBSCRIPTION_KINDS)
+    credentials += [_subscription_row(account, record) for record in own]
     devices = account.call("GET", "/v1/me/devices").get("devices", [])
     return {
         "hub": account.origin,
@@ -364,8 +384,27 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
     return {**put_record(account, kind, {"key": key}), "kind": kind}
 
 
-def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
+def cmd_set_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`credentials set-subscription`: the token of a subscription login (stdin) as the owner's primary record of its
+    provider, `--family` (`TOKEN_WRITERS`)."""
+    kind = BY_FAMILY[args.family].kind
+    try:
+        return {**TOKEN_WRITERS[args.family](account, args, context), "kind": kind}
+    except PlatformError as error:
+        add_stored(error, kind=kind)  # the login is stored when only addresses are due
+        raise
+
+
+def _set_long_token(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """The first agent program's long-lived token, as `claude setup-token` stores the one it makes: it names no account
+    and no expiry, so `--email` is required and `--expires-at` refused."""
+    if args.expires_at is not None:
+        raise PlatformError("invalid_argument", reason="token_expiry")
+    return claude.store_token(account, context.environ, args.email, lambda: _printable(context.read_stdin()))
+
+
+def _set_program_token(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """The token of the second agent program's login, with
     `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`. The token
     names its account's address; `--email` names it for a token that does not, and without both nothing is sent
     (`email_required`, ADR-1892 section 6e). The account the token names goes with it (`account_ref`,
@@ -386,15 +425,25 @@ def cmd_set_program_subscription(account: Account, args: argparse.Namespace, con
         body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
+    return _store_program(account, kind, body, named)
+
+
+def _store_program(account: Account, kind: str, body: dict[str, Any], named: dict[str, str]) -> dict[str, Any]:
+    """The write of `_set_program_token` with the account reference `named`, repeated without it at a hub that does not
+    know the field."""
+    first = ReadFirst()  # both writes are over the one record the first of them read
     try:
-        stored = put_record(account, kind, body, plain=lambda: named)
+        return put_record(account, kind, body, plain=lambda: named, first=first)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
-        if ref is None or error.fields.get("hub_error") != "params_invalid":
+        if not named or error.fields.get("hub_error") != "params_invalid":
             raise
-        stored = put_record(account, kind, body)
-    return {**stored, "kind": kind}
+    return put_record(account, kind, body, first=first)
+
+
+TOKEN_WRITERS: dict[str, Work] = {"claude": _set_long_token, "openai": _set_program_token}
+"""What stores a token entered by hand, by the provider family of the registry (`agent_runner.subscription_kinds`)."""
 
 
 def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -721,8 +770,8 @@ STARTED_HELP = (
 
 
 def _credential_commands(tree: Tree) -> None:
-    """The group `credentials`: the own API key of each provider family and the second agent program's subscription
-    login, records under the owner's `CK`."""
+    """The group `credentials`: the own API key and the token of the subscription login of each provider family, records
+    under the owner's `CK`."""
     credentials = tree.group("credentials", "credential records")
     sub = tree.add(
         credentials,
@@ -741,14 +790,26 @@ def _credential_commands(tree: Tree) -> None:
     sub = tree.add(
         credentials,
         "set-subscription",
-        writing(cmd_set_program_subscription),
-        "store the token of your ChatGPT subscription login (stdin)",
-        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
-        words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
+        writing(cmd_set_subscription),
+        "store the token of your Claude or ChatGPT subscription login (stdin)",
+        example=(
+            "printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family claude "
+            "--email me@example.com"
+        ),
+        words="abo anmeldung login token hinterlegen speichern store anthropic claude openai codex chatgpt",
     )
-    sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")
-    sub.add_argument("--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when the login names one")
-    sub.add_argument("--email", help="the account's e-mail address; required when the token names none")
+    sub.add_argument(
+        "--family",
+        choices=sorted(TOKEN_WRITERS),
+        required=True,
+        help="the provider family of the login: claude (a token of `claude setup-token`) or openai (ChatGPT)",
+    )
+    sub.add_argument(
+        "--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when a ChatGPT login names one"
+    )
+    sub.add_argument(
+        "--email", help="the account's e-mail address; required for claude and when a ChatGPT token names none"
+    )
 
 
 def _account_commands(tree: Tree) -> None:

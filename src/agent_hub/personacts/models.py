@@ -15,6 +15,9 @@ Condition = Annotated[str, StringConstraints(min_length=1, max_length=2112)]
 """One condition as the page names it: a code, or `<state>: <check>` of a release (`release.exception.label`)."""
 Head = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
 Node = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_=+/-]{1,128}$")]
+RecordSig = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
+"""The signature of the person's sealed `github` record (`crypto.credential`): it names exactly one stored version, and
+the hub holds it with the record."""
 PassedOver = Annotated[list[Condition], Field(max_length=80)]
 ACCOUNT_MAX = 9_007_199_254_740_991
 PULL_FIELDS = frozenset({"number", "base", "head_sha"})
@@ -104,8 +107,15 @@ class AccountBody(BaseModel):
     account_id: int = Field(ge=1, le=ACCOUNT_MAX)
 
 
-class AskBody(BaseModel):
-    """Body of `POST /v1/device/requests/{id}/person-act`: the account of the record the executor opened."""
+class ProofBody(AccountBody):
+    """Body of `POST /v1/device/requests/{id}/github-account`: the account GitHub named and the record whose token it
+    was asked with."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
-    account_id: int = Field(ge=1, le=ACCOUNT_MAX)
+    record_sig: RecordSig
+
+
+class AskBody(AccountBody):
+    """Body of `POST /v1/device/requests/{id}/person-act`: the account of the record the executor opened, and that
+    record; an executor from before the proof of a record names none (`store.ask`)."""
+
+    record_sig: RecordSig | None = None

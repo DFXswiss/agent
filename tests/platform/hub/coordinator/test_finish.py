@@ -124,6 +124,13 @@ def test_an_earlier_pull_request_is_waited_for() -> None:
     assert step(ended(), waiting, HOUR).hub_since == NOW + HOUR
 
 
+def test_a_finished_head_without_a_change_waits_for_the_change() -> None:
+    """Neither Ready nor the merge comes for it, so no job asks why (#4190, #4195)."""
+    waiting = step(ended("no_change_yet"), DONE)
+    assert (waiting.order, waiting.wait_reason, waiting.hub_since) == (None, "no_change_yet", None)
+    assert step(ended("no_change_yet"), waiting, 10 * HOUR).order is None
+
+
 def test_the_quiet_time_of_a_link_comes_before_the_hubs_hour() -> None:
     """A new head would start the quiet time again, so no job comes for it."""
     waiting = step(ended(machine.QUIET_TIME, draft=False), DONE)
@@ -391,6 +398,7 @@ def test_the_machine_knows_every_hold_of_auto_merge() -> None:
         ({"draft": True, "migrations": "failure", "migration_files": True}, None),  # judged once it is ready
         ({"migrations": "failure", "migration_files": True}, "migrations"),
         ({"earlier_open": True, "protected": True}, "earlier_open"),
+        ({"no_change_yet": True, "protected": True}, "no_change_yet"),
         ({"checks": "pending"}, "checks"),
         ({"fork": True}, "fork"),
     ],

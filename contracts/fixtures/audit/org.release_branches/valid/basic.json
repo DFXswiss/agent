@@ -1,0 +1,4 @@
+{
+  "before": "main,master,staging",
+  "after": "main,master,staging,trunk"
+}

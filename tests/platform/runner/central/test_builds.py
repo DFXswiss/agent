@@ -289,8 +289,8 @@ def _image(tmp_path: Path) -> tuple[int, str]:
 def test_publish(tmp_path: Path) -> None:
     reads, registry = Reads(), Registry()
     found = steps(tmp_path, reads, registry)
-    assert run(found, order("publish", state="upload")) == ("error", "image_missing")  # its archives were dropped
-    builds.Spool(tmp_path).head(BUILD_ID).write_bytes(b"head")
+    assert run(found, order("publish", state="upload")) == ("error", "image_missing")  # the spool dropped the build
+    found.spool.head(BUILD_ID).write_bytes(b"head")
     assert run(found, order("publish", state="upload")) == (builds.WAITING, None)  # still uploading
     assert run(found, order("publish", state="publish")) == ("error", "image_missing")
     size, sha = _image(tmp_path)

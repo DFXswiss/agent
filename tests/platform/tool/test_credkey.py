@@ -19,7 +19,9 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
+from agent_runner.model import operator
 from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, pair_user
@@ -62,19 +64,21 @@ def seal(
     signer: Identity | None = None,
     epoch: int = 1,
     key: bytes | None = None,
+    ts: str | None = None,
 ) -> None:
-    """A stored record of `user` (by default written by the user under `CK_1`)."""
+    """A stored record of `user` (by default written by the user under `CK_1`, now)."""
+    signed = ts or now_ms_text()
     header = new_header(
-        id=uuid7(), owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=now_ms_text()
+        id=uuid7(), owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed
     )
     record = seal_credential(key or user.cred_keys[1], header, body_json(body), (signer or user.identity).sig)
     hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
 
 
 def primary_body(kind: str) -> dict[str, Any]:
-    """A body the tool accepts for the user's primary record of `kind`: that of `claude_subscription` holds a pasted
-    token (`ORIGINS`, 04-crypto.md), never the login a further record has."""
-    body = {"claude_subscription": SUBSCRIPTION}.get(kind) or body_of(kind)
+    """A login of the provider with its own mailbox, a name and a note, as the user's primary record of either kind may
+    hold them."""
+    body = {**body_of(kind), **body_of(kind, "own-mailbox"), "name": "Mine", "note": "for my sessions"}
     assert credentials.valid_body(kind, body)
     return body
 
@@ -131,6 +135,12 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("claude_subscription", {**SUBSCRIPTION, "kind": "other"}, False),
         ("claude_subscription", {**SUBSCRIPTION, "email": "x"}, False),
         ("claude_subscription", {"token": "t", "kind": "setup_token"}, False),
+        ("claude_subscription", {**SUBSCRIPTION, "extra": 1}, False),
+        # a full login of a device, its record after a refused renewal, and the owner's words for it
+        ("claude_subscription", {**SUBSCRIPTION, "kind": "oauth_login", "refresh_token": "r"}, True),
+        ("claude_subscription", {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, True),
+        ("claude_subscription", {**SUBSCRIPTION, "name": "Mine", "note": "n", "mailbox": MAILBOX}, True),
+        ("claude_subscription", {**SUBSCRIPTION, "mailbox": {**MAILBOX, "imap_port": 0}}, False),
         # the second agent program's records under `CK` (the owner decision of 2026-12-14)
         ("openai_api_key", API_KEY, True),
         ("openai_api_key", {"key": "has space"}, False),
@@ -194,15 +204,15 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert address == "gpt@example.com"
     row = hub.credentials[(account.id, "openai_subscription")]
     assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
-    # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
+    # `credentials list` shows of the login its address, its kind and its expiry, never the token
     code, listing = tool.run("credentials", "list")
     assert code == 0, listing
     listed = {row["kind"]: row for row in listing["credentials"]}
     assert set(listed) == {"openai_api_key", "openai_subscription"}
     login = listed["openai_subscription"]
     assert login["status"] == "verified"
-    assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
-    assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
+    shown = {name: login[name] for name in set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"}}
+    assert shown == {"email": "gpt@example.com", "origin": "pasted_token", "expires_at": "2026-12-31T12:00:00.000Z"}
     assert STORED_TOKEN not in json.dumps(listing)
 
     def stored() -> dict[str, str]:
@@ -229,6 +239,66 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     for text in (*stored().values(), json.dumps(after)):
         assert REFUSED_TOKEN not in text
         assert REFUSED_KEY not in text
+
+
+@each_kind()
+def test_a_token_entered_by_hand_is_the_primary_login(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """`credentials set-subscription --family <provider>` for every provider: a token that names no address needs
+    `--email`, else nothing is sent (ADR-1892 section 6e), and the stored one replaces the login under its ID."""
+    family = BY_KIND[subscription_kind].family
+    argv = ("credentials", "set-subscription", "--family", family)
+    for named, reason in (((), "email_required"), (("--email", "nobody"), "email")):
+        code, refused = tool.run(*argv, *named, stdin=STORED_TOKEN)
+        assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", reason)
+    named = ("--email", "seat@example.com")
+    assert tool.run(*argv, *named, stdin="has space")[1]["error"] == "invalid_argument"
+    assert hub.credentials == {}
+    code, answer = tool.run(*argv, *named, stdin=STORED_TOKEN)
+    assert (code, answer["kind"], answer["stored"], answer["version"]) == (0, subscription_kind, True, 1), answer
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    body = parse_json(open_credential(account.cred_keys[1], record, account.identity.sig_public()))
+    assert isinstance(body, dict)
+    assert (body["token"], body["email"], "expires_at" in body) == (STORED_TOKEN, "seat@example.com", False)
+    assert credentials.valid_body(subscription_kind, body)
+    again = tool.run(*argv, *named, stdin=STORED_TOKEN + "b")[1]
+    assert again["version"] == 2
+    assert hub.credentials[(account.id, subscription_kind)]["record"]["header"]["id"] == record["header"]["id"]
+    assert STORED_TOKEN not in json.dumps([answer, again])
+
+
+@each_kind()
+@pytest.mark.parametrize("sealed", [True, False])
+def test_a_token_entered_by_hand_keeps_whom_a_named_login_serves(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, *, sealed: bool
+) -> None:
+    """The token takes over the name, the note and the use of the login it replaces, so the owner's sessions get it as
+    before. A named record without a use may be one its owner only measures: the token releases it to nobody."""
+    use = {"use": {"pool": False, "orgs": [account.id]}} if sealed else {}
+    held = {**{name: value for name, value in primary_body(subscription_kind).items() if name != "use"}, **use}
+    seal(hub, account, subscription_kind, held)
+    before = operator.serves_owner(account.id, subscription_kind, held)
+    family = BY_KIND[subscription_kind].family
+    argv = ("credentials", "set-subscription", "--family", family, "--email", "seat@example.com")
+    code, answer = tool.run(*argv, stdin=STORED_TOKEN)
+    assert (code, answer["version"]) == (0, 2), answer
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    body = parse_json(open_credential(account.cred_keys[1], record, account.identity.sig_public()))
+    assert isinstance(body, dict)
+    kept = {name: body[name] for name in credentials.KEPT if name in body}
+    assert kept == {name: held[name] for name in credentials.KEPT if name in held}
+    assert (body["token"], "use" in body) == (STORED_TOKEN, sealed)
+    assert operator.serves_owner(account.id, subscription_kind, body) is before
+    assert before or not sealed
+
+
+def test_a_token_that_names_no_expiry_takes_none(tool: Tool, hub: HubFake, account: User) -> None:
+    argv = ("credentials", "set-subscription", "--family", "claude", "--email", "seat@example.com")
+    code, refused = tool.run(*argv, "--expires-at", "2026-12-31T12:00:00.000Z", stdin=STORED_TOKEN)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "token_expiry")
+    assert "without `--expires-at`" in refused["next"]
+    assert hub.credentials == {}
 
 
 @pytest.mark.parametrize("token", [None, STORED_TOKEN])
@@ -304,6 +374,27 @@ def test_every_replaced_agent_handled_is_kept() -> None:
 
 
 @each_kind()
+def test_the_list_shows_the_login_of_either_program_alike(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """A full login with a mailbox of its own, a name and a note opens, and is shown by its address, origin and expiry
+    without a secret; one that ended keeps its address."""
+    login = {**primary_body(subscription_kind), "email": "mine@example.com", "expires_at": "2026-12-31T12:00:00.000Z"}
+    seal(hub, account, subscription_kind, login)
+    code, listing = tool.run("credentials", "list")
+    assert code == 0, listing
+    [row] = listing["credentials"]
+    assert (row["kind"], row["status"]) == (subscription_kind, "verified")
+    assert (row["email"], row["origin"], row["expires_at"]) == ("mine@example.com", "oauth_login", login["expires_at"])
+    for secret in (login["token"], login["refresh_token"], login["mailbox"]["imap_password"]):
+        assert secret not in json.dumps(listing)
+    ended = {name: value for name, value in login.items() if name not in {"token", "refresh_token", "expires_at"}}
+    seal(hub, account, subscription_kind, {**ended, "relogin": "renewal_refused"})
+    [row] = tool.run("credentials", "list")[1]["credentials"]
+    assert (row["status"], row["email"], row["expires_at"]) == ("verified", "mine@example.com", None)
+
+
+@each_kind()
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User, subscription_kind: str) -> None:
     login = primary_body(subscription_kind)
     seal(hub, account, "anthropic_api_key", API_KEY)
@@ -324,6 +415,30 @@ def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User, s
     # the tool now writes under the new key
     assert tool.run("credentials", "set-api-key", stdin="sk-new-key")[1]["stored"] is True
     assert hub.credentials[(account.id, "anthropic_api_key")]["record"]["header"]["epoch"] == 2
+
+
+@each_kind()
+def test_the_rotation_signs_no_subscription_before_the_version_it_replaces(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Review 1 of #4265: a subscription of a clock that ran ahead keeps its time; every other kind has the own one."""
+    ahead, past = "2999-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"
+    login = primary_body(subscription_kind)
+
+    def signed(kind: str) -> tuple[int, str]:
+        header = hub.credentials[(account.id, kind)]["record"]["header"]
+        return header["version"], header["ts"]
+
+    seal(hub, account, subscription_kind, login, ts=ahead)
+    seal(hub, account, "mailbox", MAILBOX, ts=ahead)
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert (code, rotated["status"], rotated["records"]) == (0, "rotated", 2), rotated
+    assert signed(subscription_kind) == (2, ahead)
+    assert signed("mailbox") <= (2, now_ms_text())
+    # the same with a version of the past: the own time
+    seal(hub, account, subscription_kind, login, epoch=2, key=key_of(hub, account, 2), ts=past)
+    assert tool.run("credentials", "rotate", "--force")[1]["status"] == "rotated"
+    assert (2, past) < signed(subscription_kind) <= (2, now_ms_text())
 
 
 TELEGRAM_BOT = {

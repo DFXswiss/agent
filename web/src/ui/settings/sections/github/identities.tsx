@@ -29,7 +29,7 @@ export interface IdentitiesView {
 
 /** Every identity of the user, for the choices and names of tasks (a list of accounts reads pages: `own.tsx`,
  * `screens/github-accounts/company.tsx`), loaded again whenever a view that shows them opens (another member or admin
- * may have changed them meanwhile; there is no live frame for identity records). */
+ * may have changed them meanwhile; there is no live frame for identity records) and after a change made here. */
 export function useIdentities(): IdentitiesView {
   const { app } = useAppEnv();
   const state = useStore((current) => current.githubIdentities, app.store);
@@ -49,7 +49,7 @@ export function useIdentities(): IdentitiesView {
         if (live.current) setError(code);
       });
   }, [app]);
-  useEffect(reload, [reload]);
+  useEffect(reload, [reload, state.changes]);
   return { state, error, reload };
 }
 

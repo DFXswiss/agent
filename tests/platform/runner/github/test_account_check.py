@@ -1,6 +1,6 @@
 """U-RUN-github: `credential.check` of the kind `github` (ADR-3819) through the real request frame: the central executor
-asks GitHub whose token the person's own record holds, once, and hands the hub that account; the number in the record,
-which the person writes themselves, plays no part.
+asks GitHub whose token the person's own record holds, once, and hands the hub that account with the signature of the
+record; the number in the record, which the person writes themselves, plays no part.
 
 Red on the old state: the kind was refused, and the hub took the number of the record for the person's account."""
 
@@ -51,6 +51,7 @@ def run(
     asked: list[Any],
     *,
     record: Json | None = None,
+    envelope: Json | None = None,
     hub: Callable[[], tuple[int, Json]] = lambda: (200, {}),
     desired: Callable[[Env], Json | None] = lambda env: central(env, DEVICE),
     **request: Any,
@@ -66,7 +67,8 @@ def run(
             env.context.github_options = GitHubOptions(wall=lambda: WALL, transport=httpx.MockTransport(github))
             await env.add_ck()
             if record != {}:
-                env.hub.records[(ALICE, "github")] = make_record(record or github_body())
+                sealed = make_record(record or github_body()) if envelope is None else envelope
+                env.hub.records[(ALICE, "github")] = sealed
             env.hub.judge = hub
             service = service_for(env.context)
             assert service is not None
@@ -93,9 +95,10 @@ def run(
 def test_the_account_github_names_goes_to_the_hub(store_dsn: str, request_of: Json) -> None:
     github, asked = GitHub(), list[Any]()
     assert github_body()["user_id"] != ACCOUNT
-    assert run(store_dsn, github, asked, **request_of) == {"step": "done", "valid": True}
+    envelope = make_record(github_body())
+    assert run(store_dsn, github, asked, envelope=envelope, **request_of) == {"step": "done", "valid": True}
     assert github.calls == [("GET", "/user")]
-    assert asked == [("github-account", {"account_id": ACCOUNT})]
+    assert asked == [("github-account", {"account_id": ACCOUNT, "record_sig": envelope["sig"]})]
 
 
 def test_a_token_github_refuses_proves_nothing(store_dsn: str) -> None:
@@ -141,8 +144,12 @@ def _unreachable() -> tuple[int, Json]:
 
 @pytest.mark.parametrize(
     ("hub", "code"),
-    [(lambda: (403, {"error": "forbidden"}), "upstream_error"), (_unreachable, "upstream_unreachable")],
-    ids=["refused", "unreachable"],
+    [
+        (lambda: (403, {"error": "forbidden"}), "upstream_error"),
+        (lambda: (409, {"error": "conflict", "detail": {"reason": "credential_changed"}}), "upstream_error"),
+        (_unreachable, "upstream_unreachable"),
+    ],
+    ids=["refused", "the record was replaced meanwhile", "unreachable"],
 )
 def test_an_account_the_hub_did_not_take_is_no_success(
     store_dsn: str, hub: Callable[[], tuple[int, Json]], code: str

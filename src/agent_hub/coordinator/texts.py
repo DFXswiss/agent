@@ -468,8 +468,8 @@ NOTICE_STEP = (
     f" put the exact line {database_notice.MARKER} on its own line into the visible text of the pull request (not"
     " into details, a comment or code). That edit needs no push; the hub judges the text again."
 )
-"""Step 1d of a `fix_checks` job of a repository whose control check the hub judges (`database_notice.CHECKS`,
-ADR-3826): the check fails on the text of the pull request, not on its code."""
+"""Step 1d of a `fix_checks` job of a head whose database change notice the hub judged and that did not pass
+(`machine.Order.notice`, ADR-3826): the check fails on the text of the pull request, not on its code."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
@@ -774,7 +774,7 @@ def _red(order: Order, repo: str) -> list[str]:
     `rerun` with the runs it names (ADR-1467), and with the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
-        if repo.lower() in database_notice.CHECKS:
+        if order.notice:
             steps.insert(steps.index(ROWS_STEP) + 1, NOTICE_STEP)
         if light.platform_runs(repo):
             steps[-1] = PLATFORM_FIX_STEP

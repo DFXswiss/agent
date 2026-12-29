@@ -167,7 +167,7 @@ Every other period the grep below finds (merged develop 042e8bc), with whether i
 | `MEMORY_EVERY_S` | `metrics/loopwatch.py` | 5 s | no; `getrusage` |
 | `PERIOD_S`, `WAITING_EVERY_S` | `operations/pipeline.py` | 5 s, 60 s | no in the round; an operation it runs may |
 | `PERIOD_S` | `prompts/deliver.py` | 5 s | no; HTTP over the socket Lima forwards |
-| `POLL_S` | `quota/subscription.py` | 900 s | no |
+| `POLL_S` | `quota/reader.py` | 900 s | no |
 | `PERIOD_S` | `reconcile/engine.py` | 30 s | no in the engine; a step may call `limactl` through its area |
 | `REFRESH_INTERVAL_S` | `requests/service.py` | 2 s | no in the refresh; a request's handler may |
 | `INTERVAL_S` | `retention/tasks.py` | 600 s | no |
@@ -443,7 +443,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
 - Package: ML-14
   - Title: Bug fix: the job `capacity.rebalance` waits for no lock; it takes its advisory lock without waiting and skips the round while another holder has it, with a timing test of ADR-1191 (defect d)
   - Covered by: pull request #2058 (merged, `develop` 27e23d7): every step of the job takes the audit lock only with `pg_try_advisory_xact_lock` (`audit.chain.try_audit_lock`, called by `rebalance._locked`, so `rebalance.py` names no advisory lock itself), retried by `agent_hub.capacity.steps`, the stale flag cleared with `SKIP LOCKED` (`stuck.clear_stale`)
-  - Left: the finding [F3](hub-call-inventory/F3.md) stays open until CI's job `timing` has run `tests/platform/hub/capacity/test_rebalance_lock_timing.py`; no code is left
+  - Left: the finding [F3](hub-call-inventory/F3.md) stays open until a measuring run has run `tests/platform/hub/capacity/test_rebalance_lock_timing.py`; no code is left
   - Depends on: none
   - Release first: no, the hub only; never behind a switch
   - Owner: no

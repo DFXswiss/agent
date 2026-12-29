@@ -8,14 +8,19 @@
 // (ADR-100 section 4): a check for humans in the device's login sandbox is shown as its picture (`HumanCheck`); the
 // owner's click goes to the device, "sign in myself" gives the automation up; the reason why the automation gave up is
 // named with the link. Where the device offers the sandbox's screen, the button that takes it over stands below
-// (ADR-106 section 3a). Only devices that can run the login are offered (`loginDevices`, never one whose login program
+// (ADR-106 section 3a). Only devices that can run the login are offered (never one whose login program
 // is missing; 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
-// of 2026-12-27: both log in alike) runs through the same flow; it differs only in how a person confirms: at the
-// address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself; a
-// device takes it only when it keeps the mailbox a stored record holds (`loginDevices` with `parallel`).
+// of 2026-12-27: both log in alike) runs through the same flow, in the same words, with the same (i) on where the login
+// is stored (`OpenPage`); it differs only in how a person confirms: at the address with the code shown here
+// (`Confirm`), so nothing is pasted back, and its login names the account itself.
+// Neither names a record, so only devices that keep what the stored one holds are offered (`primaryLoginDevices`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
-import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
+import {
+  primaryLoginDevices,
+  type Program,
+  startPrimaryProgramLogin,
+} from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -29,6 +34,7 @@ import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
 import { CODE_RE } from '../../../../core/requests/bodies';
 import type { PreparedRequest } from '../../../../core/requests/client';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import type { TasksContext } from '../../../../core/tasks/pull';
 import { LoginTakeOver } from '../../../browser/TakeOver';
 import { Info, InfoRow } from '../../../calm/Info';
@@ -47,19 +53,15 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
-/** What the login of a program calls itself on the page and how it starts; everything else is the same for both. */
+/** How the login of a program starts and how a person confirms it; everything else, the words too, is the same. */
 interface Flow {
   /** The end of its test IDs, which begin with the provider (`testIdOf`), and of the flow's own one. */
   readonly testId: string;
   readonly section: string;
-  readonly title: string;
-  readonly start: string;
+  /** What the manual mode says of the code: pasted here, or entered at the provider. */
   readonly manual: string;
-  readonly done: string;
   /** Its login of the relay names no account: the person names the address first (ADR-1892 section 6e). */
   readonly asksEmail: boolean;
-  /** The devices it may run on, the preselected one among them. */
-  readonly devices: (context: TasksContext, program: Program) => ReturnType<typeof loginDevices>;
   readonly send: typeof startLogin;
 }
 
@@ -67,28 +69,20 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
   claude: {
     testId: '',
     section: '.flow',
-    title: 'credentials.claude.flow.title',
-    start: 'credentials.claude.start',
-    manual: 'credentials.claude.mode.manual',
-    done: 'credentials.claude.done',
+    manual: 'credentials.login.mode.paste',
     asksEmail: true,
-    devices: (context, program) => loginDevices(context, program),
     send: startLogin,
   },
   openai: {
     testId: '-login',
     section: '',
-    title: 'credentials.program-login.title',
-    start: 'credentials.program-login.start',
-    manual: 'credentials.program-login.mode.manual',
-    done: 'credentials.program-login.done',
+    manual: 'credentials.login.mode.show',
     asksEmail: false,
-    devices: (context, program) => loginDevices(context, program, true),
     send: startPrimaryProgramLogin,
   },
 };
 
-const testIdOf = (program: Program): string => `${program}${FLOWS[program].testId}`;
+export const testIdOf = (program: Program): string => `${program}${FLOWS[program].testId}`;
 
 /** Why the automation gave up, before the person takes over. */
 function GaveUp({
@@ -117,33 +111,54 @@ function GaveUp({
   );
 }
 
-/** The second program's confirmation: the address, opened in a new tab, and the code to enter there. */
-function Confirm({ url, userCode }: { readonly url: string; readonly userCode: string | undefined }) {
+/** The first step of a confirmation, the same for both: what to do (`text`), where the login is stored behind the (i),
+ *  and the login page, opened in a new tab. */
+function OpenPage({
+  program,
+  url,
+  text,
+  testId,
+}: {
+  readonly program: Program;
+  readonly url: string;
+  readonly text: string;
+  readonly testId: string;
+}) {
   const { t } = useI18n();
-  const id = testIdOf('openai');
   return (
-    <div className="flex flex-col gap-2" data-testid={`${id}.authorize`}>
+    <>
       <InfoRow
         info={
-          <Info topic={t('credentials.program-login.title')} testId="openai-login.info">
-            {t('credentials.program-login.stored')}
+          <Info topic={t('credentials.login.title', { provider: providerName(program) })} testId="login-stored.info">
+            {t('credentials.login.stored')}
           </Info>
         }
       >
-        <p>{t('credentials.program-login.authorize')}</p>
+        <p>{text}</p>
       </InfoRow>
       <a
         className={`${PRIMARY} flex items-center`}
         href={url}
         target="_blank"
         rel="noopener noreferrer"
-        data-testid={`${id}.open`}
+        data-testid={testId}
       >
-        {t('credentials.program-login.open')}
+        {t('credentials.login.open')}
       </a>
+    </>
+  );
+}
+
+/** The second program's confirmation: the login page and the code to enter there. */
+function Confirm({ url, userCode }: { readonly url: string; readonly userCode: string | undefined }) {
+  const { t } = useI18n();
+  const id = testIdOf('openai');
+  return (
+    <div className="flex flex-col gap-4" data-testid={`${id}.authorize`}>
+      <OpenPage program="openai" url={url} text={t('credentials.login.authorize.show')} testId={`${id}.open`} />
       {userCode !== undefined && (
         <p>
-          {t('credentials.program-login.code')}{' '}
+          {t('credentials.login.code.show')}{' '}
           <code className="font-mono text-lg" data-testid={`${id}.code`}>
             {userCode}
           </code>
@@ -153,6 +168,7 @@ function Confirm({ url, userCode }: { readonly url: string; readonly userCode: s
   );
 }
 
+/** The first program's confirmation: the login page and the field for the code shown there. */
 function Authorize({
   url,
   sent,
@@ -171,17 +187,13 @@ function Authorize({
   };
   return (
     <form className="flex flex-col gap-4" onSubmit={submit} data-testid="claude.authorize">
-      <p>{t('credentials.claude.authorize.intro')}</p>
-      <a
-        className={`${PRIMARY} flex items-center`}
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        data-testid="claude.authorize.open"
-      >
-        {t('credentials.claude.authorize.open')}
-      </a>
-      <label htmlFor="claude-code">{t('credentials.claude.code.label')}</label>
+      <OpenPage
+        program="claude"
+        url={url}
+        text={t('credentials.login.authorize.paste')}
+        testId="claude.authorize.open"
+      />
+      <label htmlFor="claude-code">{t('credentials.login.code.paste')}</label>
       <input
         id="claude-code"
         className="min-h-11 rounded border border-gray-400 px-4 font-mono"
@@ -210,7 +222,7 @@ export function LoginRequest({
 }: {
   readonly program: Program;
   readonly prepared: PreparedRequest;
-  /** The login of a stored subscription: only one of its own account is stored. */
+  /** The automatic login of a stored subscription: only one of its own account is stored. */
   readonly stored?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onRetry: () => void;
@@ -293,7 +305,7 @@ export function LoginRequest({
       <LoginTakeOver login={prepared} open={original.view !== null && screenOffered(original.view)} />
       {progress.step === 'done' && (
         <p role="status" data-testid={`${id}.done`}>
-          {t(FLOWS[program].done)}
+          {t('credentials.login.done')}
         </p>
       )}
       {progress.step === 'failed' && (
@@ -330,7 +342,7 @@ export function LoginFlow({
   readonly program: Program;
   /** A mailbox is stored: the automatic mode may be chosen. */
   readonly automatic: boolean;
-  /** The login replaces a stored one (`LoginRequest`). */
+  /** The login replaces a stored one: its automatic mode is compared with the account of that one (`LoginRequest`). */
   readonly stored?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onClose: () => void;
@@ -341,7 +353,7 @@ export function LoginFlow({
   const id = testIdOf(program);
   const flow = FLOWS[program];
   // the picker reads the devices again when this changes
-  const load = useCallback((context: TasksContext) => FLOWS[program].devices(context, program), [program]);
+  const load = useCallback((context: TasksContext) => primaryLoginDevices(context, program), [program]);
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
   const [email, setEmail] = useState('');
@@ -358,11 +370,11 @@ export function LoginFlow({
   const retry = () => setPhase({ kind: 'pick' });
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={`${id}${flow.section}`}>
-      <h4 className="font-semibold">{t(flow.title)}</h4>
+      <h4 className="font-semibold">{t('credentials.login.title', { provider: providerName(program) })}</h4>
       {phase.kind === 'pick' && (
         <DevicePicker
           testId={id}
-          startLabel={t(flow.start)}
+          startLabel={t('credentials.login.start')}
           onPick={(device) => void start(device)}
           load={load}
           ready={ready}
@@ -420,7 +432,13 @@ export function LoginFlow({
         </>
       )}
       {phase.kind === 'request' && (
-        <LoginRequest program={program} prepared={phase.prepared} stored={stored} onDone={onDone} onRetry={retry} />
+        <LoginRequest
+          program={program}
+          prepared={phase.prepared}
+          stored={stored && mode === 'automatic'}
+          onDone={onDone}
+          onRetry={retry}
+        />
       )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid={`${id}.close`}>
         {t('credentials.close')}

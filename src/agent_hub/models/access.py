@@ -261,10 +261,9 @@ from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 from agent_hub.subscription_kinds import BY_FAMILY
+from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions import shared as shared_rule
-from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
 from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
@@ -1530,11 +1529,6 @@ class Facts:
     and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
     organization and pass). None: facts made without a pass (`_once` gives them one)."""
 
-    def opens(self) -> tuple[str, ...]:
-        """Those of `shared.OPENS` the runner of the device announced (`takes_further`, `takes_lent`)."""
-        held = {PROGRAM_RECORDS: self.takes_further, PROGRAM_PERSONAL: self.takes_lent}
-        return tuple(feature for feature in shared_rule.OPENS if held[feature])
-
 
 LOGS_READ = (
     "EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome = 'ok' OR q.outcome IS NULL))"
@@ -1634,7 +1628,7 @@ SESSION = (
 SESSION_FEATURES = (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_PERSONAL)
 """The device features `SESSION` asks for, in its order: `Facts.obeys`, `takes_further`, `takes_lent`."""
 MODEL_OF = (
-    "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + " IS NOT NULL"
+    "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + ", " + BOUND_FAMILY + ", " + PROGRAM_MODELS + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + ""
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
@@ -1647,7 +1641,7 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     keys = [str(unknown)]
     connection.execute(SESSION, (*SESSION_FEATURES, unknown)).fetchone()
     shared_rule.admin_orgs(connection, unknown, unknown, on=True, device=unknown)
-    own_duplicate(connection, unknown)
+    opening.substitutes(connection, unknown, None, lambda: None)
     kinds = sorted(shared_rule.KINDS)  # the parameters `candidate_rows.read` sends, each in the same type
     listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-", "kinds": kinds}
     connection.execute(candidate_rows.READ, listed, binary=True).fetchall()
@@ -1659,6 +1653,26 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     _placements_sent(connection, unknown, keys, {})()
     _counted_sent(connection, unknown, [(str(unknown), now)])()
     connection.execute(MODEL_OF, (unknown,)).fetchone()
+
+
+def running(
+    catalog: ModelCatalog | None,
+    decided: tuple[str | None, bool],
+    named: Sequence[str | None],
+    family: str | None,
+) -> tuple[str | None, bool]:
+    """The model a session of the first program runs in place of `decided` (`DECIDED_MODEL`: model and whether it is
+    required): `decided` itself unless its provider retired it (`ModelCatalog.retired`); then the first of the models
+    `named` for the session (`PROGRAM_MODELS`) the catalog allows for an access kind of the family it is bound to
+    (`family`, None: of any), else none - the default of its access. Never a required one, so no access is barred for
+    it. The rule of a further program (`programs.session_model`) for the first one: every reader of the model asks
+    here - the access decision, a child's registration answer and the device state -, so they name the same."""
+    model, required = decided
+    if model is None or catalog is None or not catalog.retired(model):
+        return model, required
+    kinds = [kind for kind, owner in FAMILIES.items() if family is None or owner == family]
+    left = (item for item in named if item is not None and any(item in catalog.allowed.get(k, ()) for k in kinds))
+    return next(left, None), False
 
 
 def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
@@ -1678,8 +1692,10 @@ def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     from when no access serves it; absent for every other model."""
     row = connection.execute(MODEL_OF, (session,)).fetchone()
     assert row is not None  # the caller created the session in this transaction
-    found: dict[str, Any] = {"model_id": row[0], "required": bool(row[1])}
-    if row[2]:
+    known = bound.access()
+    model, required = running(None if known is None else known.catalog, (row[0], bool(row[1])), row[4], row[3])
+    found: dict[str, Any] = {"model_id": model, "required": required}
+    if row[2] is not None and model == row[2]:  # not while another one runs in place of a retired one
         found["source"] = SUBAGENT_SETTING
     return found
 
@@ -1747,6 +1763,8 @@ def facts_of(
     limited = (
         None if pinned is None else combinations.limit(pinned.program, depth=row[3], profile=row[21], continues=row[22])
     )
+    # a model the provider retired is passed over (`running`); a further program's below, by its family's table
+    decided = running(None if known is None else known.catalog, (row[5], bool(row[6])), row[26], row[14])
     logs = bool(row[17])
     # a family production logs bar gets no access whatever its record and relay say (`_fixed`): neither is asked then
     relayed = pinned if pinned is not None and pinned.relayed and not _barred(logs, pinned) else None
@@ -1761,11 +1779,11 @@ def facts_of(
         # a further program's session runs what the device state names, never the owner's default model: a limit of a
         # refused model is kept under that name
         model=(
-            row[5]
+            decided[0]
             if pinned is None or not pinned.further
             else programs.session_model(pinned.family, *row[26], kind=pinned.kind)
         ),
-        required=bool(row[6]),
+        required=decided[1],
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),
         platform=platform,
@@ -2873,7 +2891,9 @@ def _walked(
     runs: Sequence[Any] | None,
 ) -> Order:
     """The order the walk of the session's steps gives (module docstring), the same for both agent programs, the
-    rule of a duplicate account included: it is asked for the kind the walk reads (`accounts.own_duplicate`). A
+    rule of a duplicate account included: an own login gives way only where the session's device opens a verified
+    record of the same account that serves the session's organization in its place
+    (`agent_hub.subscriptions.opening`). A
     hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
     (`Outcome.logs`)."""
     program = _program(facts)
@@ -2882,13 +2902,27 @@ def _walked(
     else:
         kept = {} if facts.verified is None or facts.verified.shared is None else facts.verified.shared
         family = None if program is None else program.family
-        # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account)
-        # and the features of the device that open the records it may be a duplicate of
-        opens = facts.opens()
-        duplicate = _kept(
+        # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account), and only
+        # for one whether the session's device opens a record that serves in its place
+        platform = facts.platform
+        others = _kept(
             kept,
-            ("duplicate", facts.owner, family, opens),
-            lambda: own_duplicate(connection, facts.owner, family, opens=opens),
+            ("substitutes", facts.owner, family, platform is not None),
+            lambda: opening.substitutes(connection, facts.owner, family, lambda: platform),
+        )
+        duplicate = bool(others) and _kept(
+            kept,
+            ("duplicate", facts.device, facts.org, facts.owner, others),
+            lambda: bool(
+                opening.opened_on(
+                    connection,
+                    [facts.device],
+                    others,
+                    owner=facts.owner,
+                    org=facts.org,
+                    private=facts.admin_on,
+                )
+            ),
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

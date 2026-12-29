@@ -2,7 +2,7 @@
 count the occupancy (`occupancy.counts`, ADR-1452) and had no timing scene of their own for that path, each measured at
 a volume like production's with the switch `central_images` off and on (`tests/platform/hub/images/occupancy_switch.py`:
 on, one live image build per device and 200,000 ended ones, and one `occupancy.IMAGE_BUILDS` per call of
-`occupancy.counts`). One file per call, so each stays within a part of the job `timing`:
+`occupancy.counts`). One file per call, so each fits a run of its own:
 
 - `tests/platform/hub/scheduler/test_occupancy_task_placement_timing.py`: `PUT /v1/tasks/{task}/placement`, the task's
   main session waits for a device, so the rescheduling the call starts places it (`agent_hub.scheduler.reschedule`,

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-release-branches.response.json",
+  "title": "GET /v1/orgs/{org}/release-branches response",
+  "description": "ADR-3800, amendment of 2026-12-29: the organization's release branches, whose workflow runs a session never re-runs outside the pull requests of its own task.",
+  "type": "object",
+  "properties": {
+    "branches": {
+      "description": "the names in lower case and in order; null: the organization has no setting, and every branch counts as a release branch",
+      "anyOf": [
+        {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9._/-]{1,100}$"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set_by": {
+      "description": "the admin of the newest change, null for the list an organization starts with",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set_at": {
+      "description": "null only without a setting",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "branches",
+    "set_by",
+    "set_at"
+  ],
+  "additionalProperties": false
+}

@@ -497,7 +497,7 @@
         },
         "central_builds": {
           "type": "boolean",
-          "description": "ADR-538 section 4c (contracts/changes/ADR-538-central-builds-switch.md): the hub orders the image builds of the signed build rules (the job centralbuilds.loop, central.builds and central_builds of GET /v1/device/state, POST /v1/device/central-builds/steps and /reports); off, it orders none, both lists are empty and the two report routes do not exist, while the build rules are stored, listed and handed to the central executor as before; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-538 section 4c (contracts/changes/ADR-538-central-builds-switch.md): the hub orders the image builds of the signed build rules (the job centralbuilds.loop); off, it orders no new build - no branch head is read and a waiting build stays waiting -, while a build that runs already is finished (central.builds and central_builds of GET /v1/device/state, POST /v1/device/central-builds/steps and /reports work as while it is on) and the build rules are stored, listed and handed to the central executor as before; absent from a hub older than the feature, which a client reads as off"
         },
         "org_kas": {
           "type": "boolean",

@@ -11,7 +11,7 @@ import select
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, LiteralString
 
 import psycopg
@@ -182,10 +182,10 @@ WARM_LOCK_TIMEOUT: LiteralString = "10ms"
 """The longest the warm-up waits for the lock of one table (`warm_part`)."""
 
 
-WARM_BATCH = 40
+WARM_BATCH = 4
 """The tables of the schema `hub` one statement of the warm-up plans (`warm_part`): every statement of the hub stays
-within 100 ms (ADR-1191), and one statement over all of them took 100.3 and 101.0 ms while twenty connections were
-warmed on one CPU (`test_pool`, 2026-12-24); parts of 40 took at most 14.4 ms with the pool's three workers at once."""
+within 100 ms (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from the
+disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
 
 
 _WARM_TABLES: LiteralString = (
@@ -195,6 +195,19 @@ _WARM_TABLES: LiteralString = (
 
 WARM_COUNT: LiteralString = "SELECT count(*)" + _WARM_TABLES
 """The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`)."""
+
+
+COLD_READS: tuple[LiteralString, ...] = tuple(
+    f"SET LOCAL lock_timeout = '{WARM_LOCK_TIMEOUT}'; EXPLAIN {read}"
+    for read in (
+        "SELECT 1 FROM hub.task WHERE id = '00000000-0000-0000-0000-000000000000'",
+        "SELECT s.task_id, count(*) FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+        " WHERE s.ended_at IS NULL AND s.created_at >= now() GROUP BY s.task_id ORDER BY 1",
+    )
+)
+"""What a connection lent without the warm-up plans first (`configure_cold`): a lookup, then a join with a count, each
+one simple query, so its `lock_timeout` ends with it. They read no row, and between them the system catalogs that nearly
+every statement of the hub needs."""
 
 
 def warm_part(offset: int) -> LiteralString:
@@ -224,6 +237,17 @@ worker threads, which also return every lent connection, so a wait behind an `AC
 `VACUUM FULL` of `agent-hub storage-reclaim`) would stop the lane. A table whose lock is not granted in time is left
 cold: its first statement on this connection builds its caches as without the warm-up. `lock_timeout` is set for the
 block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
+
+
+def configure_cold(connection: psycopg.Connection[Any]) -> None:
+    """`configure`, then `COLD_READS`: a connection the served hub lends without the warm-up (`agent_hub.db.opener`).
+    After a restart of the database's machine its first statement otherwise also reads from the disk what every
+    statement needs of the system catalogs (up to 109.2 ms, V16.PR4260 of the hub call inventory). A table whose lock
+    is not granted within `WARM_LOCK_TIMEOUT` is passed over, as in the warm-up."""
+    configure(connection)
+    for read in COLD_READS:
+        with suppress(psycopg.errors.LockNotAvailable):
+            _session(connection, read)
 
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
@@ -418,7 +442,7 @@ def open_served_pool(
     the hub serves (`agent_hub.device.rehearsal.prepare`), and later on each connection that replaces one that reached
     its age, before it is lent (`HubPool.prepare_later`); on a connection without them the next read of the state
     prepares them (`agent_hub.device.routes`)."""
-    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
+    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure_cold)
     opener.start()
     try:
         pool = _open_lanes(dsn, timeout, opener)

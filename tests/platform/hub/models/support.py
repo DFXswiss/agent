@@ -12,8 +12,11 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.models import jobs
+from agent_hub.models import jobs, limits
+from agent_hub.subscriptions import verdict
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
@@ -26,6 +29,20 @@ class Keys:
 
     def __init__(self, bill: Bill) -> None:
         self.bill = bill
+
+    @property
+    def kind(self) -> str:
+        """The kind of the subscriptions a test makes and of the program of its sessions (`tests.platform.kind_cases`);
+        the registry's first one unless the test names another."""
+        return self.bill.meter.kind
+
+    @kind.setter
+    def kind(self, kind: str) -> None:
+        self.bill.meter.kind = kind
+
+    def own_key(self, owner: str) -> str:
+        """The key of the limits of `owner`'s own subscription of `kind`."""
+        return limits.own_key(owner, self.bill.meter.family)
 
     @property
     def device(self) -> Actor:
@@ -139,3 +156,25 @@ class Keys:
         return self.bill.usage(
             session, device=device or self.device, access_origin="platform", tokens={"cost_micro_usd": micro_usd}
         )
+
+
+def verified_only(monkeypatch: pytest.MonkeyPatch, record: str, *, there: bool) -> None:
+    """The hub's verdict verifies `record` only with the verified platform state, as a platform device judges it, or
+    (`there` False) only without it, as every other device does (`verdict.where`); every other record as it is.
+    Both ways to a verdict are held to it: `verdict.of_records`, and `verdict.judged`, by which the prepared rows of the
+    released subscriptions are judged (`candidate_rows._judge`)."""
+    asked, judge = verdict.of_records, verdict.judged
+
+    def of_records(connection: Any, records: Any, platform: Any, **kinds: Any) -> dict[UUID, str]:
+        found = asked(connection, records, platform, **kinds)
+        if UUID(record) in found and (platform is not None) is not there:
+            found[UUID(record)] = verdict.UNVERIFIABLE
+        return found
+
+    def judged(identity: Any, epochs: set[int], writers: verdict.Writers, **check: Any) -> tuple[str, bytes]:
+        answer, key = judge(identity, epochs, writers, **check)
+        refused = identity.id == UUID(record) and (writers.platform is not None) is not there
+        return (verdict.UNVERIFIABLE if refused else answer), key
+
+    monkeypatch.setattr(verdict, "of_records", of_records)
+    monkeypatch.setattr(verdict, "judged", judged)

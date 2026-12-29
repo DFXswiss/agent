@@ -144,6 +144,8 @@ FACTS: dict[str, Fact] = {
     # ADR-2925: the note types carry it; without `plain_comment` a comment is posted as before
     "pull_note": Fact(WITH_TYPE, "ADR-2925"),
     "plain_comment": Fact(OPTIONAL, "ADR-2925"),
+    # ADR-889, addendum of 2026-12-29: `ci.rerun` carries it
+    "ci_rerun": Fact(WITH_TYPE, "ADR-889"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

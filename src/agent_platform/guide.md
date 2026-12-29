@@ -345,8 +345,8 @@ the command is refused before the page opens (`email_required`).
 is already an organization's subscription).
 `subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
-`subscriptions list` marks an older copy `duplicate`;
-remove it with `subscriptions remove --id <id>`.
+`subscriptions list` marks an older copy `duplicate`.
+It still serves your user's sessions on a device that cannot open the organization's subscription, so remove it with `subscriptions remove --id <id>` only when every device their sessions run on opens that one.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 `login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
 Claude Code in again, then repeat the command.
@@ -497,11 +497,16 @@ agent-platform task ci --task <task_id>                   # newest runs, each ch
 agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
 agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
 agent-platform task ci --task <task_id> --run <run> --log # exactly this run, also an old one (the run= of its page)
+agent-platform task ci-rerun --task <task_id> --run <run> # its failed or aborted checks again on the same head
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+A session gets the whole output of a check that is no whole suite by running it again with `test.run` and `files`, and printing that file in a later run with `files_from`; its topic `ci` (`get_reference`) names the command and the variables it needs.
 The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
-A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
+It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
+The CI controller takes it on its next poll, and the checks appear under the same run, or under a new run of the head when the controller started anew since: `task ci --task <task_id>` names it.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_run`, `ci_before`), newest first and not grouped into runs, and starts ended checks of the current head again with its operation `ci.rerun`.
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
@@ -608,7 +613,7 @@ subagent of a task handled by an orchestrator session prefers when its request n
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
 runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+orchestrator session runs on Claude and on OpenAI alike; only Google runs none: `task create
 --handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
 pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
@@ -1413,7 +1418,8 @@ For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` a
 The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
 There every pull request into `main`, `master` and `staging` is refused (`release_base`); your user does it on github.com.
 The answer is `merged` or `ready` with `own_account`, `passed_over` and `verified`, `blocked` (nothing was ordered), `failed` (GitHub or the executor refused it), `unclear` (look at the pull request before you try again) or `pending`.
-Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`).
+Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`), and one a rule of the branch excludes is a condition your user passes over (`method_ruled`).
+Without an own GitHub account your user connected, every such act is refused before they are asked (`account_unknown`); a connected one whose record this tool cannot open is no such case, and only a re-run needs the record opened (`account_unopened`).
 `workflow-run rerun --own-account` runs a run again the same way, in every repository (the failed jobs; `--all`: every job); the hub knows no run outside the ones it keeps, so GitHub decides.
 An agent acting as a session is refused (`mode_needs_instruction`).
 
@@ -1437,6 +1443,7 @@ Start them only once every light check of the head is green (ADR-3478); the hub 
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --rerun --check <check>  # run an ended check again whatever its end was (task ci-rerun reads the names from the run)
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
@@ -1510,7 +1517,16 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
+```
+
+**The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.
+An organization starts with `main`, `master` and `staging`; a branch whose name holds `deploy`, `release`, `prd`, `prod` or `publish` is one with every list, and without a stored setting every branch is one.
+A change counts with the next re-run.
+
+```sh
+agent-platform repo release-branches show --org <org_id>             # the list, who set it and when
+agent-platform repo release-branches set --org <org_id> --branch <name>...   # org admins; the whole list, --branch per name; --none for an empty one
 ```
 
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
@@ -1913,6 +1929,7 @@ agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family claude --email me@example.com  # the long-lived token of `claude setup-token`; it names no address, so --email is required
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1932,6 +1949,8 @@ agent-platform program login           # your ChatGPT subscription on a device (
 agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
+                                             # `own_sessions` false after a login of either (`done`): the use kept in it
+                                             # leaves your user's own sessions out; `next` says what your user does
 agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
                                              # an account the organization has already is taken back (`same_account_login`)
 agent-platform github status
@@ -2605,7 +2624,7 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+Only a session that runs on an own model access of Anthropic or OpenAI reads logs (not DFX access
 or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
 on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
@@ -2631,7 +2650,7 @@ agent-platform notifications read --all                          # or --id <id> 
 agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
-agent-platform quotas                                            # unreadable_since: the login may not read them
+agent-platform quotas                                            # providers: your own subscription of each provider; unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
@@ -2671,7 +2690,7 @@ agent-platform subscriptions note --id <subscription_id> --note "..."   # or --c
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
-agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
+agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, update it first
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions of both providers (its admins, ADR-1892)
 agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either provider
 agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
@@ -2831,7 +2850,11 @@ One whose login completed and has ended since is never removed: the next login b
 `address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
 of an organization is not here yet, so its members could not read the address.
 `subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses
-again.
+again, or after `addresses_incomplete`: the change is stored and the answer names its result as a successful one does.
+Its list `addresses_incomplete` names for each `cause` the subscription (`id`) and the organizations its address did not
+reach (`orgs`; `no_key`: their member key is not here yet, so run it once it is).
+A move back also names in `moved` the subscriptions it moved and in `failed` the ones that did not move.
+`claude watch` counts such a login as stored and says that only addresses are due.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
 operator's pool last; each carries `title`, its e-mail address, and `owner_id`: the user
@@ -2846,8 +2869,8 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
+`use` takes any of them the same way; a primary one is one like any other after it.
+`mailbox` takes a subscription of either provider by its `--id` as well, your user's primary ones included.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2863,9 +2886,10 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one only a missing address gives a login command as `next`: log it in with
-`claude login --email <address>`, the one of ChatGPT with `program login`.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A primary one gets the same login command as `next` as every other one, whichever its provider.
+A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
+So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2896,9 +2920,22 @@ starts: one of an account that is there already stays yours (`same_account_as`),
 (`renewal_due`, move it after `retry_after`); the others move.
 The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
-either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
+either agent program, the one of your own sessions too, and `--back --id <subscription>` brings one back that you moved
+there, also from the web; it is the one of your own sessions again while you hold no other and it has no use of its own
+(one set to `use --measure` stays a further one), else a further one.
+A Claude subscription with a name or a note also stays a further one while a device of yours runs an older runner.
+`own_sessions` false in an entry of `moved`: your own sessions have no login of that program now; log in with
+`claude login` or `program login`, or, once your devices are updated, move it there and back again.
+It waits for a due renewal (`renewal_due`) as below, and `hub_refused` with `in_use` means that a login of it still runs
+or that a device may still store a renewal of it: finish the login or wait until it ended, then go on with
+`--job <transfer_id>`.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
+`signature_hub_outdated` on a change (`rename`, `note`, `use`, `mailbox`, `logout`, a new login) or a move of any stored
+subscription, your own logins of either provider included: this hub is older and could not tell a subscription that was
+created again under the same ID, so nothing was written; run the command again once the hub is updated.
+`subscription_replaced` on such a change or a new login, or as the `reason` of a failed item of a move: another login has the ID by
+now, so nothing was written to it; look at it before you run the command again.
 `subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
@@ -3500,7 +3537,7 @@ A pause begins and ends right after the hub's answer to the call that made it du
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
-`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the second agent program), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the ChatGPT subscriptions), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.
@@ -3581,7 +3618,7 @@ agent-platform diagnose --task <task_id>
 ```
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
-the Claude login expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
+the login of a subscription expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended.

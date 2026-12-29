@@ -88,7 +88,7 @@ import psycopg
 
 from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
-from agent_hub.automerge import check_details, hubfacts, ignores, reads
+from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
@@ -103,6 +103,7 @@ from agent_hub.features import (
 )
 from agent_hub.modes import store as modes
 from agent_hub.pulls import review_carry, review_source
+from agent_hub.pulls.unchanged import unchanged
 from agent_hub.records import hub_records, kinds
 from agent_hub.records.lists import DECIDING
 from agent_hub.sessions.effects import Effects
@@ -189,12 +190,7 @@ _OWN = " AND (p.id IS NULL OR (true" + SOLE + "))"
 the task no reason of a read, it is not the task's (`not_tied`)."""
 
 
-def _unchanged(pull: str) -> str:
-    """The SQL condition that the head of the row `pull` (an alias of `hub.core_pull`) adds nothing to its base."""
-    return f"coalesce({pull}.changed_files = 0 AND {pull}.changed_files_head = {pull}.head_sha, false)"
-
-
-UNCHANGED = _unchanged("p")
+UNCHANGED = unchanged("p")
 """The head of the pull request `p` adds nothing to its base (`machine.Facts.unchanged`): the machine gives it no job
 until the session's own next push."""
 
@@ -207,7 +203,7 @@ def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
     outer query, whose `p` the arguments may name. Not a format string."""
     return (
         f"({handed_back(task=task, repo=repo, repo_id=repo_id, number=number)} OR EXISTS (SELECT 1"
-        f" FROM hub.core_pull lp WHERE lp.repo_id = {repo_id} AND lp.number = {number} AND {_unchanged('lp')}))"
+        f" FROM hub.core_pull lp WHERE lp.repo_id = {repo_id} AND lp.number = {number} AND {unchanged('lp')}))"
     )
 
 
@@ -253,8 +249,11 @@ _PULLS = (
     " p.mergeable,"
     " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current, false),"
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
-    # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
-    " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`), the facts with
+    # whether a rule of the notice selects the repository now (`mergerules.NOTICE_OWED`, `hubfacts.evidence_owed`)
+    " f.head_sha, "
+    + mergerules.with_notice("f.facts", "f.repo_id")
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head, p.review_decision,"
     # what the machine decides on without a fresh read of GitHub (machine docstring, point 4a)
     " coalesce(p.mergeable_head_sha = p.head_sha, false),"
@@ -1111,7 +1110,7 @@ def _facts_of(
     from . import writes  # noqa: PLC0415 - the writes module reads this one
 
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
-    usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
+    usable = read and hubfacts.fresh((head, *pull[13:22]), now, repo=str(repo))  # p.head and p.base follow (ADR-1478)
     built = cast(dict[str, Any] | None, pull[14])
     kept = built if usable else None
     triage = switches is not None and switches.enabled(COORDINATOR_CHECK_TRIAGE)
@@ -1184,6 +1183,7 @@ def _facts_of(
         ci=ci,
         rows_open=kept is not None and checks.rows_state(kept) != "success",
         refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
+        notice=check_details.held((kept or {}).get(check_details.KEY), check_details.NOTICE_MISSING),
         review1=reviews.get(1),
         review2=reviews.get(2),
         turn_ended=turn_ended,

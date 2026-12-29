@@ -79,7 +79,7 @@ BUNDLE_BASE = "origin/base"
 SCHEMA = "heavy-run/v1"
 FIELDS = ("schema", "test", "last_run", "duration_seconds", "cpu_cores", "result", "sources")
 NO_TESTS = 5
-"""The exit code of pytest when a command selects no test, such as a run without a `timing` test."""
+"""The exit code of pytest when a command selects no test."""
 NOT_STARTED = (126, 127)
 """The exit codes of a shell, and of npm, for a program that is not there."""
 

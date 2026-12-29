@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.agents import combinations
+from agent_hub.agents import combinations, retirement
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.config import ModelCatalog
 from agent_hub.errors import HubError
@@ -79,7 +79,9 @@ def test_pointers_carry_a_prefix() -> None:
     assert combinations.pointers("x", "claude", "api_key", "/agent_default") == ["/agent_default/agent_program"]
 
 
-def test_the_model_of_a_combination() -> None:
+def test_the_model_of_a_combination(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a day on which the API still ran the model the subscription refuses
+    monkeypatch.setattr(retirement, "today", lambda: "2026-06-01")
     claude_key, platform, relayed = ALLOWED[1], ALLOWED[2], ALLOWED[3]
     # the second program's family takes a model of its table although it is no relayed family any more
     assert not relayed.relayed
@@ -88,6 +90,8 @@ def test_the_model_of_a_combination() -> None:
     # a model of the table its access kind does not run is not the combination's, as for the first program's catalog
     assert not combinations.model_allowed(CATALOG, relayed, "gpt-5.2-codex")
     assert combinations.model_allowed(CATALOG, ALLOWED[4], "gpt-5.2-codex")
+    monkeypatch.setattr(retirement, "today", lambda: "2026-07-23")  # the end day of the API
+    assert not combinations.model_allowed(CATALOG, ALLOWED[4], "gpt-5.2-codex")
     assert combinations.model_allowed(CATALOG, ALLOWED[6], "gemini-4-neon-high")
     assert combinations.model_allowed(CATALOG, claude_key, None)
     assert combinations.model_allowed(CATALOG, claude_key, "key-model")

@@ -450,6 +450,35 @@ def test_what_the_provider_answered_goes_to_the_hub(store_dsn: str) -> None:
     asyncio.run(main())
 
 
+def test_a_reading_names_the_record_whose_token_was_sent_only_towards_a_hub_that_takes_it(store_dsn: str) -> None:
+    """A late reading of a login that was replaced is one of its own: it holds back none of the login in its place."""
+    rig = make(store_dsn)
+    window = {"window": "five_hour", "used_percent": 100.0, "resets_at": None, "severity": None}
+    record = "01a269d0-0000-7000-8000-00000000000a"
+    former, stored = ({"header": {"id": record, "version": 1}, "sig": sig, "ct": "c"} for sig in ("former", "stored"))
+
+    def read(at: str, copy: dict[str, Any]) -> None:
+        rig.relay.reports.add(
+            books.Observation(SESSION, None, {"status": 200}, at, (window,), OWNER, None, "subscription", copy)
+        )
+
+    async def main() -> None:
+        for at, copy in (("t1", former), ("t2", former), ("t3", stored), ("t4", stored)):
+            read(at, copy)
+        await rig.relay.run_pass({**desired(), "subscriptions": {"read_copies": True}})
+        item = {"owner_id": OWNER, "windows": [window]}
+        assert rig.items == [
+            ("quota", {**item, "fetched_at": "t1", "read_copy": {"id": record, "sig": "former"}}),
+            ("quota", {**item, "fetched_at": "t3", "read_copy": {"id": record, "sig": "stored"}}),
+        ]
+        rig.clock[0] = loop.WINDOW_S
+        read("t5", stored)
+        await rig.relay.run_pass(desired())  # an older hub
+        assert rig.items[2:] == [("quota", {**item, "fetched_at": "t5"})]
+
+    asyncio.run(main())
+
+
 def test_the_list_out_of_form_is_read_item_by_item() -> None:
     good = entry()
     items: list[Any] = [

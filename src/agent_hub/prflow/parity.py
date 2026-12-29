@@ -1235,6 +1235,9 @@ def _shown(history: History, head: str, fact: str, *, since: datetime, until: da
         return None if "failed" in states or any(run.made.until(at) is not False for run in going) else False
 
     said = {red(at) for at in times if at == since or last is None or at < last}
+    # without a red light run by then the job was for another red check of the head, whose end no row keeps
+    if False in said and not any(run.conclusion in RED and run.made.until(since) is not False for run in runs):
+        return None
     return False if False in said else None if None in said else True
 
 

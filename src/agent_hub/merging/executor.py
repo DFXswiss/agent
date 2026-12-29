@@ -86,7 +86,7 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -453,17 +453,27 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
         return None
 
 
-_WAITING = (
-    "SELECT p.state = 'open' AND p.head_sha = %(head)s AND p.base = %(base)s,"
-    " p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure"
+_WAITING_FROM = (
+    ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND p.number = %(number)s"
 )
-"""Whether the reader's row still holds the request's pinned state (open, its head, its base), and the columns
-`hubfacts.fresh` judges the kept facts by - the assessor's own test (the unique name of `hub.core_repo`, the unique key
-of `hub.core_pull` and the primary key of `hub.core_pull_facts`)."""
+
+
+def _waiting() -> LiteralString:
+    """Whether the reader's row still holds the request's pinned state (open, its head, its base), and the columns
+    `hubfacts.fresh` judges the kept facts by - the assessor's own test, the facts with whether a rule of the notice
+    selects the repository now (`mergerules.NOTICE_OWED`, `hubfacts.evidence_owed`): the unique name of
+    `hub.core_repo`, the unique key of `hub.core_pull`, the primary key of `hub.core_pull_facts` and the probes of
+    `mergerules.owes_notice`."""
+    from agent_hub.automerge import mergerules  # noqa: PLC0415 - auto-merge imports the merging area
+
+    return (
+        "SELECT p.state = 'open' AND p.head_sha = %(head)s AND p.base = %(base)s, p.head_sha, f.head_sha, "
+        + mergerules.with_notice("f.facts", "f.repo_id")
+        + _WAITING_FROM
+    )
 
 
 def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
@@ -488,12 +498,12 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     if _authority(connection, row, now) is not None:
         return False
     found = connection.execute(
-        _WAITING,
+        _waiting(),
         {"head": row[HEAD], "base": row[BASE], "org": row[ORG], "repo": row[REPO], "number": row[NUMBER]},
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records())
+    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records(), repo=str(row[REPO]))
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)

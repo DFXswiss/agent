@@ -21,7 +21,7 @@ import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
 import { formatRuntime } from '../../../core/chat/workvm';
 import type { SessionWorkvms } from './WorkvmRuntime';
-import { modelName } from '../../../core/chat/claude';
+import { labelledModel } from '../../../core/chat/claude';
 import { useDeviceNames } from '../devices/labels';
 import { useDevicePresence } from '../devices/presence';
 
@@ -107,7 +107,7 @@ export function SessionOverview({
               data-testid="session.model"
               data-model={model ?? ''}
             >
-              {model === null ? t('task.sessions.model.none') : modelName(model)}
+              {model === null ? t('task.sessions.model.none') : labelledModel(model, row.model_label)}
             </span>
           }
           quiet={model === null ? null : <span className="font-mono">{model}</span>}

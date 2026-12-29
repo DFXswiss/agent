@@ -15,9 +15,6 @@ reports `published` with `digest` and `tag`: the signed manifest digest and the 
 
 The newest image every external rule published, with its digest and revision tag, is listed with the build rules
 (`GET /v1/platform/build-rules`, field `published`, `store.published`).
-
-Both routes exist only while the switch `central_builds` is on (`agent_hub.features.CENTRAL_BUILDS`), else `404`: the
-hub then orders nothing, so no report changes a build.
 """
 
 from __future__ import annotations
@@ -32,7 +29,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_v
 from agent_hub.centralbuilds import loop, store
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.features import CENTRAL_BUILDS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.stream.publish import hint
@@ -72,8 +68,9 @@ class StepReport(Closed):
 
 
 class DeviceReport(Closed):
-    """`placement` comes with `refused` and only with it: the placement the device was ordered when it refused the VM
-    before it existed (`loop.on_refused`, ADR-1774 section 1.4)."""
+    """`size` and `sha256` come with `built`, both, and only with it. `placement` comes with `refused` and only with it:
+    the placement the device was ordered when it refused the VM before it existed (`loop.on_refused`, ADR-1774 section
+    1.4)."""
 
     build_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     outcome: Literal["started", "built", "failed"]
@@ -84,8 +81,10 @@ class DeviceReport(Closed):
 
     @model_validator(mode="after")
     def _fits(self) -> DeviceReport:
-        built = self.size is not None and self.sha256 is not None
-        if (self.outcome == "built") != built or (self.outcome == "failed") != (self.reason is not None):
+        built = self.outcome == "built"
+        if (self.size is not None) != built or (self.sha256 is not None) != built:
+            raise ValueError("archive")
+        if (self.outcome == "failed") != (self.reason is not None):
             raise ValueError("outcome")
         if (self.reason == loop.REFUSED) != (self.placement is not None):
             raise ValueError("placement")
@@ -110,7 +109,7 @@ async def _run(
     return answer
 
 
-@router.post("/v1/device/central-builds/steps", auth="device", right="device:session", feature=CENTRAL_BUILDS)
+@router.post("/v1/device/central-builds/steps", auth="device", right="device:session")
 async def post_step(context: Context, principal: ActiveDevice, body: StepReport) -> dict[str, Any]:
     """The executor's report of a step (module docstring)."""
     now, executor = context.clock(), device_id(principal)
@@ -132,7 +131,7 @@ async def post_step(context: Context, principal: ActiveDevice, body: StepReport)
     )
 
 
-@router.post("/v1/device/central-builds/reports", auth="device", right="device:session", feature=CENTRAL_BUILDS)
+@router.post("/v1/device/central-builds/reports", auth="device", right="device:session")
 async def post_report(context: Context, principal: ActiveDevice, body: DeviceReport) -> dict[str, Any]:
     """The device's report of a build (module docstring)."""
     now, device = context.clock(), device_id(principal)

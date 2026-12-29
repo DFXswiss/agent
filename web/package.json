@@ -11,7 +11,7 @@
   "scripts": {
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc -b --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage && VITEST_RESULTS= npm run test:local",
     "test:local": "vitest run tests/scripts/local- --coverage.enabled --coverage.provider=v8 '--coverage.include=local/**' --coverage.thresholds.100 --coverage.reportsDirectory=node_modules/.coverage/local --coverage.reporter=text",

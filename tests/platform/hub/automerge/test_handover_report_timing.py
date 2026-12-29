@@ -12,8 +12,8 @@ single report within 100 ms while auto-merge hands its links to the hub's merge 
   outside the measurement, the links' states and the requests are set back to the handed snapshot (`Restore`).
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,
-then `CALLS`, every one below 100 ms (ADR-1191 section 1, no percentile). Marked `timing`: CI runs it without coverage
-tracing (CONTRIBUTING, "Tests marked `timing`")."""
+then `CALLS`, every one below 100 ms (ADR-1191 section 1, no percentile). Marked `timing`: it runs only in a measuring
+run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

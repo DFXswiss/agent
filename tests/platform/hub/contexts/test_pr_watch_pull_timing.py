@@ -7,7 +7,7 @@ The volume, the timer and the measurement are those of `tests/platform/hub/autom
 docstring: the core pull requests' timing seed of 50 repositories with 1,000 pull requests each, 6,000 links of the
 workgroup and the report of `CANDIDATES` links); in addition the hub runs with the scene's organization as its core
 organization, the reader keeps every repository current, and every link of the workgroup is joined to a pull request
-of the seed (`JOIN`), so each assigned item carries `pull`. Marked `timing`: CI runs it without coverage tracing
+of the seed (`JOIN`), so each assigned item carries `pull`. Marked `timing`: it runs only in a measuring run
 (CONTRIBUTING, "Tests marked `timing`").
 """
 

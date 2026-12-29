@@ -140,6 +140,7 @@ Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are
 - A heavy suite shows its commit status on the tested commit of `develop` and no longer on the release pull request.
   The summary of the release gate lists the tests that hold a release back.
 - A change of the check or of the scripts it uses needs new pins in `tests/platform/test_ci_start_rule.py`, so a person's review sees it.
+  `tests/platform/test_ci_pins.py` compares the pins in the light checks, so a pull request that changes such a script without its pin fails before its merge.
 - `docs/platform/test-results.csv` need not be complete when this decision is merged.
   While a result is missing, failed or too old, the release into `main` waits; the owner wants it so.
 - If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 23).

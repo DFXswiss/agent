@@ -11,6 +11,7 @@ Since 2026-12-27 that holds too when the merge conflicted in nothing but Markdow
 Amended on 2026-12-27 (decision of the owner): a merge blocker any review recorded at the head holds every merge, there as well ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the setting of a repository and target branch also says whether an ignored test run must name its repair (`repair_ignores`).
 Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (2026-12-28): the setting also says whether a repository owes the verified verdict on its heavy test rows (`verified_rows`).
+Amended by [ADR-3826](3826-the-hub-judges-the-database-change-notice.md) (amendment of 2026-12-28): the setting of a repository and target branch also says whether the hub judges the database change notice itself (`database_notice`).
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge past a missing review or check through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-merge)).
@@ -217,6 +218,7 @@ The amendment of 2026-12-24 stood in the code as such a constant; it is now one 
 - **The principle is a review rule.**
   A pull request that adds or widens a constant with such a rule has a merge blocker (`REVIEW.md`, "Three classes of finding").
   The constants that stood in the code before are listed in the pull request of this amendment (#2951) for the owner's decision.
+  The release branches whose runs a session never re-runs are such a setting since 2026-12-29 ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md#amendment-2026-12-29-the-release-branches-are-a-setting)).
 - Contract: `contracts/changes/ADR-1153-merge-rules.md`.
 
 ## Amendment (2026-12-26): a reduced Review 2 of a conflict resolution counts for the merge

@@ -12,7 +12,7 @@ review whose session failed; and the statement by which the job `release.records
 `release.review_close` closes the task of the replaced review, run here after each start as the hub's jobs run it: each
 of its statements is held to the same bound. The time of a request is taken around the whole app (`Timer`) and at the
 hub (`agent_hub.http.timing`), that of a statement at the hub; no percentile and no second round (ADR-1191 section 2).
-Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

@@ -10,6 +10,7 @@ import {
   groupTools,
   INTERRUPTED,
   mcpTool,
+  labelledModel,
   modelName,
   parseInput,
   resultLines,
@@ -617,6 +618,8 @@ describe('names and durations', () => {
     expect(modelName('claude-opus-5-5')).toBe('Opus 5.5');
     expect(modelName('claude-sonnet-4-6')).toBe('Sonnet 4.6');
     expect(modelName('deepseek/deepseek-v4.1')).toBe('deepseek/deepseek-v4.1');
+    expect(labelledModel('model-x-1', 'Model X 1')).toBe('Model X 1');
+    for (const none of [undefined, null, '', 5]) expect(labelledModel('model-x-1', none)).toBe('model-x-1');
     expect(duration(0)).toBe('0s');
     expect(duration(59_999)).toBe('59s');
     expect(duration(185_000)).toBe('3m 5s');

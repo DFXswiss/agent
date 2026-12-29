@@ -285,6 +285,12 @@ describe('the detail beside the page', () => {
     const { sessions } = twelve.vms[0]!;
     const one = { ...input(twelve, []), tree: { devices: [], vms: [], sessions } as unknown as TreeInput['tree'] };
     expect(sessionRows(one).map((found) => found.kind)).toEqual(Array(11).fill('session'));
+    // a session with more work VMs than its page holds leads to the list of all of them
+    const more = { ...sessions[0]!, vm_id: 'v0', workvms_total: 101 };
+    const single = { ...one, tree: { devices: [], vms: [], sessions: [more] } as unknown as TreeInput['tree'] };
+    const all = { most: 100, to: (on: string | null, of?: string) => `/vms?vm=${String(on)}&session=${String(of)}` };
+    expect(sessionRows(single, all).map((found) => found.kind)).toEqual(['session', 'all']);
+    expect(sessionRows(single, all)[1]).toMatchObject({ total: 101, to: '/vms?vm=v0&session=v0-s0' });
   });
 });
 

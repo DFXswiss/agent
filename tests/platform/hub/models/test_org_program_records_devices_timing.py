@@ -2,10 +2,10 @@
 further records of the second program (`shared.TAKES_FURTHER`) and the calls that ask it answer within 100 ms for every
 single call, with `DEVICES` devices assigned to `WORKGROUPS` workgroups of the organization each, of which none - every
 deployment before the runner's part - or every one opens further records, on the organization's records and the volume
-of `test_org_program_records_timing` (its fixture `assigned_devices`). Split from that file so each file stays within
-one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`). Every statement the hub runs over the
-bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: CI runs it without
-coverage tracing."""
+of `test_org_program_records_timing` (its fixture `assigned_devices`). Split from that file so each file fits
+a run of its own. Every statement the hub runs over the
+bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: it runs only in a
+measuring run."""
 
 from __future__ import annotations
 

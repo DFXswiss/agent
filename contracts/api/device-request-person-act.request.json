@@ -2,13 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-request-person-act.request.json",
   "title": "POST /v1/device/requests/{id}/person-act request",
-  "description": "Body of POST /v1/device/requests/{id}/person-act (03-api.md section 6.1, ADR-3726): the number of the GitHub account of the person's record the central executor opened; it confirms or replaces the one the person's client named.",
+  "description": "Body of POST /v1/device/requests/{id}/person-act (03-api.md section 6.1, ADR-3726): the number of the GitHub account the person's record names and record_sig, the signature of exactly the record the central executor opened. The hub lets it write only while GitHub named that account for that record (ADR-3819). An executor from before leaves record_sig out and writes nothing outside the repositories the hub keeps.",
   "type": "object",
   "properties": {
     "account_id": {
       "type": "integer",
       "minimum": 1,
       "maximum": 9007199254740991
+    },
+    "record_sig": {
+      "$ref": "../common.json#/$defs/b64u_64"
     }
   },
   "required": [

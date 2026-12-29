@@ -6,7 +6,7 @@ reading, a need of a login, the naming of its account and `ENDED` ended limits.
 
 Behind them lie the records and limits of other owners of `test_org_program_subscription_timing`, each with its account
 and, for an organization's, the use mirror the hub writes. Every call is measured at the hub, as is every statement
-(`test_org_program_manage_timing.Routes`). Marked `timing`: CI runs it without coverage tracing."""
+(`test_org_program_manage_timing.Routes`). Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

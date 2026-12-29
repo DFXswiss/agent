@@ -50,9 +50,7 @@ field it does not know, so it keeps the behaviour of `api` 2):
 The field `central_builds` (ADR-538 section 4c point 3): for a platform device that announced `ci.central_build`, the
 builds placed on it that it builds or uploads (`agent_hub.centralbuilds.store.device_orders`); absent for every other
 device. The device's kind and features come from the row the device state keeps (`agent_hub.device.row`), also for
-`transfers` below. While the switch `central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`, asked of the hub's
-configuration in memory) the hub orders no build: `builds` and `central_builds` are empty lists and no build is read,
-and `build_rules` stays.
+`transfers` below.
 
 The fields of the operation protocol (`api` 3; `agent_hub.central.transfers` keeps the record `hub.central_transfer`
 they are read from), each a list of at most `PAGE` entries, oldest first:
@@ -91,7 +89,6 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.db import kept
 from agent_hub.device import row as device_row
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import CENTRAL_BUILDS
 from agent_hub.orgs.logs import platform_head
 
 API = 3
@@ -313,13 +310,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         section["redeliveries"] = _redeliveries(request)
     if platform and store.HANDOVER in features:
         section["transfers"] = _transfers(request)
-    ordering = request.config.features.enabled(CENTRAL_BUILDS)
     if executor and builds.FEATURE in features:
-        section.update(builds.executor_section(request.connection, request.device_id, ordering=ordering))
-    placed: Any = OMIT
-    if platform and builds.DEVICE_FEATURE in features:
-        placed = builds.device_orders(request.connection, request.device_id) if ordering else []
-    return {"central": section, "central_builds": placed}
+        section.update(builds.executor_section(request.connection, request.device_id))
+    placed = platform and builds.DEVICE_FEATURE in features
+    return {
+        "central": section,
+        "central_builds": builds.device_orders(request.connection, request.device_id) if placed else OMIT,
+    }
 
 
 def lists(request: StateRequest) -> tuple[kept.Read, ...]:

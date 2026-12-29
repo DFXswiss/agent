@@ -277,8 +277,12 @@ class Estate:
         return jobs.run_pass(self.hub.pool, self.hub.clock(), switches, sender)
 
 
+HOOK = "app:1"
+"""The webhook the hub of the estate expects (the fixture `estate`)."""
+
+
 def compared(
-    estate: Estate, hook: str = "app:1", *, ago: float = 0, floor: float = 86_400, unlisted: float | None = None
+    estate: Estate, hook: str = HOOK, *, ago: float = 0, floor: float = 86_400, unlisted: float | None = None
 ) -> None:
     """GitHub's list of `hook` was compared `ago` seconds ago and from `floor` seconds ago on; what was sent before
     `unlisted` seconds ago can be missing without a gap."""

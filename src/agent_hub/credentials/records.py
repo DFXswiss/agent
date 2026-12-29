@@ -11,10 +11,11 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
    `expected_version + 1` (`request_invalid`, pointer `/record/header/version`);
 3. under a lock of the owner (writes of one owner are serialised), the epoch: the owner's current `CK` epoch
    (`epoch_stale`);
-4. `expected_version` against the stored version (0 = no record): `409 version_conflict` with `detail.expected`. A
-   repeated write of the stored bytes is answered with the stored version (an idempotent retry). An update keeps the
-   record ID of the stored record (`request_invalid`, pointer `/record/header/id`); a new record whose ID is used by
-   another record is `409 id_conflict`. So is a new record of the mission of a user's orchestrators
+4. the record ID against the stored record's (`request_invalid`, pointer `/record/header/id`, which no client repeats:
+   `check_record_id`), then `expected_version` against the stored version (0 = no record): `409 version_conflict` with
+   `detail.expected`. A repeated write of the stored bytes is answered with the stored version (an idempotent retry).
+   A new record whose ID is used by another record is `409 id_conflict`. So is a new record of the mission of a user's
+   orchestrators
    (`ORCHESTRATOR_KINDS`) whose ID the user ever wrote a credential record under, also a deleted one (`written_before`):
    both count from version 1, so a write based on the deleted document would else replace the one created after it.
 
@@ -662,6 +663,14 @@ def another(expected_sig: bytes | None, stored: bytes | None) -> bool:
     return expected_sig is not None and stored != expected_sig
 
 
+def check_record_id(header: Mapping[str, object], stored: UUID) -> None:
+    """`400 request_invalid` (pointer `/record/header/id`) for a write addressed by its kind whose record is not the
+    stored one. Compared before the version and the signature: `version_conflict` tells a client to read again and
+    write once more, which would put a write made for one record over another one that took its place."""
+    if header["id"] != str(stored):
+        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+
+
 def _check_compared(connection: Connection, owner: Owner, compared: Compared | None) -> None:
     """`409 version_conflict` (`detail.compared`: its ID) when the record `compared` is no longer the owner's in that
     state. The caller holds the owner's lock, which every write of the owner's records takes."""
@@ -709,6 +718,8 @@ def put_record(
             raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
         unchanged()
         return Change(version=stored.version, devices=(), stored=False)
+    if stored is not None:
+        check_record_id(header, stored.id)
     current = 0 if stored is None else stored.version
     if expected_version != current or another(expected_sig, None if stored is None else stored.sig):
         raise HubError("version_conflict", detail={"expected": current})
@@ -720,8 +731,6 @@ def put_record(
         )
         _created_under(connection, kind, record_id, now)
         _first_of(connection, owner, kind)
-    elif str(stored.id) != header["id"]:
-        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
         record_id = stored.id
         _update(connection, record_id, header, content, now, address=address)
@@ -1115,8 +1124,8 @@ _NAMED_SINCE = (
     " AND c.owner_id = %s AND c.is_primary AND p.source = 'upload' AND p.seen_at >= c.updated_at"
 )
 """The upload naming of the owner's primary record made since its last version, the only naming
-`agent_hub.subscriptions.accounts.same` reads, kept current by a rotation (`rotate`); the namings of further records,
-which a rotation may leave out, keep their time, so a later reading of them still replaces them."""
+`agent_hub.subscriptions.accounts.same` reads, kept current by a rotation (`rotate`); the namings of the further
+records it seals again go on with `accounts.logins_kept`, and those of the ones it leaves out keep their time."""
 
 
 def rotate(
@@ -1132,6 +1141,8 @@ def rotate(
 ) -> Rotation:
     """Rotate the owner's `CK` and re-encrypt every record atomically (module docstring); `author` signs the records
     and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5)."""
+    from agent_hub.subscriptions import accounts  # noqa: PLC0415 - the subscriptions area imports this module
+
     writer = author or owner
     lock_owner(connection, owner.id)
     current = cred_epoch(connection, str(owner.id)) or 0
@@ -1182,6 +1193,7 @@ def rotate(
     # a rotation writes the same login under a new key: a naming made since the record's last version still names its
     # account (`agent_hub.subscriptions.accounts.same`)
     connection.execute(_NAMED_SINCE, (now, owner.id))
+    named = set(accounts.named_now(connection, owner.id)) & {values[-1] for values in updates}
     for values in updates:
         connection.execute(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"
@@ -1198,6 +1210,7 @@ def rotate(
         target_id=str(owner.id),
         detail={"epoch": epoch, "records": len(updates)},
     )
+    accounts.logins_kept(connection, named, now)
     devices = notices.note_change(connection, owner.id, rotated_kinds, now, root_key=root_key)
     return Rotation(devices=tuple(devices), recipients=stored_wraps.recipients)
 

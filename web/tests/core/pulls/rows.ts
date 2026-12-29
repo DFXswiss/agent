@@ -23,6 +23,45 @@ export interface RowOptions {
 /** GitHub's time of an outcome of `sealedRow`. */
 export const ENDED_AT = '2026-12-05T08:30:00.000Z';
 
+interface Answer {
+  readonly link?: unknown;
+  readonly involved?: unknown;
+}
+const isRow = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** The hub's page of who took part (`GET /v1/me/pr-involvement?limit=…`) for the answers of `tags` under their epochs:
+ *  its tasks in the hub's order (the one that took part last first), their total and the time of the first review;
+ *  `extra` replaces what a test says otherwise, such as the next page. */
+export function tookPart(
+  t: TaskWorld,
+  tags: readonly { readonly tag: string; readonly epoch?: number; readonly answer: Answer }[],
+  extra: Record<string, unknown> = {},
+) {
+  const last = new Map<unknown, string>();
+  const reviews: string[] = [];
+  for (const { answer } of tags) {
+    const rows = [
+      ...(Array.isArray(answer.involved) ? (answer.involved as unknown[]) : []).filter(isRow),
+      ...(isRow(answer.link) ? [{ task_id: answer.link.task_id, at: answer.link.created_at, role: 'created' }] : []),
+    ];
+    for (const row of rows) {
+      const at = String(row.at);
+      if (at > (last.get(row.task_id) ?? '')) last.set(row.task_id, at);
+      if (row.role === 'reviewed') reviews.push(at);
+    }
+  }
+  const tasks = [...last].sort(([, a], [, b]) => b.localeCompare(a)).map(([task_id]) => ({ task_id, org_id: t.org }));
+  return {
+    places: tags.map(({ tag, epoch = 1, answer }) => ({ wg_id: t.wg, org_id: t.org, epoch, tag, answer })),
+    tasks,
+    unread: [],
+    total: tasks.length,
+    next_before: null,
+    first_review_at: reviews.sort()[0] ?? null,
+    ...extra,
+  };
+}
+
 /** The workgroup key of epoch 1 the world's user holds. */
 export const wgKey = (t: TaskWorld, wg = t.wg): Secret => t.world.held.get(t.me.id)!.get(epochKey(WG, wg, 1))!;
 

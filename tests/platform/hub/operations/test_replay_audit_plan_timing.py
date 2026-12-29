@@ -64,7 +64,7 @@ and the base apart (`-`), so no two seeds of one task share one."""
 
 
 def _publish(text: str) -> None:
-    """Print `text` and append it to the job summary of the heavy suite's job `timing` (`timing_links.job_summary`),
+    """Print `text` and append it to the job summary of a GitHub Actions run (`timing_links.job_summary`),
     where pytest's capture keeps no print of a passing test: the figures A3 records come from there."""
     print(f"\n{text}")
     job_summary(text)

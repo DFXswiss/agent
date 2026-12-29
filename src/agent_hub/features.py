@@ -645,14 +645,15 @@ CENTRAL_BUILDS = "central_builds"
 of a central executor (`central.builds`) and the builds of a runner device (`central_builds`), and both report through
 `POST /v1/device/central-builds/steps` and `POST /v1/device/central-builds/reports`. It is the one control of the
 builds: a runner has no setting for them, a central executor announces `central.builds` once its archive channel is
-set up. Off, the job reads and writes nothing, both desired-state lists are empty and run no statement, the two report
-routes do not exist (`404`), and the occupancy counts no build of before (`agent_hub.scheduler.occupancy.bind`). A
-build that ran when the hub was switched off is therefore ordered nowhere: its device cancels it and deletes its VM,
-its executor drops its archives, and its row stays as it was. Whatever the switch says, the build rules are signed,
-stored, listed (`GET /v1/platform/build-rules`, with the published images) and handed to the executor
-(`central.build_rules`), so they can be prepared while it is off. Switched on again, the loop goes on from the newest
-row of every rule: its loss check reaches every live build, a build that waited or was judged or fetched goes on, and
-one whose archives are gone ends `failed` or `error` and is built again on the next head or a re-signed rule."""
+set up. Off, the hub orders no new build: the job reads no branch head, makes no build for one and starts no waiting
+build, which stays `waiting`. A build that runs already (`agent_hub.centralbuilds.loop.RUNNING`, from `judge` to
+`publish`) is finished as while the switch is on - its losses, retries and placement, its orders in both desired-state
+lists, its reports, its publication and its place in the occupancy -, as a newer head never cancels a running build
+either; so nothing but the ordering depends on the switch, and no route is behind it. With nothing running the job only
+asks whether a build runs. Whatever the switch says, the build rules are signed, stored, listed
+(`GET /v1/platform/build-rules`, with the published images) and handed to the executor (`central.build_rules`), so they
+can be prepared while it is off. Switched on again, the next pass judges the current heads and starts the waiting
+builds; one of a rule removed meanwhile ends `superseded`, also while no rule is in force any more."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

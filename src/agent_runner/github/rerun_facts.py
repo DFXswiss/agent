@@ -45,8 +45,9 @@ SENTENCES = {
     "release_event": "The run was started by a release or a deployment, which the platform leaves to a person." + WAY,
     "tag": "The run belongs to a tag, and the platform leaves a release to a person." + WAY,
     "release_branch": (
-        "The run is on main, master, staging or a branch whose name holds deploy, release, prd, prod or publish, and"
-        " the platform leaves a release to a person." + WAY
+        "The run is on a release branch, and the platform leaves a release to a person: a branch the setting of the"
+        " organization names (`agent-platform repo release-branches show`), every branch while it has no such setting,"
+        " or one whose name holds deploy, release, prd, prod or publish." + WAY
     ),
     "release_workflow": (
         "The name of the run's workflow file holds deploy, release, prd, prod or publish, and the platform leaves a"
@@ -61,7 +62,7 @@ SENTENCES = {
         " or workflow file of it, or the hub keeps no delivery of the push that started it, or it was started by hand"
         " or by another event a tag can start. Of a run a push started the hub may not know it yet, because it first"
         " compares its deliveries with GitHub's list, or it missed a push around the run, which may have been a tag's."
-        " Ask again two minutes after the run was made; after that, asking again does not help." + WAY
+        " Ask again two minutes after the run was made; after that, asking again usually does not help." + WAY
     ),
 }
 """The hub's reasons of a refusal of H4d (`rerun_target: {refused}` of a rejected answer) and their sentences."""

@@ -379,6 +379,7 @@ VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("release_review.py", "path"): None,  # the ask whether the release review may be written, to the hub, not to GitHub
     ("person_act.py", "pull"): None,  # a person closes or reopens a pull request: its state, no text (ADR-3726)
     ("person_act.py", "path"): None,  # the ask whether a person's act may be written, to the hub, not to GitHub
+    ("account_check.py", "path"): None,  # the account GitHub named, to the hub (ADR-3819), not to GitHub
     # the placed checks (`ci-placements`): the room, the poll and the cancellation, and the report of a check, all to
     # the hub, not to GitHub
     ("placed.py", "target"): None,

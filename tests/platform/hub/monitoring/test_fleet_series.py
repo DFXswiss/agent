@@ -520,7 +520,15 @@ def test_the_redo_gives_the_steps_stored_before_their_free_figures(watch: Watch,
 def test_the_migration_fills_every_stored_step_a_range_can_show(hub_db: HubDatabase, tmp_path: Path) -> None:
     """Review 1 of #3854, point 2: on a database with 92 days of steps of the release before, migration
     `20261228174450_fleet_step_free` leaves no gap in any range of either chart; a step no range shows waits for the
-    redo. Nothing else in a row changes, and a second run changes nothing."""
+    redo. Nothing else in a row changes, and a second run changes nothing. The migration counts its days in the time
+    zone of the database, which `run_migrate` leaves as it is, so the clock of this one was set back 45 days ago."""
+    now = datetime.now(UTC)
+    # a POSIX zone, UTC now and 6 hours ahead before: the change moves the bound of the 90 days by one longest step
+    summer, winter = (min(int((now - timedelta(days=days)).strftime("%j")), 365) for days in (180, 45))
+    with hub_db.admin() as admin_connection:
+        admin_connection.execute(
+            f"ALTER DATABASE \"{hub_db.name}\" SET TimeZone = 'STD0DST-6,J{summer},J{winter}'"  # for new connections
+        )
     previous = tmp_path / "previous"
     previous.mkdir()
     files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < FREE_MIGRATION.name]
@@ -528,7 +536,6 @@ def test_the_migration_fills_every_stored_step_a_range_can_show(hub_db: HubDatab
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
     device = UUID("01930014-0000-7000-8000-0000000000aa")
-    now = datetime.now(UTC)
     fine = floor_to(now, 300)
     grid = (
         " FROM (VALUES (300), (1800), (7200), (21600)) l(step) CROSS JOIN LATERAL (SELECT to_timestamp("
@@ -572,11 +579,22 @@ def test_the_migration_fills_every_stored_step_a_range_can_show(hub_db: HubDatab
             ).fetchall()
             assert len(shown) == len(points), range_id
             assert set(shown) == {(38.3, 74.7, 37.5, 96.7)}, range_id
-            # the bound of the fill: what lies more than a longest step before the range is left to the redo
-            old = now - timedelta(seconds=length + LONGEST, minutes=5)
-            assert set(reader.execute(f"{free} WHERE step = %s AND ts < %s", (step, old)).fetchall()) == (
-                {(None, None, None, None)} if range_id not in ("1h", "5h") else {(None,) * 4, (38.3, 74.7, 37.5, 96.7)}
-            ), range_id
+        # the bound of the fill, by the migration's own arithmetic: what lies before it is left to the redo
+        with hub_db.admin() as server:
+            bounds: dict[int, datetime] = {
+                step: server.execute(
+                    "SELECT %s::timestamptz - %s::interval - interval '6 hours'", (now, length)
+                ).fetchall()[0][0]
+                for step, length in ((300, "24 hours"), (1800, "7 days"), (7200, "30 days"), (21600, "90 days"))
+            }
+        assert bounds[7200] == now - timedelta(days=30, hours=6)
+        assert bounds[21600] == now - timedelta(days=90, hours=12)  # the clock change lies in these days
+        spare = timedelta(minutes=5)  # the migration ran a little after `now`
+        for step, bound in bounds.items():
+            left = reader.execute(f"{free} WHERE step = %s AND ts < %s", (step, bound - spare)).fetchall()
+            assert set(left) == {(None, None, None, None)}, step
+            filled = reader.execute(f"{free} WHERE step = %s AND ts >= %s", (step, bound + spare)).fetchall()
+            assert set(filled) == {(38.3, 74.7, 37.5, 96.7)}, step
         assert reader.execute("SELECT redo_before FROM hub.fleet_step_cursor").fetchone() == (fine,)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"unchanged {len(files) + 1}", 0)
 

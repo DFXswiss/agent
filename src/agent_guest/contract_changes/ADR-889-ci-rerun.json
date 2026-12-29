@@ -1,0 +1,8 @@
+{
+  "summary": "The result of ci.rerun: the stored start that runs ended CI checks again on the same head; and the optional input ci_run of get_task, one run of the platform's CI (ADR-889).",
+  "parts": [
+    "contracts/mcp/objects.json",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_ci_rerun"
+  ]
+}

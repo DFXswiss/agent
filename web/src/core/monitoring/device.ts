@@ -70,6 +70,18 @@ export const loadSessionsOfVm = (
     })),
   }));
 
+/** One page of the work VMs of a session, by ID; beside them the session. */
+export const loadWorkvmsOfSession = (
+  context: RequestsContext,
+  org: string,
+  session: string,
+  before: string | null,
+): Promise<ListPage<MonitoredWorkvm, MonitoredSession>> =>
+  page(context, { org, part: 'session', session }, before, (found) => ({
+    rows: [...found.workvms],
+    meta: found.sessions[0],
+  }));
+
 /** The device and at most `limit` VMs of the user's workgroups on it, the newest first. */
 export const loadDevice = (context: RequestsContext, org: string, device: string, limit: number): Promise<Entities> =>
   load(context, { org, part: 'device', device, limit: String(limit) });

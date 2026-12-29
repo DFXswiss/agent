@@ -309,10 +309,10 @@ def test_connect_clears_the_body_with_the_token_after_the_write(
     real = credentials.put_record
     bodies: list[dict[str, Any]] = []
 
-    def kept(account_: Account, kind: str, body: dict[str, Any], *rest: Any) -> Any:
+    def kept(account_: Account, kind: str, body: dict[str, Any], *rest: Any, **named: Any) -> Any:
         bodies.append(body)
         assert body["token"] == TOKEN
-        return real(account_, kind, body, *rest)
+        return real(account_, kind, body, *rest, **named)
 
     monkeypatch.setattr(telegrambot, "put_record", kept)
     assert connect(tool, "--confirm-notice")[0] == 0

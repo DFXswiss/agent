@@ -3,8 +3,8 @@
 statement of it stays within 100 ms, on a real PostgreSQL.
 
 Measured as `test_mirror_session_read_timing` does, on a repository with more open and ended pull requests than any core
-repository has, each open one with comments. A module of its own: its seeding is heavy. Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+repository has, each open one with comments. A module of its own: its seeding is heavy. Marked `timing`: it runs
+only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

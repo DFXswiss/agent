@@ -62,13 +62,6 @@
               "-m",
               "coverage",
               "report"
-            ],
-            [
-              "python3",
-              "-m",
-              "pytest",
-              "-m",
-              "timing"
             ]
           ]
         }

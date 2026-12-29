@@ -298,7 +298,7 @@ async def changed(found: FKit) -> str:
     async with found.env.pool.connection() as conn:
         await conn.execute("UPDATE runner.session SET held_records = %s::text[] WHERE id = %s", ([RECORD, NEXT], sid))
     stamps = access.provisions(found.context).stamps
-    stamps[sid] = dataclasses.replace(stamps[sid], record=NEXT, opened=NEXT)
+    stamps[sid] = dataclasses.replace(stamps[sid], record=NEXT)
     return sid
 
 

@@ -12,7 +12,8 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
    waiting hold back none behind them). Each row is held by its primary key without
    waiting (`HELD`, `SKIP LOCKED`) and decided from its row and the hub's own read (`outside_read`): `expired` after
    `store.LIVE_WINDOW`, `stale` when the repository is listed since, the pull request is no longer open or the row
-   names another head, `no_branch` when the head branch is not one of the repository (a fork) or does not read,
+   names another head, `no_change_yet` when the head changes no file against its base, `no_branch` when the head branch
+   is not one of the repository (a fork) or does not read,
    `no_light_workflows` when the trusted `.github/pr-guard.json` names none (`lifecycle.light_workflows`) and
    `platform_ci` for a repository whose light checks the platform runs itself (`light.PLATFORM`). It waits, with no
    outcome, while the hub has not read the row yet or its read of that head is older than `outside_ready.FRESH`, while
@@ -47,6 +48,7 @@ from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.jobs import Job
 from agent_hub.prflow import dispatch, live, store
+from agent_hub.pulls.unchanged import NO_CHANGE_YET
 from agent_hub.records import outside, outside_read, outside_ready, outside_write
 
 LOG = logging.getLogger("agent_hub.records")
@@ -156,6 +158,8 @@ def _gone(connection: Any, row: Any, now: datetime) -> str | None:
 
 def _unstartable(repo: str, facts: Mapping[str, Any]) -> str | None:
     """Why the hub starts nothing for the read `facts` of `repo` (step 2), None when it can start."""
+    if facts.get(NO_CHANGE_YET) is True:
+        return NO_CHANGE_YET
     branch = facts.get("head_ref")
     if not isinstance(branch, str) or _BRANCH.fullmatch(branch) is None:
         return NO_BRANCH

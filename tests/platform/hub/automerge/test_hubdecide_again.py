@@ -17,6 +17,7 @@ The merge conditions stay as they are: a refusal of the same head orders nothing
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -46,6 +47,7 @@ from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, own
 from tests.platform.hub.automerge.test_merge_orders import end as end_order
 from tests.platform.hub.automerge.test_mergerules import put as put_rule
 from tests.platform.hub.automerge.test_mergerules import seed_of
+from tests.platform.hub.automerge.test_opt_out_per_pull import other_link
 from tests.platform.hub.automerge.test_selfmerge import AGENT
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
@@ -56,8 +58,10 @@ from tests.platform.hub.merging.support import freeze_path, manage
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
     hubdecide.TRIED.clear()
+    hubdecide.TRIED_PULLS.clear()
     yield
     hubdecide.TRIED.clear()
+    hubdecide.TRIED_PULLS.clear()
     told.TOLD.clear()
     policy.set_hand_over(False)
     policy.configure()
@@ -258,6 +262,24 @@ def test_a_merge_the_hub_takes_reaches_the_session_once(checkpoints: Checkpoints
     told_once(checkpoints, "merged")
 
 
+def test_a_report_of_a_link_the_device_cannot_open_keeps_the_notice(checkpoints: Checkpoints) -> None:
+    """Review 2 of #3843, finding 2: a device that cannot open the link reports it `checking` with the reason
+    `unopened` and hands no tell to the session (`agent_runner.github.watch.answered`); such a report hands the kept
+    notice not over and consumes it not (`store.Report.unopened`), so the link stays assigned and the first report of a
+    device that opens the link again tells it once."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    assert untold(checkpoints)["event"] == "refused"
+    for _ in range(2):
+        [found] = full(checkpoints, item("checking", reason="unopened", auto_merge={"attempt": None}))
+        assert found is not None
+        assert found["tell"] is None or found["tell"]["event"] != "refused"
+        assert untold(checkpoints)["event"] == "refused"
+        assert assignment(checkpoints) is not None
+    told_once(checkpoints, "refused")
+
+
 def test_a_later_merge_a_report_tells_drops_the_kept_refusal(checkpoints: Checkpoints) -> None:
     """Hint of Review 1 of #3843 (cb911781): the hub keeps the refusal of the old head and orders the new one; the
     executor merges the new head, and the device's report takes that merge itself. It tells the merge and drops the
@@ -304,16 +326,79 @@ def test_a_request_a_person_cancelled_is_not_ordered_again_by_the_hub(checkpoint
     assert requests(checkpoints) == 1
 
 
+def refused_by_the_queue(checkpoints: Checkpoints) -> None:
+    """The hub's queue refuses the next order of the link for a reason that is neither a freeze nor another live
+    request (a release base it never takes, as `test_executor_handover.py` refuses it)."""
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET base = 'main' WHERE number = %s", NUMBER)
+
+
+def refusals_of(checkpoints: Checkpoints) -> tuple[Any, ...]:
+    [row] = checkpoints.outbox.desk.rows("SELECT state, refusals FROM hub.auto_merge_state WHERE tag = %s", TAG)
+    return tuple(row)
+
+
+@pytest.mark.parametrize("earlier", [0, 2])
+def test_a_first_order_the_queue_refuses_is_rolled_back_in_the_hubs_pass(
+    checkpoints: Checkpoints, woken: list[str], decisions: list[Any], earlier: int
+) -> None:
+    """Review 2 of #3843, finding 1: the queue refuses the hub's first order (the facts moved between the read and the
+    hand-over). Its `outdated` is no outcome of an attempt handed over before, so the pass rolls the decision back as
+    before #3843: no event, no refusal counted, nothing counted as handed - and after two earlier refusals of the head
+    the link is never stopped for the queue's answer, however many passes follow."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET refusals = %s WHERE tag = %s", earlier, TAG)
+    before = refusals_of(checkpoints)
+    refused_by_the_queue(checkpoints)
+    finished(checkpoints, facts())
+    woken.clear()
+    decisions.clear()  # the first report of `core_repo` decided once already
+    for _ in range(4):
+        hubdecide.TRIED.clear()
+        assert hub_pass(checkpoints) == 0
+    assert len(decisions) == 4  # decided every pass, and rolled back every time
+    assert refusals_of(checkpoints) == before
+    assert requests(checkpoints) == 0
+    assert hub_rows(checkpoints) == []
+    assert woken == []  # nothing reached the executor
+
+
+def test_an_outcome_followed_by_an_order_the_queue_refuses_is_rolled_back_in_the_hubs_pass(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 2 of #3843, finding 1: the outcome of an attempt handed over before and a new order the queue refuses come
+    in one decision: the order never reached the executor, so the pass keeps none of it and counts nothing; once the
+    queue takes the order, the pass keeps the outcome and the order."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "stale_head")
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    refused_by_the_queue(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:4] == ("merging", None, True, True)
+    assert hub_rows(checkpoints) == [("ordered", "hub", None, None)]
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET base = 'develop' WHERE number = %s", NUMBER)
+    hubdecide.TRIED.clear()
+    assert hub_pass(checkpoints) == 1
+    assert hub_rows(checkpoints) == [
+        ("ordered", "hub", None, None),
+        ("refused", "hub", None, None),
+        ("ordered", "hub", None, None),
+    ]
+
+
 def test_the_pull_requests_left_alone_in_one_statement_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hint of Review 1 of #3843: `TRIED` may hold up to `TRIED_MAX` links, but the statement names at most
-    `TRIED_PULLS_MAX` pull requests, those of the newest builds."""
+    """Hint of Review 1 of #3843: `TRIED_PULLS` may hold up to `TRIED_MAX` pull requests, but the statement names at
+    most `TRIED_PULLS_MAX` of them, those of the newest builds; an expired one is dropped."""
     monkeypatch.setattr(hubdecide, "TRIED_PULLS_MAX", 2)
     now = parse_time("2026-12-28T10:00:00.000Z")
     repo = uuid4()
     for number in range(1, 5):
         built = parse_time(f"2026-12-28T09:0{number}:00.000Z")
-        hubdecide._remember(("wg", number, "tag"), built, now, (repo, number))
+        hubdecide._remember_pull((repo, number), built, now)
     assert [number for _repo, number, _built in hubdecide._pulls_left_alone(now)] == [3, 4]
+    later = now + timedelta(seconds=hubdecide.TRIED_SECONDS)
+    assert hubdecide._pulls_left_alone(later) == []
+    assert hubdecide.TRIED_PULLS == {}
 
 
 # --------------------------------------------------------------------- a condition that turns true without a build
@@ -496,15 +581,9 @@ def test_a_closed_pull_request_lets_the_links_of_its_repository_be_decided_again
 # ------------------------------------------------------------------------------------ the scan limit of the sweep
 
 
-def test_newer_pull_requests_left_alone_never_hide_a_ready_one(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Finding 3: a newer finished pull request whose links the hub leaves alone fills the scan (`SCAN_LIMIT`, here one;
-    in production 40 of 41): the ready one behind it is decided in the next pass all the same."""
-    monkeypatch.setattr(hubdecide, "SCAN_LIMIT", 1)
-    task, _session, _identity = ready(checkpoints)
-    core_repo(checkpoints)
-    finished(checkpoints, facts())
+def newer_pull(checkpoints: Checkpoints, task: str) -> tuple[UUID, int, Any]:
+    """A finished admin's pull request of the scene's repository built a second after the scene's one, without a link
+    to decide (no session's involvement names it): its repository, number and build."""
     desk = checkpoints.outbox.desk
     repo = repo_of(checkpoints)
     desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 second' WHERE number = %s", NUMBER)
@@ -530,10 +609,54 @@ def test_newer_pull_requests_left_alone_never_hide_a_ready_one(
     )
     creation(checkpoints, str(repo), task, number=newer)  # an admin's pull request as well
     [(built,)] = desk.rows("SELECT built_at FROM hub.core_pull_facts WHERE number = %s", newer)
-    now = desk.hub.clock()
-    hubdecide._remember((str(desk.wg), 9, "a-link-of-the-newer-one"), built, now, (repo, newer))
+    return repo, newer, built
+
+
+def test_newer_pull_requests_left_alone_never_hide_a_ready_one(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 3: a newer finished pull request a pass examined in full fills the scan (`SCAN_LIMIT`, here one; in
+    production 40 of 41): the ready one behind it is decided in the next pass all the same."""
+    monkeypatch.setattr(hubdecide, "SCAN_LIMIT", 1)
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    repo, newer, built = newer_pull(checkpoints, task)
+    hubdecide._remember_pull((repo, newer), built, checkpoints.outbox.desk.hub.clock())
     assert hub_pass(checkpoints) == 1
     assert request_of(checkpoints)[6] == NUMBER
+
+
+def test_two_links_under_a_small_budget_behind_a_pull_request_without_a_link_to_decide(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3843, finding 3: one link and one decision per pass (`SCAN_LIMIT`, `DECIDE_PER_PASS`), a newer
+    finished pull request without a link to decide, and two links of the ready one, the first decided without an
+    order. The pull request without a link is examined in full and read after the others; the ready one is not put
+    back for its first link, so its second link is decided in the next pass instead of hiding behind the other one."""
+    monkeypatch.setattr(hubdecide, "SCAN_LIMIT", 1)
+    monkeypatch.setattr(hubdecide, "DECIDE_PER_PASS", 1)
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    other = other_link(checkpoints, task, epoch=2, value=None)
+    repo, newer, _built = newer_pull(checkpoints, task)
+    decided: list[str] = []
+
+    def decide(_pool: Any, key: Any, *_args: Any, **_kwargs: Any) -> list[str] | None:
+        decided.append(key[2])
+        return None if key[2] == TAG else ["ordered"]  # the first link waits, the second is handed over
+
+    monkeypatch.setattr(hubdecide, "_decided", decide)
+    now = checkpoints.outbox.desk.hub.clock()
+    assert hub_pass(checkpoints) == 0  # only the newer pull request is read: nothing to decide of it
+    assert decided == []
+    assert [(each[0], each[1]) for each in hubdecide._pulls_left_alone(now)] == [(repo, newer)]
+    assert hub_pass(checkpoints) == 0  # the ready one: its first link, decided without an order
+    assert decided == [TAG]
+    assert [(each[0], each[1]) for each in hubdecide._pulls_left_alone(now)] == [(repo, newer)]  # not put back
+    assert hub_pass(checkpoints) == 1  # its second link
+    assert decided == [TAG, other[2]]
 
 
 def test_without_anything_left_alone_the_newest_build_comes_first(

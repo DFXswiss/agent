@@ -74,12 +74,12 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.models.own_quotas import quota_rows
 from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.reported import by_owner
 from agent_hub.subscriptions.shared import released_in, walk_kinds
-from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
 IS_SUBSCRIPTION = "c.kind IN (" + ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS)) + ")"
@@ -385,21 +385,56 @@ def store_reading(
     )
 
 
-def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
-    """A person's record of `kind` is no primary one any more (`records.unmark`): what is kept by its owner is kept with
+def carry(
+    connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime, *, holder: UUID | None = None
+) -> None:
+    """A person's record of `kind` is no primary one any more (`records.unmark`), or left its owner in a transfer for
+    `holder`, who owns it now: what is kept by its owner is kept with
     the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
-    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading."""
+    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading and the limit an
+    older runner reported of it (`limits.carry_reported`), which ends with the owner."""
     limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
+    if by_owner(kind, True):
+        limits.carry_reported(connection, owner, record_id, now, org=holder)
+        limits.end_reported(connection, owner, now)
     reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
     if reading is not None:
         store_reading(
             connection,
             subscription=record_id,
-            owner=owner,
+            owner=holder or owner,
             windows=None if reading["unreadable"] else reading["windows"],
             fetched_at=datetime.fromisoformat(reading["fetched_at"]),
             device=UUID(reading["device_id"]),
         )
+
+
+_READ_BACK = (
+    'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+    " SELECT %(owner)s, w.value->>'window', (w.value->>'used_percent')::real, (w.value->>'resets_at')::timestamptz,"
+    " w.value->>'severity', q.fetched_at, q.device_id FROM hub.subscription_quota q"
+    " CROSS JOIN LATERAL jsonb_array_elements(q.windows) w WHERE q.credential_id = %(id)s AND NOT q.unreadable"
+    " ON CONFLICT DO NOTHING"
+)
+_UNREADABLE_BACK = (
+    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %(owner)s, q.fetched_at, q.device_id"
+    " FROM hub.subscription_quota q WHERE q.credential_id = %(id)s AND q.unreadable ON CONFLICT DO NOTHING"
+)
+"""The newest reading of a record, kept by its owner from now on (`carry_back`)."""
+
+
+def carry_back(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
+    """The other way of `carry`: a record of `kind` came back to the person `owner` as the primary one. The marks of a
+    used-up quota that hold (`limits.carry_back`) and, where the owner keeps the reading (`by_owner`), the newest
+    reading of the record take the place of what an earlier primary record left with the owner, the limit an older
+    runner reported of that one among them (`limits.end_reported`)."""
+    limits.carry_back(connection, record_id, limits.own_key(owner, KIND_FAMILIES.get(kind)), now)
+    if by_owner(kind, True):
+        limits.end_reported(connection, owner, now)
+        outcomes.forget(connection, owner=owner, kind=kind)
+        names = {"owner": owner, "id": record_id}
+        connection.execute(_READ_BACK, names)
+        connection.execute(_UNREADABLE_BACK, names)
 
 
 _UPSERT_PROGRAM_READING = (
@@ -533,6 +568,31 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
         family = KIND_FAMILIES[identity.kind]
         found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found
+
+
+POOL = "pool"
+"""The operator's pool among those a record serves (`serves`); every other one is an ID."""
+_SERVES = (
+    "SELECT COALESCE(u.pool, false), COALESCE(u.orgs, '[]'::jsonb),"
+    " CASE WHEN c.is_primary AND c.owner_kind = 'user' THEN c.owner_id::text END FROM hub.credential c"
+    " LEFT JOIN hub.subscription_use u ON u.credential_id = c.id WHERE c.id = %s"
+)
+
+
+def serves(connection: Connection, record_id: UUID) -> frozenset[str]:
+    """Whom a stored subscription of either program serves: the organizations and the person its mirrored use names, the
+    pool (`POOL`), and its person while it is that person's primary record. Nobody for a record that is not there."""
+    row = connection.execute(_SERVES, (record_id,)).fetchone()
+    if row is None:
+        return frozenset()
+    pool, orgs, person = row
+    return frozenset([*map(str, orgs), *([POOL] if pool else []), *([person] if person else [])])
+
+
+def releases_further(connection: Connection, found: Identity, *, pool: bool, orgs: Sequence[str]) -> bool:
+    """Whether a use releases the record `found` to someone it does not serve yet (`serves`): the pool, an organization
+    or the person. Read before `set_use` replaces the mirror."""
+    return not serves(connection, found.id).issuperset([*orgs, *([POOL] if pool else [])])
 
 
 def set_use(

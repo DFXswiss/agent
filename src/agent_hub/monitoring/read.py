@@ -137,8 +137,9 @@ overview (`agent_hub.platform.fleet`), at once instead of after `SESSION_GRACE`.
 SESSIONS_MAX = 2000
 CHILDREN_MAX = 200
 """The most sessions on the VMs of one page of the unassigned entries (`unassigned`)."""
-UNASSIGNED, DEVICE_PART, VM_PART = "unassigned", "device", "vm"
-"""The value of `part` that answers the unassigned entries only."""
+UNASSIGNED, DEVICE_PART, VM_PART, SESSION_PART = "unassigned", "device", "vm", "session"
+"""The values of `part`: the unassigned entries, the VMs of a device, the sessions of a VM and the work VMs of a
+session."""
 RAW_MIN_STEP = 15
 ROLLUP_MIN_STEP = BUCKET_SECONDS
 MAX_POINTS = 20000
@@ -924,8 +925,8 @@ def entry_key(text: str) -> str | UUID:
 
 @dataclass(frozen=True)
 class Part:
-    """One page of a part of the overview: of the unassigned entries, of the VMs on the device `of` or of the sessions
-    on the VM `of`."""
+    """One page of a part of the overview: of the unassigned entries, of the VMs on the device `of`, of the sessions on
+    the VM `of` or of the work VMs of the session `of`."""
 
     name: str
     of: str | None
@@ -933,11 +934,18 @@ class Part:
 
 
 def parse_part(
-    part: str | None, before: str | None, limit: str | None, *, device: str | None = None, vm: str | None = None
+    part: str | None,
+    before: str | None,
+    limit: str | None,
+    *,
+    device: str | None = None,
+    vm: str | None = None,
+    session: str | None = None,
 ) -> Part | None:
     """The part a request of the overview asks for, None for the whole overview; every other parameter belongs to its
-    `part`, and `device` and `vm` name what `part` is of (`400 request_invalid` with the pointer otherwise)."""
-    named = {DEVICE_PART: device, VM_PART: vm}
+    `part`, and `device`, `vm` and `session` name what `part` is of (`400 request_invalid` with the pointer
+    otherwise)."""
+    named = {DEVICE_PART: device, VM_PART: vm, SESSION_PART: session}
     for name, value in (("before", before), ("limit", limit)):
         if part is None and value is not None:
             raise _invalid(f"/{name}")
@@ -951,8 +959,8 @@ def parse_part(
     of = named.get(part)
     if part == VM_PART and _VM_ID_RE.fullmatch(str(of)) is None:
         raise _invalid("/vm")
-    if part == DEVICE_PART and not _is_uuid(str(of)):
-        raise _invalid("/device")
+    if part in (DEVICE_PART, SESSION_PART) and not _is_uuid(str(of)):
+        raise _invalid(f"/{part}")
     count = str(paging.LIST_DEFAULT) if limit is None else limit
     try:
         return Part(part, of, paging.window(before, count, paging.LIST_MAX, _PART_KEYS[part]))
@@ -973,10 +981,17 @@ def _vm_key(text: str) -> str:
     return text
 
 
+def _workvm_key(text: str) -> str:
+    if _WORKVM_ID_RE.fullmatch(text) is None:
+        raise ValueError("no work VM")
+    return text
+
+
 _PART_KEYS: Mapping[str, Callable[[str], str | UUID]] = {
     UNASSIGNED: entry_key,
     DEVICE_PART: _vm_key,
     VM_PART: UUID,
+    SESSION_PART: _workvm_key,
 }
 """What the cursor of each part names: the ID of its last entry."""
 
@@ -1050,7 +1065,7 @@ def unassigned(connection: Connection, org: UUID, user: UUID, now: datetime, pag
     }
 
 
-# --- the VMs of a device and the sessions of a VM, page by page ---
+# --- the VMs of a device, the sessions of a VM and the work VMs of a session, page by page ---
 
 _VMS_SQL = (
     "WITH listed AS MATERIALIZED (SELECT v.id, v.device_id, v.wg_id, v.state, v.created_at FROM hub.vm v"
@@ -1073,6 +1088,17 @@ _ON_VM_SQL = (
 )
 """The visible sessions on the VM `of`, the most recently active first, each row with the number of all of them; one row
 of nulls beside that number when none follows. The open ones come from the index `session_wg_vm_active`."""
+_WORKVMS_SQL = (
+    "WITH listed AS MATERIALIZED (SELECT l.entity_id AS id, l.device_id, l.session_id FROM hub.metric_latest l"
+    " WHERE l.entity_kind = 'workvm' AND l.ts > %(grace)s AND l.session_id = %(of)s"
+    " AND l.state IS DISTINCT FROM %(ended)s)"
+    " SELECT t.total, p.id, p.device_id::text, p.session_id::text FROM (SELECT count(*) AS total FROM listed) t"
+    " LEFT JOIN LATERAL (SELECT w.id, w.device_id, w.session_id FROM listed w WHERE {after} ORDER BY w.id"
+    " LIMIT %(limit)s) p ON true ORDER BY p.id"
+)
+"""The work VMs of the session `of` that `_workvms_of` finds and `_workvms_json` keeps, by ID: the time of the newest
+sample changes with every sample, so a cursor on it would skip some. Each row carries the number of all of them; one row
+of nulls beside that number when none follows."""
 
 
 def of_device(
@@ -1144,6 +1170,44 @@ def of_vm(connection: Connection, org: UUID, user: UUID, now: datetime, part: Pa
         "truncated": False,
         "total": int(found[0][6]),
         **part.page.extra((rows[-1][5], sessions[-1][0]) if more else None),
+    }
+
+
+def of_session(connection: Connection, org: UUID, user: UUID, now: datetime, part: Part) -> dict[str, Any]:
+    """`part=session`: a session the member sees as the overview shows it, and one page of its work VMs by ID; `total`
+    and `workvms_total` count all of them. `404 not_found` for any other session."""
+    params: dict[str, Any] = {"org": org, "of": part.of, "limit": part.page.limit + 1, "grace": now - SESSION_GRACE}
+    params["ended"] = ENDED
+    after = "true"
+    if part.page.before is not None:
+        params["key"] = part.page.before[1]
+        after = "w.id > %(key)s"
+    with connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        connection.execute("SET LOCAL jit = off")  # as `overview`
+        params["wgs"] = readable_wgs(connection, org, user)
+        one = connection.execute(
+            f"SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.id = %(of)s AND {_VISIBLE_SESSION}", params
+        ).fetchone()
+        if one is None:
+            raise HubError("not_found")
+        session = _session_row(one)
+        found = connection.execute(_WORKVMS_SQL.format(after=after), params).fetchall()
+        rows, more = paging.cut([row[1:] for row in found if row[1] is not None], part.page.limit)
+        workvms = [(str(row[0]), str(row[1]), str(row[2])) for row in rows]
+        latest = latest_samples(connection, "session", (session[0],))
+        workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in workvms))
+        usage = usage_rows(connection, (session[0],))
+    is_old = Staleness(now)
+    total = int(found[0][0])
+    return {
+        "devices": [],
+        "vms": [],
+        "sessions": [{**_session_json(session, latest, usage, is_old), "workvms_total": total}],
+        "workvms": _workvms_json(workvms, [session], workvm_latest, is_old),
+        "truncated": False,
+        "total": total,
+        **part.page.extra((paging.EPOCH, workvms[-1][0]) if more else None),
     }
 
 

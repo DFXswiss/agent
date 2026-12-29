@@ -350,9 +350,13 @@ def test_a_change_written_after_the_build_gives_no_order_until_the_facts_are_bui
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "changes_requested", None)
 
 
-def test_a_link_held_by_its_checks_is_ordered_after_the_facts_are_built_green(scene: Scene) -> None:
-    """ADR-3826: a head decided `waiting`/`checks` (a migration without the line of the database change notice) is
-    ordered as soon as a build keeps green facts, whether the checks turned green or the text got the line."""
+def test_a_link_held_by_its_checks_waits_only_for_the_executor_once_a_change_of_a_check_gives_green_facts(
+    scene: Scene,
+) -> None:
+    """ADR-3826: a head decided `waiting`/`checks` (a migration without the line of the database change notice) is no
+    longer held by its checks once a change of a check made the facts due and the next pass kept green ones: without
+    the merge executor of these scenes it waits `executor_unavailable`, which every passing head does here. The order
+    itself with an executor and a real build: `test_hubfacts_notice_order`."""
     red = {**BUILT, "checks": "failure", "red_checks": True}
     scene.run(built(red))
     assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "checks")
@@ -363,10 +367,13 @@ def test_a_link_held_by_its_checks_is_ordered_after_the_facts_are_built_green(sc
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
 
 
-def test_an_edit_of_the_text_makes_the_facts_due_and_the_line_orders_the_merge(scene: Scene) -> None:
+def test_an_edit_of_the_text_makes_the_kept_facts_stale_and_the_next_green_build_waits_only_for_the_executor(
+    scene: Scene,
+) -> None:
     """ADR-3826: the hub keeps no text of a pull request; an edit of it is GitHub's newer `updated_at` of the pull
     request, which the reader writes (`handoff.write_pull`), and that moves `hub.core_pull.changed_at`. So the facts
-    judged on the old text are stale, and the build with the line is ordered."""
+    judged on the old text are stale (`not_read_yet`), and after the next build the link is no longer held by its
+    checks: it waits `executor_unavailable`, as without the merge executor of these scenes every passing head does."""
     scene.run(built({**BUILT, "checks": "failure", "red_checks": True}))
     assert scene.decided()["reason"] == "checks"
     [(before,)] = scene.desk.rows("SELECT changed_at FROM hub.core_pull WHERE repo_id = %s", str(scene.repo.id))

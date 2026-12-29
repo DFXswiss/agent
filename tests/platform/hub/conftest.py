@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from threading import local as thread_state
 from typing import Any
 
 import httpx
@@ -59,6 +60,7 @@ from agent_hub.auth.keys import (
 from agent_hub.automerge import hubdecide, review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.capacity import later as work_starts
+from agent_hub.capacity import starts
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
@@ -218,27 +220,65 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 WORK_START_TRY = scheduler_occupancy.try_alone
-"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.dispatch`), which never waits."""
+"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.judge_start`), which never
+waits."""
+WORK_START_DISPATCH = starts.dispatch
+WORK_START_LEFT = work_starts.left
+"""The hub's own answer to a work start that is to be judged: it leaves the judgement to the worker."""
 
 
 @pytest.fixture(autouse=True)
-def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub suites read the judgement of a work start in the answer to its request: it waits for the placement lock
-    here (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that
-    holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
+def work_starts_judged_in_their_request() -> Iterator[None]:
+    """The hub suites read the judgement of a work start in the answer to its request. The hub itself never judges there
+    (V23 of the hub call inventory): its worker makes the judgement after the answer, by the same `starts.judge_start`,
+    and the next poll tells it. Here that call stands in the request, in place of `later.left`, and waits for the
+    placement lock (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test
+    hub that holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use
+    `work_start_tries`, those of the hub's own answers and of their time `work_starts_left`."""
+    asked = thread_state()
 
     def waits(db: Any) -> bool:
         if not WORK_START_TRY(db):
             db.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (scheduler_occupancy.LOCK,))
         return True
 
-    monkeypatch.setattr(scheduler_occupancy, "try_alone", waits)
+    def dispatch(db: Any, device: Any, req: Any, now: datetime, online: int, **options: Any) -> dict[str, Any]:
+        asked.online, asked.effects = online, options["effects"]
+        try:
+            return WORK_START_DISPATCH(db, device, req, now, online, **options)
+        finally:
+            del asked.online, asked.effects
+
+    def left(db: Any, device: Any, req: Any, now: datetime, **options: Any) -> dict[str, Any]:
+        if hasattr(asked, "online"):  # else a test calls it itself
+            key = (req.session_id, req.ticket, device, req.kind)
+            with contextlib.suppress(starts.Held):
+                return starts.judge_start(db, device, req, now, asked.online, effects=asked.effects, key=key, **options)
+        return WORK_START_LEFT(db, device, req, now, **options)
+
+    with pytest.MonkeyPatch.context() as patched:  # its own: a test may undo the ones it made
+        patched.setattr(scheduler_occupancy, "try_alone", waits)
+        patched.setattr(starts, "dispatch", dispatch)
+        patched.setattr(work_starts, "left", left)
+        yield
 
 
 @pytest.fixture
-def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
-    monkeypatch.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
+def work_start_tries(work_starts_judged_in_their_request: None) -> Iterator[None]:
+    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock: the judgement that met it is
+    left to the worker, as every one is in the running hub."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
+        yield
+
+
+@pytest.fixture
+def work_starts_left(work_start_tries: None) -> Iterator[None]:
+    """The running hub's own path: no request judges its start, the worker does after the answer."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(starts, "dispatch", WORK_START_DISPATCH)
+        patched.setattr(work_starts, "left", WORK_START_LEFT)
+        yield
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
@@ -648,23 +688,19 @@ def records_switch_unbound() -> Iterator[None]:
     review_columns._BOUND[0] = before
 
 
-_LIVE_COUNTING: list[dict[str, bool]] = []
-"""The bindings of `central_images` and `central_builds` of each test hub `start_hub` built and that still runs,
-innermost last."""
-_UNBOUND_COUNTING = dict(scheduler_occupancy._bound)
-"""The bindings of code that runs without an app (`agent_hub.scheduler.occupancy.bind`)."""
+_LIVE_IMAGES: list[bool] = []
+"""The binding of `central_images` of each test hub `start_hub` built and that still runs, innermost last."""
 
 
 @pytest.fixture(autouse=True)
-def counting_switches_unbound() -> Iterator[None]:
-    """The process switches `central_images` and `central_builds` (`agent_hub.scheduler.occupancy.bind`), handled as
-    `records_switch_unbound` handles its own: a test without an app counts as code that runs without one, whatever hub
-    an earlier test of the same worker built (the statements of `diskroom.reservations` and `occupancy.counts` depend
-    on them)."""
-    before = dict(scheduler_occupancy._bound)
-    scheduler_occupancy._bound.update(_LIVE_COUNTING[-1] if _LIVE_COUNTING else _UNBOUND_COUNTING)
+def images_switch_unbound() -> Iterator[None]:
+    """The process switch `central_images` (`agent_hub.scheduler.occupancy.bind`), handled as `records_switch_unbound`
+    handles its own: a test without an app counts as a hub with the switch off, whatever hub an earlier test of the
+    same worker built (the statements of `diskroom.reservations` and `occupancy.counts` depend on it)."""
+    before = scheduler_occupancy._bound["central_images"]
+    scheduler_occupancy._bound["central_images"] = _LIVE_IMAGES[-1] if _LIVE_IMAGES else False
     yield
-    scheduler_occupancy._bound.update(before)
+    scheduler_occupancy._bound["central_images"] = before
 
 
 @pytest.fixture(autouse=True)
@@ -1119,7 +1155,7 @@ def start_hub(
     # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
     selfmerge._BOUND[0] = False
     _LIVE_BINDINGS.append(review_columns.records())
-    _LIVE_COUNTING.append(dict(scheduler_occupancy._bound))
+    _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
         with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
             base.event_hooks = {
@@ -1130,7 +1166,7 @@ def start_hub(
             work_starts.wait()  # a work start left to the worker is judged on this test's database, never on the next
     finally:
         _LIVE_BINDINGS.pop()
-        _LIVE_COUNTING.pop()
+        _LIVE_IMAGES.pop()
 
 
 PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")

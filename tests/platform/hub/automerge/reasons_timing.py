@@ -24,10 +24,10 @@ Each call is measured by the timer around the hub app's whole ASGI stack of
 collection of the seeding's garbage, then `CALLS` calls, every one below 100 ms (ADR-1191 section 1). The maximum, the
 99th percentile and the median are printed for the pull request's figures; the same measurement on the base (without
 the assertion of the reason, which is `unread` there and reads and writes no detail) gave the figures before. Marked
-`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`").
 
-The routes are measured one per test, each on its own seed (`measured_route`), in four files so each fits a part of
-the job `timing` (`scripts/affected_tests.py` `TIMING_SECONDS`): `test_read_reasons_timing.py` (the reports),
+The routes are measured one per test, each on its own seed (`measured_route`), in four files so each fits a run of
+its own: `test_read_reasons_timing.py` (the reports),
 `test_read_reasons_candidates_timing.py` (the report of `CANDIDATES` links), `test_read_reasons_links_timing.py` (the
 link reads of a person) and `test_read_reasons_watch_timing.py` (the device's read and a person's setting).
 """

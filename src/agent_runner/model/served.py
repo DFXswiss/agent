@@ -90,7 +90,7 @@ def record_of(stamp: Stamp) -> str:
     if stamp.operator is not None:
         name = stamp.operator[0]
         return (_record_id(name[len(SHARED_PREFIX) :]) or UNKNOWN) if name.startswith(SHARED_PREFIX) else NONE
-    return _record_id(stamp.record or stamp.opened) or UNKNOWN
+    return _record_id(stamp.record) or UNKNOWN
 
 
 async def marked(

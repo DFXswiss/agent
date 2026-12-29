@@ -2,11 +2,12 @@
 query, measured through its route over the large workgroup of `query_cost_scene` (40,000 tasks).
 
 The trees are the worst ones of `test_query_cost.py`, which judges their answers in every test run; here each is asked
-as a list. Every single request, the first one too, stays below 100 ms, measured around the hub app's whole ASGI stack
-(`Timer`, ADR-1191 section 2). In a file of its own and marked `timing` (`tests/platform/pytest.ini`), so
-`scripts/measure_response_time.py` picks this test for the route: it takes every test of a file with that mark for a
-measurement. The script enters the newest answer, the page of 200 tasks with the tree of `situation`; an earlier request
-over the bound fails the test and so the measuring run, which names it.
+as a list, after the orders without a query with the filters of `ORDERED` (#4177). Every single request, the first one
+too, stays below 100 ms, measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2). In a file of its
+own and marked `timing` (`tests/platform/pytest.ini`), so `scripts/measure_response_time.py` picks this test for the
+route: it takes every test of a file with that mark for a measurement. The script enters the newest answer, the page of
+200 tasks with the tree of `situation`; an earlier request over the bound fails the test and so the measuring run, which
+names it.
 """
 
 from __future__ import annotations
@@ -31,6 +32,17 @@ from tests.platform.hub.tasks.test_query_cost import (
 
 SEEDED = ("hub.task", "hub.task_attention", "hub.task_link")
 """The tables `query_cost_scene.seed` fills, quieted before the first timed request (`tests/platform/hub/quiet.py`)."""
+
+ORDERED: dict[str, dict[str, str]] = {
+    "all": {},
+    "low": {"urgency": "low"},
+    "merge": {"situation": "merge"},
+    "waiting": {"overview": "waiting"},
+    "done": {"work_state": "done"},
+    "nothing": {"state": "failed", "situation": "merge"},
+}
+"""The filters each order of the list is measured with: one that keeps every task, some that keep many, and one that
+keeps none, for which an order read from its index passes every task."""
 
 
 @pytest.mark.timing
@@ -63,6 +75,14 @@ def test_every_page_of_the_worst_trees_answers_within_100_ms(
         ("situation empty x50", {"where": {"and": [empty] * 50}}),
         ("linkedTasks and situation x48", {"where": {"or": mixed * 12}}),
     ]
+    for order in ("created", "activity", "urgency"):
+        for name, narrowed in ORDERED.items():
+            for limit in ("50", "200"):
+                asked_for.append(f"{order}: {name}, {limit}")
+                params = {"order": order, "limit": limit, **narrowed}
+                response = desk.scene.writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params=params)
+                assert response.status_code == 200, (order, name, response.text)
+                assert (name == "nothing") == (response.json()["tasks"] == []), (order, name)
     for name, tree in small:
         assert listed(name, tree, 10) == 10, name
     for name, tree in _field_trees():

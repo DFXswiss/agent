@@ -26,6 +26,7 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 - `draft_hold`: a person's `convert_to_draft` newer than a person's Ready;
 - `waits_for`, `earlier_open`: the pull request waits for a person (`agent_hub.personwaits`), or the line `Merge order`
   of its text names an earlier pull request the hub keeps as open (`agent_hub.automerge.holds`);
+- `no_change_yet`: the head changes no file against its base, by the hub's read;
 - `review1_missing`: no Review 1 record of the row's head without a merge blocker, a record carried over to it included
   (ADR-2930), as for Review 2;
 - `review2_defects`, `review2_missing`: the Review 2 record of the head names a merge blocker, or there is none; the
@@ -116,6 +117,7 @@ READ_DECIDES = frozenset(
         "not_open",
         "draft_hold",
         holds.EARLIER_OPEN,
+        holds.NO_CHANGE_YET,
         NO_CHECKS,
         "checks_not_green",
         "conflict",
@@ -263,7 +265,9 @@ def _hold_reason(facts: Mapping[str, Any], own: int | None) -> str | None:
 def _wait_reason(row: Kept, facts: Mapping[str, Any]) -> str | None:
     if row.waits_for:
         return holds.WAITS_FOR
-    return holds.EARLIER_OPEN if row.earlier_open else None
+    if row.earlier_open:
+        return holds.EARLIER_OPEN
+    return holds.NO_CHANGE_YET if facts.get(holds.NO_CHANGE_YET) is True else None
 
 
 def _review_reason(review1: int | None, review2: int | None) -> str | None:

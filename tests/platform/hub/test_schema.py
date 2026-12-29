@@ -290,6 +290,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("credential_address",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
+            # every write of a person's primary github record ends the proof of their account, and no write of the
+            # account stores the proof of before (ADR-3819, migration 20261228231500_person_proof_record)
+            ("credential_ends_proof",),
+            ("github_account_proof",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
@@ -368,6 +372,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the current address of a subscription per organization (ADR-1892 section 6c, migration
             # 20261224090137_subscription_address_head)
             ("subscription_address_head",),
+            ("task_figure_task",),  # ADR-477, migration 20261229023000_task_figures: the kept figures of a new task
             # the token use of a subscription per hour (ADR-103 section 6, migration
             # 20261225031248_subscription_usage_hour)
             ("subscription_usage_hour",),
@@ -422,6 +427,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("workflow_status_archive_noted",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
+            # ADR-097, migration 20261229040702_work_start_refusals: the workgroup of a VM start from its session
+            ("work_start_wg",),
             # one key over both tables of the workflow requests (ADR-3800, migration
             # 20261228190500_workflow_run_outside)
             ("workflow_run_key",),

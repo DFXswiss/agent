@@ -118,6 +118,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 ### 4. Transfer
 
 - `POST /v1/orgs/{org}/subscription-transfers` (admin of `org`, switch on) records a job with the IDs of the caller's own further subscriptions it moves and the filter text, for example `domain=dfx.ag`; it moves nothing itself.
+  *Amended 2026-12-29 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "The login of the own sessions moves for both programs (2026-12-29)"): the caller's primary record of either program moves by its ID and comes back the same way.*
 - The caller's client (`agent-platform subscriptions transfer --org <org> --domain dfx.ag`) opens each of its own further subscriptions, keeps those whose address ends in the domain, and for each one seals the same body again under the organization's current `OCK` epoch with the same record ID and the next version.
 - `PUT /v1/orgs/{org}/subscription-transfers/{job}/items/{id}` stores one such record in one transaction: the row of `hub.credential` changes owner and kind of owner, the mirrors that name the owner change with it, the item becomes `done`, and the change notices reach the organization's holders.
 - No new login is needed: the tokens and the mailbox are the same bytes under another key.
@@ -361,17 +362,25 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - Which record a report is about is said by the record the device read: `read_copy` names its ID and its signature, towards a hub whose state carries `subscriptions.read_copies`.
   Every stored version has a signature of its own, so no clock and no version decides: another ID is of the former record, the stored signature never is.
   An earlier version counts while its record was not removed since; the hub finds it in its kept rows by the signature (index `row_history_credential_sig`).
+- The hub decides this once per report: a dropped one ends no limit of the access either (`ItemContext.dropped`).
+- The readings of the model relay name the record whose token was sent as well, at most one per minute and login.
+- A device keeps nothing of a login for another one stored under the same ID after its removal, although both begin at version 1: a refusal, a need, a wait after a failed renewal, the account, the unknown address, the judgment of the address round and the failures to open each belong to one signature (`agent_runner.quota.replaced`, `need`, `addresses`, `unopened`).
+  Only the wait the usage endpoint demanded stays, since it is about the device's requests.
+- A word that a device could not open a record (`unopened`) carries no copy, so its time decides: one from before the stored record was created is dropped.
 - Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.
 - For an older runner the time decides: a report from before the stored record was created is dropped when there was a record before it.
-  A first record has none before it, and a reading that names the account of the stored login counts whatever its time.
+  For a report that names no record, a primary record moved to the owner counts from its move, not from its creation.
+  A first record has none before it, and a reading that names the account the upload of the stored login named counts whatever its time.
   Any other early report of an older runner may be about either record, so it is dropped, and the next measurement counts, at the latest after 900 s.
 - The clock of an older runner's device may run fast, so its late reading of the former record can look newer than the new login.
-  Up to 120 s after the creation of the stored record a reading that names another account than the hub knows of that record is therefore of the former one as well.
+  Up to 120 s after the creation of the stored record a reading that names another account than the upload of that record named is therefore of the former one as well.
   Not after that: a wrong naming would hold back every later reading.
+  An account only a measurement named drops nothing, because that measurement may itself have been of the former record: the newer reading counts.
   A late report of an older runner that names no account, or of a clock further off, still counts, and the next measurement replaces it.
 - While the owner holds no record a report could be about, it changes nothing when there was one before: the hub has no row to lock, so a login stored right after would find it as its own outcome.
 - A renewal that waits for its write by ID is kept while its record is the primary one, for both programs: the hub takes no such write, and the row is the only copy of the new refresh token.
 - The question for the record before reads the index `row_history_credential_former` of the removed, moved and formerly primary records, so its cost does not grow with the renewals of a login.
+  A moved record counts only when it was the primary one before the move; a moved further record is no reason to drop a report.
 - Rejected: correcting a device's clock by the time of its signed push.
   It has a resolution of one second and says nothing about a round that began before the login was stored.
 - A reading that ends a failure while a list is read leaves no row with neither: the failures are read before the readings, and a row without both is left out.
@@ -442,7 +451,7 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
   Each pass of the job first ends the kept reports that count no more, also those an earlier hub kept, since a device tells only once that such a need ended.
   A report about a record whose ID was removed before changes nothing whatever its time, by the history row every removal leaves: a runner that does not read the record again before each report may judge its copy of the one before, also after a restart.
   A login that never completes under such an ID is therefore never removed by the platform; it stays listed as a record without a login until its owner logs it in or removes it.
-- A device that finds such a login in place of the record it judged reads its quota in the same round and reports no missing login for it.
+- A device that finds such a login in place of the record it judged reports no missing login for it and reads its quota once the address round judged it.
   A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s, since each try of a refused record leaves an audit row.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 

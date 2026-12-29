@@ -1,6 +1,6 @@
 // Rights profiles in the web client (ADR-094 sections 2, 5-7): the profiles section and the merge rules of the
 // workgroup settings, the profile of a task and the role of every session; nothing is restricted by default.
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -68,6 +68,32 @@ describe('workgroup profiles and merge rules', () => {
     }
     await waitFor(() => expect(t.client.of(`DELETE /v1/orgs/${t.org}/agent-profiles/auditor`)).toHaveLength(1));
     expect(t.client.of(`DELETE /v1/workgroups/${t.wg}/agent-profiles/triage`)).toHaveLength(1);
+  });
+
+  it.each(['answers', 'fails'])('keeps the newest read when an earlier one %s after it', async (end) => {
+    const t = await taskWorld();
+    serve(t);
+    const route = `GET /v1/workgroups/${t.wg}/agent-profiles`;
+    t.client.on(route, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`DELETE /v1/workgroups/${t.wg}/agent-profiles/triage`, () => ({}));
+    mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings/profiles`);
+    const retry = await screen.findByTestId('wg-settings.profiles.failed.retry');
+    // two retries: the first answers after the second
+    const held: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
+    t.client.on(route, () => new Promise((resolve, reject) => held.push({ resolve, reject })));
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[1]!.resolve({ ...PROFILES, profiles: PROFILES.profiles.slice(0, 2) }));
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(2));
+    await act(async () => {
+      if (end === 'answers') held[0]!.resolve(PROFILES);
+      else held[0]!.reject(new HubError('unavailable', 503));
+    });
+    expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(2);
+    expect(screen.queryByTestId('wg-settings.profiles.failed.retry')).toBeNull();
   });
 
   it('shows the first ten profiles and leads to the list page of all of them', async () => {

@@ -14,6 +14,8 @@ user may write.
 - `slots`: at most one heavy run at a time per branch, from the hub's own requests and the runs it keeps.
 - `origin`: whether a run is a branch's or a tag's, by the deliveries the hub keeps; the hub's decision on a session's
   `github.rerun` asks it (`agent_hub.operations.rerun`, ADR-3800).
+- `releasebranches`: the release branches of an organization, its setting which the same decision asks (ADR-3800,
+  amendment of 2026-12-29).
 - `store`: the requests (`hub.workflow_run_request`, those of `outside` in `hub.workflow_run_outside`), checked and
   stored `queued` within the request.
 - `sender` and `jobs`: the job `workflowruns.send` claims each request and sends it at most once.

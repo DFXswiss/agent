@@ -396,7 +396,8 @@ def place(
     # reason as every grant does, and `work_start_history` keeps the old grant, reason and size it overwrites
     # (migration 20261222151509_work_start_history_reason)
     connection.execute(
-        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL, expires_at = %s WHERE seq = %s",
+        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL, held = NULL, expires_at = %s"
+        " WHERE seq = %s",
         (target, memory_mib, expires, work_start),
     )
     return Attempt(
@@ -465,8 +466,8 @@ def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt |
 def _give_back(connection: Connection, work_start: int, now: datetime) -> None:
     """The ticket's grant goes back after an attempt ended before its start: judged again at the next poll."""
     connection.execute(
-        "UPDATE hub.work_start SET target = NULL, retry_at = %s, reason = 'refused' WHERE seq = %s"
-        " AND closed_at IS NULL",
+        "UPDATE hub.work_start SET target = NULL, retry_at = %s, reason = 'refused', held = NULL"
+        " WHERE seq = %s AND closed_at IS NULL",
         (now, work_start),
     )
 

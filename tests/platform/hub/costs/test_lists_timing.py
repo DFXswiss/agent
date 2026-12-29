@@ -1,8 +1,8 @@
 """U-HUB-costs-lists (timing, rule E-87, ADR-1191): every request of the cost monitoring, of a person's costs and of the
 AI value overview within 100 ms at the volume of `lists_volume.py`. The people with many tasks and the tasks without an
 assignee are in `test_lists_person_timing.py`, `test_lists_half_timing.py` and `test_lists_openers_timing.py`.
-One test per file, so each stays within one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`).
-Marked `timing`: CI runs it without coverage tracing."""
+One test per file, so each fits a run of its own.
+Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

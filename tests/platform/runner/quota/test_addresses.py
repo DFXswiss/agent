@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_owner_address, seal_owner_address
@@ -25,7 +25,7 @@ from agent_runner.quota import addresses, need, outcome
 from agent_runner.quota.subscription import POLL_S
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, ck, kit_env
+from ..credentials.kit import ALICE, WALL, Env, ck, kit_env
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 NOW = 1_795_000_000.0
@@ -151,6 +151,12 @@ async def synced(env: Env, kind: str = KIND) -> None:
     assert await subscriptions.sync_owner(env.context, ALICE, kind)
 
 
+def state_of(hub: SubscriptionHub, record_id: str) -> subscriptions.State:
+    """The version and the signature of the record the hub holds."""
+    record = hub.served[record_id].record
+    return subscriptions.state_of(record["header"]["version"], record)
+
+
 def access_token(email: str) -> str:
     part = b64u_encode(json.dumps({PROFILE_CLAIM: {"email": email}}).encode())
     return f"e30.{part}.c2ln"
@@ -260,7 +266,8 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
         takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
 
         def wanted(record_id: str, version: int = 1, state: dict[str, Any] = takes) -> need.Need | None:
-            return need.with_address(env.context, state, (ALICE, record_id, version), None, found=WORKS)
+            login = (record_id, version, state_of(hub, record_id)[1])
+            return need.with_address(env.context, state, ALICE, login, None, found=WORKS)
 
         assert wanted(record) is None
         for at in (NOW, NOW + POLL_S):  # asked at the provider once, needed in every round
@@ -268,7 +275,8 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
             assert wanted(record) == need.Need("address_unknown", "manual")
         assert (wanted(unmarked), wanted(record, 2), wanted(record, state=DESIRED)) == (None, None, None)
         token = need.Need("token_refused", "manual")
-        assert need.with_address(env.context, takes, (ALICE, record, 1), token, found=WORKS) == token
+        login = (record, *state_of(hub, record))
+        assert need.with_address(env.context, takes, ALICE, login, token, found=WORKS) == token
         routes.owner_due.clear()  # a client stored it
         await writer.tick(takes, [ALICE], NOW + 2 * POLL_S)
         assert wanted(record) is None
@@ -282,10 +290,12 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
 
 
 @pytest.mark.parametrize("silent", [httpx.Response(500), httpx.Response(429), httpx.ConnectError("no route"), None])
-def test_a_new_version_of_a_record_nobody_named_waits_until_the_round_has_an_answer(
-    store_dsn: str, silent: httpx.Response | Exception | None
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answer(
+    store_dsn: str, silent: httpx.Response | Exception | None, version: int
 ) -> None:
-    """`need.waits`: neither the provider (`silent`) nor the hub (None: its list fails) without an answer lets the new
+    """`version` 1: the record was removed and stored again under its ID.
+    `need.waits`: neither the provider (`silent`) nor the hub (None: its list fails) without an answer lets the new
     version send a reading without its need, or keeps another record from being read."""
     answers: list[Profile] = [httpx.Response(403), httpx.Response(403)]
     if silent is not None:
@@ -297,27 +307,73 @@ def test_a_new_version_of_a_record_nobody_named_waits_until_the_round_has_an_ans
         await synced(env)
         takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
 
-        def waits(record_id: str, version: int) -> bool:
-            return need.waits(env.context, takes, (ALICE, record_id, version))
+        def waits(record_id: str) -> bool:
+            return need.waits(env.context, takes, ALICE, (record_id, *state_of(hub, record_id)))
 
         await writer.tick(takes, [ALICE], NOW)
-        assert (waits(record, 1), need.unnamed(env.context)) == (False, {ALICE: {record: 1}})
-        hub.add(subscription_body(email=None), owner=ALICE, version=2, record_id=record)
+        former = state_of(hub, record)
+        assert (waits(record), need.unnamed(env.context)) == (False, {ALICE: {record: former}})
+        if version == 1:
+            hub.served.pop(record)
+            await synced(env)  # the device read a list without it: the list names no signature
+        hub.add(subscription_body(email=None), owner=ALICE, version=version, record_id=record)
         other = hub.add(subscription_body(), owner=ALICE)
         await synced(env)
-        assert (waits(record, 2), waits(other, 1)) == (True, True)  # new here: read after this round
+        assert (waits(record), waits(other)) == (True, True)  # new here, whatever its version: read after this round
         listing = routes.listing
         if silent is None:
             routes.listing = lambda _owner: (503, {"error": "unavailable"})  # type: ignore[assignment, method-assign]
         await writer.tick(takes, [ALICE], NOW + 30)
-        assert (waits(record, 2), waits(other, 1)) == (True, False)
-        assert need.unnamed(env.context) == {ALICE: {record: 1}}
+        assert (waits(record), waits(other)) == (True, False)
+        assert need.unnamed(env.context) == {ALICE: {record: former}}  # never the new login's
         routes.listing = listing  # type: ignore[method-assign]
         await writer.tick(takes, [ALICE], NOW + 60)  # asked again with the next round, not after `POLL_S`
-        assert (waits(record, 2), need.unnamed(env.context)) == (False, {ALICE: {record: 2}})
+        assert (waits(record), need.unnamed(env.context)) == (False, {ALICE: {record: state_of(hub, record)}})
         assert (len(seen), answers) == (2 if silent is None else 3, [])
 
     run(store_dsn, body, answers)
+
+
+@pytest.mark.parametrize("former", [1, 3])
+def test_a_primary_login_stored_again_is_judged_as_the_one_the_poller_reads(store_dsn: str, former: int) -> None:
+    """The notice read it at version 1 as the owner's primary record; the copy kept by its ID is still the login before
+    it, at version `former`."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE, primary=True, version=former)
+        await synced(env)
+        hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
+        await cache.fetch(env.context, ALICE, KIND)
+        takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
+        await writer.tick(takes, [ALICE], NOW)
+        assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
+        assert routes.named() == [(record, "team@example.com")]  # over the stored record, by its signature
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(("former", "present"), [(1, 2), (1, 1), (3, 1)])
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_newer_login_that_is_no_longer_the_primary_one_is_judged(
+    store_dsn: str, kind: str, former: int, present: int
+) -> None:
+    """The owner chose the use of the primary record: the copy by its ID is the newer login of a further record, the
+    one under the owner is the login before it."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        login = subscription_body()
+        if kind == PROGRAM_KIND:
+            login = {"token": access_token("team@example.com"), "refresh_token": "r", "account_id": "a"}
+        record = hub.add(login, owner=ALICE, kind=kind, primary=True, version=former)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(login, owner=ALICE, kind=kind, version=present, record_id=record, ts=WALL + 1)
+        await subscriptions.fetch(env.context, record, kind)
+        takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
+        await writer.tick(takes, [ALICE], NOW)
+        assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
+        assert routes.named() == [(record, "team@example.com")]
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,7 @@ from agent_hub.central import device_state, renewals, store
 from agent_hub.credentials.claims import CLAIM_S, FINISH, UNANSWERED
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import PROGRAM_RENEWAL
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin import store as join_store
@@ -88,9 +89,9 @@ def pair(desk: Desk) -> tuple[Actor, Actor]:
 
 
 def name(desk: Desk, executor: Actor) -> None:
-    """The operator names the executor, and its runner announces the measurement."""
+    """The operator names the executor, and its runner announces the measurement and the renewals of both kinds."""
     assert post(desk, certificate(desk, executor)).json() == {"stored": True}
-    features(desk, executor, MEASUREMENT)
+    features(desk, executor, MEASUREMENT, PROGRAM_RENEWAL)
 
 
 def certification(desk: Desk, device: Actor) -> int:
@@ -383,12 +384,16 @@ def test_a_device_of_an_organization_finishes_its_renewal_as_before(desk: Desk, 
 # -- the hand-over -----------------------------------------------------------------------------------------------------
 
 
+EVERY_KIND = pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND], ids=["first", "second"])
+
+
+@EVERY_KIND
 def test_a_runner_device_hands_its_renewal_to_the_central_executor(
-    desk: Desk, pair: tuple[Actor, Actor], published: Any
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, published: Any
 ) -> None:
     runner, executor = pair
     writer = desk.scene.writer
-    record = further(desk, writer)
+    record = further(desk, writer, kind)
     item = sealed(desk, runner, executor, record)
     # the measurement is not central yet: nothing is stored, the device writes the renewal itself
     answer = hand(desk, runner, record, [item])
@@ -438,12 +443,13 @@ def test_a_runner_device_hands_its_renewal_to_the_central_executor(
     assert [found for found in published.items() if found.frame == "reconcile"] == []
 
 
+@EVERY_KIND
 def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all(
-    desk: Desk, pair: tuple[Actor, Actor]
+    desk: Desk, pair: tuple[Actor, Actor], kind: str
 ) -> None:
     runner, executor = pair
     writer = desk.scene.writer
-    record = further(desk, writer)
+    record = further(desk, writer, kind)
     second, _ = desk.fleet.platform_device()
     join(desk, second)
     outside, _ = desk.fleet.platform_device()  # an executor that has not joined the owner's organization
@@ -477,14 +483,15 @@ def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all
     assert answer == {"handed": True, "confirmed": True, "outcome": "refused"}
 
 
-def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+@EVERY_KIND
+def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tuple[Actor, Actor], kind: str) -> None:
     """Review 1 of PR 1028: one executor whose copy does not open (its platform log behind, a broken seal) must not
     close the copy another executor can still write, and the sender keeps its row - the only copy of the provider's new
     refresh token - while one is open. Only once the newest copy of every executor is refused is the sender told
     `refused`."""
     runner, executor = pair
     writer = desk.scene.writer
-    record = further(desk, writer)
+    record = further(desk, writer, kind)
     second, _ = desk.fleet.platform_device()
     join(desk, second)
     for device in (executor, second):
@@ -520,8 +527,9 @@ def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tup
         )
 
 
+@EVERY_KIND
 def test_an_executor_certified_again_gets_a_new_copy(
-    desk: Desk, pair: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of PR 1028: an executor certified again under the same device ID with new keys can only refuse the copy
     sealed to its old keys. The sender's copy for its new certification is stored next to it (one per certification,
@@ -529,7 +537,7 @@ def test_an_executor_certified_again_gets_a_new_copy(
     the newest copy of every executor is refused - with one executor it keeps its only copy of the new refresh
     token."""
     runner, executor = pair
-    record = further(desk, desk.scene.writer)
+    record = further(desk, desk.scene.writer, kind)
     name(desk, executor)
     first = certification(desk, executor)
     old = sealed(desk, runner, executor, record)
@@ -572,11 +580,12 @@ def test_an_executor_certified_again_gets_a_new_copy(
     assert final == {"handed": True, "confirmed": True, "outcome": "refused"}
 
 
-def test_the_newest_copy_of_an_executor_decides_its_refusal(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+@EVERY_KIND
+def test_the_newest_copy_of_an_executor_decides_its_refusal(desk: Desk, pair: tuple[Actor, Actor], kind: str) -> None:
     """`_settled` on rows: an older refused copy and a newer open one of the same executor are no refusal; an older
     open copy and a newer refused one are (the older one can no longer be opened there)."""
     runner, executor = pair
-    record = further(desk, desk.scene.writer)
+    record = further(desk, desk.scene.writer, kind)
     subscription = record["header"]["id"]
 
     def row(seq: int, outcome: str | None) -> None:
@@ -630,10 +639,11 @@ def test_the_executor_learns_the_hubs_platform_log_head(desk: Desk, pair: tuple[
     assert central_state(desk, executor)["platform_head"] == later.seq
 
 
-def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+@EVERY_KIND
+def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor], kind: str) -> None:
     runner, executor = pair
     writer = desk.scene.writer
-    record = further(desk, writer)
+    record = further(desk, writer, kind)
     name(desk, executor)
     good = sealed(desk, runner, executor, record)
     # a device of an organization hands nothing over (nothing is central for it), nor does a device that may not
@@ -670,15 +680,16 @@ def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor]) -> None:
     assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=unknown).status_code == 404
 
 
-def test_a_record_that_cannot_be_renewed_is_not_handed_over(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+@EVERY_KIND
+def test_a_record_that_cannot_be_renewed_is_not_handed_over(desk: Desk, pair: tuple[Actor, Actor], kind: str) -> None:
     """A gone record, the primary record and another owner's record: the device's own write ends the row."""
     runner, executor = pair
     writer, reader = desk.scene.writer, desk.scene.reader
     name(desk, executor)
-    record = further(desk, writer)
-    primary = desk.record(writer, KIND)
+    record = further(desk, writer, kind)
+    primary = desk.record(writer, kind)
     assert desk.put(writer, primary, 0).status_code == 200
-    gone = desk.record(writer, KIND, record_id=uuid7())
+    gone = desk.record(writer, kind, record_id=uuid7())
     not_central = {"handed": False, "confirmed": False, "outcome": None}
     assert hand(desk, runner, primary, [sealed(desk, runner, executor, primary)]).json() == not_central
     assert hand(desk, runner, gone, [sealed(desk, runner, executor, gone)]).json() == not_central
@@ -687,10 +698,11 @@ def test_a_record_that_cannot_be_renewed_is_not_handed_over(desk: Desk, pair: tu
     assert stored(desk) == []
 
 
-def test_the_executor_reads_at_most_a_page_oldest_first(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+@EVERY_KIND
+def test_the_executor_reads_at_most_a_page_oldest_first(desk: Desk, pair: tuple[Actor, Actor], kind: str) -> None:
     runner, executor = pair
     writer = desk.scene.writer
-    record = further(desk, writer)
+    record = further(desk, writer, kind)
     name(desk, executor)
     for version in range(1, renewals.PAGE + 3):
         desk.hub.clock.advance(1)
@@ -699,10 +711,11 @@ def test_the_executor_reads_at_most_a_page_oldest_first(desk: Desk, pair: tuple[
     assert [found["base_version"] for found in listed] == list(range(1, renewals.PAGE + 1))
 
 
-def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+@EVERY_KIND
+def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Actor, Actor], kind: str) -> None:
     """E-66: the writer cannot delete a hand-over, and a confirmation is complete or absent."""
     runner, executor = pair
-    record = further(desk, desk.scene.writer)
+    record = further(desk, desk.scene.writer, kind)
     name(desk, executor)
     assert hand(desk, runner, record, [sealed(desk, runner, executor, record)]).json()["handed"] is True
     with desk.hub.pool.connection() as connection:
@@ -720,6 +733,39 @@ def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Ac
                 outcome="written",
                 now=desk.hub.clock(),
             )
+
+
+def test_a_renewal_of_the_second_kind_goes_only_to_an_executor_that_takes_it(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """An executor of an older release takes only the first kind (`features.PROGRAM_RENEWAL`): it gets no copy of the
+    second one, and without another executor the runner device writes that renewal itself."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer, PROGRAM_KIND)
+    name(desk, executor)
+    features(desk, executor, MEASUREMENT)
+    item = sealed(desk, runner, executor, record)
+    assert hand(desk, runner, record, [item]).json() == {"handed": False, "confirmed": False, "outcome": None}
+    assert stored(desk) == []
+    first = further(desk, writer)
+    assert hand(desk, runner, first, [sealed(desk, runner, executor, first)]).json()["handed"] is True
+    assert [row[1] for row in stored(desk)] == [executor.id]
+    newer, _ = desk.fleet.platform_device()
+    join(desk, newer)
+    name(desk, newer)
+    items = [item, sealed(desk, runner, newer, record)]
+    assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": False, "outcome": None}
+
+    def listed(device: Actor) -> list[str]:
+        return [found["subscription_id"] for found in central_state(desk, device)["renewals"]]
+
+    assert (listed(executor), listed(newer)) == ([first["header"]["id"]], [record["header"]["id"]])
+    # the executor goes back to an older release: the copy waits until it, or a newer one, takes the kind again
+    features(desk, newer, MEASUREMENT)
+    assert listed(newer) == []
+    features(desk, newer, MEASUREMENT, PROGRAM_RENEWAL)
+    assert listed(newer) == [record["header"]["id"]]
 
 
 CLAIMS = "/v1/device/renewal-claims"
@@ -1053,6 +1099,35 @@ def test_a_late_return_ends_no_newer_claim_of_the_same_device(
     assert not claim(desk, higher, writer, record, version=version)
     assert not claim(desk, lower, writer, record, version=version, returned=True, claim_id=second)
     assert claim(desk, higher, writer, record, version=version)
+
+
+@EVERY_LOGIN
+def test_a_claim_an_older_hub_granted_again_does_not_end_with_the_former_identifier(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """A hub set back to a release from before the identifiers grants the device its next claim and leaves the former
+    identifier in the row. A late return that names it ends nothing: the other device waits for the request under way.
+    A return without an identifier, as that hub asks for, ends the claim the device holds."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    former = granted(desk, lower, writer, record)
+    passed(desk, 1, lower, higher)
+    rows = desk.world.rows(
+        "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, 1, %s)"
+        " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+        " claimed_at = EXCLUDED.claimed_at RETURNING claim_id::text",
+        record["header"]["id"],
+        lower.id,
+        desk.hub.clock(),
+    )
+    assert rows == [(former,)]
+    assert not claim(desk, lower, writer, record, returned=True, claim_id=former)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, CLAIM_S, higher)
+    assert not claim(desk, higher, writer, record)
+    assert not claim(desk, lower, writer, record, returned=True)
+    assert claim(desk, higher, writer, record)
 
 
 def released(desk: Desk, owner: Actor, record: Json, version: int) -> Any:

@@ -185,6 +185,7 @@ BUILD_DUE: LiteralString = (
     + "))"
     " OR (COALESCE(p.merge_failure, '') = 'held:waits_for' AND " + personwaits.WAITS + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
+    " OR (COALESCE(p.merge_failure, '') = 'held:no_change_yet' AND COALESCE(p.facts ->> 'no_change_yet', '') = 'true')"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
     " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
@@ -196,7 +197,8 @@ row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only 
 the profile's path or a head asked before), or whose head is asked and not held while its request lives (`LIVE`), is not
 rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
 request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
-person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), and one of no
+person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one held for a head without a change
+(`held:no_change_yet`) once the hub's read counts one, and one of no
 admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`) and that person was named after the build
@@ -309,13 +311,18 @@ def _word(blockers: object) -> str:
     return "clean" if blockers == 0 else "defects"
 
 
-def facts_of(row: Any, now: datetime) -> Facts | None:
-    """The `Facts` of the row's build (module docstring, step 2); None while it has no build of its current head
-    without a failure, younger than `hubfacts.MAX_AGE_S` and after the row's last change."""
+def facts_of(row: Any, now: datetime, repo: str | None = None) -> Facts | None:
+    """The `Facts` of the row's build (module docstring, step 2) of `repo` (None where the caller names none); None
+    while it has no build of its current head without a failure, younger than `hubfacts.MAX_AGE_S` and after the row's
+    last change, or while the build lacks the evidence the current one would judge (`hubfacts.evidenced`, Review 2 of
+    #4212): a mark of another version never counts. Such a repository takes no rule of the notice (`_build`) and its
+    light checks are no platform's, so it owes no mark, and a build of the current hub writes none for it."""
     state, head, built, _base, kept, failure, built_at, updated_at = row[:8]
     if built != head or not isinstance(kept, Mapping) or failure is not None or built_at is None:
         return None
     if built_at < now - timedelta(seconds=hubfacts.MAX_AGE_S) or built_at < updated_at:
+        return None
+    if not hubfacts.evidenced(kept, repo):
         return None
     found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), dict(kept), False), conditions())
     read = row[10] if isinstance(row[10], Mapping) else {}
@@ -344,7 +351,7 @@ def _blockers(row: Any) -> int | None:
 def inputs_of(row: Any, repo: str, now: datetime) -> merge_assess.Inputs:
     """The assessment's inputs of the row of `repo` (module docstring, step 2), as `engine.inputs_of` builds them for a
     core pull request."""
-    facts = facts_of(row, now)
+    facts = facts_of(row, now, repo)
     kept = row[4] if isinstance(row[4], Mapping) else {}
     read = row[10] if isinstance(row[10], Mapping) else {}
     kept_inputs = kept.get(merge_inputs.KEY) if facts is not None else None
@@ -374,7 +381,7 @@ def judged(row: Any, repo: str, now: datetime) -> tuple[merge_contract.Assessmen
     without any check (module docstring, step 2)."""
     found = merge_assess.assess(inputs_of(row, repo, now))
     read = row[10] if isinstance(row[10], Mapping) else {}
-    facts = facts_of(row, now)
+    facts = facts_of(row, now, repo)
     none = read.get("checks") == "none" or (facts is not None and facts.checks == "none")
     codes = tuple(NO_CHECKS if code == "checks" and none else code for code in merge_engine.failing(found))
     return found, codes
@@ -400,7 +407,7 @@ def _left_to_a_person(row: Any, repo: str) -> bool:
     fresh = (*row[:5], None, row[6], row[6], *row[8:])
     owned = _owned(row)
     try:
-        facts = None if row[6] is None else facts_of(fresh, row[6])
+        facts = None if row[6] is None else facts_of(fresh, row[6], repo)
         if facts is None:
             return row[14] is not True and not owned
         found, codes = judged(fresh, repo, row[6])

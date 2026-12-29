@@ -18,7 +18,7 @@ new task (its audit lock and prefix lock; also one whose prefix a title names), 
 opened again, a repository of 1,000 pull requests no longer and again coordinated, and the sync's locks of all 50
 repositories before it changes `coordinated` (all its statements together) - each below 100 ms,
 and the answer the same afterwards. The test prints the slowest, p99 and median, the figures of the hub call inventory.
-Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

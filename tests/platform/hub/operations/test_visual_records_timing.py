@@ -18,8 +18,8 @@ request from the client's call to its answer, and at the hub every request and e
 the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of the measured pull
 request's head (`store.visual_of_heads`, the facts build) and its review columns with the carry and the auto-merge
 classes their records confirm and the time of the Review 1 record of the head, which ends a person's draft hold
-(`review_columns.COLUMNS`, #2425), each statement held to the bound. Marked `timing`: CI
-runs it without coverage tracing."""
+(`review_columns.COLUMNS`, #2425), each statement held to the bound. Marked `timing`: it
+runs only in a measuring run."""
 
 from __future__ import annotations
 

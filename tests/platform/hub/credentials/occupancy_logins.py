@@ -13,7 +13,7 @@ another account each call, as V48's own test sends it, so the route reads and wr
 `central_images` off and once with it on, in a file of its own each (`test_occupancy_my_login_timing.py` and
 `test_occupancy_my_login_on_timing.py`, `test_occupancy_device_login_timing.py` and
 `test_occupancy_device_login_on_timing.py`): each run builds the whole estate, so one file per run keeps each well
-within a part of the job `timing`. The fixtures are those of `tests/platform/hub/credentials/conftest.py`.
+within a run of its own. The fixtures are those of `tests/platform/hub/credentials/conftest.py`.
 
 The decisions of the model access each write leaves for after its answer (`agent_hub.models.pending`: every live
 session of the owner, 23 in these estates) run on the real notification worker, as in production (`real_decisions`),

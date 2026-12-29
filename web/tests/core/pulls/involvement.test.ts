@@ -1,19 +1,19 @@
 // Who took part in a pull request (ADR-650): the rows of the hub under every held epoch opened with the workgroup key
 // and bound to their task and origin, links as entries, the tasks in order with their sessions and roles, reviews
-// numbered per reviewing session, pushes after a review, cut lists, rows that do not verify, a pull request looked up
-// by its address, an older hub, and the `asked` record of "Fix conflicts" – against the core task world with real keys
-// and sealed bodies.
+// numbered as the hub counts them, pushes after a review, the pages of the hub, cut lists, rows that do not verify, a
+// pull request looked up by its address, an older hub, and the `asked` record of "Fix conflicts" – against the core
+// task world with real keys and sealed bodies.
 import { describe, expect, it } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/core/crypto/context';
 import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { readInvolvement, recordAsk, TASKS_MAX } from '../../../src/core/pulls/involvement';
+import { PLACES_MAX, readInvolvement, recordAsk, TASKS_PAGE } from '../../../src/core/pulls/involvement';
 import { openLink } from '../../../src/core/pulls/links';
 import type { PullLink } from '../../../src/core/pulls/state';
 import { addKeys } from '../../../src/core/store/slices/orgs';
 import { taskWorld, type TaskWorld } from '../tasks/world';
-import { sealedRow, SESSION, wgKey } from './rows';
+import { sealedRow, SESSION, tookPart, wgKey } from './rows';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -23,17 +23,25 @@ const FIXER = '0190f000-0000-7000-8000-0000000000b2';
 const ROW = '0190f000-0000-7000-8000-0000000000c1';
 const REF = { repo: 'Org/App', number: 544 };
 const at = (minute: number) => `2026-12-04T10:${String(minute).padStart(2, '0')}:00.000Z`;
-const EMPTY = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+const EMPTY = { link: null, involved: [], truncated: false, tasks: [] };
 
 async function linkOf(t: TaskWorld, linkedBy?: string): Promise<PullLink> {
-  const row = await sealedRow(t, { task: TASK, ref: REF, ...(linkedBy === undefined ? {} : { linkedBy }) });
+  const row = await linkRow(t, linkedBy);
   return openLink(t.store, t.org, t.wg, 1, row.tag, row);
 }
 
 /** A device's row of `session` in `role` under the tag of `key`, sealed for `sealTask` (default: the row's task). */
 async function involved(
   t: TaskWorld,
-  options: { task?: string; session?: string; role?: string; minute: number; sealTask?: string; epoch?: number },
+  options: {
+    task?: string;
+    session?: string;
+    role?: string;
+    minute: number;
+    sealTask?: string;
+    epoch?: number;
+    review?: number;
+  },
 ) {
   const task = options.task ?? TASK;
   const session = options.session ?? SESSION;
@@ -50,10 +58,29 @@ async function involved(
     number: REF.number,
   });
   const role = options.role ?? 'pushed';
-  return { id: ROW, task_id: task, session_id: session, user_id: null, role, sealed, at: at(options.minute) };
+  const review = options.review === undefined ? {} : { review: options.review };
+  return {
+    id: ROW,
+    task_id: task,
+    session_id: session,
+    user_id: null,
+    role,
+    sealed,
+    at: at(options.minute),
+    ...review,
+  };
 }
 
-const route = (t: TaskWorld, tag: string, epoch = 1) => `GET /v1/workgroups/${t.wg}/pr-involvement/${epoch}/${tag}`;
+const ROUTE = 'GET /v1/me/pr-involvement';
+type Answer = Parameters<typeof tookPart>[1][number]['answer'];
+
+/** The hub answers the page of `tag` under epoch 1 (`tookPart`). */
+const answers = (t: TaskWorld, tag: string, answer: Answer, extra: Record<string, unknown> = {}) =>
+  t.client.on(ROUTE, () => tookPart(t, [{ tag, answer }], extra));
+
+/** The link as the answer of its tag names it. */
+const linkRow = (t: TaskWorld, linkedBy?: string) =>
+  sealedRow(t, { task: TASK, ref: REF, ...(linkedBy === undefined ? {} : { linkedBy }) });
 
 const session = (id: string, parent: string | null, model: string | null = 'claude-opus-5-5') => ({
   session_id: id,
@@ -71,14 +98,14 @@ describe('readInvolvement', () => {
     const link = await linkOf(t);
     const rows = [
       await involved(t, { role: 'created', minute: 1 }),
-      await involved(t, { session: REVIEW_1, role: 'reviewed', minute: 2 }),
+      await involved(t, { session: REVIEW_1, role: 'reviewed', minute: 2, review: 1 }),
       // the A38 comment of the same review
-      await involved(t, { session: REVIEW_1, role: 'reviewed', minute: 2 }),
-      await involved(t, { session: REVIEW_2, role: 'reviewed', minute: 3 }),
+      await involved(t, { session: REVIEW_1, role: 'reviewed', minute: 2, review: 1 }),
+      await involved(t, { session: REVIEW_2, role: 'reviewed', minute: 3, review: 2 }),
       await involved(t, { task: OTHER, session: FIXER, role: 'pushed', minute: 4 }),
       await involved(t, { task: OTHER, session: FIXER, role: 'read', minute: 4 }),
     ];
-    t.client.on(route(t, link.tag), () => ({
+    const answer = {
       link: null,
       involved: [...rows, 'x'],
       truncated: false,
@@ -97,14 +124,17 @@ describe('readInvolvement', () => {
         { task_id: OTHER, state: 7, sessions: 'x' },
         'x',
       ],
-      tasks_truncated: false,
-    }));
+    };
+    answers(t, link.tag, answer);
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
     expect([found.unverified, found.truncated, found.older]).toEqual([0, false, false]);
-    expect(found.tasks.map((task) => [task.taskId, task.state, task.roles, task.firstAt, task.lastAt])).toEqual([
+    expect([found.total, found.next]).toEqual([2, null]);
+    // one page of ten, the tag of the pull request under the held epoch
+    expect(t.client.of(ROUTE)[0]!.target).toBe(`/v1/me/pr-involvement?at=${t.wg}.1.${link.tag}&limit=${TASKS_PAGE}`);
+    expect(found.tasks.map((task) => [task.taskId, task.state, task.roles])).toEqual([
       // newest first: the task that last took part leads
-      [OTHER, null, ['pushed', 'read'], at(4), at(4)],
-      [TASK, 'idle', ['created', 'reviewed'], at(1), at(3)],
+      [OTHER, null, ['pushed', 'read']],
+      [TASK, 'idle', ['created', 'reviewed']],
     ]);
     const [second, first] = found.tasks;
     expect(first!.sessions.map((s) => [s.sessionId, s.kind, s.parentSessionId, s.modelId])).toEqual([
@@ -132,29 +162,37 @@ describe('readInvolvement', () => {
     t.world.held.get(t.me.id)!.set(epochKey(WG, t.wg, 2), second);
     const later = await involved(t, { task: OTHER, session: FIXER, role: 'pushed', minute: 9, epoch: 2 });
     const newTag = await prLinkTag(await prLinkKey(second), REF.repo, REF.number);
-    t.client.on(route(t, link.tag), () => ({ ...EMPTY, truncated: true }));
-    t.client.on(route(t, newTag, 2), () => ({
-      ...EMPTY,
-      involved: [later],
-      tasks: [{ task_id: OTHER, sessions_truncated: true }],
-    }));
+    const row = await linkRow(t);
+    const both = (old: Record<string, unknown>, fresh: Record<string, unknown>) =>
+      t.client.on(ROUTE, () =>
+        tookPart(t, [
+          { tag: link.tag, answer: { ...EMPTY, link: row, ...old } },
+          { tag: newTag, epoch: 2, answer: { ...EMPTY, ...fresh } },
+        ]),
+      );
+    both({ truncated: true }, { involved: [later], tasks: [{ task_id: OTHER, sessions_truncated: true }] });
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
-    expect(found.tasks.map((task) => [task.taskId, task.roles])).toEqual([
-      [OTHER, ['pushed']],
-      [TASK, ['created']],
+    // the push stands under the new epoch, the link under the old one: one list of both
+    expect(found.tasks.map((task) => [task.taskId, task.roles, task.sessionsCut])).toEqual([
+      [OTHER, ['pushed'], true],
+      [TASK, ['created'], false],
     ]);
     expect(found.truncated).toBe(true);
-    t.client.on(route(t, link.tag), () => ({ ...EMPTY, tasks_truncated: true }));
-    t.client.on(route(t, newTag, 2), () => EMPTY);
+    expect(new URLSearchParams(t.client.of(ROUTE)[0]!.target.split('?')[1]).getAll('at')).toHaveLength(2);
+    both({ truncated: true }, {});
     expect((await readInvolvement(t.context, t.org, t.wg, { link })).truncated).toBe(true);
+    both({}, {});
+    expect((await readInvolvement(t.context, t.org, t.wg, { link })).truncated).toBe(false);
   });
 
-  it('counts rows that do not verify and shows the link of an older hub', async () => {
+  it('counts rows and links that do not verify and never shows them', async () => {
     const t = await taskWorld();
-    const link = await linkOf(t);
+    const row = await linkRow(t);
+    const link = await openLink(t.store, t.org, t.wg, 1, row.tag, row);
     const good = await involved(t, { role: 'commented', minute: 1 });
     const moved = await involved(t, { minute: 2, sealTask: OTHER });
-    t.client.on(route(t, link.tag), () => ({
+    answers(t, link.tag, {
+      link: row,
       involved: [
         { ...good, task_id: 'x' },
         { ...good, role: 'linked' },
@@ -165,8 +203,7 @@ describe('readInvolvement', () => {
         { ...good, user_id: TASK },
         moved,
       ],
-      tasks: [],
-    }));
+    });
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
     expect(found.unverified).toBe(8);
     // the device's link stands for its creation
@@ -175,43 +212,46 @@ describe('readInvolvement', () => {
     // as an entry (it could be an adoption) and counted exactly once
     const opaque = { ...link, pull: null, code: 'decrypt_failed' };
     const outcome = async (own: PullLink) => {
-      const found = await readInvolvement(t.context, t.org, t.wg, { link: own });
-      return [found.tasks.map((task) => task.roles), found.unverified];
+      const page = await readInvolvement(t.context, t.org, t.wg, { link: own });
+      return [page.tasks.map((task) => task.roles), page.unverified];
     };
-    // the answer of its tag carries no link: counted after the reads
-    t.client.on(route(t, link.tag), () => ({ involved: [good], tasks: [] }));
-    expect(await outcome(opaque)).toEqual([[['commented']], 1]);
-    // the answer carries the link and it does not open there either: counted by the answer only
-    const row = await sealedRow(t, { task: TASK, ref: REF });
     const broken = { ...row, sealed: `${row.sealed.startsWith('A') ? 'B' : 'A'}${row.sealed.slice(1)}` };
-    t.client.on(route(t, link.tag), () => ({ link: broken, involved: [good], tasks: [] }));
+    answers(t, link.tag, { link: broken, involved: [good] });
     expect(await outcome(opaque)).toEqual([[['commented']], 1]);
-    // no key for its epoch, or an older hub (404): counted all the same
+    // the hub names the link on every page: only the page its task stands on counts it
+    answers(t, link.tag, { link: broken, involved: [] }, { tasks: [] });
+    expect(await outcome(opaque)).toEqual([[], 0]);
+    // no key for its epoch: nothing is read, and the link itself is counted
+    const reads = t.client.of(ROUTE).length;
     expect(await outcome({ ...opaque, epoch: 9 })).toEqual([[], 1]);
-    t.client.on(route(t, link.tag), () => {
-      throw new HubError('not_found', 404);
-    });
-    expect(await outcome(opaque)).toEqual([[], 1]);
-    t.client.on(route(t, link.tag), () => ({ involved: [good], tasks: [] }));
+    expect(t.client.of(ROUTE)).toHaveLength(reads);
     // a link an older runner registered without a body stands as it is
-    const legacy = { ...opaque, code: 'legacy' };
-    expect((await readInvolvement(t.context, t.org, t.wg, { link: legacy })).tasks[0]!.roles).toEqual([
-      'created',
-      'commented',
-    ]);
-    // an older hub answers 404: the link alone; another failure and a malformed answer are thrown
-    t.client.on(route(t, link.tag), () => {
-      throw new HubError('not_found', 404);
-    });
-    expect((await readInvolvement(t.context, t.org, t.wg, { link })).tasks).toHaveLength(1);
-    t.client.on(route(t, link.tag), () => {
+    answers(t, link.tag, { link: { ...row, sealed: null }, involved: [] });
+    expect(await outcome({ ...opaque, code: 'legacy' })).toEqual([[['created']], 0]);
+  });
+
+  it('passes a failure on and refuses an answer of another form', async () => {
+    const t = await taskWorld();
+    const link = await linkOf(t);
+    t.client.on(ROUTE, () => {
       throw new HubError('forbidden', 403);
     });
     await expect(readInvolvement(t.context, t.org, t.wg, { link })).rejects.toThrow('forbidden');
-    for (const answer of [null, { involved: 'x', tasks: [] }, { involved: [], tasks: 'x' }]) {
-      t.client.on(route(t, link.tag), () => answer);
+    const page = tookPart(t, []);
+    for (const answer of [
+      null,
+      { ...page, places: 'x' },
+      { ...page, tasks: 'x' },
+      { ...page, total: -1 },
+      { ...page, next_before: 5 },
+      { ...page, first_review_at: 5 },
+    ]) {
+      t.client.on(ROUTE, () => answer);
       await expect(readInvolvement(t.context, t.org, t.wg, { link })).rejects.toThrow('unavailable');
     }
+    // what stands in the lists in another form is no row
+    t.client.on(ROUTE, () => ({ ...page, places: ['x', { wg_id: OTHER, answer: {} }], tasks: ['x'] }));
+    expect(await readInvolvement(t.context, t.org, t.wg, { link })).toMatchObject({ tasks: [], unverified: 0 });
   });
 
   it('never shows a pull request the session took over as opened', async () => {
@@ -220,10 +260,10 @@ describe('readInvolvement', () => {
     const link = await openLink(t.store, t.org, t.wg, 1, row.tag, row);
     expect([link.adopted, link.pull]).toEqual([true, REF]);
     // without a row the adopted link stands for itself; a row of its session in that role replaces it
-    t.client.on(route(t, link.tag), () => EMPTY);
+    answers(t, link.tag, { ...EMPTY, link: row });
     expect((await readInvolvement(t.context, t.org, t.wg, { link })).tasks[0]!.roles).toEqual(['adopted']);
     const adopted = await involved(t, { role: 'adopted', minute: 1 });
-    t.client.on(route(t, link.tag), () => ({ ...EMPTY, involved: [adopted] }));
+    answers(t, link.tag, { ...EMPTY, link: row, involved: [adopted] });
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
     expect(found.tasks[0]!.unplaced.map((entry) => [entry.role, entry.at])).toEqual([['adopted', at(1)]]);
   });
@@ -231,7 +271,6 @@ describe('readInvolvement', () => {
   it('looks a pull request up by its address, with or without a link', async () => {
     const t = await taskWorld();
     const link = await linkOf(t, t.me.id);
-    const linkRow = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.me.id });
     const key = wgKey(t);
     const asked = {
       id: ROW,
@@ -250,13 +289,8 @@ describe('readInvolvement', () => {
       }),
       at: at(30),
     };
-    const { epoch: _epoch, tag: _tag, ...single } = linkRow;
-    t.client.on(route(t, link.tag), () => ({
-      ...EMPTY,
-      link: single,
-      involved: [asked],
-      tasks: [{ task_id: TASK, state: 'idle', sessions: [] }],
-    }));
+    const { epoch: _epoch, tag: _tag, ...single } = await linkRow(t, t.me.id);
+    answers(t, link.tag, { link: single, involved: [asked] });
     const [task] = (await readInvolvement(t.context, t.org, t.wg, { ref: REF })).tasks;
     expect(task!.roles).toEqual(['linked', 'asked']);
     expect(task!.asked).toEqual([t.me.id]);
@@ -264,38 +298,53 @@ describe('readInvolvement', () => {
     // a link whose body was sealed for another task: counted, never shown
     const moved = await sealedRow(t, { task: OTHER, ref: REF, linkedBy: t.me.id });
     const { epoch: _e, tag: _t, ...foreign } = moved;
-    t.client.on(route(t, link.tag), () => ({ ...EMPTY, link: { ...foreign, task_id: TASK } }));
+    answers(t, link.tag, { ...EMPTY, link: { ...foreign, task_id: TASK } });
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], unverified: 1 });
     // nothing names it: no task
-    t.client.on(route(t, link.tag), () => EMPTY);
+    answers(t, link.tag, EMPTY);
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toEqual({
       tasks: [],
+      total: 0,
+      next: null,
       unverified: 0,
       truncated: false,
       older: false,
     });
-    // a hub without the route answers 404 for every epoch: no involvement recorded there
-    t.client.on(route(t, link.tag), () => {
+    // a hub without the route answers 404: no involvement recorded there
+    t.client.on(ROUTE, () => {
       throw new HubError('not_found', 404);
     });
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
   });
 });
 
-describe('the bound of the tasks', () => {
-  it('keeps the first TASKS_MAX tasks and says that the list is cut', async () => {
+describe('the pages of the tasks', () => {
+  it('keeps the order and the total of the hub and reads on behind its place', async () => {
     const t = await taskWorld();
-    const link = await linkOf(t);
-    const many: Record<string, unknown>[] = [];
-    for (let n = 0; n <= TASKS_MAX; n += 1) {
-      const task = `0190f000-0000-7000-8000-${String(1000 + n).padStart(12, '0')}`;
-      many.push({ ...(await involved(t, { task, role: 'read', minute: 5 })), id: task });
-    }
-    t.client.on(route(t, link.tag), () => ({ ...EMPTY, involved: many }));
-    const found = await readInvolvement(t.context, t.org, t.wg, { link });
-    expect([found.tasks.length, found.truncated]).toEqual([TASKS_MAX, true]);
-    // the link's task is kept within the bound; the oldest part comes last
-    expect(found.tasks[TASKS_MAX - 1]!.taskId).toBe(TASK);
+    const link = await linkRow(t);
+    const pushed = await involved(t, { task: OTHER, session: FIXER, minute: 5 });
+    // the first review stands on another page: the hub says its time, and a push after it is one after a review
+    const page = { tasks: [{ task_id: OTHER }], total: null, next_before: 'behind', first_review_at: at(4) };
+    answers(t, link.tag, { link, involved: [pushed] }, page);
+    const first = await readInvolvement(t.context, t.org, t.wg, { ref: REF });
+    expect([first.total, first.next, first.unverified]).toEqual([null, 'behind', 0]);
+    // the link belongs to a task of the next page
+    expect(first.tasks.map((task) => task.taskId)).toEqual([OTHER]);
+    expect(first.tasks[0]!.unplaced.map((entry) => entry.afterReview)).toEqual([true]);
+    answers(t, link.tag, { link, involved: [] }, { total: null });
+    const second = await readInvolvement(t.context, t.org, t.wg, { ref: REF }, 'behind');
+    expect([second.next, second.tasks.map((task) => [task.taskId, task.roles])]).toEqual([null, [[TASK, ['created']]]]);
+    expect(t.client.of(ROUTE)[1]!.target).toContain(`limit=${TASKS_PAGE}&before=behind`);
+  });
+
+  it('names the newest epochs a request takes and says that older ones are left out', async () => {
+    const t = await taskWorld();
+    const extra = Array.from({ length: PLACES_MAX }, (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const);
+    addKeys(t.store, t.org, new Map(extra));
+    t.client.on(ROUTE, () => tookPart(t, []));
+    expect((await readInvolvement(t.context, t.org, t.wg, { ref: REF })).truncated).toBe(true);
+    const named = new URLSearchParams(t.client.of(ROUTE)[0]!.target.split('?')[1]).getAll('at');
+    expect([named.length, named.some((place) => place.startsWith(`${t.wg}.1.`))]).toEqual([PLACES_MAX, false]);
   });
 });
 

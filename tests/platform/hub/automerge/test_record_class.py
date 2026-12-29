@@ -441,7 +441,7 @@ def test_the_executor_merges_on_no_class_and_ends_no_hold_a_comment_decided() ->
 
 
 class Probe:
-    """A connection whose one statement (`executor._WAITING`) finds the reader's row of the request's pinned state with
+    """A connection whose one statement (`executor._waiting`) finds the reader's row of the request's pinned state with
     `facts` kept for the head just now."""
 
     def __init__(self, facts: dict[str, Any]) -> None:

@@ -34,12 +34,12 @@
     "target": {
       "type": "string",
       "pattern": "^[ -~]{1,128}$",
-      "description": "only rows whose target_id equals it (ADR-1660, owner decision of 2026-12-18); combinable with every other filter; present only while the hub's switch merge_requests is on; a request reads at most 250 of the target's newest rows, so a page may hold fewer rows than limit, even none, with next_before set where the next page goes on (next_before null is still the end)"
+      "description": "only rows whose target_id equals it (ADR-1660, owner decision of 2026-12-18); combinable with every other filter; present only while the hub's switch merge_requests is on; an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than limit, even none, with next_before set where the next page goes on (next_before null is still the end)"
     },
     "total": {
       "type": "string",
       "const": "true",
-      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; not with `before` or `target` (LISTS-ADMIN)"
+      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task the reader may read, to which every other filter applies; instead the request goes down the rows asked for themselves, always for an admin when the rows of the task name more than 100 workgroups, also with `wg`, and for a member who reads more than 100 workgroups when its time ends before these 250 are found: then it names their `total` when it reaches their end or more than 200 of them, else the page has no `total`, `next_before` is set, and it may be full, partial or without a row; not with `before` or `target` (LISTS-ADMIN)"
     },
     "from": {
       "$ref": "../common.json#/$defs/time",

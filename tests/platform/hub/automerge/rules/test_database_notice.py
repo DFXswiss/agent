@@ -177,7 +177,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
                 "src/example.entity.ts",
                 REPOSITORY,
                 "src/example.repository.ts",
-                "docs/database/README.md",
+                "docs/schema/OVERVIEW.md",
                 "docs/database/tables/example.md",
                 "migration/seed/001-example.js",
                 "migration/seed/example/rows.js",
@@ -626,7 +626,7 @@ def _cases() -> list[Any]:  # noqa: PLR0915 - one table in the order of the repo
         "file text does not require the notice",
         ("", [plain_content(SERVICE, "import { Repository } from 'typeorm';\nexport class S {}")], None, QUIET),
         ("", [plain_content(SERVICE, "import { getRepository } from 'typeorm';\nexport class S {}")], None, QUIET),
-        ("", [plain_content("src/config/config.ts", "import { LoggerOptions } from 'typeorm';")], None, QUIET),
+        ("", [plain_content("src/settings/app-settings.ts", "import { LoggerOptions } from 'typeorm';")], None, QUIET),
         ("", [with_content(SAMPLE, SAMPLE_PATCH, SAMPLE_CONTENT)], None, QUIET),
         (
             "",
@@ -747,19 +747,19 @@ def test_the_marker_keeps_its_variation_selectors() -> None:
 def test_the_hub_judges_as_the_workflow(
     base: str, files: list[dict[str, Any]] | None, body: str | None, ok: bool, triggers: tuple[str, ...]
 ) -> None:
-    found = judge("DFXswiss/backend", base_ref=base, body=body, files=files)
+    found = judge(("develop",), base_ref=base, body=body, files=files)
     assert found is not None
-    assert found.check == database_notice.CHECKS["dfxswiss/backend"]
+    assert found.check == database_notice.CHECK
     assert (found.ok, found.triggers, found.required) == (ok, triggers, bool(triggers))
 
 
-def test_another_repository_has_no_judgement() -> None:
-    assert judge("DFXswiss/agent", base_ref="develop", body="", files=[{"filename": MIGRATION}]) is None
-    assert judge("21gifts/api", base_ref="develop", body="", files=None) is None
+def test_a_repository_whose_rule_selects_no_base_has_no_judgement() -> None:
+    assert judge((), base_ref="develop", body="", files=[{"filename": MIGRATION}]) is None
+    assert judge((), base_ref="develop", body="", files=None) is None
 
 
 def test_the_lifecycle_without_the_judged_workflow() -> None:
-    path = database_notice.CHECKS["dfxswiss/backend"].path
+    path = database_notice.CHECK.path
     config: dict[str, Any] = {
         "repo": "example-org/example-repo",
         "lifecycle": {
