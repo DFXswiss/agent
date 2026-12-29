@@ -29,12 +29,12 @@ This page says what a row means where the row alone does not tell it; a note hol
 ## A row of the volume scenes
 
 - `python scripts/measure_response_time.py --volume` runs the scenes of `tests/platform/hub/volume` as one measuring run and enters each route they answered with the slowest of its requests, like a fed log (ADR-3753 takes over what #3763 took out of those tests).
-  Its standard output gives each route's slowest request with the time of the route's newest one, so feeding it again with `--keep-production` enters the same row.
+  Its standard output gives each route's slowest request with the time of the route's newest one and the mark `scene=volume`, so feeding it again with `--keep-production` enters the same row and the same value of `volume-values.csv`, also in another checkout.
 - Its rows are measured at a volume like production's for the tables the scenes fill; every request a scene sends counts, those of its seed included, and a production value over 100 ms stays unless the scene was slower.
 - A statement over 100 ms runs inside its request, so the request's row is over the bound as well.
 - A step of a job, a lock hold or a statement of a job or after an answer has no row: the measuring run fails its scene and names each one, and nothing else records it yet.
   That holds for a step of `workitems.follow` over 100 ms whose statements each stayed within it too (`Steps.over`, pinned by `tests/platform/hub/volume/test_measured_whole.py`).
-- A value over 100 ms of the scenes also goes into [volume-values.csv](volume-values.csv), and a route the scenes measured within the bound leaves it; only such a run changes that file.
+- A value over 100 ms of the scenes also goes into [volume-values.csv](volume-values.csv), and a route the scenes measured within the bound leaves it; only such a run, or its marked output fed again, changes that file, and only with a measurement that would replace the route's row: an older one, or a faster one of the same time, leaves the value.
 - `--keep-production`, which the measuring run of develop uses, keeps such a row as it keeps a value of production, so a later measurement on a small database never replaces it and the row turns too old instead, which is due again at volume.
 - Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
 

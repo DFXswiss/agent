@@ -44,7 +44,10 @@ export const COVERS = [
   'route:/o/:org/t/:task/charges/people',
   'list:task.charges.people',
   'tab:ci',
+  'route:/o/:org/t/:task/ci',
   'list:task.ci',
+  'route:/o/:org/t/:task/ci/checks',
+  'list:task.ci.checks',
   'tab:participants',
   'route:/o/:org/t/:task/people',
   'list:task.people',
@@ -315,7 +318,29 @@ test('tab:ci', async ({ volume }, info) => {
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'ci'),
     ready: (page) => page.getByTestId('ci.run').first(),
     primary: (page) => page.getByTestId('ci.run.open').first(),
+  });
+});
+
+// every run of these checks, the list page behind "Show all" of the ten of the tab, and the checks of its first run
+test('route:/o/:org/t/:task/ci', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/ci',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/ci`),
+    ready: (page) => page.getByTestId('ci.runs.all.rows').getByTestId('ci.run').first(),
+    primary: (page) => page.getByTestId('ci.runs.all.back'),
     also: ['list:task.ci'],
+  });
+});
+
+test('route:/o/:org/t/:task/ci/checks', async ({ volume }, info) => {
+  await volume.open(orgPath(volume.data, `/t/${volume.data.big_task}/ci`));
+  const run = await volume.page.getByTestId('ci.run').first().getAttribute('data-run');
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/ci/checks',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/ci/checks?run=${run}`),
+    ready: (page) => page.getByTestId('ci.checks.all.rows').getByTestId('ci.check').first(),
+    primary: (page) => page.getByTestId('ci.checks.all.back'),
+    also: ['list:task.ci.checks'],
   });
 });
 

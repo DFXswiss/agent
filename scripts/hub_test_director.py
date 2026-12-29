@@ -184,6 +184,7 @@ FEATURES = (
     "subscriptions",
     "subscriptions.addresses",
     "subscriptions.parallel",
+    "subscriptions.own_words",
     "task.model",
 )
 
@@ -682,6 +683,7 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                     director.identities.__getitem__,
                     str(body["device"]),
                     list(body.get("steps", [])),
+                    measured=director.metrics.measured,
                     request_id=body.get("request_id"),
                     skip=[str(item) for item in body.get("skip", [])],
                 )

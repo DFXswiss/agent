@@ -2011,12 +2011,16 @@ def test_the_time_of_a_statement_is_set_for_a_request_with_a_query_only(desk: De
         assert refused.value.code == "quota_exceeded"
         assert cast(dict[str, Any], refused.value.detail)["quota"]["scope"] == "query"
     with desk.hub.pool.connection() as connection:
-        with connection.transaction(), query.bounded(connection, asked=False):
-            jit = connection.execute("SHOW jit").fetchone()  # the server's setting, untouched without a query
-        with connection.transaction(), query.bounded(connection, asked=True):
-            assert connection.execute("SHOW statement_timeout").fetchone() != ("0",)
-            # and the statements of a tree run without JIT compilation (ADR-1191)
-            assert connection.execute("SHOW jit").fetchone() == ("off",)
+        connection.execute("SELECT pg_catalog.set_config('jit', 'on', false)")  # whatever the server's setting is
+        jit = connection.execute("SHOW jit").fetchone()
+        connection.commit()
+        for asked in (False, True):
+            with connection.transaction(), query.bounded(connection, asked=asked):
+                assert (connection.execute("SHOW statement_timeout").fetchone() != ("0",)) == asked
+                # and every statement runs without JIT compilation, with a query and without one (ADR-1191)
+                assert connection.execute("SHOW jit").fetchone() == ("off",)
+            assert connection.execute("SHOW jit").fetchone() == jit
+            connection.commit()
         # local to the transaction: gone with it, before the pool resets anything of the session
         assert connection.execute("SHOW statement_timeout").fetchone() == ("0",)
         assert connection.execute("SHOW jit").fetchone() == jit

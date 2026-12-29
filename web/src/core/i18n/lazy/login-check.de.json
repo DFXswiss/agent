@@ -14,5 +14,7 @@
   "reason.unknown_page": "Der Anbieter zeigte eine unbekannte Seite.",
   "reason.mail_timeout": "Die Login-E-Mail kam nicht rechtzeitig an.",
   "reason.browser_failed": "Der Browser der Sandbox ist ausgefallen.",
-  "reason.device_code_off": "Das Konto erlaubt die Anmeldung mit Code noch nicht. Der Inhaber schaltet sie einmal in den Sicherheitseinstellungen des Anbieters ein, in einem Workspace dessen Admin."
+  "reason.device_code_off": "Das Konto erlaubt die Anmeldung mit Code noch nicht. Der Inhaber schaltet sie einmal in den Sicherheitseinstellungen des Anbieters ein, in einem Workspace dessen Admin.",
+  "not-stored": "Nichts wurde gespeichert: Die Anmeldung gehört nicht zum Konto dieses Abos, vermutlich wurde ein anderes Konto bestätigt. Melde dich noch einmal an und bestätige mit dem eigenen Konto des Abos. Soll das Abo ein anderes Konto bekommen, entferne sein eigenes Postfach und melde dich von Hand an oder füge das Konto als neues Abo hinzu.",
+  "not-stored.new": "Nichts wurde gespeichert: Das Gerät erhielt keine brauchbare Anmeldung oder eine eines anderen Kontos als erwartet. Melde dich noch einmal an und bestätige mit dem Konto, das du hinzufügen willst."
 }

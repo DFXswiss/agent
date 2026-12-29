@@ -4,9 +4,6 @@
 // scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state of the row,
 // contracts/changes/ATTENTION-STATE.md) the `attention` slice; later changes arrive as `task` and `attention` frames
 // and move rows between the loaded lists.
-// The list of a whole organization (`orgScope`) is the same list over every workgroup the reader reads, from one read
-// of the hub (`GET /v1/orgs/{org}/tasks`, contracts/changes/org-tasks-list.md), whose only order is the latest
-// activity: a page that shows the first tasks of an organization reads just these, not some of every workgroup.
 // Titles are encrypted: `titles` pulls the `task.meta` events of tasks whose title is not in the store yet (newest
 // pages per workgroup, bounded per call).
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
@@ -20,7 +17,6 @@ import {
   listKey,
   listLoading,
   listPage,
-  scopeOrg,
   type TaskList,
   type TaskRow,
   taskList,
@@ -58,9 +54,8 @@ export const selectListRows =
   };
 
 /**
- * The request target of a page of a workgroup's list, or of an organization's (`orgScope`); `tz` the reader's time zone
- * of the readers the page brings (`core/work/zone.ts`), named only while the hub has work management on; `size` the
- * rows of the page.
+ * The request target of a page of a workgroup's list; `tz` the reader's time zone of the readers the page brings
+ * (`core/work/zone.ts`), named only while the hub has work management on; `size` the rows of the page.
  */
 export function listTarget(
   wg: string,
@@ -73,11 +68,9 @@ export function listTarget(
   filterParams(filter, params);
   if (before !== null) params.set('before', before);
   params.set('limit', String(size));
-  const org = scopeOrg(wg);
-  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32); the organization's list has that one
-  if (org === null && !params.has('order')) params.set('order', 'activity');
+  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
+  if (!params.has('order')) params.set('order', 'activity');
   if (tz !== null) params.set('tz', tz);
-  if (org !== null) return `/v1/orgs/${encodeURIComponent(org)}/tasks?${params.toString()}`;
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }
 

@@ -52,7 +52,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The agent-core part needs a superuser on a TCP PostgreSQL server; the server of the agent part serves both when only
-# AGENT_TEST_PG is set (the timing job of test.yml and the local A38 run, one process each, as superuser `agent`). The
+# AGENT_TEST_PG is set (the local A38 run, one process, as superuser `agent`). The
 # shards of test.yml run parallel workers and give the record tests a server of their own (AGENT_CORE_TEST_POSTGRES).
 if not os.environ.get("AGENT_CORE_TEST_POSTGRES") and os.environ.get("AGENT_TEST_PG"):
     os.environ["AGENT_CORE_TEST_POSTGRES"] = os.environ["AGENT_TEST_PG"]

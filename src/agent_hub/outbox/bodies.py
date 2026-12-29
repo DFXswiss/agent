@@ -308,6 +308,8 @@ class SessionTransitionBody(Strict):
     agent_version: VersionText | None = None
     model_access: ModelAccess | None = None
     model_id: ModelId | None = None
+    """Null for `agent_version` and `model_id` says "none any more" and clears the stored one, absent is unchanged
+    (`resets`); a device sends null only to a hub whose device state names `transition_resets`."""
     claude_session_id_present: bool | None = None
     vm_id: VmId | None = None
     wait_until: Time | None = None
@@ -332,9 +334,7 @@ class SessionTransitionBody(Strict):
         _absent_not_null(
             self,
             (
-                "agent_version",
                 "model_access",
-                "model_id",
                 "claude_session_id_present",
                 "vm_id",
                 "dfx_choice",
@@ -357,6 +357,11 @@ class SessionTransitionBody(Strict):
         if "jobs" in self.model_fields_set and (self.state == "failed" or self.cut):
             raise ValueError("jobs goes with a child's state that has not failed, not with a cut")
         return self
+
+    def resets(self) -> frozenset[str]:
+        """The fields sent as null to say that the session has none any more."""
+        names = ("agent_version", "model_id")
+        return frozenset(name for name in names if name in self.model_fields_set and getattr(self, name) is None)
 
 
 class VmUpgradeHold(Strict):
@@ -620,6 +625,14 @@ class QuotaNeed(Strict):
         return self
 
 
+class QuotaCopy(Strict):
+    """The very record a device measured (ADR-1892 section 6d): its ID and its signature, which no other stored version
+    of any record has (`agent_hub.subscriptions.outcomes.of_former`)."""
+
+    id: Uuid7
+    sig: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
+
+
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
@@ -651,11 +664,16 @@ class QuotaBody(Strict):
     """A subscription login of the second agent program (owner decision of 2026-12-14, only towards
     `subscriptions.api >= 8`): with `subscription_id` (only towards `subscriptions.api >= 10`) exactly that record of
     the owner, without it the one record a runner before that level reads; absent: the first program's records."""
+    read_copy: QuotaCopy | None = None
+    """The record the device measured (only towards `subscriptions.read_copies`), of either program."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
         optional = ("subscription_id", "unavailable", "failure", "unopened", "limited", "account_ref", "need", "family")
-        _absent_not_null(self, optional)
+        _absent_not_null(self, (*optional, "read_copy"))
+        named = self.subscription_id
+        if self.read_copy is not None and named is not None and self.read_copy.id != named:
+            raise ValueError("the copy that was read is one of the record the item names")
         if self.unopened is not None:
             if self.model_fields_set != {"owner_id", "subscription_id", "unopened", "fetched_at"}:
                 raise ValueError("an unopened record names itself, its version and the time alone")

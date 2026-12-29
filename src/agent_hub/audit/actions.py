@@ -103,12 +103,17 @@ AUDIT_ACTIONS = frozenset(
         "org.unique_name",  # ADR-2813
         "read.org.merge_rules",  # when the hub merges, per repository and base (`agent_hub.automerge.mergerules`)
         "org.merge_rule",  # ADR-1153, amendment of 2026-12-26
+        "read.org.merge_owners",  # whose pull requests the hub merges at once (`agent_hub.automerge.owners`)
+        "org.merge_owner",  # ADR-695, addendum of 2026-12-28
+        "read.org.release_branches",  # an organization's release branches (`agent_hub.workflowruns.releasebranches`)
+        "org.release_branches",  # ADR-3800, amendment of 2026-12-29
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
         "read.platform.github_quota",  # ADR-1914: the quota over time
+        "read.platform.github_quota_identities",  # ADR-1914: its identities in order
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
@@ -286,6 +291,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.github_entries",  # ADR-2895
         "read.org.pull_notes",  # ADR-2925
         "read.org.person_acts",  # ADR-3726
+        "read.org.person_act",  # ADR-3819
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",

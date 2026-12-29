@@ -16,6 +16,7 @@ import { pushSignOut } from '../../../push/start';
 import { Dialog } from '../../../screens/members/Dialog';
 import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { DIALOG_BUTTON, DialogActions } from '../../../responsive/Sheet';
+import { ListFailed } from '../../../calm/ReadState';
 import type { Column } from '../../../calm/ResponsiveTable';
 import { RowMenu } from '../../../calm/RowMenu';
 import { useAppEnv } from '../../../shell/context';
@@ -43,7 +44,7 @@ export function usePasskeyPages(limit: number, turn = 0): PagedList<PasskeyRow> 
 export interface PasskeyRows {
   readonly list: PagedList<PasskeyRow>;
   readonly columns: readonly Column<PasskeyRow>[];
-  /** What came of a removal or a failed read, and the dialog of a removal. */
+  /** What came of a removal, a failed read with "Try again", and the dialog of a removal. */
   readonly notice: ReactNode;
   readonly dialog: ReactNode;
 }
@@ -166,15 +167,19 @@ export function usePasskeys(limit: number): PasskeyRows {
     },
   ];
 
-  const said = notice ?? (list.code === null ? null : error(list.code).title);
   return {
     list,
     columns,
     notice:
-      said === null ? null : (
-        <p role="status" className="text-sm text-gray-700" data-testid="passkeys.notice">
-          {said}
-        </p>
+      notice === null && list.code === null ? null : (
+        <>
+          {notice !== null && (
+            <p role="status" className="text-sm text-gray-700" data-testid="passkeys.notice">
+              {notice}
+            </p>
+          )}
+          <ListFailed code={list.code} reload={list.reload} testId="passkeys.failed" />
+        </>
       ),
     dialog:
       removing === null ? null : (

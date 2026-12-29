@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -667,6 +667,100 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
     for commit, code in ((passed, 0), (failed, 1), (renewed, 0), (unreadable, 2)):
         assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
     assert list(elsewhere.iterdir()) == []
+
+
+IN_PROCESSES = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("check", sys.argv[1])
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+started, real = [], check.heavy.started
+check.heavy.started = lambda *args: started.append(args) or real(*args)
+code = check.main(sys.argv[3:], processes=int(sys.argv[2]))
+print("started", len(started), file=sys.stderr)
+sys.exit(code)
+"""
+"""The check with a number of processes, and how many it started. It runs as a program of its own: a test run has
+threads, and a copy of a process with threads may hang."""
+
+
+@pytest.mark.parametrize(
+    ("file", "source", "code"),
+    [
+        ("tests/test_a.py", FILES["tests/test_a.py"], 0),
+        ("tests/many/test_120.py", "def test_(:\n", 1),
+        ("tests/many/test_121.py", "from shared import TestB\nclass TestB(TestB):\n    def test_two(self): ...\n", 2),
+    ],
+    ids=["all-readable", "a-file-not-readable", "a-process-that-breaks"],
+)
+def test_several_processes_give_the_verdict_of_one(repository: Repository, file: str, source: str, code: int) -> None:
+    """Release #4093: one process alone read the tests for 8 s of the 32 s the release gate has."""
+    for number in range(heavy.MANY):
+        repository.write(f"tests/many/test_{number}.py", f"def test_{number}(): ...\n")
+    repository.write(file, source)
+    # a pattern of a computed title comes back from the other processes as well
+    repository.write("web/e2e/page-two.spec.ts", "test(`shows ${name}`, async () => {});\n")
+    fresh = f"{datetime.now(UTC) - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}"
+    repository.rows = dict.fromkeys(ROWS, f"{fresh},{RUN}")
+    options = ["--commit", repository.commit(), "--url", repository.root.as_uri()]
+    verdicts = []
+    for processes in (1, 3):
+        target = repository.out / f"{processes}.json"
+        call = [sys.executable, "-I", "-c", IN_PROCESSES, str(SCRIPT), str(processes), *options, "--json", str(target)]
+        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60)
+        assert done.returncode == code, done.stderr
+        assert done.stderr == f"started {processes - 1}\n"
+        verdicts.append({**json.loads(target.read_text(encoding="utf-8")), "now": ""})
+    assert verdicts[0] == verdicts[1]
+
+
+KILLED = """
+import importlib.util, os, pathlib, sys
+spec = importlib.util.spec_from_file_location("heavy", sys.argv[1])
+heavy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(heavy)
+root = pathlib.Path(sys.argv[2])
+files, others = list(heavy.sources(root, heavy.load(root))), []
+for number in range(2):
+    others.append(heavy.started(root, files[number::2], [answer for _process, answer in others]))
+os.kill(os.getpid(), 9)
+"""
+
+
+def test_the_processes_end_when_the_one_that_reads_them_is_killed(repository: Repository) -> None:
+    """Their answers are longer than a pipe holds. They keep the output open while they run, so its end is theirs."""
+    names = "".join(f"def test_{'long' * 10}_{number}(): ...\n" for number in range(100))
+    for number in range(40):
+        repository.write(f"tests/many/test_{number}.py", names)
+    repository.save()
+    script = SCRIPT.with_name("heavy_tests.py")
+    call = [sys.executable, "-I", "-c", KILLED, str(script), str(repository.root)]
+    assert subprocess.run(call, check=False, capture_output=True, timeout=30).returncode == -9
+
+
+def test_a_file_of_two_kinds_has_the_tests_of_both(repository: Repository) -> None:
+    repository.definition["discovery"]["playwright"] = {"root": "web/tests/", "files": ["*.test.ts"]}
+    repository.write("web/tests/unit.test.ts", "it(`adds ${name}`, () => {});\n")
+    repository.save()
+    found = heavy.tests_of(repository.root, heavy.load(repository.root)).tests
+    assert [test.pattern is None for test in found if test.name.startswith("web/tests/")] == [True, False]
+
+
+def test_one_request_brings_every_file(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request of its own costs the release gate GitHub's answer, so the roots of the committed definition are
+    asked for together."""
+    roots = {f"/{place.root}" for place in heavy.load(ROOT).discovery.values()}
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **options: Any) -> object:
+        calls.append(command[3:])
+        return subprocess.run(command, check=options.pop("check"), **options)
+
+    monkeypatch.setattr(check, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
+    commit = repository.commit()
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 0
+    [first] = [call for call in calls if call[:2] == ["sparse-checkout", "set"]]
+    assert roots <= set(first)
 
 
 def test_all_calls_of_git_share_one_deadline(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1459,8 +1553,8 @@ def test_the_workflows_of_the_definition(committed: Any) -> None:
 
 
 JOBS: dict[str, dict[str, tuple[str, ...]]] = {
-    "test.yml": {"shard": ("legacy",), "timing": ("legacy",)},
-    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",), "timing": ("platform",)},
+    "test.yml": {"shard": ("legacy",)},
+    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",)},
     "platform-guest-linux.yml": {"guest-linux": ("linux as root",), "linux-root": ("linux as root",)},
     "platform-hub-volume.yml": {"volume": ("volume",)},
     "platform-web.yml": {
@@ -1474,6 +1568,13 @@ JOBS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 """The jobs of the heavy suites that test, each with the kinds of the runs that hold what it tests (ADR-2663, "What each
 job of a suite is now")."""
+
+SKIPPING = ("legacy", "platform")
+"""The kinds whose runs select the tests marked `timing` as well, which every run skips because only a measuring run of
+the response times judges a time (ADR-3753): so the report of a run names each of its tests. The jobs of the suites
+leave them out, so the job `enter` of heavy-results.yml reports their skips there, and a run still passes by its other
+tests alone (`test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests` of
+test_last_test_results.py)."""
 
 WITHOUT_A_ROW = {
     "test.yml": {"pytest", "cancelled"},
@@ -1538,7 +1639,8 @@ def selections(text: str) -> set[str]:
 
 def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
     """A job and the runs that hold its tests leave out the same markers, start the same checks and open the same
-    projects of the browser suite, so no test of a job is lost between two rows."""
+    projects of the browser suite, so no test of a job is lost between two rows; only the marker `timing` is left out
+    by the jobs alone (`SKIPPING`)."""
     for file, jobs in JOBS.items():
         found: dict[str, set[str]] = {}
         for key, names in jobs.items():
@@ -1550,8 +1652,12 @@ def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
                     assert kind.job == workflow(file)["jobs"][key].get("name", key)
                     assert single(kind.commands) == single(checks_of_job(file, key)), name
         for name, chosen in found.items():
-            assert chosen == selections(" ".join(committed.kinds[name].commands)), name
-    for name in ("legacy", "platform", "linux as root", "volume"):
+            started = selections(" ".join(committed.kinds[name].commands))
+            assert all(("not timing" in text) == (name in SKIPPING) for text in chosen), name
+            assert started == {re.sub(r"(?: and )?not timing", "", text) for text in chosen} - {""}, name
+    for name in SKIPPING:
+        assert "timing" not in " ".join(committed.kinds[name].commands), name
+    for name in ("platform", "linux as root", "volume"):
         assert selections(" ".join(committed.kinds[name].commands)), name
     plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
     lists = re.findall(r"projects\(([^)]*)\)|PERFORMANCE = \[([^\]]*)\]", plan)

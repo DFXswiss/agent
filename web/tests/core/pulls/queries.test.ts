@@ -38,6 +38,8 @@ describe('the query of a list of linked pull requests', () => {
   it('asks for the merged ones without what only the open list has', () => {
     const search = linkSearch({ obligations: true, person: 'p', sort: 'need', kept: 'clean', people: 10, limit: 10 });
     expect(params(search)).toEqual({ state: 'obligation', person: 'p', limit: '10', total: 'true' });
+    // their order by time is the hub's as well
+    expect(params(linkSearch({ obligations: true, sort: 'oldest', limit: 10 }))).toMatchObject({ sort: 'oldest' });
   });
 
   it('asks for the first persons of the numbers per person', () => {

@@ -13,6 +13,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -379,7 +380,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "states": fleet_state.counts_of(found["devices"]),
         # FLEET-SUMMARY-TOTALS: the listed devices the hub flags as low on capacity
         "capacity_low": sum(1 for item in found["devices"] if item["capacity_low"]),
-        # FLEET-FREE-CAPACITY: the listed devices that take new work
+        # FLEET-FREE-CAPACITY: the listed devices usable by their state
         "usable": fleet_state.usable_of(found["devices"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
@@ -1111,7 +1112,8 @@ def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, m
     assert (copy.seq, copy.built_at) == (held.seq, built_at)
 
 
-def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("form", [0, 2])
+def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: pytest.MonkeyPatch, form: int) -> None:
     """After a release that changed the fields, the row still holds the answer of the release before (its form is
     another one). While the start build is pending or failed, a reader gets `503 unavailable` with `Retry-After: 1`,
     never that answer, also when the process holds a copy of it; the first build of this release replaces it."""
@@ -1121,13 +1123,65 @@ def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: py
     with monkeypatch.context() as patch:
         patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
         assert reader.browser.get(ROUTE).status_code == 200
-        watch.desk.execute("UPDATE hub.fleet_answer SET form = 0")
+        watch.desk.execute("UPDATE hub.fleet_answer SET form = %s", form)
         response = reader.browser.get(ROUTE)
         assert (response.status_code, response.headers["retry-after"]) == (503, "1"), response.text
     assert read(reader)["devices"]
     settled(reader)
     with watch.hub.pool.connection() as connection:
         assert connection.execute("SELECT form FROM hub.fleet_answer").fetchone() == (fleet_store.FORM,)
+
+
+def closed(watch: Watch, reader: Actor, device: str) -> None:
+    """`device` closed for new sessions by an operator, after the build of the stored answer."""
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        reader.id,
+        device,
+    )
+
+
+def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3811, point 2: the hub of the release before reads the form 2 alone and fails on a summary with
+    `usable` once a device changed, so it must find no answer of this release: `503 unavailable`, not a failure."""
+    reader = admin(watch)
+    assert "usable" in read(reader)["summary"]
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)
+    assert fleet_store.READ_SQL.count("f.form = 3") == 1
+    monkeypatch.setattr(fleet_store, "READ_SQL", fleet_store.READ_SQL.replace("f.form = 3", "f.form = 2"))
+    closed(watch, reader, watch.own.id)
+    assert reader.browser.get(ROUTE).status_code == 503
+
+
+def test_no_request_counts_the_usable_devices(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-101, Review 2 of #3811, point 1: `summary.usable` is what a build stored. After an operator's change
+    the request neither counts it anew nor serves the count from before; the next build stores the new one. Nor does it
+    count the usable devices only to drop them (Review 2 of #3854): `usable_of` never runs while no build does."""
+    reader = admin(watch)
+    before = read(reader)["summary"]
+    settled(reader)
+    counted: list[int] = []
+    usable_of = fleet_state.usable_of
+
+    def counting(devices: Iterable[Mapping[str, Any]]) -> int:
+        counted.append(usable_of(devices))
+        return counted[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+        patch.setattr(fleet_state, "usable_of", counting)
+        assert reader.browser.get(ROUTE).json()["summary"]["usable"] == before["usable"]
+        closed(watch, reader, watch.own.id)
+        for path in (ROUTE, f"{ROUTE}?part=summary", f"{ROUTE}?limit=1", f"{ROUTE}?part=overview&limit=1"):
+            summary = reader.browser.get(path).json()["summary"]
+            assert (summary["paused"], "usable" in summary) == (before["paused"] + 1, False), path
+            assert counted == [], path
+    after = read(reader)["summary"]
+    assert (after["paused"], after["usable"]) == (before["paused"] + 1, before["usable"] - 1)
 
 
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:
@@ -1696,9 +1750,10 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     # FLEET-SUMMARY-TOTALS: the devices low on capacity are counted beyond the bound as well, never only the listed
     assert found["summary"]["capacity_low"] == whole["summary"]["capacity_low"]
     assert whole["summary"]["capacity_low"] == fleet_state.capacity_low_of(whole["devices"]) >= 1
-    # FLEET-FREE-CAPACITY: so are the devices that take new work: the one low on capacity alone is one, the one its
-    # newest sample calls unreachable is none
+    # FLEET-FREE-CAPACITY: so are the devices usable by their state: the one low on capacity alone and the one whose
+    # starts keep failing are, the one its newest sample calls unreachable is not
     assert found["summary"]["usable"] == whole["summary"]["usable"] == fleet_state.usable_of(whole["devices"])
+    assert fleet_state.usable(devices[low.id]["status"]) is True
     assert fleet_state.usable(devices[failing.id]["status"]) is True
     assert fleet_state.usable(devices[unreachable.id]["status"]) is False
 

@@ -1,12 +1,14 @@
 """Test kit of HOT-49: a disk whose writes wait now and then, a guest stream as the guest client delivers it, and a
-probe that measures how long the event loop does not run.
+probe that counts the turns the event loop takes beside the work.
 
 The production stall (`runner.loop stalled seconds=2.2 at=guestlink/client.py export_context`) was a file write in
 the event loop's thread that waited for the disk: on a quiet development machine single buffered writes of 8 KiB took
 0.2 to 0.3 s, on the device under the writeback of several exports at once seconds. `SlowDisk` makes that wait
 deterministic: every write to a file below its root that crosses a multiple of `every` bytes waits `wait_s`
 (`time.sleep`, as a write that waits for the disk: the thread blocks, the interpreter lock is free). Code that writes
-such a file in the loop's thread stops the loop for `wait_s`; code that writes it in a worker thread does not.
+such a file in the loop's thread stops the loop for `wait_s`; code that writes it in a worker thread does not. It also
+notes the threads that open a file below its root or write to one (`threads`), so a test can tell where the file work
+ran without a time.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import contextlib
 import inspect
 import io
 import random
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -26,11 +29,8 @@ from typing import Any
 import pytest
 
 MIB = 1024 * 1024
-BOUND_S = 0.4
-"""How long the loop may stand still: a concurrent trivial coroutine is answered within this bound. It lies below the
-`SlowDisk` wait (0.5 s), so a single write in the loop's thread still exceeds it, and far enough above the scheduling
-delays of a loaded test machine (0.226 s measured with 12 xdist workers beside the export's worker threads)."""
 PROBE_S = 0.005
+"""Seconds between two turns of `Probe`."""
 
 
 class SlowFile:
@@ -42,6 +42,7 @@ class SlowFile:
         self.written = 0
 
     def write(self, data: Any) -> int:
+        self.disk.threads.add(threading.get_ident())
         before, self.written = self.written, self.written + len(data)
         if self.written // self.disk.every > before // self.disk.every:
             self.disk.waits += 1
@@ -68,6 +69,8 @@ class SlowDisk:
         self.every = every
         self.wait_s = wait_s
         self.waits = 0
+        self.threads: set[int] = set()
+        """The threads that opened a file below `root`, for reading or writing, or wrote to one."""
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> SlowDisk:
         original: Callable[..., Any] = io.open
@@ -75,6 +78,8 @@ class SlowDisk:
         def opened(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
             found = original(file, mode, *args, **kwargs)
             below = isinstance(file, str | Path) and Path(file).resolve().is_relative_to(self.root)
+            if below:
+                self.threads.add(threading.get_ident())
             return SlowFile(found, self) if below and ("w" in mode or "a" in mode) else found
 
         monkeypatch.setattr(builtins, "open", opened)
@@ -93,21 +98,16 @@ async def stream(data: bytes, write: Callable[[bytes], object], size: int = 6553
 
 
 class Probe:
-    """A trivial coroutine beside the work: the longest time between two of its turns (`worst`)."""
+    """A trivial coroutine beside the work: how many turns it got (`turns`)."""
 
     def __init__(self) -> None:
-        self.worst = 0.0
         self.turns = 0
         self.task: asyncio.Task[None] | None = None
 
     async def _beat(self) -> None:
-        last = time.monotonic()
         while True:
             await asyncio.sleep(PROBE_S)
-            now = time.monotonic()
-            self.worst = max(self.worst, now - last - PROBE_S)
             self.turns += 1
-            last = now
 
     async def __aenter__(self) -> Probe:
         self.task = asyncio.ensure_future(self._beat())

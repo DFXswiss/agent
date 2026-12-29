@@ -727,6 +727,7 @@ account and platform of today, rounded up:
   `fleet_devices` (4, three online, beside the offline volume device), `fleet_orgs` (6 foreign
   organizations, four of them private) and `fleet_vms` (235): of 20 VMs 10 run for a workgroup, 3 wait in the pool,
   4 are work VMs, 2 are stopped and 1 is broken; one in 23 carries a memory alarm.
+  `fleet_device_orgs` (12): the foreign organizations the volume device serves beside its own, so the list page of a device's organizations has more than ten; the first `fleet_orgs` of them have the VMs.
   The online devices are sampled
   every 20 s, the offline ones were sampled last ten minutes ago (stale).
   Seeded after the join and never cached:

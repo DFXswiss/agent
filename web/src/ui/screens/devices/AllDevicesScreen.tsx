@@ -35,7 +35,7 @@ import { deviceName } from './parts';
 import { devicePath, devicesPath, RETIRED_STATE, STATE_KEY } from './paths';
 
 const EVERY: DeviceQuery = {};
-const RETIRED: DeviceQuery = { retired: 'only' };
+const RETIRED: DeviceQuery = { retired: 'only', kind: 'org' };
 
 const NO_HUB: readonly HubDevice[] = [];
 const NO_FILTERS: readonly FilterDef[] = [];
@@ -143,7 +143,7 @@ function EntryRow({ item }: RowProps<Entry>) {
 export function AllDevicesScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t, error, locale } = useI18n();
-  const view = useDeviceOrg(org);
+  const view = useDeviceOrg(org, true);
   const { state, verified, labels, admin, context, setOpen } = view;
   const [chosen] = useQueryParam(STATE_KEY);
   // the removals are the admins' (members who are no admins see nothing of them)

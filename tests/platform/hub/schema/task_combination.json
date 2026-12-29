@@ -21,7 +21,8 @@
     ],
     "triggers": [
       "and the combination of a task that never changes, before every update (ADR-1027, migration",
-      "20261212110500_agent_combinations)"
+      "20261212110500_agent_combinations), but one the hub chose for a task that found no access and never worked",
+      "(migration 20261229073033_combination_chosen_again)"
     ]
   }
 }

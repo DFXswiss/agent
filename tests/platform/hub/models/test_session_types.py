@@ -31,11 +31,12 @@ from agent_hub.device.features import (
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
+from agent_hub.operations import placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reach, reschedule, settings
-from agent_hub.sessions import model_kinds, model_retry, recovery, retry
+from agent_hub.sessions import child_retry, model_kinds, model_retry, recovery, retry, rows
 from agent_hub.sessions.taskstate import lock_task
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, verified_only
 from tests.platform.hub.models.test_access import (
     CATALOG,
     DEEPSEEK,
@@ -44,6 +45,7 @@ from tests.platform.hub.models.test_access import (
     _child,
     _decide,
     _further,
+    _kind,
     _limit,
     _private_org,
     _read,
@@ -183,6 +185,29 @@ def test_a_window_is_placed_only_where_its_program_has_a_terminal(keys: Keys, na
     assert _changes(keys)[session] is None
 
 
+@BOTH
+def test_a_subagent_of_a_window_goes_wherever_its_program_runs(keys: Keys, bound: None, named: dict[str, str]) -> None:
+    """A subagent is of no session type: its first placement and its next attempt take a device that runs the program
+    of its task without the terminal the main session of the window needs, for either program."""
+    desk, second = _desk(keys), named is CODEX_LOGIN
+    _obeying(keys, AGENT_CODEX)
+    desk.offline(keys.issuer)
+    assert _put(keys, named).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    task, now = _window(keys).json()["task"]["task_id"], keys.hub.clock()
+
+    def online(found: list[Any]) -> list[str]:
+        return [item.device_id for item in found if item.online]
+
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        window_goes = online(load.inputs(connection, desk.wg, now, 60, task=task).candidates)
+        assert window_goes == ([] if second else [keys.device.id])
+        assert online(placement._inputs(connection, row, now, 60).candidates) == [keys.device.id]
+        assert online(child_retry.of_task(connection, row, now)) == [keys.device.id]
+
+
 def test_only_a_main_session_of_the_second_program_is_asked_for_its_type(keys: Keys) -> None:
     """`with_type`: a session without a candidate, or without a task, reads no type; without the program's runtime that
     feature is the one that is missing."""
@@ -315,6 +340,21 @@ def test_the_freer_program_serves_a_hosted_orchestrator_nobody_chose_one_for(key
 
 
 @EITHER
+def test_the_owners_own_login_decides_the_program_of_a_hosted_orchestrator_no_organization_serves(
+    keys: Keys, bound: None, second: bool
+) -> None:
+    """It walks its owner's own accesses then, so an own login of the second program is never left out for the first
+    one. A subscription of the organization goes before it, whichever program it is of."""
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    found = _hosted(keys)
+    assert found == CHOSEN[second]
+    assert found[0] is None or found[0].by_hub
+    _subscription(keys, not second, 90)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
 def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_orchestrator(
     keys: Keys, second: bool
 ) -> None:
@@ -424,6 +464,25 @@ def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Ke
 
 
 @EITHER
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+def test_a_subscription_brings_its_program_only_for_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, there: bool
+) -> None:
+    """The walk judges with the verified platform state on a platform device and without it on every other one, and so
+    does this choice, for either program. Red before: it judged with the platform state alone."""
+    free = _subscription(keys, second, 0)
+    _subscription(keys, not second, 60)
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _grant_operator_subscriptions(keys)
+    assert _hosted(keys) == CHOSEN[second]
+    verified_only(monkeypatch, free, there=there)
+    for on_platform in (True, False):
+        for device in (keys.device, keys.issuer):
+            _kind(keys, device, "platform" if on_platform else "org")
+        assert _hosted(keys) == CHOSEN[second if on_platform is there else not second]
+
+
+@EITHER
 def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_other(keys: Keys, second: bool) -> None:
     """While no device of the workgroup can run either, the program with a subscription is taken all the same: the task
     waits for a device. The second program needs its runtime, its session types and the organization's key there, a
@@ -463,6 +522,30 @@ def test_the_operators_pool_brings_its_program_only_with_a_platform_device(keys:
     assert _hosted(keys) == CHOSEN[not second]
     keys.bill.platform(keys.device)
     assert _hosted(keys) == CHOSEN[second]
+
+
+@EITHER
+def test_an_organization_brings_its_program_only_on_the_devices_that_act_in_it(keys: Keys, second: bool) -> None:
+    """The freer subscription is of an organization only the first device acts in, as the walk asks for
+    (`access.acting_orgs`). While that device is away, the other one opens the record's key and still serves nothing
+    of that organization, so the other program's subscription, of the organization it acts in, decides."""
+    host = _Orchestrator(keys, CLAUDE_LOGIN)
+    keys.execute("UPDATE hub.org SET private = false WHERE id = %s", host.later)
+    _subscription(keys, not second, 60)
+    windows = [window("five_hour", 0, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    if second:
+        record = org_credential(keys, host.later, "openai_subscription", primary=True)
+        _read(keys, record, host.later, windows, T0)
+        _wrap(keys, keys.issuer, org=host.later)
+    else:
+        _further(keys, host.writer, windows=windows, orgs=[host.later])
+    announced = [MODEL_ACCESS_ORDER, AGENT_CODEX, PROGRAM_SESSIONS]
+    for device in host.devices:
+        keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", announced, device.id)
+        _desk(keys).online(device, seen=T0)
+    assert _hosted(keys) == CHOSEN[second]
+    _desk(keys).offline(keys.device)
+    assert _hosted(keys) == CHOSEN[not second]
 
 
 @BOTH
@@ -520,6 +603,7 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     """The restart after a login and the platform's own attempt judge a failed hosted orchestrator by the rule of its
     access decision (`access.pool_org`): the subscriptions of the organization that serves it, never its owner's own
     access then; while none serves it, the own access as for every session."""
+    settings.bind(keys.hub.config)
     writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
     device, case = keys.bill.platform(keys.device), access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
     private = _private_org(keys, device)
@@ -543,14 +627,14 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
                 model_kinds.pooled(connection, {failed: facts}),
                 recovery._model_credential(connection, row, failed, case.reason),
                 model_retry.planned(connection, row, failed, case.reason, keys.hub.clock()) is attempt,
-                model_retry._takes(connection, failed, facts, frozenset({case.kind})),
+                model_retry._served(connection, row, session_id=failed, facts=facts, kinds=frozenset({case.kind})),
             )
 
     def stored(record: str, minutes: int) -> None:
         at = created + timedelta(minutes=minutes)
         keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", at, record)
 
-    assert judged() == ({}, False, False, True)
+    assert judged() == ({}, False, False, False)
     _record(keys, writer, case.kind)
     [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer)
     stored(own, 1)
@@ -567,13 +651,12 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
         stranger = _further(keys, writer, 20, forged=True)
     stored(stranger, 1)
     assert judged() == ({failed: True}, True, False, False)
-    keys.execute("DELETE FROM hub.credential WHERE id = %s", stranger)
-    keys.execute("DELETE FROM hub.credential WHERE id = %s", own)
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [stranger, own])
     stored(record, 1)
     assert judged() == ({failed: True}, True, True, True)
     # a record whose use names the organization no more serves it no more, whoever owns it (`shared.SERVES_OWNER`)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
-    assert judged() == ({}, False, False, True)
+    assert judged() == ({}, False, False, False)
     # one a person released for the organization serves it by the same rule on a device that opens it (`shared.lent`)
     lent = _further(keys, writer, 20, kind=case.kind)
     stored(lent, 1)
@@ -581,6 +664,45 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     assert judged() == ({failed: True}, True, True, True)
     stored(lent, -1)
     assert judged() == ({failed: True}, True, False, False)
+
+
+@BOTH
+def test_what_counts_for_a_hosted_orchestrator_is_read_without_a_write(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """`model_kinds.pooled` runs before its caller holds the audit lock, under which a decision writes the prepared
+    candidate rows: it writes none of them, or the two could wait for each other. The decision's own read of the same
+    question writes those of the first program; the second has none."""
+    writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
+    case = access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
+    device = keys.bill.platform(keys.device)
+    private = _private_org(keys, device)
+    session = _session(keys, device, org_id=private, state="failed", state_reason=case.reason)
+    _task(keys, session, org_id=private, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    if second:
+        [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, task, pinning.SECOND, T0)
+        _org_record(keys)
+    else:
+        _further(keys, writer, 20)
+    access_cases.lacking(_desk(keys), case, session)
+    _holds_key(keys)
+    failed = UUID(session)
+    written = "SELECT (SELECT count(*) FROM hub.access_candidate) + (SELECT count(*) FROM hub.access_candidate_list)"
+    known = settings.access()
+    assert known is not None
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        facts = dict(model_kinds.facts_of(connection, failed, case.reason))
+        for since_start in (False, True):
+            assert failed in model_kinds.pooled(connection, {failed: facts}, since_start=since_start)
+        assert connection.execute(written).fetchone() == (0,)
+        asked = access.facts_of(connection, failed, keys.hub.clock(), known.root_key)
+        assert asked is not None
+        assert str(access.pool_org(connection, asked)) == keys.org
+        row = connection.execute(written).fetchone()
+        assert row is not None
+        assert (row[0] > 0) is not second
 
 
 @BOTH
@@ -744,6 +866,38 @@ def test_the_placement_of_the_hosted_orchestrator_takes_what_its_decision_takes_
 
 
 @BOTH
+def test_an_ordinary_session_is_placed_by_the_verified_records_of_its_organization(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """The decision excludes a record another key signed (`access.NOT_ELIGIBLE`), so no device counts as one that opens
+    a subscription because of it; one the hub verifies counts, for either program."""
+    second, writer = named is CODEX_LOGIN, keys.bill.scene.writer.id
+    pinned = combinations.find(*named.values())
+    assert pinned is not None
+    walk, devices = reach.Walk(pinned.kind, pinned), [keys.device.id, keys.issuer.id]
+    _holds_key(keys)
+
+    def held(*, forged: bool) -> str:
+        if second:
+            return org_credential(keys, keys.org, "openai_subscription", primary=not forged, forged=forged)
+        return _further(keys, writer, 20, forged=forged)
+
+    def found() -> tuple[list[str], list[str]]:
+        """The records that count for the candidates, and for a view that knows no device."""
+        now = keys.hub.clock()
+        with keys.hub.pool.connection() as connection:
+            placed = reach.subscriptions(connection, keys.org, writer, walk, devices, now=now)
+            viewed = reach.subscriptions(connection, keys.org, writer, walk, now=now)
+        return [record for record, _owner in placed.released], [record for record, _owner in viewed.released]
+
+    keys.execute("UPDATE hub.device SET features = features || %s::text[]", [PROGRAM_RECORDS])
+    held(forged=True)
+    assert found() == ([], [])
+    record = held(forged=False)
+    assert found() == ([record], [record])
+
+
+@BOTH
 def test_a_hosted_orchestrator_goes_to_no_device_whose_runner_refused_the_organizations_subscription(
     keys: Keys, bound: None, named: dict[str, str]
 ) -> None:
@@ -787,3 +941,43 @@ def test_the_placement_of_the_hosted_orchestrator_asks_no_preferred_kind(
     with keys.hub.pool.connection() as connection:
         assert not reach.walked(connection, task, host.writer, child).hosted
         assert reach.walked(connection, task, host.writer, session).hosted
+
+
+@BOTH
+def test_the_row_of_a_hosted_orchestrator_without_an_access_names_the_organization_that_serves_it(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """The access decision keeps the organization for the hub alone: the task row tells it while the task failed for
+    want of an access, and the order of the runner never names it."""
+    writer, second = keys.bill.scene.writer.id, named is CODEX_LOGIN
+    device, case = keys.bill.platform(keys.device), access_cases.SECOND if second else access_cases.FIRST_SUBSCRIPTION
+    private = _private_org(keys, device)
+    session = _session(keys, device, org_id=private)
+    _task(keys, session, org_id=private, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+    if second:
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, task, pinning.SECOND, T0)
+
+    def told(state: str, reason: str | None) -> str | None:
+        _task(keys, session, state=state, state_reason=reason)
+        with keys.hub.pool.connection() as connection:
+            [order] = access.orders(connection, [session]).values()
+            assert access.POOL not in order["cause"]
+            row = rows.task_json(connection, task)
+        assert row is not None
+        return row.get("serving_org_id")
+
+    _decide(keys, session, T0)
+    assert told("failed", case.reason) is None  # no organization serves it
+    if second:
+        _org_record(keys)
+        _holds_key(keys)
+    else:
+        _further(keys, writer, 20)
+    _decide(keys, session, T0)
+    assert told("failed", case.reason) == _desk(keys).org
+    assert told("failed", "oom") is None
+    assert told("working", None) is None
+    _task(keys, session, agent_profile=json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"}))
+    assert told("failed", case.reason) is None

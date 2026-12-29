@@ -1,38 +1,31 @@
 // Device reachability outside the device screen (concept section 7: reachability visible; KOR-40): the hub's
 // presence of the org's devices (`GET /v1/orgs/{org}/devices`, `online`), read when mounted and every `refreshMs`.
 //
-// The hub pages the device list (ADR-086 section 2, `core/org/pages.ts`). A view asks for the devices it shows: the
-// pages are read newest first until each of them was found or the list ends, at most `PRESENCE_MAX_PAGES` pages of
-// `LIMIT_MAX` – the hub's cap of the device list (10 000) – so a device on an older page is found as well and the read
-// stays bounded. A device the list does not name has no presence (the view shows none).
+// A view asks for the devices it shows and for no other: each by its ID (`?device=&limit=1`), `AT_ONCE` reads at a
+// time, whatever the number and the age of the organization's devices. A device the hub does not name has no presence
+// (the view shows none).
 import { useEffect, useState } from 'react';
 import { loadOrgDevices } from '../../../core/org/devices';
-import { LIMIT_MAX } from '../../../core/org/pages';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { useNow } from '../../countdown/useNow';
 import { useAppEnv } from '../../shell/context';
 
 export const PRESENCE_REFRESH_MS = 30_000;
-/** The hub's cap of the device list (10 000) in pages of `LIMIT_MAX`. */
-export const PRESENCE_MAX_PAGES = 10_000 / LIMIT_MAX;
+/** How many devices are read at the same time. */
+export const AT_ONCE = 10;
 
-/**
- * Device ID -> reachable for those of `devices` the hub lists in `org`: pages are read until every one of them was
- * found, the list ends or `PRESENCE_MAX_PAGES` were read.
- */
+/** Device ID -> reachable for those of `devices` the hub lists in `org`. */
 export async function readPresence(
   context: Pick<TasksContext, 'client'>,
   org: string,
   devices: readonly string[],
 ): Promise<ReadonlyMap<string, boolean>> {
-  const wanted = new Set(devices);
+  const wanted = [...new Set(devices)];
   const found = new Map<string, boolean>();
-  let before: string | null = null;
-  for (let pages = 0; pages < PRESENCE_MAX_PAGES; pages += 1) {
-    const page = await loadOrgDevices(context, org, before);
-    for (const device of page.rows) if (wanted.has(device.device_id)) found.set(device.device_id, device.online);
-    if (found.size === wanted.size || page.nextBefore === null) break;
-    before = page.nextBefore;
+  for (let from = 0; from < wanted.length; from += AT_ONCE) {
+    const some = wanted.slice(from, from + AT_ONCE);
+    const pages = await Promise.all(some.map((device) => loadOrgDevices(context, org, null, { device, limit: 1 })));
+    for (const device of pages.flatMap((page) => page.rows)) found.set(device.device_id, device.online);
   }
   return found;
 }

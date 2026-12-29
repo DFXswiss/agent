@@ -1245,6 +1245,12 @@ packages that add them.
   - Why it is needed: GitHub or another upstream refused or failed; for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S2c) also a sign-in the provider no longer accepts (`invalid_grant`: revoked or expired) or a client registration it refuses
   - Handling: the step the platform starts (E-05): retryable failures are retried; otherwise the agent reads the upstream's answer; a refused provider sign-in names its remedy - the owner signs in again once with `agent-platform mailbox signin --id <mailbox_id>` (the agent tells the person, it never signs in itself)
   - Started by: runner, agent, owner
+- Code: `upstream_unreachable`
+  - Where: device request `credential.check` of the kind `github` (ADR-3819)
+  - Class: `technical`
+  - Why it is needed: GitHub or the hub did not answer the central executor, so nobody knows yet whose account the person connected
+  - Handling: the step the platform starts (E-05): the check ends without a result and nothing is written; the page and the command line ask again with the person's next act
+  - Started by: browser, agent
 - Code: `user_presence_missing`
   - Where: passkey ceremony
   - Class: `third_party`
@@ -1472,6 +1478,12 @@ packages that add them.
   - Class: `rights`
   - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the hub's reviewed list (`workflowruns/catalog.py`) does not hold this workflow, or not this action on this kind of branch; a workflow that deploys, releases or publishes is never on it
   - Handling: the step the platform starts (E-05): nothing is sent; `workflow-run list` names what may start; a new entry of the list is a reviewed change
+  - Started by: agent, person
+- Code: `start_outside`
+  - Where: request (`409 conflict`, `detail.reason`; `agent_hub.workflowruns.outside`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `rights`
+  - Why it is needed: a start of a GitHub workflow in a repository the hub does not coordinate: the hub starts only what its reviewed list names, and there it only re-runs a finished run (ADR-3800)
+  - Handling: the step the platform starts (E-05): nothing is sent; an admin re-runs a finished run with `workflow-run rerun`, or a person starts a new one on GitHub
   - Started by: agent, person
 - Code: `branch_unknown`
   - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)

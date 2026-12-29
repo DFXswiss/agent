@@ -1,5 +1,5 @@
-// Tab "Pull requests" of a task (KOR-48, ADR-084 sections 1, 3 and 5): the one table of the pull requests linked to this
-// task (`LinkList`: the ones its sessions created and the ones a person linked by address) with their state as the
+// Tab "Pull requests" of a task (KOR-48, ADR-084 sections 1, 3 and 5): the one table of the newest pull requests linked to
+// this task (`LinkList`: the ones its sessions created and the ones a person linked by address) with their state as the
 // design's ring and word, their checks, author and age, "Fix conflicts" (writers), "Conflicts fixed, branch updated" with
 // the merge commit after a fix, and for writers "Paste a pull-request address" that links to this task - the
 // prototype's single table. Shown once the task's row is known (the task page loads it). While the hub answers the task
@@ -43,7 +43,6 @@ export function PullsTab({ orgId, taskId }: TaskTabProps) {
         </Link>
       )}
       {writer && <LinkForm org={orgId} wg={row.wg_id} task={taskId} />}
-      {/* last: the table reads on while it is scrolled, so nothing stands below it */}
       <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
     </section>
   );

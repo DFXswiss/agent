@@ -1,4 +1,6 @@
-"""The combination a task is pinned to for its whole life (ADR-1027; the owner's decision 6 of 2026-12-12).
+"""The combination a task is pinned to for its whole life (ADR-1027; the owner's decision 6 of 2026-12-12). One case
+chooses it again: a task whose program the hub chose and that failed for want of an access before any session of it
+worked (`agent_hub.sessions.rechoice`, amendment of 2026-12-29).
 
 - **At creation** (`for_new_task`, `POST /v1/tasks` while the feature `multi_agent` is on): the request names the
   combination with `agent_program`, `provider_family` and `access_kind` - all three or none - and optionally
@@ -20,10 +22,12 @@
   (`defaults.within`). The hosted orchestrator runs on the subscriptions of an organization of
   its owner only (`agent_hub.models.access`), so another access kind it names is refused at `/access_kind`; without a
   named combination it takes its workgroup's default when that is a subscription of either program, else the program of
-  the model it names, else the one with the freer subscription there (`_hosted`). A session of a task pinned to the
-  third program never becomes the main orchestrator (`agent_hub.agents.orchestrator`, reason `program`).
+  the model it names, else the one with the freer subscription there, else the one of its owner's own access
+  (`_hosted`); without any it gets the first program and is chosen again as well (`agent_hub.sessions.rechoice`). A
+  session of a task pinned to the third program never becomes the main orchestrator (`agent_hub.agents.orchestrator`,
+  reason `program`).
   `store` writes the row of `hub.task_combination` in the creating transaction; its trigger refuses every later
-  change of program, family or kind.
+  change of program, family or kind but the one case above.
 - **While the feature is off** the fields are refused (`refused_fields`: `409 combination_unavailable` with the reason
   `feature_off` for another program than the first one, ADR-1027 section 8; else `400 request_invalid` at each named
   field), no row is written and the answer of such a task names no combination (`combination` is left out for a task
@@ -38,9 +42,9 @@
   program runs as before, and one pinned to another program fails `combination_unavailable` (`feature_off`).
 - **The model** (`check_model`, `PUT /v1/tasks/{task}/model`): only a model of the pinned combination
   (`combinations.model_allowed`), else `409 combination_fixed`; clearing the model is always allowed. This holds for
-  a task of either program, also one whose sessions never ran a turn: the trigger `task_combination_fixed` refuses
-  every change of the pin, so a model of another program needs a new task (the refusal's `next` of the agent tool and
-  the web's text say so).
+  a task of either program, also one whose sessions never ran a turn: no person's write changes the pin (the trigger
+  `task_combination_fixed`), so a model of another program needs a new task (the refusal's `next` of the agent tool
+  and the web's text say so).
 """
 
 from __future__ import annotations
@@ -58,6 +62,7 @@ from agent_hub.config import ModelCatalog
 from agent_hub.db import kept
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, Switches
+from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 PINNED = (
@@ -203,12 +208,22 @@ def for_new_task(
             handling=creator.handling,
             starts=creator.starts,
         )
+        model = _running(catalog, combination, model)
         chosen = model if model_id is None else model_id
         defaulted = model_id is None and model is not None
         if not combinations.model_allowed(catalog, combination, chosen):
             combination = of_model(catalog, combination, chosen, programs)
     combinations.refuse_open(combination)
     return replace(combination, defaulted=defaulted), chosen
+
+
+def _running(catalog: ModelCatalog, combination: Combination, model: str | None) -> str | None:
+    """The model of a stored workgroup default, none once its provider retired it for the combination
+    (`agent_hub.agents.retirement`, `programs.FamilyModel.runs`): a new task then takes the default of its program
+    instead of being refused. A model the catalog lost for another reason stays and is refused as before."""
+    if model is None or combinations.model_allowed(catalog, combination, model):
+        return model
+    return None if (programs.known(model) if combination.further else catalog.retired(model)) else model
 
 
 FIRST = Combination(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
@@ -221,10 +236,12 @@ def _hosted(
 ) -> tuple[Combination | None, str | None]:
     """The combination and model of a hosted orchestrator whose request names no combination: the admin-set default of
     its workgroup when that is a subscription of the first or the second program; else the program of the model the
-    request names; else the one with the freer subscription (`agent_hub.agents.hosted_choice`). The second program is
-    pinned; the first one, chosen like this, needs no pin: an unpinned hosted orchestrator walks its subscriptions. A
+    request names; else the one with the freer subscription, or the one of its owner's own access while no organization
+    has a subscription (`agent_hub.agents.hosted_choice`). The second program is pinned, chosen by the hub with
+    `by_hub`; the first one, chosen like this, needs no pin: an unpinned hosted orchestrator walks its subscriptions.
+    Either choice stays open while the orchestrator found no access and never worked (`agent_hub.sessions.rechoice`). A
     model outside the pinned combination is `400 request_invalid` at `/model_id`, as for every task."""
-    from agent_hub.agents import hosted_choice  # noqa: PLC0415 - its rules import this module
+    from agent_hub.agents import choice, hosted_choice  # noqa: PLC0415 - their rules import this module
 
     combination, model = defaults.of(connection, wg)
     if combination in (FIRST, SECOND) and model_id is not None:
@@ -236,14 +253,25 @@ def _hosted(
         )
     if combination not in (FIRST, SECOND):
         if model_id is not None:
-            second = programs.allows(combinations.OPENAI, model_id)
+            combination = SECOND if programs.allows(combinations.OPENAI, model_id) else None
         else:
-            now = datetime.now(UTC) if creator.now is None else creator.now
-            chosen_program = hosted_choice.program(connection, creator.user, wg, creator.root_key, now)
-            second = chosen_program == combinations.CODEX
-        combination, model = (SECOND, None) if second else (None, None)
+            org = rights.wg_org(connection, wg)
+            assert org is not None  # the caller checked the creator's write in the workgroup
+            asked = choice.Asked(
+                creator.user,
+                org,
+                wg,
+                creator.root_key,
+                datetime.now(UTC) if creator.now is None else creator.now,
+                admin_on=creator.admin_on,
+                starts=creator.starts,
+            )
+            found = hosted_choice.combination(connection, asked)
+            combination = found if found.further else None
+        model = None
     if combination is None:
         return None, model_id
+    model = _running(catalog, combination, model)
     chosen = model if model_id is None else model_id
     if not combinations.model_allowed(catalog, combination, chosen):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})

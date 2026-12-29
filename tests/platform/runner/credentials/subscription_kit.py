@@ -14,12 +14,16 @@ import pytest
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors as v
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
-from .kit import WALL, CredHub, address_refusal, ck, make_record, ms
+from .kit import WALL, CredHub, address_refusal, ck, make_record, ms, other_record
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
 PROGRAM_KIND = "openai_subscription"
+EVERY_KIND = pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
+"""One case per kind of the registry."""
 
 
 def subscription_body(token: str | None = "double-subscription-token-1", **extra: Any) -> Json:
@@ -95,7 +99,7 @@ class SubscriptionHub:
 
     def primary_written(self, method: str, parts: list[str]) -> None:
         """A write on the endpoint of a primary record is a write of the same served record."""
-        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or parts[4:] not in ([KIND], [PROGRAM_KIND]):
+        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or not SUBSCRIPTION_KINDS & {*parts[4:]}:
             return
         record = self.hub.records.get((parts[3], parts[4]))
         if record is not None:
@@ -158,16 +162,13 @@ class SubscriptionHub:
         refused = refused or address_refusal(body, kind, owner, self.hub.world.orgs)
         if refused is not None:
             return refused
-        if (header["id"], header["owner"], header["kind"]) != (record_id, owner, kind) or kind not in (
-            KIND,
-            PROGRAM_KIND,
-        ):
+        if (header["id"], header["owner"]) != (record_id, owner) or kind not in SUBSCRIPTION_KINDS:
             return 400, {"error": "header_invalid"}
         if header["epoch"] != self.hub.ck_epoch:
             return 400, {"error": "epoch_stale"}
         current = self.served.get(record_id)
         version = 0 if current is None else int(current.record["header"]["version"])
-        if body["expected_version"] != version:
+        if body["expected_version"] != version or other_record(body, None if current is None else current.record):
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         self.served[record_id] = Served(owner, False, record)
         return 200, {"version": version + 1}
@@ -211,25 +212,30 @@ class SubscriptionHub:
         version: int = 1,
         epoch: int = 1,
         record_id: str | None = None,
+        ts: float = WALL,
     ) -> str:
         found = record_id or uuid7()
-        record = make_record(body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found)
+        record = make_record(
+            body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found, ts=ts
+        )
         self.served[found] = Served(owner, primary, record)
         if primary:  # the same record on the endpoint of the primary one
             self.hub.records[(owner, kind)] = record
         return found
 
-    def opened(self, record_id: str, epoch: int | None = None) -> Json:
-        """The body of a served record (written by the device), opened with the owner's key."""
+    def opened(self, record_id: str, epoch: int | None = None, *, author: str | None = None) -> Json:
+        """The body of a served record, opened with the owner's key: one the device wrote, or with `author` one that
+        this user wrote (`add`). A record somebody else signed is refused."""
         found = self.served[record_id]
         header = found.record["header"]
         key = ck(found.owner_id, epoch or int(header["epoch"]))
-        return cast(Json, parse_json(credential_format.open_credential(key, found.record, self.hub.device_public)))
+        signed_by = self.hub.device_public if author is None else v.identity(author).sig_public()
+        return cast(Json, parse_json(credential_format.open_credential(key, found.record, signed_by)))
 
 
 def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """For a scene without a store: this device caches no record by ID, and the hub knows none."""
-    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
+    from agent_runner.credentials import cache, program_records, subscriptions  # noqa: PLC0415
 
     @asynccontextmanager
     async def no_store(_pool: Any) -> AsyncIterator[Any]:
@@ -238,10 +244,11 @@ def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     async def nothing(*_args: Any) -> None:
         return None
 
-    async def elsewhere(*_args: Any) -> bool:
+    async def no(*_args: Any) -> bool:
         return False
 
     monkeypatch.setattr(program_records, "session", no_store)
-    monkeypatch.setattr(program_records, "_known_elsewhere", elsewhere)
+    monkeypatch.setattr(program_records, "_known_elsewhere", no)
+    monkeypatch.setattr(cache, "superseded", no)
     monkeypatch.setattr(subscriptions, "cached", nothing)
     monkeypatch.setattr(subscriptions, "fetch", nothing)

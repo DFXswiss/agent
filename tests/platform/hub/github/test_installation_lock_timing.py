@@ -17,13 +17,20 @@ the route reach the chain in the order of the writes with their details, the cha
 Synthetic data only.
 
 The route's rows take the way of `agent_hub.audit.readwait` (`ORDERED` and `ROUTES`, migration
-`20261227044500_audit_wait_installation`); without it the route waits for the hold and this test fails."""
+`20261227044500_audit_wait_installation`); without it the route waits for the hold and this test fails.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). That the route waits for no holder of the
+lock is judged in every test run by
+`test_the_installation_route_answers_while_another_transaction_holds_the_audit_lock`: another transaction holds the lock
+until every answer is there, so a request that waited for it would never answer."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 
@@ -31,6 +38,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.http import limits, timing
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.github.test_head_read_installation_lock_timing import BOUND, CALLS, Holder, _while_held
 from tests.platform.hub.github.test_installation_timing import APP, _record
@@ -64,6 +72,48 @@ def _over(found: timing.Timings, kind: str, lines: list[str]) -> float:
     return max(route.largest, *(item.largest for item in own))
 
 
+def _requests(
+    studio: Studio,
+    put: Callable[[dict[str, Any]], httpx.Response],
+    kind: tuple[str, Body, int],
+    written: list[dict[str, Any]],
+    calls: int = CALLS,
+) -> None:
+    """`calls` requests of one kind, each sent by `put` into a hold; the audit details of the changes they made are
+    added to `written`."""
+    name, body, status = kind
+    for index in range(calls):
+        studio.hub.clock.advance(1)
+        response = put(body(index))
+        assert response.status_code == status, response.text
+        if name in ("changed", "further"):
+            written.append(_detail(body(index), was_listed=name == "further"))
+
+
+def test_the_installation_route_answers_while_another_transaction_holds_the_audit_lock(studio: Studio) -> None:
+    """Requests of every kind answer while one other transaction holds the global audit lock the whole time: each
+    change stores its audit row to wait instead of waiting itself. Afterwards the read log's passes append the rows in
+    the order of the writes (`_caught_up`)."""
+    path = ROUTE.replace("{id}", _record(studio))
+    pool, browser = studio.hub.pool, studio.scene.admin.browser
+    with pool.connection() as connection:
+        [(start,)] = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchall()
+    written: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(pool):
+
+        def put(sent: dict[str, Any]) -> httpx.Response:
+            return worker.submit(browser.put, path, json=sent).result(timeout=10)  # a regression waits here
+
+        for kind in KINDS:
+            _requests(studio, put, kind, written, calls=2)
+        with pool.connection() as connection:
+            waiting = connection.execute(
+                "SELECT count(*) FROM hub.audit_read_wait WHERE action = %s AND chained_seq IS NULL", (ACTION,)
+            ).fetchone()
+        assert waiting == (len(written),)  # every change's row waits for its place, none is in the chain yet
+    _caught_up(studio, int(start), written)
+
+
 @pytest.mark.timing
 def test_the_installation_route_waits_for_no_audit_lock_of_another_transaction(
     studio: Studio, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -76,17 +126,16 @@ def test_the_installation_route_waits_for_no_audit_lock_of_another_transaction(
     written: list[dict[str, Any]] = []
     slowest = 0.0
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as probe, Holder(migrated_db, AUDIT_LOCK):
-        for kind, body, status in KINDS:
+
+        def put(sent: dict[str, Any]) -> httpx.Response:
+            _while_held(probe)
+            return studio.scene.admin.browser.put(path, json=sent)
+
+        for kind in KINDS:
             found = timing.Timings()
             monkeypatch.setattr(timing, "TIMINGS", found)
-            for index in range(CALLS):
-                studio.hub.clock.advance(1)
-                _while_held(probe)
-                response = studio.scene.admin.browser.put(path, json=body(index))
-                assert response.status_code == status, response.text
-                if kind in ("changed", "further"):
-                    written.append(_detail(body(index), was_listed=kind == "further"))
-            slowest = max(slowest, _over(found, kind, lines))
+            _requests(studio, put, kind, written)
+            slowest = max(slowest, _over(found, kind[0], lines))
         [(waited,)] = probe.execute("SELECT count(*) FROM hub.audit_read_wait WHERE action = %s", (ACTION,)).fetchall()
     lines.append(f"rows of the route that waited for their place: {waited}")
     print("\n".join(lines))
@@ -103,8 +152,10 @@ def _detail(body: dict[str, Any], *, was_listed: bool) -> dict[str, Any]:
 
 
 def _caught_up(studio: Studio, start: int, written: list[dict[str, Any]]) -> None:
-    """Without a holder the passes append every waiting row, in the order of the writes, and the chain verifies."""
-    readwait.chain_all(studio.hub.pool)
+    """Without a holder the passes append every waiting row, in the order of the writes, and the chain verifies. They
+    run through the hub's own read log, which first lets a sweep that runs at this moment end: beside it a pass would
+    find the lock held and leave the rows waiting."""
+    studio.hub.flush_read_log()
     with studio.hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection, from_seq=start + 1).ok

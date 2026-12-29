@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from agent_hub import vm_size
-from agent_hub.capacity import disk, starts
+from agent_hub.capacity import disk, room, starts
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -135,6 +135,54 @@ def test_two_starts_at_once_on_ram_for_one_give_one_grant_and_the_next_after_its
     assert closed == {"state": "closed"}
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
     assert client.post(PATH, json=sized(sessions[loser], loser + 1, 1)).json() == {"state": "grant"}
+
+
+MARKS = 12
+"""Open release marks whose target is the caller, each booking `MARK_MIB`: together more than its free RAM (`TWO`)."""
+MARK_MIB = 4096
+
+
+def test_a_start_beside_an_open_grant_reads_the_bookings_of_many_moves_in_one_batch(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2651: beside an open grant the caller's bookings are read by one `room.booked_many`, whose statements do not
+    grow with the moves booking the device, and never task by task (`room.need_mib`). The disk holds a second start,
+    the RAM the moves booked does not: the start waits `busy`."""
+    booking = [scene.task(state="idle")[1] for _ in range(MARKS)]
+    now = scene.now()
+    scene.desk.execute(
+        "UPDATE hub.session SET state = 'stopped', device_id = %s, ended_at = %s, release_target = %s,"
+        " release_requested_at = %s, release_closed_at = NULL, release_cut = false, release_need_mib = %s"
+        " WHERE id = ANY(%s::uuid[])",
+        scene.room.id,
+        now,
+        scene.short.id,
+        now,
+        MARK_MIB,
+        booking,
+    )
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    _measured(scene, TWO, first, second)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
+    batches: list[list[str]] = []
+    needs: list[str] = []
+    booked_many, need_mib = room.booked_many, room.need_mib
+
+    def many(*args: Any, **options: Any) -> dict[str, int]:
+        batches.append([str(device) for device in args[1]])
+        return booked_many(*args, **options)
+
+    def one(*args: Any, **options: Any) -> int:
+        needs.append(str(args[1]))
+        return need_mib(*args, **options)
+
+    monkeypatch.setattr(room, "booked_many", many)
+    monkeypatch.setattr(room, "need_mib", one)
+    assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", starts.BUSY)
+    assert batches == [[scene.short.id]]
+    assert len(needs) <= 1, needs  # at most the plan's own need of the judged task, never one per booking move
+    assert ticket(scene, second)[0][:2] == (None, "busy")
 
 
 def test_a_device_without_its_measured_disk_holds_one_grant_at_a_time(scene: Moves) -> None:

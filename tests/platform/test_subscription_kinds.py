@@ -9,8 +9,10 @@ further change. The tree is a repository of two files where nothing else is need
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import json
+import re
 import runpy
 import shutil
 import subprocess
@@ -20,14 +22,17 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from importlib import resources
+from itertools import product
 from pathlib import Path
+from random import Random
 from types import ModuleType
+from typing import Any
 
 import pytest
 
 import agent_hub.subscription_kinds
 import agent_runner.subscription_kinds
-from tests.platform import kind_cases
+from tests.platform import kind_cases, kind_generated
 
 SCRIPT = kind_cases.ROOT / "scripts/subscription_kinds.py"
 
@@ -50,6 +55,7 @@ FIRST = {
     "agent": "claude",
     "api_key_kind": "anthropic_api_key",
     "name": "Claude",
+    "company": "Anthropic",
 }
 SECOND = {
     "kind": "openai_subscription",
@@ -57,7 +63,8 @@ SECOND = {
     "program": "codex-app-server",
     "agent": "codex",
     "api_key_kind": "openai_api_key",
-    "name": "OpenAI",
+    "name": "ChatGPT",
+    "company": "OpenAI",
 }
 THIRD = {
     "kind": "made_up_subscription",
@@ -66,6 +73,7 @@ THIRD = {
     "agent": "made-up",
     "api_key_kind": "made_up_api_key",
     "name": "Made up",
+    "company": "Maker",
 }
 BOTH = '("claude_subscription", "openai_subscription")'
 
@@ -147,7 +155,7 @@ def test_the_registry_and_its_copies_are_checked(tmp_path: Path) -> None:
     empty = {**THIRD, "kind": "empty_subscription", "name": ""}
     twin = {**SECOND, "kind": "twin_subscription", "name": "Twin"}
     tree(tmp_path, {}, FIRST, SECOND, odd, short, empty, twin)
-    fields = "kind, family, program, agent, api_key_kind, name"
+    fields = "kind, family, program, agent, api_key_kind, name, company"
     problems = TOOL.registry_problems(tmp_path)
     assert problems[:3] == [
         f"{TOOL.REGISTRY}: made-up is no name of the form <provider>_subscription",
@@ -431,7 +439,9 @@ def test_every_format_string_that_fills_a_kind_is_found(tmp_path: Path, gap: str
     assert python(tmp_path, f'TEXT = "a {gap}_subscriptions"') == []
 
 
-@pytest.mark.parametrize("gap", ["{0:{1}}", "{x:>{w}}", "{x!r:{w}.{p}}", "{0: >{1}}", "{0: >9}", "{:{}}"])
+@pytest.mark.parametrize(
+    "gap", ["{0:{1}}", "{x:>{w}}", "{x!r:{w}.{p}}", "{0: >{1}}", "{0: >9}", "{:{}}", "{0:{1: >1}}"]
+)
 def test_a_width_that_is_a_field_itself_hides_no_kind(tmp_path: Path, gap: str) -> None:
     for text in (f'"{gap}_subscription"', f'"{gap}_subscription".format(family, len(family))'):
         assert python(tmp_path, f"TEXT = {text}") == ["TEXT | built | _subscription"]
@@ -993,6 +1003,46 @@ def test_a_type_parameter_before_a_parenthesis_begins_no_element(tmp_path: Path,
     ]
 
 
+@pytest.mark.parametrize(
+    ("head", "expression"),
+    [
+        ("a as Array<b> of /x/.exec(c)", "/x/"),
+        ("a satisfies Map<b, Array<c>> of /x/g[d](e)", "/x/g"),
+        ("a[b = 1] as Rule<{ c: d; e: f }, (g: h) => i> of /x/.exec(j)", "/x/"),
+        ("let i = a < b || c > of / 2 / 3; ;", None),
+        ("; a < b || c > of / 2 / 3;", None),
+        ("a > of / 2 / 3; ;", None),
+    ],
+)
+def test_a_type_ends_the_value_a_loop_binds_and_a_comparison_does_not(head: str, expression: str | None) -> None:
+    reader = TOOL.Reader(f"for ({head}) f(a);", False)
+    assert reader.problem == ""
+    assert [token.text for token in reader.tokens if token.form == "regex"] == ([expression] if expression else [])
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "type Id<T> = T;\nconst of = 12;\nconst result = (of as Id<number> / 2) / 3;\n" + "of / 2 / 3;\n" * 200,
+        "const a = b[c as Id<number> / 2] / 3;\n" + "{ d; }\n/'/.test(e);\n" * 200,
+        "const a = `${b as Id<number> / 2}` + c / 3;\n" + "{ d; }\n/2/.test(e);\n" * 200,
+        "for (a.b as Id<c> of /'/.exec(d)) f(a);\n" * 200,
+    ],
+)
+def test_the_number_of_places_with_two_readings_does_not_decide(tmp_path: Path, code: str) -> None:
+    assert problem(code) == ""
+    assert script(tmp_path, f"{code}export const kind = 'claude_subscription';\n") == [
+        "kind | kind | claude_subscription"
+    ]
+
+
+def test_a_source_without_a_reading_to_its_end_is_given_up_quickly() -> None:
+    """Every reading that comes to a place with the same brackets open goes on in the same way: it is tried once."""
+    started = time.process_time()
+    assert problem("{ a; } / b[1 / c] / 2;\n" * 200 + "'d") == "line 201: ' has no end"
+    assert time.process_time() - started < 5
+
+
 def test_what_a_doubtful_regular_expression_holds_is_read_as_code() -> None:
     names = "const OWN = 'claude_subscription';\n"
     for start in ("const y = {}", "const y = a as Array<b>", "yield"):
@@ -1261,9 +1311,10 @@ REBINDING = {
     "a base of a class": "class Other(wrap(NAME := z)): pass",
     "a keyword of a class": "class Other(metaclass=wrap(NAME := z)): pass",
 }
-"""The `:=` in the parts of a function, a class or a lambda that run around it: they bind the name there."""
+"""The `:=` in the parts of a function, a class or a lambda that run around it: they bind the name there, and take no
+finding away."""
 DOUBT |= {f"behind {what} in the module": f"{code}\ny = @" for what, code in REBINDING.items()}
-PROVEN |= {
+DOUBT |= {
     f"behind {what} in a function": f"def use(x, row, z):\n{textwrap.indent(code, '    ')}\n    return @"
     for what, code in REBINDING.items()
 }
@@ -1449,6 +1500,276 @@ def test_a_name_bound_again_is_no_certain_text() -> None:
         text, line = placed(NAMES, code, "PREFIX + '_subscription'", "PREFIX")
         wanted = {} if place in PLAIN else {"built": 1}
         assert here("src/agent_hub/rule.py", text, line, {}) == wanted, place
+
+
+ENDINGS = 'ENDING = "_subscription"\nHEAD, TAIL = "_sub", "scription"\nFAMILY = "claude"\n'
+UNSURE = [
+    ("def other(arg=(ENDING := '')): pass", "family + ENDING", {"built": 1}),
+    ("ENDING = ''", "f'{family}{ENDING}'", {"built": 1}),
+    ("def put():\n    global ENDING\n    ENDING = ''", "family + ENDING", {"built": 1}),
+    ("HEAD = TAIL = ''", "family + HEAD + TAIL", {"built": 1}),
+    ("for ENDING in ('', 'x'): pass", "family + ENDING + '/a'", {"built": 1}),
+    ("FAMILY = ''", "FAMILY == family", {"provider": 1}),
+    ("print(FAMILY := '')", "row.get('family', FAMILY)", {"value": 1}),
+]
+
+
+@pytest.mark.parametrize(("again", "form", "shapes"), UNSURE)
+def test_a_name_bound_again_takes_no_finding_away(again: str, form: str, shapes: dict[str, int]) -> None:
+    rule, names = "src/agent_hub/rule.py", "src/agent_hub/names.py"
+    imported = "from agent_hub.names import ENDING, FAMILY, HEAD, TAIL\n"
+    for text, others in (
+        (f"{ENDINGS}y = {form}\n{again}\n", {}),
+        (f"{ENDINGS}{again}\ny = {form}\n", {}),
+        (f"{imported}y = {form}\n", {names: f"{ENDINGS}{again}\n"}),
+        (
+            f"import agent_hub.names as names\nz = names.FAMILY\ny = {re.sub('([A-Z]{4,})', r'names.\1', form)}\n",
+            {names: ENDINGS + again},
+        ),
+    ):
+        line = text[: text.index("y = ")].count("\n") + 1
+        assert here(rule, text, line, others) == shapes, text
+
+
+@pytest.mark.parametrize(
+    ("bound", "place"),
+    [
+        ("text = 'claude'\ntext = text + '_subscription'\n", "text"),
+        ("text = 'claude'\ntext = text + '_sub'\ntext = f'{text}scription'\n", "text"),
+        ("text = 'claude'\ntext += '_subscription'\ntext = text + text\n", "text"),
+        ("text = 'claude'\nother = text + '_sub'\ntext = other + 'scription'\nother = text + 'x'\n", "text"),
+        ("text = 'x'\ntext = text + 'y'\n", "f'{text}_subscription'"),
+        ("text = 'x'\n" + "text = text + text\n" * 40, "text + '_subscription'"),
+        ("text = other + '_sub'\nother = text + 'scription'\n", "x + other"),
+    ],
+)
+def test_a_name_may_be_bound_from_itself(bound: str, place: str) -> None:
+    text = f"z = 'claude'\n{bound}y = {place}\n"
+    assert here("src/agent_hub/rule.py", text, text.count("\n"), {}), text
+
+
+def test_many_names_bound_from_each_other_are_read_quickly() -> None:
+    """Without the readings that are kept (`Names`) each more name doubles the time."""
+    lines = [
+        f"a{at} = a{(at + 1) % 15} + 'y' + a{(at + 7) % 15}\na{at} = a{at * 3 % 15} + '_sub'\n" for at in range(15)
+    ]
+    chain = [f"b{at} = b{at - 1} + 'y'\nb{at} = b{at} + b{at - 1}\n" for at in range(1, 60)]
+    text = "".join(("b0 = 'claude'\n", *lines, *chain, "y = a1 + 'scription'\n"))
+    began = time.process_time()
+    assert here("src/agent_hub/rule.py", text, text.count("\n"), {})["built"]
+    assert time.process_time() - began < 30
+
+
+def test_a_text_with_more_readings_than_are_told_apart_is_a_kind() -> None:
+    names = [f"PART{number}" for number in range(12)]
+    bound = "z = 'claude'\n" + "".join(f"{name} = '_sub'\n{name} = 'scription'\n" for name in names)
+    assert here("src/agent_hub/rule.py", f"{bound}y = {' + '.join(names)}\n", 26, {})["built"] >= 1
+
+
+def test_of_many_readings_the_one_with_the_most_kinds_stays() -> None:
+    twice = "print([lambda a=(FULL := f'{FULL}{FULL}'): a for w in rows])"
+    text = f"{kind_generated.NAMES}{twice}\nprint(lambda a=(FAMILY := FAMILY + KEY): a)\nFAMILY = 'openai'\n"
+    assert here("src/agent_hub/rule.py", text, kind_generated.NAMES.count("\n") + 1, {})["built"] == 2
+
+
+@pytest.mark.parametrize("again", ["", "EMPTY = 'openai'", "EMPTY = 'openai'\nprint(EMPTY := EMPTY + '_sub')"])
+def test_a_provider_a_name_may_hold_hides_no_other_one(again: str) -> None:
+    text = f"{kind_generated.NAMES}y = FAMILY + EMPTY == x\n{again}\n"
+    assert here("src/agent_hub/rule.py", text, kind_generated.NAMES.count("\n") + 1, {}) == {"provider": 1}
+
+
+def test_no_generated_rebinding_takes_a_finding_away() -> None:
+    random, rule = Random(3383), "src/agent_hub/rule.py"
+    registry = TOOL.Registry((FIRST, SECOND))
+    for _ in range(300):
+        place, again = kind_generated.python_case(random)
+        before = f"{kind_generated.NAMES}{place}\n"
+        sure, unsure = (
+            Counter((found.line, found.shape) for found in TOOL.scan(registry, {rule: text}))
+            for text in (before, before + "\n".join(again))
+        )
+        assert not sure - unsure, (place, again)
+
+
+def test_every_generated_script_is_read_to_its_end() -> None:
+    random = Random(3383)
+    for _ in range(300):
+        code = kind_generated.script_case(random)
+        assert problem(code) == "", code
+        assert here("web/src/rule.ts", code, code.count("\n") + 1, {}) == {"kind": 1, "built": 1}, code
+
+
+def test_an_of_taken_for_the_word_of_a_loop_hides_nothing() -> None:
+    """The limit `Reader.loops` names: a name `of` behind a comparison is taken for the word of a loop, so a division
+    behind it is read as a regular expression. The source is still read to its end and every kind in it found."""
+    kind = "'claude_subscription'"
+    compared = ("i < b, a > of", "i = 0, a < b, a > of", "i < (b), a[1] > of", "a < b, c, d > of")
+    divided = ("2 / 3", f"f({kind}) / 3", f"2 / f({kind})", "(a ? 1 : 2) / of")
+    more = (
+        "",
+        ", x = b > /'/.exec(c)",
+        ", x = yield /'/",
+        ", x = f(() => { { a; } /'/.test(r); })",
+        ", a > of / 2 / 3",
+    )
+    for before, by, behind, last in product(compared, divided, more, more):
+        code = f"function* g() {{ for ({before} / {by}{behind}{last}; ;) f({kind}); }}"
+        assert TOOL.Reader(code, False).problem == "", code
+        assert here("web/src/rule.ts", code, 1, {}) == {"kind": code.count(kind)}, code
+
+
+PAIRS = [(FIRST, SECOND), (SECOND, FIRST)]
+"""Each kind with the other one."""
+
+
+def shapes_of(text: str, use: str, others: Mapping[str, str]) -> dict[str, int]:
+    """What stands in the line of `text` that holds the expression `use`."""
+    line = text[: text.index(use)].count("\n") + 1
+    return here("src/agent_hub/rule.py", text, line, others)
+
+
+@pytest.mark.parametrize(("one", "other"), PAIRS)
+@pytest.mark.parametrize("before", ["", "FAMILY = 'x'\n", "FAMILY = None\n"])
+def test_an_import_bound_again_beside_a_constant_of_the_module_is_found(
+    one: dict[str, str], other: dict[str, str], before: str
+) -> None:
+    """The imported module binds the name to one provider and then to the other: neither reading alone tells them
+    apart, and together they do."""
+    names = {"src/agent_hub/names.py": f"FAMILY = '{one['family']}'\nFAMILY = '{other['family']}'\n"}
+    text = (
+        f"{before}def use(x):\n    from agent_hub.names import FAMILY\n    y = x == FAMILY\n    FAMILY = x\n"
+        "    return y\n"
+    )
+    assert shapes_of(text, "x == FAMILY", names) == {"provider": 1}
+
+
+@pytest.mark.parametrize("entry", [FIRST, SECOND])
+def test_a_kind_split_at_any_letter_is_found_when_a_part_is_bound_again(entry: dict[str, str]) -> None:
+    kind = entry["kind"]
+    wrong = []
+    for at in range(1, len(kind)):
+        head, tail = kind[:at], kind[at:]
+        for text in (
+            f"PART = '{head}'\nkind = PART + '{tail}'\nPART = 'x'\n",
+            f"PART = 'x'\nPART = '{head}'\nkind = f'{{PART}}{tail}'\n",
+            f"PART = '{tail}'\nkind = '{head}' + PART\nPART = 'x'\n",
+            f"PART = 'x'\nPART = '{tail}'\nkind = f'a {head}{{PART}}'\n",
+            f"PART = '{head}'\nREST = '{tail}'\nkind = PART + REST\nPART = REST = 'x'\n",
+            f"PART = '{head[:1]}'\nPART = PART + '{head[1:]}'\nkind = PART + '{tail}'\n",
+            f"PART = ''\nkind = '{head}' + PART + '{tail}'\nPART = 'x'\n",
+            f"kind = '{head}' + '{tail}'\n",
+        ):
+            if shapes_of(text, "kind = ", {}).get("built", 0) != 1:
+                wrong.append(text)
+    assert wrong == []
+
+
+@pytest.mark.parametrize("entry", [FIRST, SECOND])
+def test_the_halves_of_a_kind_in_two_files_are_found(entry: dict[str, str]) -> None:
+    """Neither file shows a kind, so what one of them holds has to lead to the other."""
+    kind = entry["kind"]
+    for at in range(len(entry["family"]), len(kind)):
+        names = {"src/agent_hub/names.py": f"HEAD = '{kind[:at]}'\n"}
+        text = f"from agent_hub.names import HEAD\nkind = HEAD + '{kind[at:]}'\n"
+        assert shapes_of(text, "kind = ", names) == {"built": 1}, at
+        names = {"web/src/names.ts": f"export const HEAD = '{kind[:at]}';\n"}
+        text = f"import {{ HEAD }} from './names';\nconst y = HEAD + '{kind[at:]}';\n"
+        assert here("web/src/rule.ts", text, 2, names) == {"built": 1}, at
+
+
+@pytest.mark.parametrize("entry", [FIRST, SECOND])
+def test_a_kind_split_in_its_provider_is_found_behind_an_unknown_text(entry: dict[str, str]) -> None:
+    for at in range(1, len(entry["kind"]) - len("_subscription") + 1):
+        tail = entry["kind"][at:]
+        for form in (f"x + '{tail}'", f"f'{{x}}{tail}'"):
+            text = f"def use(x):\n    return {form}\n"
+            assert shapes_of(text, form, {}) == {"built": 1}, form
+        assert here("web/src/rule.ts", f"const y = `${{x}}{tail}`;\n", 1, {}) == {"built": 1}, tail
+    assert shapes_of("def use(x):\n    return x + 'no_subscriptions'\n", "x +", {}) == {}
+
+
+@pytest.mark.parametrize("form", kind_generated.IMPORTS)
+@pytest.mark.parametrize("site", kind_generated.SITES)
+def test_every_binding_of_an_imported_name_is_read(form: str, site: str) -> None:
+    """Whatever else binds the name, and however often its module does: one reading that is a finding is enough."""
+    wrong = []
+    for (one, other), last, source in product(PAIRS, kind_generated.LATER, kind_generated.SOURCES):
+        for field, use, shape in (("family", "x == NAME", "provider"), ("kind", "f(NAME)", "alias")):
+            text, module = kind_generated.import_case(form, site, last, source, use)
+            texts = {
+                "src/agent_hub/source.py": module.replace("TEXT", f"'{one[field]}'").replace(
+                    "OTHER", f"'{other[field]}'"
+                ),
+                "src/agent_hub/other.py": f"VALUE = '{other[field]}'\n",
+            }
+            read = use.replace("NAME", kind_generated.IMPORTS[form][1])
+            if not shapes_of(text, read, texts).get(shape):
+                wrong.append((text, texts))
+    assert wrong == []
+
+
+def test_an_imported_part_of_a_kind_is_found_for_every_split_and_binding() -> None:
+    random = Random(3960)
+    wrong = []
+    for (one, other), number in product(PAIRS, range(1200)):
+        at = 1 + number % (len(one["kind"]) - 1)
+        head, tail = one["kind"][:at], one["kind"][at:]
+        form, site = random.choice([*kind_generated.IMPORTS]), random.choice([*kind_generated.SITES])
+        last, source = random.choice(kind_generated.LATER), random.choice([*kind_generated.SOURCES])
+        value, use = random.choice(
+            ((head, f"NAME + '{tail}'"), (head, f"f'{{NAME}}{tail}'"), (tail, f"'{head}' + NAME"))
+        )
+        text, module = kind_generated.import_case(form, site, last, source, use)
+        texts = {
+            "src/agent_hub/source.py": module.replace("TEXT", f"'{value}'").replace("OTHER", f"'{other['family']}'"),
+            "src/agent_hub/other.py": "VALUE = 'x'\n",
+        }
+        if not shapes_of(text, use.replace("NAME", kind_generated.IMPORTS[form][1]), texts).get("built"):
+            wrong.append((text, texts))
+    assert wrong == []
+
+
+def test_the_check_leaves_the_garbage_collection_as_it_was() -> None:
+    collected = gc.isenabled()
+    try:
+        for on in (True, False):
+            (gc.enable if on else gc.disable)()
+            with TOOL.uncollected():
+                assert not gc.isenabled()
+            assert gc.isenabled() == on
+    finally:
+        (gc.enable if collected else gc.disable)()
+
+
+def test_no_place_of_a_script_is_read_twice_in_the_same_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A place that failed with the same brackets open ends the reading at once and is no further alternative."""
+    visits: list[tuple[object, ...]] = []
+    back = TOOL.Reader.back
+
+    def noted(reader: Any, saved: Any) -> None:
+        back(reader, saved)
+        visits.append(reader.state(saved.at))
+
+    monkeypatch.setattr(TOOL.Reader, "back", noted)
+    for code in (
+        "{ a; } / b[1 / c] / 2;\n" * 30 + "'d",
+        "{ a; } / 2 / b;\n" * 30 + "`d",
+        "for (a as Id<b> of /'/.exec(c)) { d; } / 2 / 3;\n" * 20 + "'d",
+        "const a = `${b as Id<number> / 2}` + c / 3;\n" * 20 + "{",
+    ):
+        visits.clear()
+        assert problem(code) != ""
+        assert visits
+        assert len(visits) == len(set(visits)), code[:60]
+
+
+def test_what_earlier_versions_of_the_script_found_is_found() -> None:
+    """The cases of `kind_generated.json` with every line and shape that one of two earlier versions found there."""
+    for case in json.loads((kind_cases.ROOT / "tests/platform/kind_generated.json").read_text())["cases"]:
+        texts = {case["source"]: case["text"].replace("NAMES\n", kind_generated.NAMES)}
+        now = Counter(f"{one.line} {one.shape}" for one in TOOL.scan(TOOL.Registry((FIRST, SECOND)), texts))
+        assert not Counter(case["found"]) - now, case["text"]
+        assert not case["source"].endswith(".ts") or problem(case["text"]) == "", case["text"]
 
 
 # --- catalogs and prose -----------------------------------------------------------------------------------------------
@@ -1759,13 +2080,79 @@ def test_the_base_is_read_once(
     reads: list[str] = []
     read = TOOL.read_base
 
-    def counted(root: Path, registry: object, base: str) -> object:
+    def counted(root: Path, registry: object, base: str, *further: object) -> object:
         reads.append(base)
-        return read(root, registry, base)
+        return read(root, registry, base, *further)
 
     monkeypatch.setattr(TOOL, "read_base", counted)
     assert check(tmp_path, capsys) == (0, brought(RULE, 2, 0, 2))
     assert len(reads) == 1
+
+
+CHANGES: dict[str, dict[str, str | None]] = {
+    "nothing": {},
+    "a constant becomes a kind": {"src/agent_hub/names.py": "KEY = 'openai_subscription'\nPART = 'x'\n"},
+    "a constant becomes none": {"src/agent_hub/names.py": "KEY = 'plain'\nPART = 'x'\n"},
+    "a constant is bound again": {"src/agent_hub/names.py": "KEY = 'claude_subscription'\nKEY = other()\n"},
+    "a constant in between": {"src/agent_hub/between.py": "from agent_hub.names import PART as KEY\n"},
+    "an imported file goes": {"src/agent_hub/names.py": None, "web/src/names.ts": None},
+    "a constant of a script": {"web/src/names.ts": "export const KEY = 'openai_subscription';\n"},
+    "a constant of a script becomes none": {"web/src/names.ts": "export const KEY = 'plain';\n"},
+    "a module becomes a package": {
+        "src/agent_hub/names.py": None,
+        "src/agent_hub/names/__init__.py": "KEY = 'openai_subscription'\nPART = 'claude'\n",
+    },
+    "the file itself": {"src/agent_hub/use.py": "from agent_hub.between import KEY\nprint(KEY, KEY, KEY)\n"},
+}
+"""What a branch does to `SHARED`; None deletes a file."""
+SHARED = {
+    "src/agent_hub/names.py": "KEY = 'claude_subscription'\nPART = 'claude'\n",
+    "src/agent_hub/between.py": "from agent_hub.names import KEY\n",
+    "src/agent_hub/use.py": "from agent_hub.between import KEY\n\nsame = [kind == KEY for kind in 'ab']\n",
+    "src/agent_hub/joined.py": "from agent_hub import names\n\nprint(f'{names.PART}_subscription', names.KEY)\n",
+    "src/agent_hub/other.py": "print('claude_subscription')\n",
+    "web/src/names.ts": "export const KEY = 'claude_subscription';\n",
+    "web/src/use.ts": "import { KEY } from './names';\nexport const same = (kind: string) => kind === KEY;\n",
+}
+
+
+@pytest.mark.parametrize("turned", [False, True], ids=["there", "back"])
+@pytest.mark.parametrize("change", CHANGES)
+def test_the_short_reading_of_the_base_finds_what_the_full_one_finds(change: str, turned: bool) -> None:
+    """The base is scanned with the sources of the branch that are the same there, and only the Python files asked for
+    are judged. A constant that an unchanged file imports has the value of the base, not that of the branch."""
+    registry = TOOL.Registry((FIRST, SECOND))
+    changed = {**SHARED, **CHANGES[change]}
+    branch, base = {name: text for name, text in changed.items() if text is not None}, SHARED
+    if turned:
+        branch, base = base, branch
+    read = TOOL.Read(branch)
+    TOOL.scan(registry, branch, read)
+    full = TOOL.scan(registry, base)
+    assert TOOL.scan(registry, base, read.again(base)) == full
+    for source in base:
+        short = TOOL.scan(registry, base, read.again(base), {source})
+        assert short == [place for place in full if place.source == source or not place.source.endswith(".py")]
+    kept = read.again(base)
+    assert not [name for name in kept.modules if f"src/{name.replace('.', '/')}.py" in CHANGES[change]]
+    assert not kept.pages.keys() & CHANGES[change].keys()
+
+
+def test_a_constant_changed_in_an_imported_file_counts_as_added(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The file that uses the constant is the same in the branch and the base, and holds a place in the branch alone."""
+    use, names = "src/agent_hub/use.py", "src/agent_hub/names.py"
+    code = "from agent_hub.names import KEY\n\nprint(KEY)\n"
+    develop(tmp_path, {use: code, names: "KEY = 'plain'\n"})
+    assert check(tmp_path, capsys) == (0, "")
+    write(tmp_path, {names: "KEY = 'claude_subscription'\n"})
+    status, output = check(tmp_path, capsys)
+    assert status == 1
+    assert f"{use}: 1 places of the shape alias, 0 allowed, 0 at the merge base" in output
+    commit(tmp_path)
+    git(tmp_path, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert check(tmp_path, capsys)[0] == 0
 
 
 def test_only_the_remote_tracking_reference_is_the_base(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

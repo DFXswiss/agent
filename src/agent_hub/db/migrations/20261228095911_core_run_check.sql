@@ -1,6 +1,7 @@
 -- 20261228095911_core_run_check: The check runs that show a dispatched run on the page of a pull request (ADR-3794)
 -- requires: 20261226132046_core_head_light
 -- requires: 20261226095416_github_mirror_run_origin
+-- requires: 20261223164829_github_mirror_checks
 --
 -- `hub.core_run_check`: the check run of the App `dfx-agent` with which the job `prflow.run_checks`
 -- (`agent_hub.prflow.runchecks`) shows a workflow run started by `workflow_dispatch` on the head of an open pull request
@@ -20,6 +21,8 @@
 -- `hub.gh_workflow_run.workflow_name` is the workflow's name as GitHub shows it, which every `workflow_run` delivery
 -- carries (`agent_hub.ghmirror.checks`); a row written before keeps it null until a newer delivery or a rebuild of the
 -- mirror, and the name of the workflow's file stands in for it. No row is written.
+--
+-- `gh_check_run_app_open` serves the read of the App's own check runs that still say something goes.
 
 CREATE TABLE hub.core_run_check (
   repo_id       uuid        NOT NULL REFERENCES hub.core_repo (id),
@@ -42,6 +45,8 @@ CREATE TABLE hub.core_run_check (
 
 CREATE INDEX core_run_check_open ON hub.core_run_check (posted_at) WHERE state = 'in_progress';
 CREATE INDEX core_run_check_head ON hub.core_run_check (repo_id, head_sha, name, check_run_id);
+
+CREATE INDEX gh_check_run_app_open ON hub.gh_check_run (app_id, as_of) WHERE status <> 'completed';
 
 CREATE TRIGGER core_run_check_history AFTER UPDATE OR DELETE ON hub.core_run_check
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'repo_id,run_id', '', '', '',

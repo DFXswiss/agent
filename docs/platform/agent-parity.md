@@ -540,7 +540,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `release rollout --wg --pull` (the same records from the same signed status of the bound target, checked as the client checks them, both against the shared cases of the contracts)
   - State: done
 - Action: release-approve
-  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
+  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the GitHub approval the platform's App gives in the person's name, whose state the card shows, ADR-1821 sections 4 and 7)
   - Command: (none: an approval is the person's gesture with their own approval key, a sign-in passkey or a dedicated one, over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
 - Action: release-canary
@@ -1091,14 +1091,18 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: ci-start
   - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
-  - Command: `pr ci-start --head --check --wg`
+  - Command: `pr ci-start --head --check --wg --rerun`
+  - State: done
+- Action: ci-rerun
+  - Screen: – (agent only: the failed or aborted checks of a platform CI run again on the same head, ADR-889, amendment of 2026-12-29; `--rerun` of `pr ci-start` asks the same by name)
+  - Command: `task ci-rerun --task --run --check --all`
   - State: done
 - Action: ci-start-view
   - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
   - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: workflow-run-start
-  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
+  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, and re-runs any run of a repository it does not coordinate for an admin (ADR-3800), contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
   - Command: `workflow-run start --repo --workflow --branch --org --key`, `workflow-run rerun --repo --run --all --org --key`
   - State: done
 - Action: workflow-run-view
@@ -1170,7 +1174,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform fleet`
   - State: done
 - Action: platform-fleet-series
-  - Screen: screens/platform-fleet (the charts of the whole platform's load and work on `/platform/fleet` and the CPU, memory, disk and load of one device on `/platform/fleet/:device`, per range; ADR-3035)
+  - Screen: screens/platform-fleet (the charts of the whole platform's free capacity and work on `/platform/fleet` and what is free of one device and of its CPU, memory and disk on `/platform/fleet/:device`, per range; ADR-3035)
   - Command: `platform fleet-series --range --device`
   - State: done
 - Action: platform-github-quota
@@ -1235,7 +1239,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: diagnose
   - Screen: – (agent only)
-  - Command: `diagnose`
+  - Command: `diagnose` (it names the IDs of the logins no session uses; `status` shows every own record, also one `subscriptions list` leaves out)
   - State: done
 - Action: session-orchestrator
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
@@ -1270,9 +1274,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (none: only a person's click starts a review of a release, the hub refuses every agent, so that no session orders its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
   - State: n/a
 - Action: person-acts
-  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726)
-  - Command: (none: rule E-102 widens what a person can do, not what agents may; the act is given by the person in the browser alone, the hub refuses every agent, and the central executor takes only a request signed with the person's own identity)
-  - State: n/a
+  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
+  - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
+  - State: done
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
   - Command: (no action: every failure of the tool is one JSON object with error and next)
@@ -1505,6 +1509,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/task (the tab "Sessions" with the ten newest and its list page), screens/session (the number in the card "Sessions", the tab "Children" with those one session started): every session of a task page by page, newest first, with the total of the list (#2892)
   - Command: `api GET /v1/tasks/{task}/sessions`
   - State: done
+- Action: task-ci-runs
+  - Screen: screens/task (the tab "CI" with the ten newest runs of the platform's own checks and its list page, page by page, newest first, with the total of the list)
+  - Command: `api GET /v1/tasks/{task}/ci-runs`
+  - State: done
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
@@ -1524,6 +1532,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls --repair-ignores`
+  - State: done
+- Action: release-branches
+  - Screen: screens/merge-rules (the card of the organization's release branches, whose runs a session never re-runs outside its own pull requests; an admin saves the list, a member reads it; ADR-3800, amendment of 2026-12-29)
+  - Command: `repo release-branches show --org`, `repo release-branches set --org --branch --none`
+  - State: done
+- Action: merge-owners
+  - Screen: none yet (whose finished pull requests the hub merges at once, ADR-695, addendum of 2026-12-28: the order that brought the setting named no web page; the routes `GET` and `PUT /v1/orgs/{org}/merge-owners` and the tool carry it, and a page follows as its own order)
+  - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
@@ -2030,7 +2046,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-view, pr-records
 - Route: `GET /v1/orgs/{org}/person-acts`
   - Actions: person-acts
+- Route: `GET /v1/orgs/{org}/person-acts/{act}`
+  - Actions: person-acts
 - Route: `POST /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `POST /v1/orgs/{org}/person-pulls`
   - Actions: person-acts
 - Route: `GET /v1/orgs/{org}/workflow-runs`
   - Actions: workflow-run-view, person-acts
@@ -2084,6 +2104,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: merge-rules
 - Route: `PUT /v1/orgs/{org}/merge-rules`
   - Actions: merge-rules
+- Route: `GET /v1/orgs/{org}/release-branches`
+  - Actions: release-branches
+- Route: `PUT /v1/orgs/{org}/release-branches`
+  - Actions: release-branches
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
@@ -2159,6 +2183,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/platform/fleet/{device}/series`
   - Actions: platform-fleet-series
 - Route: `GET /v1/platform/github-quota`
+  - Actions: platform-github-quota
+- Route: `GET /v1/platform/github-quota/identities`
   - Actions: platform-github-quota
 - Route: `GET /v1/platform/invites`
   - Actions: platform-invites
@@ -2238,6 +2264,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: consumption-per-person
 - Route: `GET /v1/tasks/{task}/history`
   - Actions: task-history
+- Route: `GET /v1/tasks/{task}/ci-runs`
+  - Actions: task-ci-runs
 - Route: `GET /v1/tasks/{task}/people`
   - Actions: task-view
 - Route: `GET /v1/tasks/{task}/consumption`
@@ -2532,6 +2560,9 @@ persons.
   - Way without a person: `github connect --org --app-id --private-key --client-id --installation` (the company account of a team organization is its GitHub App: the admin's App ID and key file, no device page and no person at GitHub, ADR-681);
     a person's token is never a company account (`github connect --org` without the App options stores only the operator's account and refuses every other token with the error github_app_refused)
   - Kind: built
+- Step: action:person-acts
+  - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819)
+  - Kind: outside
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`
   - Kind: built
@@ -2643,6 +2674,21 @@ persons.
 - Step: next:claude_unreadable
   - Way without a person: `claude connect`
   - Kind: outside
+- Step: next:claude_unused
+  - Way without a person: `subscriptions use --id --org` (the login is stored already; the finding of `diagnose` names the ID)
+  - Kind: built
+- Step: next:openai_missing
+  - Way without a person: `credentials set-subscription --family openai`, `credentials set-api-key --family openai`
+  - Kind: outside
+- Step: next:openai_expired
+  - Way without a person: `credentials set-subscription --family openai`, `credentials set-api-key --family openai`
+  - Kind: outside
+- Step: next:openai_unreadable
+  - Way without a person: `credentials set-subscription --family openai`
+  - Kind: outside
+- Step: next:openai_unused
+  - Way without a person: `subscriptions use --id --org` (the login is stored already; the finding of `diagnose` names the ID)
+  - Kind: built
 - Step: next:mac_unsupported
   - Way without a person: `device assign` (a DFX execution device needs no Mac; fixing the Mac itself – macOS update, free space – is the Mac's, not the platform's)
   - Kind: outside
@@ -2672,4 +2718,10 @@ persons.
   - Kind: built
 - Step: next:orchestrator_only
   - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
+  - Kind: built
+- Step: next:workflow_run_session
+  - Way without a person: `workflow-run start --repo --workflow --branch`, `workflow-run rerun --repo --run` (a local agent of the user or the user's hosted orchestrator, outside a session); the agent of a task's session uses its operations github.rerun and github.workflow_dispatch (ADR-3800)
+  - Kind: built
+- Step: next:org_admin
+  - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
   - Kind: built

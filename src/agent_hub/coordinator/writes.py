@@ -186,6 +186,12 @@ class Coordination:
         found = self._scope()
         return None if found is None else found.permission(org, repo)
 
+    def reachable(self, org: str, repo: str) -> bool | None:
+        """Whether the installation of `org` reaches `repo`, listed or not, None while that scope does not decide on it
+        (`Scope.reachable`, ADR-3800): the question of the re-run an admin asked for outside the list."""
+        found = self._scope()
+        return None if found is None else found.reachable(org, repo)
+
     def available(self) -> bool:
         provider = self._source()
         return provider is not None and provider.ready()

@@ -1072,7 +1072,7 @@ What left the entries of a pull request, a review and a merge before stands in s
 | `github.merge_base` | `conflict_markers`, `conflicts_unresolved`, `merge_pending` | deleted | `src/agent_runner/github/merge_commit.py`, `commit.py` |
 | `github.rebase` | only a branch whose head this task created | deleted | "your own" says it; the refusal |
 | `github.rebase` | a conflict moves nothing: resolve, commit, push, rebase again | deleted | `src/agent_runner/github/rebase.py` says exactly that |
-| `github.rerun` | another task's run or one that still runs is refused | deleted | the refusal |
+| `github.rerun` | another task's run in a coordinated repository, a release or a run that still runs is refused | deleted | the refusal |
 | `github.update_issue` | `state_reason` only with `state`, name at least one field | deleted | schema; the refusal |
 | `github.update_pull_request` | `github.update_issue` closes a pull request | entry of `github.update_issue` | |
 | `github.update_pull_request` | the visual baseline carry, `auto_ready`, `new_pull_not_draft` | deleted | `src/agent_runner/github/review_rule.py`, `text_gate.py` |

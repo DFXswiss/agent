@@ -13,8 +13,8 @@ The changed calls, each with its fallback path active:
 - the device's report that it refused a review child for lack of capacity while no device of its program takes the
   attempt (`child_retry.start` with `_fallback`, `_operation_of`, the attempt on the base's model and its record),
   sent as the device sends it: one `session_transition` item of `POST /v1/device/outbox` through the hub app - measured
-  on this file's volume by `test_review2_fallback_refusal_timing.py`, a file of its own so each stays within one part of
-  the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`).
+  on this file's volume by `test_review2_fallback_refusal_timing.py`, a file of its own so each fits a run of
+  its own.
 
 Every call is also measured at the hub (ADR-1191 section 2): the hub's line of each request
 (`agent_hub.http.timing.RequestClock`) with its statements, and every statement the hub recorded for its route.
@@ -23,7 +23,7 @@ The volume is the one of `test_review_child_timing` (`estate`: sessions of many 
 limits and observations, 20,000 review children of their own combination, 50,000 production-log queries) with
 `FALLBACKS` fallbacks of other tasks added. The calls of `POST /v1/device/pr-outcomes` with `review2_fallback` are
 `test_merge_obligations_timing.test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms`.
-Marked `timing`: CI runs it without coverage tracing.
+Marked `timing`: it runs only in a measuring run.
 """
 
 from __future__ import annotations

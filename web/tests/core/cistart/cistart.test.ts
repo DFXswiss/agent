@@ -98,14 +98,14 @@ describe('the list', () => {
       starts: [start({ state: 'refused', reason: 'unknown_check', ended_at: TIME, device_id: PERSON }), start()],
       cut: false,
     }));
-    const found = await listStarts(context(client), WG, 'DFXswiss/agent', 42);
+    const found = await listStarts(context(client), WG, 'DFXswiss/agent', 42, 5);
     expect(found.starts.map((item) => [item.state, item.reason])).toEqual([
       ['refused', 'unknown_check'],
       ['open', null],
     ]);
-    expect(client.calls[0]!.target).toBe(`/v1/workgroups/${WG}/ci-starts?repo=dfxswiss%2Fagent&number=42`);
+    expect(client.calls[0]!.target).toBe(`/v1/workgroups/${WG}/ci-starts?repo=dfxswiss%2Fagent&number=42&limit=5`);
     client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ state: 'other' })], cut: false }));
-    await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42)).rejects.toThrow('unavailable');
+    await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42, 5)).rejects.toThrow('unavailable');
   });
 
   it('refuses an answer or a start with one field out of form', async () => {
@@ -128,14 +128,14 @@ describe('the list', () => {
       one({ ended_at: 7 }),
     ]) {
       client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => answer);
-      await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42)).rejects.toThrow('unavailable');
+      await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42, 5)).rejects.toThrow('unavailable');
     }
   });
 
   it('reads a start the hub ordered itself, which has no actor', async () => {
     const client = new FakeClient();
     client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ actor_id: null })], cut: false }));
-    const page = await listStarts(context(client), WG, 'dfxswiss/agent', 42);
+    const page = await listStarts(context(client), WG, 'dfxswiss/agent', 42, 5);
     expect(page.starts.map((item) => item.actorId)).toEqual([null]);
   });
 
@@ -145,10 +145,10 @@ describe('the list', () => {
       starts: [start({ state: 'not_the_head' }), start({ state: 'not_open' }), start({ state: 'expired' })],
       cut: true,
     }));
-    const found = await listStarts(context(client), WG, 'dfxswiss/agent', 42, ID);
+    const found = await listStarts(context(client), WG, 'dfxswiss/agent', 42, 5, ID);
     expect(found.starts.map((item) => item.state)).toEqual(['not_the_head', 'not_open', 'expired']);
     expect(found.cut).toBe(true);
-    const query = `repo=dfxswiss%2Fagent&number=42&before=${ID}`;
+    const query = `repo=dfxswiss%2Fagent&number=42&limit=5&before=${ID}`;
     expect(client.calls[0]!.target).toBe(`/v1/workgroups/${WG}/ci-starts?${query}`);
     expect(onlyHub(client)).toBe(true);
   });

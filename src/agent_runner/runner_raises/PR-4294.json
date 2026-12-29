@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "A central executor checks which login a handed renewal belongs to, and a device deletes a handed renewal only for the login the hub confirmed."}

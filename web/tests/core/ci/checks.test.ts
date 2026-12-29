@@ -1,24 +1,23 @@
 // The checks of the platform's own CI (ADR-691): the body check of `ci.check` against the contract (also every
-// fixture of `contracts/fixtures/events/ci.check`), the state of a check and of a run (fail-closed), the memoized
-// selector of the runs of a task, the run parameter of a page address and the pull of the task's events.
+// fixture of `contracts/fixtures/events/ci.check`), the state of a check and of a run (fail-closed), the runs of a
+// task among the events a view and the store hold, and the run parameter of a page address (`runs.test.ts`: the reads).
 import { describe, expect, it } from 'vitest';
 import {
   CHECKS_MAX,
   CI_CHECK_KIND,
-  CI_PAGES,
   type CiCheck,
   ciFailed,
+  ciRuns,
   parseCiCheck,
-  pullCiChecks,
   runParam,
   runState,
-  selectCiRuns,
+  selectCiEntries,
   TAIL_MAX,
 } from '../../../src/core/ci/checks';
 import { HIDDEN_KINDS } from '../../../src/core/chat/timeline';
 import { createStore } from '../../../src/core/store';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
-import { taskWorld } from '../tasks/world';
+import type { StoreState } from '../../../src/core/store/store';
 
 const WG = '0190f000-0000-7000-8000-0000000000b1';
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -148,7 +147,10 @@ describe('states', () => {
   });
 });
 
-describe('selectCiRuns', () => {
+/** The runs of the task the store holds. */
+const runsOf = (state: StoreState) => ciRuns([], selectCiEntries(WG, TASK)(state), WG, TASK);
+
+describe('ciRuns', () => {
   it('keeps the latest valid body per check, newest run first, and leaves out what does not belong', () => {
     const store = createStore();
     putEvents(store, WG, [
@@ -166,8 +168,7 @@ describe('selectCiRuns', () => {
       entry(body({ state: 'error' }), { ref: 'not-a-run' }),
       entry(body({ queued_at: '2026-12-06T13:00:00.000Z', sha: 'c'.repeat(40), state: 'queued' }), { ref: NEXT }),
     ]);
-    const select = selectCiRuns(WG, TASK);
-    const runs = select(store.getState());
+    const runs = runsOf(store.getState());
     expect(runs.map((run) => run.run)).toEqual([NEXT, RUN]);
     const [next, first] = runs;
     expect(next!.sha).toBe('c'.repeat(40));
@@ -176,8 +177,69 @@ describe('selectCiRuns', () => {
       ['unit', 'passed'],
       ['lint', 'failed'],
     ]);
-    expect(select(store.getState())).toBe(runs); // memoized on the scope
-    expect(selectCiRuns('other-wg', TASK)(store.getState())).toEqual([]);
+  });
+
+  it('selects the same events until one of them changes', () => {
+    const store = createStore();
+    putEvents(store, WG, [entry(body({ state: 'running' }))]);
+    const select = selectCiEntries(WG, TASK);
+    const first = select(store.getState());
+    expect(first).toHaveLength(1);
+    expect(select(store.getState())).toBe(first);
+    putEvents(store, WG, [entry(body(), { kind: 'test.run' })]);
+    expect(select(store.getState())).toBe(first);
+    putEvents(store, WG, [entry(body())]);
+    expect(select(store.getState())).toHaveLength(2);
+    expect(selectCiEntries('other-wg', TASK)(store.getState())).toEqual([]);
+  });
+
+  it('keeps the events a view holds after the store lost them, and takes a newer state of the store', () => {
+    const held = [entry(body({ state: 'running' })), entry(body({ check: 'lint' }))];
+    const later = entry(body({ state: 'failed' }));
+    const [run] = ciRuns(held, [later], WG, TASK);
+    expect(run!.checks.map((check) => [check.check, check.state])).toEqual([
+      ['unit', 'failed'],
+      ['lint', 'passed'],
+    ]);
+  });
+
+  it('knows a run only while every event of it could be read and belongs to it', () => {
+    const known = (value: unknown, options: Parameters<typeof entry>[1] = {}) =>
+      ciRuns([entry(body()), entry(value, options)], [], WG, TASK).find((run) => run.run === RUN)!.known;
+    expect(known(body({ check: 'lint' }))).toBe(true);
+    // an event of another run, task or kind says nothing of this one
+    expect(known(body(), { ref: NEXT, status: 'unverifiable' })).toBe(true);
+    expect(known(null, { task: '0190f000-0000-7000-8000-000000000002' })).toBe(true);
+    // one that did not verify or cannot be opened, a body off the contract, one of another head
+    for (const status of ['unverifiable', 'locked', 'pending']) expect(known(body(), { status })).toBe(false);
+    expect(known({ ...body(), command: 'x' })).toBe(false);
+    expect(known(body({ sha: 'b'.repeat(40) }))).toBe(false);
+    // an event without a readable header names no run
+    const broken = { ...entry(body(), { status: 'unverifiable' }), event: { header: null } } as unknown as EventEntry;
+    const none = { ...entry(body(), { status: 'unverifiable' }), event: null } as unknown as EventEntry;
+    expect(ciRuns([entry(body()), broken, none], [], WG, TASK)[0]!.known).toBe(true);
+  });
+
+  it('takes an event that did not verify from the store too, and says while one is still being checked', () => {
+    const read = (...live: EventEntry[]) => {
+      const store = createStore();
+      putEvents(store, WG, live);
+      const { known, checking } = runsOf(store.getState())[0]!;
+      return { known, checking };
+    };
+    const failed = body({ check: 'lint', state: 'failed' });
+    expect(read(entry(body()))).toEqual({ known: true, checking: false });
+    expect(read(entry(body()), entry(failed, { status: 'unverifiable' }))).toEqual({ known: false, checking: false });
+    expect(read(entry(body()), entry(failed, { status: 'pending' }))).toEqual({ known: false, checking: true });
+    // one that will not be read decides, and another task says nothing of this run
+    const both = [entry(failed, { status: 'pending' }), entry(failed, { status: 'locked' })];
+    expect(read(entry(body()), ...both)).toEqual({ known: false, checking: false });
+    const other = { status: 'unverifiable', task: '0190f000-0000-7000-8000-000000000002' };
+    expect(read(entry(body()), entry(failed, other))).toEqual({ known: true, checking: false });
+    // an event the view holds stays read while the store checks it once more
+    const held = entry(body());
+    const again = { ...held, status: 'pending', header: null, body: null } as unknown as EventEntry;
+    expect(ciRuns([held], [again], WG, TASK)[0]).toMatchObject({ known: true, checking: false });
   });
 
   it('names the newest run of the same head in every older one (a restarted controller)', () => {
@@ -188,10 +250,11 @@ describe('selectCiRuns', () => {
       entry(body({ sha: 'b'.repeat(40) }), { ref: third }),
       entry(body({ queued_at: '2026-12-06T13:00:00.000Z' }), { ref: NEXT }),
     ]);
-    const runs = selectCiRuns(WG, TASK)(store.getState());
+    const runs = runsOf(store.getState());
+    // the order of the hub: by the ID of the run
     expect(runs.map((run) => [run.run, run.replaced_by])).toEqual([
-      [NEXT, null],
       [third, null],
+      [NEXT, null],
       [RUN, NEXT],
     ]);
   });
@@ -203,9 +266,10 @@ describe('selectCiRuns', () => {
       ...names.map((check) => entry(body({ check, state: 'running' }))),
       entry(body({ check: 'c0', state: 'passed' })),
     ]);
-    const [run] = selectCiRuns(WG, TASK)(store.getState());
+    const [run] = runsOf(store.getState());
     expect(run!.checks.map((check) => check.check)).toEqual(names.slice(0, CHECKS_MAX));
     expect(run!.checks[0]!.state).toBe('passed');
+    expect(run!.known).toBe(false); // the check left out may have failed
   });
 
   it('never lets a run of another device replace one: both stay', () => {
@@ -214,17 +278,11 @@ describe('selectCiRuns', () => {
       entry(body(), { ref: RUN }),
       entry(body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'failed' }), { ref: NEXT, author: OTHER_DEVICE }),
     ]);
-    const runs = selectCiRuns(WG, TASK)(store.getState());
+    const runs = runsOf(store.getState());
     expect(runs.map((run) => [run.run, run.replaced_by])).toEqual([
       [NEXT, null],
       [RUN, null],
     ]);
-  });
-
-  it('keeps the order of the scope between runs queued at the same time', () => {
-    const store = createStore();
-    putEvents(store, WG, [entry(body(), { ref: RUN }), entry(body({ sha: 'd'.repeat(40) }), { ref: NEXT })]);
-    expect(selectCiRuns(WG, TASK)(store.getState()).map((run) => run.run)).toEqual([NEXT, RUN]);
   });
 });
 
@@ -239,28 +297,5 @@ describe('runParam', () => {
     expect(runParam(`?tab=ci&run=${RUN}`)).toBe(RUN);
     expect(runParam('?tab=ci&run=<script>')).toBeNull();
     expect(runParam('?tab=ci')).toBeNull();
-  });
-});
-
-describe('pullCiChecks', () => {
-  it('reads the newest pages of the task, or of one run, with the kind ci.check', async () => {
-    const t = await taskWorld();
-    const route = `GET /v1/scopes/${t.wg}/events`;
-    t.client.on(route, () => ({ events: [], next_before: null, head: 0 }));
-    expect(await pullCiChecks(t.context, t.org, t.wg, TASK)).toBe(0);
-    expect(await pullCiChecks(t.context, t.org, t.wg, TASK, RUN)).toBe(0);
-    const [all, one] = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams);
-    expect([all!.get('kinds'), all!.get('task'), all!.get('ref')]).toEqual([CI_CHECK_KIND, TASK, null]);
-    expect([one!.get('kinds'), one!.get('task'), one!.get('ref')]).toEqual([CI_CHECK_KIND, TASK, RUN]);
-    expect(CI_PAGES).toBe(4);
-  });
-
-  it('reads the pages of one run together with the newest pages of the task (a newer run of its head)', async () => {
-    const t = await taskWorld();
-    const route = `GET /v1/scopes/${t.wg}/events`;
-    t.client.on(route, () => ({ events: [], next_before: null, head: 0 }));
-    expect(await pullCiChecks(t.context, t.org, t.wg, TASK, RUN)).toBe(0);
-    const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
-    expect(refs.sort()).toEqual([RUN, null].sort());
   });
 });

@@ -175,13 +175,26 @@ class MergeRuleRequest(BaseModel):
     pulls: Literal["all", "admins"]
     repair_ignores: bool | None = None
     """Absent: as it is stored (ADR-3374)."""
+    verified_rows: bool | None = None
+    """Absent: as it is stored (ADR-3478)."""
+    database_notice: bool | None = None
+    """Absent: as it is stored (ADR-3826, amendment of 2026-12-28)."""
 
-    @field_validator("repair_ignores")
+    @field_validator("repair_ignores", "verified_rows", "database_notice")
     @classmethod
     def _named(cls, value: bool | None) -> bool:
         if value is None:
             raise ValueError("a named value is true or false")
         return value
+
+
+class MergeOwnerRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/merge-owners`: one person, and whether the hub merges their finished pull requests at
+    once (`agent_hub.automerge.owners`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    person_id: Uuid7
+    merges: bool
 
 
 class LinkRequest(BaseModel):

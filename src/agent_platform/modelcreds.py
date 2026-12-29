@@ -36,6 +36,7 @@ from typing import Any, cast
 
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
+from agent_platform.credentials import ReadFirst
 from agent_platform.devicereq import finish, preferred_device, resume, submit, wait
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import central, central_credential
@@ -147,9 +148,10 @@ def executor_keys(account: Account, executors: list[dict[str, Any]]) -> dict[str
     return {str(item["device"]): executor_key(account, item) for item in executors}
 
 
-def _put_once(account: Account, kind: str, key: str) -> int:
+def _put_once(account: Account, kind: str, key: str, first: ReadFirst) -> int:
     credentials, executors = listed(account)
     stored = next((item for item in credentials if item["kind"] == kind), None)
+    first.hold(None if stored is None else {"header": stored})
     expected = 0 if stored is None else int(stored["version"])
     record = central_credential.seal(
         id=uuid7() if stored is None else str(stored["id"]),
@@ -173,12 +175,13 @@ def model_set(account: Account, kind: str, text: str) -> dict[str, Any]:
     key = text.strip()
     if kind not in API_KEY_KINDS or not KEY_RE.fullmatch(key):
         raise PlatformError("invalid_argument")
+    first = ReadFirst()  # the retry never replaces another key stored meanwhile
     try:
-        version = _put_once(account, kind, key)
+        version = _put_once(account, kind, key, first)
     except PlatformError as error:
         if error.fields.get("hub_error") not in RETRIED:
             raise
-        version = _put_once(account, kind, key)
+        version = _put_once(account, kind, key, first)
     return {"stored": True, "kind": kind, "version": version}
 
 

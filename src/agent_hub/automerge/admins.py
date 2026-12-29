@@ -27,19 +27,21 @@ from typing import LiteralString
 
 FROM_ADMIN = "from_admin"
 """The fact (`agent_hub.automerge.conditions.Facts.from_admin`)."""
-_ADMIN: LiteralString = (
+TASK: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.task tk JOIN hub.org_member om ON om.principal_id = tk.owner_id"
     " WHERE tk.id = by.task_id AND om.org_id = p.org_id AND om.kind = 'user' AND om.role = 'admin'"
     " AND om.removed_seq IS NULL)"
 )
+"""The task of the row `by` belongs to an admin of the organization of `p` (`agent_hub.automerge.owners` reads it
+too)."""
 CORE: LiteralString = (
-    "(SELECT COALESCE(bool_and(" + _ADMIN + "), false) FROM hub.core_pull_task by"
+    "(SELECT COALESCE(bool_and(" + TASK + "), false) FROM hub.core_pull_task by"
     " WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
 )
 """Whether a core pull request comes from an admin (`p` its row of `hub.core_pull`): one probe of the partial index
 `core_pull_task_created`, then the task and the membership by their keys."""
 OUTSIDE: LiteralString = (
-    "(SELECT COALESCE(bool_and(" + _ADMIN + ") AND bool_or(ln.source = 'device'), false)"
+    "(SELECT COALESCE(bool_and(" + TASK + ") AND bool_or(ln.source = 'device'), false)"
     " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
     " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
     " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role = 'created')"

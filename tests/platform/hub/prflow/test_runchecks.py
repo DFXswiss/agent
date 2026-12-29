@@ -115,16 +115,27 @@ def _run(
 
 
 def _delivered(
-    owner: Connection, ident: int, name: str, *, status: str = "in_progress", app: int | None = None
+    owner: Connection,
+    ident: int,
+    name: str,
+    *,
+    status: str = "in_progress",
+    app: int | None = None,
+    sent_for: str | None = "901:1",
+    conclusion: str = "success",
 ) -> None:
-    """The mirror's row of a check run on the head."""
+    """The mirror's row of a check run on the head, with the delivery that names the run and the attempt it was sent for
+    in `external_id`."""
+    check = {"id": ident, "name": name, "external_id": sent_for or "", "output": {"title": 'an "external_id"'}}
+    body = json.dumps({"action": "created", "check_run": check}).encode()
+    owner.execute(DELIVERED, (ident, f"invented-{ident}", uuid7(), body, len(body), b"\x00" * 32, "2026-12-28T12:00Z"))
     owner.execute(
         "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, suite_id, status,"
         " conclusion, owner, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, 'invented', 5,"
-        " %s, %s, %s, %s, 1, now(), now(), 'delivery')",
+        " %s, %s, %s, %s, %s, now(), now(), 'delivery')",
         (
             *(ident, MIRROR_ID, HEAD, name, display.app()[0] if app is None else app, status),
-            *("success" if status == "completed" else None, LOGIN, b"\x00" * 32),
+            *(conclusion if status == "completed" else None, LOGIN, b"\x00" * 32, ident),
         ),
     )
 
@@ -133,6 +144,11 @@ def _kept(owner: Connection) -> list[tuple[Any, ...]]:
     return owner.execute(
         "SELECT run_id, attempt, check_run_id, state, conclusion FROM hub.core_run_check ORDER BY run_id"
     ).fetchall()
+
+
+@pytest.fixture(autouse=True)
+def _nothing_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runchecks, "_TRIED", {})
 
 
 @pytest.fixture
@@ -599,6 +615,105 @@ def test_a_lost_end_that_github_took_is_not_sent_twice(
     _delivered(owner, 42, TESTS, status="completed")
     assert _pass(hub_pool, now + runchecks.RETRY_FIRST, writer) == {}
     assert _kept(owner) == [(901, 1, 42, "completed", "success")]
+
+
+def test_the_check_run_of_an_earlier_attempt_is_not_taken_for_the_result_of_a_later_one(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: the failed check run of attempt 1 was taken for the one of attempt 3, which passed and was never
+    sent."""
+    now, writer = clock(), Writing("unclear:timeout")
+    _delivered(owner, 41, TESTS, status="completed", conclusion="failure")
+    _delivered(owner, 40, TESTS, sent_for="902:3")  # another run of the same workflow
+    _run(owner, 901, "completed", now, conclusion="success", attempt=3)
+    assert _pass(hub_pool, now, writer) == {"unclear:timeout": 1}
+    assert _pass(hub_pool, now + runchecks.RETRY_FIRST, writer) == {"done": 1}
+    assert writer.said() == [(None, "completed", "success")] * 2
+    assert _kept(owner) == [(901, 3, 5001, "completed", "success")]
+
+
+def test_an_unfinished_check_run_of_the_run_is_ended_and_not_taken_as_ended(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing("unclear:timeout")
+    _run(owner, 901, "completed", now, conclusion="success", attempt=2)
+    _pass(hub_pool, now, writer)
+    _delivered(owner, 42, TESTS)
+    assert _pass(hub_pool, now + runchecks.RETRY_FIRST, writer) == {"done": 1}
+    assert writer.said()[-1] == (42, "completed", "success")
+
+
+def test_a_creation_whose_delivery_comes_after_the_second_one_is_closed_with_the_result(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: nothing named the first check run, so it said "running" until GitHub ended it after 14 days."""
+    now, writer = clock(), Writing("unclear:timeout")
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    now += runchecks.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {"done": 1}  # not in the mirror yet, so a second one is made
+    _delivered(owner, 42, TESTS)
+    _delivered(owner, 5001, TESTS)
+    _delivered(owner, 43, "agent/approval")  # no display, so never touched
+    _delivered(owner, 44, TESTS, app=15368)
+    assert _pass(hub_pool, now + runchecks.SETTLED, writer) == {}  # it says the truth while the run goes
+    _run(owner, 901, "completed", now, conclusion="failure")
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert _pass(hub_pool, now, writer) == {}
+    now += runchecks.SETTLED
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert writer.said()[-2:] == [(5001, "completed", "failure"), (42, "completed", "failure")]
+    assert _pass(hub_pool, now, writer) == {}  # until the delivery of its end arrives
+    assert _pass(hub_pool, now + runchecks.TRIED_FOR, writer) == {"done": 1}
+
+
+def test_a_late_entry_of_the_light_checks_is_closed_with_their_result(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing()
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " run_id, posted_at, form, check_run_id) VALUES (%s, %s, %s, 7, '{ci.yml}', 'error', 'cancelled',"
+        " 'https://hub.invented.example/p', 901, %s, 'check_run', 50)",
+        (repo, HEAD, ORG, now - runchecks.SETTLED),
+    )
+    for shown in (49, 50):
+        _delivered(owner, shown, "agent/light-checks", sent_for=None)
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    [(ident, body)] = writer.sent
+    assert (ident, body["conclusion"], body["output"]["title"]) == (49, "cancelled", "cancelled")
+
+
+def test_the_strays_take_only_what_is_left_of_the_budget(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Writing()
+    _run(owner, 901, "completed", now, conclusion="success")
+    _pass(hub_pool, now, writer)
+    for ident in (41, 42):
+        _delivered(owner, ident, TESTS)
+    now += runchecks.SETTLED
+    assert _pass(hub_pool, now, Writing(permitted=False)) == {}
+    pace = live.Pace()
+    assert pace.room(now)
+    pace.spend(live.PACE_BURST - live.ENTRY_KEEP)
+    assert _pass(hub_pool, now, writer, pace) == {}
+    pace = live.Pace()
+    assert _pass(hub_pool, now, Writing(RATE_LIMITED), pace) == {RATE_LIMITED: 1}
+    assert not pace.room(now)
+    assert _pass(hub_pool, now, writer) == {"done": 2}
+
+
+def test_a_run_of_another_branch_on_the_same_commit_is_not_shown(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: a start on a helper branch, refused there, showed as failed on the pull request."""
+    now, writer = clock(), Writing()
+    _run(owner, 901, "completed", now, conclusion="failure")
+    owner.execute("UPDATE hub.gh_workflow_run SET head_branch = 'helper'")
+    assert _pass(hub_pool, now, writer) == {}
+    owner.execute("UPDATE hub.gh_workflow_run SET head_branch = (SELECT head FROM hub.core_pull LIMIT 1)")
+    assert _pass(hub_pool, now, writer) == {"done": 1}
 
 
 def test_a_check_run_github_changes_no_more_is_followed_by_a_new_one(

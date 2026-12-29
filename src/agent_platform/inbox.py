@@ -64,7 +64,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.modelaccess import newest_bars, org_quotas, parsed_time
+from agent_platform.modelaccess import newest_bars, org_quotas, parsed_time, provider_quotas
 from agent_platform.optimize import iso, parse_time
 from agent_runner.crypto.ids import is_uuid7
 
@@ -214,6 +214,7 @@ def quotas(account: Account) -> dict[str, Any]:
         "available": bool(bars),
         "quotas": bars,
         "unreadable_since": since if parsed_time(since) is not None else None,
+        "providers": provider_quotas(answer.get("providers")),
     }
 
 

@@ -18,6 +18,7 @@ While the switch is off the hub stores no record, the two new routes answer as u
   - Added: `review_record` `{refused: <reason>}` of a rejection by check H3f, with the code `params_invalid`.
   - The reasons of a rejection: `review_facts`, `findings_limit`, `harm_missing`, `finding`, `stale_head`, `not_reviewer`, `review_recorded`, `open_todos_limit`.
   - Changed (#2408): `finding` also refuses a to-do a finding names to open again that has no responsible task, belongs to another task or is not done.
+  - Added (2026-12-29): the reason `no_change_yet` of a rejection, for a head that changes no file against its base.
   - A repetition answers exactly what the registration answered.
 - Contract: `audit/operation.accepted.json`, `audit/operation.rejected.json`
   - Added: the optional detail `review_record`, what check H3f decided: `accepted`, `not_core` or `not_kept` on an accepted row, the reason of a rejection on a rejected row.

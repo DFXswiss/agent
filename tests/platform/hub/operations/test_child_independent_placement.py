@@ -15,7 +15,10 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.operations import placement
+from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.operations.support import FULL
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
@@ -214,29 +217,59 @@ def test_startable_tells_a_wait_from_a_child_no_device_could_ever_start() -> Non
 
 
 def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None:
-    """The only device with room does not run the child's own program: it is passed over, never named - None while
-    only the parent's device runs the program, which never takes such a child, and the registration takes the
-    reviewer's fallback (ADR-1882, amendment "the reviewer never starts on its parent's device"); a device that runs
-    the program and has room takes the child, also when the parent's device does not run it."""
+    """The only device with room does not run the child's own program: it is passed over, never named - while only the
+    parent's full device runs the program, the child waits for it once its runner takes a child placed later
+    (`subagent.beside`), else no device could ever start it and the registration takes the reviewer's fallback; a device
+    that runs the program and has room takes the child, also when the parent's device does not run it."""
     parent = device(STUDIO, studio(**FULL), 10)
     roomy = device(ULTRA, studio(), 60)
-    assert placed(STUDIO, parent, roomy, runs=(STUDIO,)) is None
+    never = placement.Waits("capacity_exhausted", routable=False)
+    assert placed(STUDIO, parent, roomy, runs=(STUDIO,)) == never
+    assert not placement.startable(never)
+    waits = placement.Waits("capacity_exhausted", routable=True)
+    assert placed(STUDIO, parent, roomy, runs=(STUDIO,), takes=(STUDIO,)) == waits
     assert placed(STUDIO, parent, roomy, runs=(STUDIO, ULTRA)) == UUID(ULTRA)
     assert placed(STUDIO, parent, roomy, runs=(ULTRA,)) == UUID(ULTRA)
+
+
+@pytest.mark.parametrize("anywhere", [True, False], ids=["one-order", "beside-parent"])
+def test_a_child_goes_only_to_a_device_that_opens_its_access(
+    placed: Any, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
+    """Review 2 of #3707: every device runs the child's program, but the one free subscription is of the operator's
+    pool, which only a platform device opens (`Combination.devices`). The order prefers another device, whose access
+    decision would refuse that record: the child goes to the one that opens it, and never to the parent's device
+    instead."""
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    parent = replace(device(STUDIO, studio(), 40), occupancy=3)
+    preferred = replace(device(MINI, studio(), 5), occupancy=0)
+    platform = replace(device(ULTRA, studio(), 90), occupancy=6)
+    everyone = (STUDIO, MINI, ULTRA)
+    scene: dict[str, Any] = {"runs": everyone}
+    assert placed(STUDIO, parent, preferred, platform, **scene) == UUID(MINI)
+    assert placed(STUDIO, parent, preferred, platform, opens=(ULTRA,), **scene) == UUID(ULTRA)
+    # none of the workgroup's devices opens it: no device could ever start the child
+    assert not placement.startable(placed(STUDIO, parent, preferred, opens=(ULTRA,), **scene))
+    if anywhere:
+        full = device(ULTRA, studio(**FULL), 90)
+        assert placed(STUDIO, parent, preferred, full, opens=(ULTRA,), **scene) == placement.Waits(
+            "capacity_exhausted", routable=True
+        )
 
 
 def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(placed: Any) -> None:
     """No device of the workgroup runs the child's own program: `device_for` answers None, as `_beside_parent` does,
     and the registration takes the reviewer's fallback (`register._review_fallback`); so does an older parent's
-    runner (no `capacity.move`) without the program, whatever another device runs, and one with the program, whose
-    own device never takes such a child (ADR-1882, amendment "the reviewer never starts on its parent's device")."""
+    runner (no `capacity.move`) without the program, whatever another device runs. One with the program keeps the
+    child on its own device, its only usable one, while it starts a child on the program the answer names
+    (`child.program`)."""
     parent = device(STUDIO, studio(), 10)
     other = device(ULTRA, studio(), 60)
     assert placed(STUDIO, parent, other, runs=()) is None
     assert placed(STUDIO, parent, other, runs=(ULTRA,), outdated=(STUDIO,)) is None
-    # an older parent's runner with the program and room: its own device is its only usable one, and it is refused
-    assert placed(STUDIO, parent, other, runs=(STUDIO,), outdated=(STUDIO,)) is None
-    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA), outdated=(STUDIO,)) is None
+    for runs in ((STUDIO,), (STUDIO, ULTRA)):
+        assert placed(STUDIO, parent, other, runs=runs, outdated=(STUDIO,)) == UUID(STUDIO)
+        assert placed(STUDIO, parent, other, runs=runs, outdated=(STUDIO,), unnames=(STUDIO,)) is None
 
 
 def test_the_order_never_names_the_parent() -> None:

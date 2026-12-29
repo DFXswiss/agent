@@ -93,8 +93,8 @@ def _wrap(keys: Keys, *devices: Any, org: str | None = None) -> None:
 def _holds_key(keys: Keys) -> None:
     """The organization's devices hold its credential key, as for its first-program subscriptions: the scene's device
     (`keys.device`, where the parent and the pinned main sessions run) and the other device (`keys.issuer`), where a
-    review child of the second program runs (ADR-1882, amendment "the reviewer never starts on its parent's device",
-    `test_review_child._main`)."""
+    review child of the second program runs while the parent's runner does not start one beside its parent
+    (`test_review_child._main`)."""
     _wrap(keys, keys.device, keys.issuer)
 
 
@@ -159,7 +159,7 @@ def test_the_organizations_subscription_serves_an_owner_with_an_own_record_only_
 def test_an_own_login_of_the_organizations_account_leaves_the_reviewer_to_the_organizations_record(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """HOT-39 in the reviewer's request, as in the walk (`accounts.own_duplicate`): a used-up own login of an account
+    """HOT-39 in the reviewer's request, as in the walk (`opening.yields_in`): a used-up own login of an account
     the organization holds is no own access, so it bars nothing without the consent and the reviewer runs on the
     organization's record; of another account it falls back with `quota`."""
     _accepted(monkeypatch, accepted=True)
@@ -969,8 +969,8 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`register._review_decision` (check H4b) hands `review_child.decide` the task's organization, whose subscription
-    of the family serves the reviewer as well; another type than `subagent.request` asks nothing, and a call outside a
-    registration (no kept decisions) decides every time."""
+    of the family serves the reviewer as well, and its workgroup, whose devices decide where; another type than
+    `subagent.request` asks nothing, and a call outside a registration (no kept decisions) decides every time."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     from agent_hub.agents import review_child  # noqa: PLC0415
@@ -979,10 +979,11 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
     asked: list[Any] = []
 
     def decide(_connection: Any, **kwargs: Any) -> None:
-        asked.append(kwargs["org"])
+        asked.append((kwargs["org"], kwargs["wg"]))
 
     monkeypatch.setattr(review_child, "decide", decide)
-    task = SimpleNamespace(id=new_id(), owner_id=new_id(), org_id=UUID(_desk(keys).org))
+    desk = _desk(keys)
+    task = SimpleNamespace(id=new_id(), owner_id=new_id(), org_id=UUID(desk.org), wg_id=UUID(desk.wg))
     request = SimpleNamespace(type="subagent.request", operation_id=new_id(), child_profile="review", child_model=ASTRA)
     features = keys.hub.config.features
     with keys.hub.pool.connection() as connection:
@@ -991,7 +992,7 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
         assert asked == []
         for _ in range(2):
             assert register._review_decision(connection, request, task, None, features) is None  # type: ignore[arg-type]
-    assert asked == [task.org_id, task.org_id]
+    assert asked == [(task.org_id, task.wg_id)] * 2
 
 
 def test_the_organizations_subscription_serves_a_task_that_read_production_logs(

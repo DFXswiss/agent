@@ -1,0 +1,5 @@
+0ad5f2ae,2026-12-28T20:41:22.796Z,6.5,,DELETE /v1/me/credentials/{kind}
+0ad5f2ae,2026-12-28T20:41:43.723Z,12.4,,DELETE /v1/subscriptions/{id}
+0ad5f2ae,2026-12-28T20:42:54.549Z,9.0,,PUT /v1/device/credentials/{owner}/{kind}
+0ad5f2ae,2026-12-28T20:40:46.954Z,21.6,,PUT /v1/me/credentials/{kind}
+0ad5f2ae,2026-12-28T20:41:33.876Z,15.9,,PUT /v1/subscriptions/{id}

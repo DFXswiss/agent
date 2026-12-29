@@ -6,6 +6,7 @@ Amended on 2026-12-25 by two decisions of the owner: the platform's runner devic
 Amended on 2026-12-26: a person approves with a passkey they already sign in with; creating an approval key is possible and never needed (sections 2, 4 and D-3).
 Amended on 2026-12-28: a release pull request no task touched is released the same way (section 15).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person gives a release as GitHub lets them, also with open conditions, without a release grant or after a merge on GitHub (section 16, which amends sections 1, 4, 5, 7, 8 and 12).
+Amended on 2026-12-28 by the owner's order that the passkey alone releases, without a GitHub account of the person: the platform's GitHub App gives the review and merges in the person's name (section 7, "The App gives the review", which also amends sections 5, 9, 12 and 16).
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28; the level of the target is open for the owner's confirmation): the release grant names person, repository and base without the workgroup.
 The deploy target belongs to the repository at the level of the organization, so a member of a workgroup can no longer add a target of their own.
 The approval and its keys stay as they are.
@@ -149,6 +150,52 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - While the review or another protection is missing, the page says so, and nothing is written.
 - The platform never bypasses a ruleset, never submits a review of its own, never uses the account of an operator or of an App for a review and never changes a live rule or the number of required approvals.
 
+**Amendment of 2026-12-28, the owner's order: the App gives the review.**
+
+> Once more: I want to order a rollout with my passkey.
+> With my passkey, not with my GitHub.
+> I want it to work fully automatically with a button.
+
+- **What happened.**
+  On 2026-12-28 at 16:34 UTC the owner approved a release with the passkey and the exception for one open check, and the merge ended after three seconds as `act_not_connected`.
+  The record the platform keeps for the owner holds the operator's account, and that account is never used for a person's act or review, so both ways the release had asked for an account the owner had not connected.
+- **The rule.**
+  A verified passkey approval of the release text by a person who may approve releases (sections 4 and 12) is by itself enough to merge the release pull request and to start the rollout.
+  The person needs no GitHub account, and the page asks for none.
+- **Who writes.**
+  The platform's GitHub App `dfx-agent` writes both parts in the name of the person who approved: the approving review the ruleset of `main` requires, and the merge.
+  The review stays the device request `github.release_review` of the points below, with every check they name; only the account that writes it changes.
+  The merge stays the hub's one merge executor (section 5), which has always written with this App.
+- **How the App's record opens.**
+  The central executor opens the App record with the slug `dfx-agent` of an organization the person is an active member of, by the verified membership log, only for a request the person's own identity signed and only after it verified the passkey signature itself.
+  It opens the company records of these organizations one after another until it finds that App, and uses no other one.
+  For the write GitHub only makes a token for the installation the record names; nothing is read there ([E-93](../KONZEPT.md#e-93)), so a record without an installation for the repository's owner ends as `review_not_connected`.
+  It never opens a personal record for a release review, neither the person's nor the operator's.
+- **What replaces what.**
+  This order replaces the decision above and below that the platform submits no review with an App: "never submits a review of its own, never uses the account of an operator or of an App for a review", "an App's record and the operator's account are never used" and "through the person's own connected GitHub account".
+  What stays: no ruleset is bypassed or changed, the App stands on no bypass list, the operator's account writes no review, and no session, agent or automatic path can order one.
+  An App review without a person's passkey over exactly this release does not exist, because the executor writes only after that proof.
+- **Whether GitHub counts it.**
+  The ruleset asks for one approving review and says nothing about who gives it.
+  GitHub's documentation counts reviews "from people with write or admin permissions" and is silent on Apps; public reports agree that an App's approval counts when its installation holds `contents: write`, which this App needs for its merges ([ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 2).
+  The release automation opens the pull request as `github-actions[bot]`, so the App does not approve a pull request of its own, which GitHub would refuse.
+  The proof on this repository is the first release given this way: the hub merges only when GitHub itself no longer answers `blocked`.
+  When GitHub did not count it, the merge ends `github_blocked` or `not_mergeable` with nothing written, and the way left is a bypass entry for the App in the ruleset of `main` (21100936), rule "Require a pull request before merging", actor type "Integration", which only the owner may decide.
+- **What the hub counts.**
+  For the platform's own release pull request alone, never for one of a fork, the facts count the review of exactly this App as one of an account that may write; every other App's review counts nothing, there and everywhere else.
+- **What the audit log keeps.**
+  `pr.release_approval` names with `approved` and `ordered` the person and the fingerprint of the key, with `ordered` also who writes at GitHub (`written_by`: `app`, or `person` for the act of section 16), and with the new event `reviewed`, whose actor is the person, that the approving review stands at GitHub for that person's approval.
+  `reviewed` names no writer: the hub cannot tell whether this request wrote the review or one the App gave before stands for it.
+- **What the trust boundary is now.**
+  The hub already held the App's right to write for its merges, so it gains none.
+  A dishonest hub still cannot make the executor write a review, because the executor checks the person's signature and the passkey over the text itself.
+- **The page.**
+  Where only open checks hold the release and the person may except them, one enabled button names how many are open (section 12); the locked button stands only where no exception of the person lifts the lock.
+  After the approval the section reads the merge and the rollout again by itself; nothing is left to press.
+  The person's own act (section 16) is offered only to a person who connected a GitHub account of their own, and only where the approval with an exception is not possible.
+
+The points below hold as amended here: where they say "the person's own account" or "their connected account" for the review, it is the App's.
+
 **Amendment of 2026-12-24, the owner's decision:** the approval GitHub requires for `main` is part of the one release button.
 The act of the person who approves the release with their passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
 The decision covers the approval as part of the button, in that person's own name through their connected account, only after their verified passkey approval and only for that commit.
@@ -164,13 +211,13 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
 - The hub judges that question from its own database alone, which the background job of section 9 fills (rule E-93, point 3).
   It lets a write happen only while the request is the release's present one, the text has not expired, the pull request is open from `staging` into `main` at exactly the text's head, `main` still is the text's base and none of it moved since the approval.
   Facts that are missing or older than 180 seconds let nothing happen: the central executor asks again every 10 seconds for at most 10 minutes and then ends with `review_facts_missing`.
-  The hub names the accounts whose approval of that head it keeps, never which one is the person's; the central executor compares them with the account of the person's record.
+  The hub names the accounts whose approval of that head it keeps; the central executor compares them with the App's own account.
 - Every answer of the hub names the release it judged: `release`, the ID of the release request whose passkey approval it verified, which is the SHA-256 of that request's text.
   The central executor writes only when it equals the SHA-256 of the text in the sealed body, compared on every answer before a write; another, a missing or a malformed value ends the request `review_invalid`, and nothing is written.
   The hub cannot open the body, so without this a body with another signed text would get a review of its own pull request or commit under the answer for the approved release.
   The pull request and the commit of the write are read from that one text, so the hash binds them.
   It need not bind the approval key of the body as well: the hub counted an approval of exactly this text by an allowlisted key before it released the request, the text alone decides what is written, and the person's signed request decides in whose name; another key in the body that signed the same text changes neither.
-- Only then it submits one review `APPROVE` with that head as its commit, through the person's own connected GitHub account; an App's record and the operator's account are never used.
+- Only then it submits one review `APPROVE` with that head as its commit, since 2026-12-28 through the App `dfx-agent` (until then through the person's own connected GitHub account); the operator's account is never used.
   That write is the only request the central executor sends to GitHub for the approval: it reads nothing before it, after it or between two tries, and `commit_id` pins the commit whatever moves meanwhile.
   An approval of the account that the hub keeps for this head already is the result; no other review is changed or dismissed.
 - The hub records the time of every write it lets happen before it answers (`hub.release_review.written_at`), one request after the other for the same commit.
@@ -201,7 +248,7 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture, and only what the page offers at that moment passes; a key that approved it already may do so, and its stored approval still counts once.
   The new gesture is kept in the append-only `hub.release_approval_again`, which nothing counts, so the same call after a lost reply gets the stored state and not `key_used`.
   That approval orders a new merge request and a new review; every other end of the merge request, such as a refusal of the write by GitHub, stays final, and sections 4 and 5 hold otherwise.
-- While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page asks the person in one sentence to approve at GitHub; the merge waits for that approval as above.
+- While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page says so in one sentence; the merge waits as above for a review that may come from any account, ends without merging when none comes, and the person approves again on the page.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
 **Amendment of 2026-12-28 (ADR-3726):** the platform still bypasses no ruleset with its App and changes no live rule.
@@ -393,11 +440,11 @@ A person may release with checks that did not pass where a GitHub admin could me
   - `clean` and `unstable` hold nothing: `unstable` says that a check GitHub does not require did not pass, and the checks are judged as above.
   - A conflict is `not_mergeable`; no computed answer or a word the hub does not know is `github_unclear`; a head GitHub wants brought up to date with `main` is `github_behind`.
   - `blocked` is never called a conflict: the hub names a missing approving review (`review_missing`) or a check GitHub requires (`github_requires_checks`), and where it can prove neither `github_blocked`.
-  - `review_missing` counts the approving reviews of exactly the head by people who may write the repository against the number the rulesets of `main` ask for.
+  - `review_missing` counts the approving reviews of exactly the head by people who may write the repository, and by the App of section 7, against the number the rulesets of `main` ask for.
     The one source of it is the fact `review_hold` of section 7, also while GitHub has not taken a new approval into account.
     The App cannot read the number a classic branch protection asks for, so a missing review of that kind is `github_blocked`.
   - `review_missing` locks neither the page nor the approval: the approval gives the review itself, and the merge waits for it.
-    An approval without a sealed review is taken as section 7 says, and the merge waits for a review given by hand.
+    An approval without a sealed review is taken as section 7 says.
   - No exception lifts any of these reasons; every other one locks the approval.
 - Which checks GitHub itself requires on `main` is a fact the hub reads in the background, no assumption: the job `release.overview` reads all rules of the rulesets for the branch and the classic branch protection every pass and keeps the names with the time of the read (`hub.release_overview`).
   - A check that did not pass and that GitHub requires takes no exception (`github_requires_checks`, with its name); GitHub takes a skipped one as passed, and so does the hub.
@@ -632,6 +679,7 @@ an approval of the held run by the platform, because it would approve a run in a
 ### 16. A release as the person may give it on GitHub
 
 Amendment of 2026-12-28 with [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)).
+Since the owner's order of the same day (section 7, "The App gives the review") it is never needed for a release: it stays for a person who connected a GitHub account of their own, where the approval with an exception is closed to them.
 It amends section 1 (which merge is ordered), section 4 (who approves), section 5 (who writes the merge), section 7 (GitHub's rules), section 8 (when the approval comes) and section 12 (what locks the approval).
 There is no feature switch.
 
@@ -686,7 +734,7 @@ Every act is audited as `pr.person_act`, beside the row `pr.release_approval` of
 
 ## Consequences
 
-- A person who holds a release grant releases production of DFXswiss/agent with one confirmation on the release pull request; that approval also gives the person's GitHub review.
+- A person who holds a release grant releases production of DFXswiss/agent with one confirmation on the release pull request; with that approval the platform's App also gives the review GitHub asks for, in the person's name; no GitHub account of the person is needed.
 - A release grant alone, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - Since 2026-12-28 a person whom GitHub lets merge into `main` releases with any open condition they name, and rolls out a release that was merged on GitHub (section 16).
 - A merge that does not produce exactly the approved parents and tree never deploys.
@@ -697,13 +745,14 @@ Every act is audited as `pr.person_act`, beside the row `pr.release_approval` of
 ## Alternatives considered
 
 - **A post-merge deploy approval (ADR-849 as built for the other repositories):** the owner wants the approval before the merge and no step after it.
-- **The hub's own GitHub review on the release pull request:** a review that no person gave, which the owner excludes.
-  The review of section 7 (amendment of 2026-12-24) is not that: the person gives it with their verified passkey approval, through their own account, for exactly that commit, and it replaces no check.
+- **A GitHub review the platform gives by itself on the release pull request:** a review that no person gave, which the owner excludes.
+  The review of section 7 is not that: a person orders it with their verified passkey approval, for exactly that commit, and it replaces no check; since 2026-12-28 the App writes it in that person's name.
+- **The person's own GitHub account for the review and the merge, connected once:** the state of 2026-12-24 to 2026-12-28; the owner orders a release with the passkey and with no GitHub account.
 - **A second step at GitHub for the person:** the state before 2026-12-24; the owner wants one button.
 - **Sending the person's GitHub token to the hub:** the hub never holds it; the central executor writes the review.
 - **The central executor reads the pull request, `main` and the reviews at GitHub right before the write:** rule E-93 allows no such read, and the review pins its commit; the hub judges from its synchronized facts instead.
-- **A runner device writes the review while no central executor is online:** it would open the person's credential on a device that is only hardware (E-62); the person approves at GitHub instead.
-- **A ruleset bypass for the App:** excluded by the owner.
+- **A runner device writes the review while no central executor is online:** it would open the App's credential on a device that is only hardware (E-62); the person approves again once one is online.
+- **A ruleset bypass for the App:** excluded by the owner, and not needed while GitHub counts the App's review (section 7).
   A person's own bypass is no bypass for the App: since 2026-12-28 the person's own account writes such a merge (section 16).
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.
 

@@ -6,8 +6,8 @@ whose answers name a link's person, a change of its person and a new link of a p
 
 Every single read of a round must stay within the bound (the bound is per request, ADR-1191 section 2); a round slowed
 by the other workers of the parallel CI run is measured again, at most three rounds, the bound unchanged. Measured with
-the feature on and off, so the figures before and after the feature come from the same test. Marked `timing`: CI runs
-it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+the feature on and off, so the figures before and after the feature come from the same test. Marked `timing`: it runs
+only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

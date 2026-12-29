@@ -58,6 +58,7 @@ import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
 import { Card } from '../../calm/Card';
+import { ListFailed } from '../../calm/ReadState';
 import type { Column } from '../../calm/ResponsiveTable';
 import { SHORT_ID, ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
@@ -908,14 +909,18 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
         </div>
       </Card>
     ),
+    /** The page that could not be read, the first or a further one, with "Try again" for that page. */
     failure: view.status === 'error' && (
-      <p className="text-sm text-red-800" role="alert" data-testid="audit.error">
-        {t('audit.failed', { code: view.code! })}
-      </p>
+      <ListFailed
+        code={view.code}
+        reload={() => void loadAudit(app.tasks, org, filters, view.next !== null, limit)}
+        testId="audit.error"
+        failed="audit.failed"
+      />
     ),
-    /** What stands in place of the rows while there is none; nothing where a page without a row names a next one
-     *  (03-api.md, `GET /v1/orgs/{org}/audit`): the list is not empty then. */
-    none: (loading || view.next === null) && (
+    /** What stands in place of the rows while there is none; nothing after a failed read, and where a page without a
+     *  row names a next one (03-api.md, `GET /v1/orgs/{org}/audit`): the list is not empty then. */
+    none: (loading || (view.next === null && view.status !== 'error')) && (
       <p className="text-sm text-gray-600" {...(loading && { role: 'status' })} data-testid={none}>
         {t(none)}
       </p>

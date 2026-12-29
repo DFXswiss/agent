@@ -403,7 +403,8 @@ const unknownParameter = (error: unknown): boolean =>
 
 /** The hub's answer of a period, of one `subscription` alone with the sessions of its people; a chosen span is ordered
  *  (module comment) until `live` is false. An older hub refuses a parameter it does not know and is asked once more
- *  without it: one before SUB-USAGE-ORDER without the order, one before SUB-USAGE-SESSIONS, which lists the sessions of
+ *  without it: one before SUB-USAGE-ORDER without the order, one that counts no sessions without that number, one
+ *  before SUB-USAGE-SESSIONS, which lists the sessions of
  *  every subscription, without `subscription`; the page finds its subscription in the full answer. With `people` the
  *  answer holds the first people alone; there is no second question without it: the client comes with its hub. */
 export async function loadUsage(
@@ -419,6 +420,9 @@ export async function loadUsage(
   const asks: (() => Promise<unknown>)[] = [
     ...(period === 'range' ? [() => ordered(context, target, live, 'new')] : []),
     () => context.client.request('GET', target),
+    ...(subscription === undefined || sessions === undefined
+      ? []
+      : [() => context.client.request('GET', usageTarget(period, span, subscription))]),
     ...(subscription === undefined ? [] : [() => context.client.request('GET', usageTarget(period, span))]),
   ];
   for (let turn = 0; ; turn += 1) {

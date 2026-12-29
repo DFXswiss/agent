@@ -73,17 +73,17 @@ def held(target: Slow, out: Background) -> None:
     assert target.entered.wait(5)
 
 
-@pytest.mark.timing
 def test_a_slow_log_never_holds_the_writer() -> None:
-    """2026-12-03 (`runner.loop stalled at=logstamp.py:48`): a write returns at once while the stream waits."""
+    """2026-12-03 (`runner.loop stalled at=logstamp.py:48`): a write and a flush return while the stream waits. The
+    stream still stands in its first write when all of them have returned, and every line waits in the queue: none was
+    written by its caller, and no flush waited for the thread."""
     target = Slow()
     out = Background(target)
     held(target, out)
-    started = time.monotonic()
     for n in range(50):
         out.write(f"line {n}\n")
         out.flush()
-    assert time.monotonic() - started < 1  # nothing waited for the stream
+    assert (target.writes, target.getvalue(), out.pending.qsize()) == (1, "", 50)  # nothing waited for the stream
     target.gate.set()
     out.close()
 

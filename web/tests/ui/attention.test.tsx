@@ -867,18 +867,22 @@ describe('situation view', () => {
         item(w, 'first', missing, pinned('claude-code', 'claude', 'api_key')),
         item(w, 'second', missing, pinned('codex-app-server', 'openai', 'api_key')),
         item(w, 'login', missing, pinned('codex-app-server', 'openai', 'subscription')),
+        item(w, 'served', missing, { serving_org_id: 'org' }),
       ],
     }));
     const settings = { model_access: access };
     act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
     mount(t, `/o/${t.org}?show=stuck`);
-    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(6));
     const named = (task: string) => within(opened(task)).getByTestId('attention.model').textContent;
     // without a pin the owner's preference; somebody else's task says nothing of it, and a pin goes before it
     expect(named('own')).toBe(link);
     expect(named('other')).toBe('Connect a subscription');
     for (const task of ['first', 'second']) expect(named(task)).toBe('Connect an API key');
     expect(named('login')).toBe('Connect a subscription');
+    // the organization that serves a hosted orchestrator goes before both, and its link opens the subscriptions
+    expect(named('served')).toBe('Show the subscriptions');
+    expect(within(entry('served')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions');
   });
 
   it('names a failed computer and offers nothing, also for a task with a chosen computer (KOR-58, E-78)', async () => {

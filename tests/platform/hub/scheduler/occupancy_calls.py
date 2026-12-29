@@ -2,7 +2,7 @@
 count the occupancy (`occupancy.counts`, ADR-1452) and had no timing scene of their own for that path, each measured at
 a volume like production's with the switch `central_images` off and on (`tests/platform/hub/images/occupancy_switch.py`:
 on, one live image build per device and 200,000 ended ones, and one `occupancy.IMAGE_BUILDS` per call of
-`occupancy.counts`). One file per call, so each stays within a part of the job `timing`:
+`occupancy.counts`). One file per call, so each fits a run of its own:
 
 - `tests/platform/hub/scheduler/test_occupancy_task_placement_timing.py`: `PUT /v1/tasks/{task}/placement`, the task's
   main session waits for a device, so the rescheduling the call starts places it (`agent_hub.scheduler.reschedule`,
@@ -99,14 +99,17 @@ task the scene measures (`measured`): those keep exactly the main session their 
 their sessions (the next attempts, the taken-back starts, the placed sessions) count what the measured calls did."""
 
 
-def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, str]]:
+def candidates(
+    desk: Desk, owner: psycopg.Connection[Any], program: dict[str, Any] | None = None
+) -> list[tuple[str, str]]:
     """The scheduler's candidate population of `test_runner_version_timing._estate` (module docstring) over whatever the
     scene already holds: both devices of the scene online, a template task whose main session the scheduler placed and
     whose transitions the device it was really given reports (a scene whose first device already runs sessions gets it
     placed on the other one), the `TRIES` tasks the scene measures (started while only the scene's two devices are
     there, so their creation is no call of the volume), then the bulk copies of `_estate` through the test's own
     connection `owner`, never the hub's timed pool, whose copied sessions never land on a measured task
-    (`_COPIED_SESSIONS`); the measured tasks and their main sessions."""
+    (`_COPIED_SESSIONS`); the measured tasks and their main sessions. `program`: the combination the measured tasks
+    name, None: the hub chooses it."""
     scene = desk.scene
     desk.online(scene.device)
     desk.online(scene.other_device)
@@ -115,7 +118,7 @@ def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, st
     assert given in (scene.device.id, scene.other_device.id), f"the template session was placed on {given}"
     device = next(actor for actor in (scene.device, scene.other_device) if actor.id == given)
     desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
-    measured_tasks = [desk.started() for _ in range(TRIES)]
+    measured_tasks = [desk.started(program=program) for _ in range(TRIES)]
     values: dict[str, Any] = {
         "device": scene.device.id,
         "task": task,

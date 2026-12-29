@@ -5,8 +5,8 @@
   device hands its own over while the hub names the function `revocation` (`central.minted`, ADR-538 step P4).
 - `central_channel` (order 73): a central executor reports the address of its archive channel, its setting
   `ARCHIVE_URL`, to a hub of `central.api` 3 (`central.channel`, ADR-538 section 4b point 3).
-- `central_builds` (order 74): a central executor with the setting `CENTRAL_BUILDS` and its archive channel carries out
-  the steps of the image builds the hub orders in `central.builds` (`central.buildrun`, ADR-538 section 4c).
+- `central_builds` (order 74): a central executor whose archive channel is set up carries out the steps of the image
+  builds the hub orders in `central.builds` (`central.buildrun`, ADR-538 section 4c).
 - `central_images` (order 74, after `central_builds`): a central executor takes the images of the VMs the build devices
   upload for the stores the hub names in `vm_images`, reports them `stored` or `refused` and serves them under their
   SHA-256 (`central.imagerun`, ADR-2020 D-2020-8, ML-05 part 2 step 2); nothing while the desired state names no

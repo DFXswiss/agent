@@ -21,14 +21,17 @@ record has its address when it is first listed:
   the provider's profile endpoint, where it has one, with its own token (`account.read_address`). The address the hub
   already holds for the owner under an older epoch is opened with that epoch's key and sealed again (`_stored`): a
   rotated key never makes a record nameless, whatever became of its login. When nothing names one, nothing is written
-  and the record is logged by its ID (`address_unknown id=…`), once per version, since the same login gets the same
+  and the record is logged by its ID (`address_unknown id=…`), once per login, since the same login gets the same
   answer: its owner logs it in again. While the hub holds no address of such a record, the readings report it with the
   need `address_unknown` (`need.unnamed`, `need.with_address`). An address the record names is stored
   whatever became of its login;
-- **before the reading**: the versions this round judged are kept (`need.judged`), and a version it has not judged is
-  read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new version of a
-  record nobody named before, that version stays unjudged and is asked about with the next round; every other record is
-  read.
+- **before the reading**: the logins this round judged are kept (`need.judged`), and one of either program it has not
+  judged is read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new
+  login of a record nobody named before, that login stays unjudged and is asked about with the next round; every other
+  record is read;
+- **of one login**: everything kept here names the version and the signature of the record it was judged of
+  (`subscriptions.State`). A record removed and stored again under its ID begins at version 1 again; it is another
+  login, asked about at once, and nothing said of the one before it holds for it.
 
 The address, the token and the keys are never logged; a failure of one owner or record never stops the others or the
 readings.
@@ -42,7 +45,7 @@ from typing import Any
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.addresses import MAX_WRITE, TARGET
-from agent_runner.credentials.subscriptions import Subscription
+from agent_runner.credentials.subscriptions import State, Subscription
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.subaddress import (
     is_address,
@@ -55,8 +58,7 @@ from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, outcome
 from agent_runner.quota.account import read_address
-from agent_runner.quota.reader import ClientFactory, default_client
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.reader import POLL_S, ClientFactory, default_client
 from agent_runner.reconcile import wire
 from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import BY_KIND
@@ -68,7 +70,8 @@ ATTRIBUTE = "quota_address_writer"
 
 @dataclass
 class OwnerView:
-    versions: dict[str, int] = field(default_factory=dict)
+    logins: dict[str, State] = field(default_factory=dict)
+    """Record ID -> the login the hub was asked about; empty: it is asked with the next round."""
     next_at: float = 0.0
 
 
@@ -78,10 +81,10 @@ class AddressWriter:
     usage_url: str = ""
     client: ClientFactory = default_client
     owners: dict[str, OwnerView] = field(default_factory=dict)
-    absent: dict[str, int] = field(default_factory=dict)
-    """Record ID -> the version whose provider named no address: another login is asked about anew."""
-    unread: dict[str, int] = field(default_factory=dict)
-    """Record ID -> the version whose provider gave no answer."""
+    absent: dict[str, State] = field(default_factory=dict)
+    """Record ID -> the login whose provider named no address: another one is asked about anew."""
+    unread: dict[str, State] = field(default_factory=dict)
+    """Record ID -> the login whose provider gave no answer."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -102,50 +105,47 @@ class AddressWriter:
                 self.line(f"addresses_failed owner={owner} error={type(exc).__name__}")
 
     async def _held(self, owner: str) -> dict[str, Subscription]:
-        """Every subscription record of the owner this device caches, by ID."""
+        """Every subscription record of the owner this device caches, by ID, each as the login the pollers measure
+        (`subscriptions.one_copy_each`): any other one would leave that login waiting for its judgment
+        (`need.waits`)."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
-                found |= {item.id: item for item in await subscriptions.cached_of(conn, owner, kind)}
-                primary = await cache.cached(conn, owner, kind)
-                if primary is not None:
-                    version, record = primary
-                    record_id = str(record["header"]["id"])
-                    if record_id not in found or found[record_id].version < version:
-                        found[record_id] = Subscription(record_id, owner, True, int(version), record)
+                copies = await subscriptions.cached_of(conn, owner, kind)
+                found |= subscriptions.one_copy_each(owner, await cache.cached(conn, owner, kind), copies)
         return found
 
     async def _owner(self, owner: str, now: float) -> None:
         held = await self._held(owner)
-        versions = {record_id: item.version for record_id, item in held.items()}
+        logins = {record_id: item.state for record_id, item in held.items()}
         view = self.owners.setdefault(owner, OwnerView())
-        if versions and view.versions == versions and now < view.next_at:
+        if logins and view.logins == logins and now < view.next_at:
             return
         before, judged = need.unnamed(self.context).get(owner, {}), need.judged(self.context)
-        # until this round has its answer: a new version of a record nobody named waits, every other one is read
-        judged[owner] = {name: version for name, version in versions.items() if before.get(name, version) == version}
+        # until this round has its answer: a new login of a record nobody named waits, every other one is read
+        judged[owner] = {name: state for name, state in logins.items() if before.get(name, state) == state}
         sync = runtime(self.context)
-        if not versions or sync is None:
+        if not logins or sync is None:
             return
-        view.versions, view.next_at = versions, now + POLL_S
+        view.logins, view.next_at = logins, now + POLL_S
         try:
             answer = await sync.client.request("GET", f"{TARGET}?owner_id={owner}")
             listed = wire.array(answer.get("addresses"), "addresses")
         except (HubRefusal, HubTransportError, wire.ResponseInvalid):
-            view.versions = {}  # asked again with the next round
+            view.logins = {}  # asked again with the next round
             raise
         unnamed = await self._listed(sync, listed, held)
-        kept = {name: before[name] for name in before if self.unread.get(name) == versions.get(name, 0)}
+        kept = {name: before[name] for name in before if name in logins and self.unread.get(name) == logins[name]}
         need.unnamed(self.context)[owner] = {**kept, **unnamed}
-        judged[owner] = {name: version for name, version in versions.items() if kept.get(name, version) == version}
-        if len(judged[owner]) < len(versions):
-            view.versions = {}  # a version that still waits for its reading is asked about with the next round
+        judged[owner] = {name: state for name, state in logins.items() if kept.get(name, state) == state}
+        if len(judged[owner]) < len(logins):
+            view.logins = {}  # a login that still waits for its reading is asked about with the next round
 
-    async def _listed(self, sync: Any, listed: list[Any], held: dict[str, Subscription]) -> dict[str, int]:
-        """Write what the hub's list names due; the marked records nobody names, with their versions."""
+    async def _listed(self, sync: Any, listed: list[Any], held: dict[str, Subscription]) -> dict[str, State]:
+        """Write what the hub's list names due; the marked records nobody names, with their logins."""
         for record_id in held:
             self.unread.pop(record_id, None)  # only an answer missing in this round counts
-        unnamed: dict[str, int] = {}
+        unnamed: dict[str, State] = {}
         for entry in listed:
             data = wire.obj(entry, "addresses")
             record_id = wire.uuid_text(data.get("id"), "addresses")
@@ -159,10 +159,10 @@ class AddressWriter:
                 if email is not None:
                     await self._write(sync, item, due, email, own=own)
             except (HubRefusal, HubTransportError, cache.CredentialUnavailable) as exc:
-                self.owners[item.owner].versions = {}  # asked again with the next round
+                self.owners[item.owner].logins = {}  # asked again with the next round
                 self.line(f"address_failed id={record_id} error={type(exc).__name__}")
-            if own and kept is None and self.absent.get(item.id) == item.version:
-                unnamed[item.id] = item.version
+            if own and kept is None and self.absent.get(item.id) == item.state:
+                unnamed[item.id] = item.state
         return unnamed
 
     async def _stored(self, item: Subscription, kept: object) -> str | None:
@@ -183,7 +183,7 @@ class AddressWriter:
 
     async def _address(self, item: Subscription, kept: object) -> str | None:
         """The record's address (`kept`: the one the hub holds, `_stored`); None while the provider gives no answer, and
-        for a record that names none (logged once per version, module docstring)."""
+        for a record that names none (logged once per login, module docstring)."""
         async with subscriptions.opened(self.context, item) as body:
             token, email = body.get("token"), body.get("email")
         source = source_of(item.kind)
@@ -193,17 +193,17 @@ class AddressWriter:
         stored = await self._stored(item, kept)
         if stored is not None:
             return stored
-        if self.absent.get(item.id) == item.version:
+        if self.absent.get(item.id) == item.state:
             return None
         known, found = True, None
         if source.profile and isinstance(token, str) and token:
             known, found = await read_address(self.client, self.usage_url, token)
         if not known:
-            self.unread[item.id] = item.version
+            self.unread[item.id] = item.state
         if found is not None:
             self.absent.pop(item.id, None)
         elif known:
-            self.absent[item.id] = item.version
+            self.absent[item.id] = item.state
             self.line(f"address_unknown id={item.id}")
         return found
 

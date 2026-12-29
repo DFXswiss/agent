@@ -34,6 +34,7 @@ async def fetch_state(run: Run) -> None:
     wire.desired_orgs(answer)
     last = wire.last_origin_seq(answer)
     run.desired = answer
+    run.sync.take(answer)  # whether the hub takes a null model and version of a session transition
     pull_page.publish(answer)  # PR-2279: the hub's switch of the page line, as the text rules take it
     review_once.take(answer)  # ADR-2294: the hub's switch `finding_classes`, as the guard's code of the gates takes it
     review_records.publish(answer)  # pull request records: whether the places read the reviews from the hub

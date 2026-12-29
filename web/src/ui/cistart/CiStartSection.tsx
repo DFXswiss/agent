@@ -121,7 +121,7 @@ export function CiStartSection({
       (value) => setTarget({ kind: 'ready', value }),
       (caught: unknown) => setTarget({ kind: 'failed', code: requestErrorCode(caught) }),
     );
-    void listStarts(app.tasks, wg, repo, number).then(
+    void listStarts(app.tasks, wg, repo, number, SHOWN_HERE).then(
       (value) => setStarts({ kind: 'ready', value }),
       (caught: unknown) => setStarts({ kind: 'failed', code: requestErrorCode(caught) }),
     );

@@ -5,12 +5,14 @@ GitHub lists no check run of a `workflow_dispatch` run in a pull request's check
 workflow and every heavy suite reports the end of a dispatched run as a commit status: the step `final` posts the job's
 result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is cancelled, and the step
 `not_run` of the job `cancelled` after the aggregator posts the same `error` when the aggregator ended `skipped` or
-`cancelled` (ADR-2111, amendment of 2026-12-23). No step posts `pending`, which GitHub draws as waiting: that a run goes
-shows the check run the hub makes for it (ADR-3794). Each step is pinned whole here; only its context, its `RESULT`, the
-input `head` of a light workflow, the input `commit` of a heavy suite, a `working-directory` (in a job whose default
-directory does not exist before the checkout), the condition of the step `not_run` (`not_run_condition`) and that of the
-steps of platform-runner.yml (`suite_condition`) differ. The status steps of the light jobs run `LIGHT_RUN` instead of
-`STATUS_RUN`, so their description says what happened (#2526); the heavy suites keep `STATUS_RUN`.
+`cancelled` (ADR-2111, amendment of 2026-12-23). No step posts `pending` on a commit without a result, since GitHub
+draws it as waiting: that a run goes shows the check run the hub makes for it (ADR-3794). Only where an earlier result
+stands the step `REPLACE_STEP` replaces it by `pending`, so a run that goes is never red by the run before it. Each step
+is pinned whole here; only its context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a
+heavy suite, a `working-directory` (in a job whose default directory does not exist before the checkout), the condition
+of the step `not_run` (`not_run_condition`) and that of the steps of platform-runner.yml (`suite_condition`) differ. The
+status steps of the light jobs run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what happened (#2526);
+the heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -44,6 +46,37 @@ STATUS_RUN = "\n".join(
 """The one script of every status step, the same text in every file: the state and description from the job's result
 (fixed words), the head input of a light workflow when it is a full lower-case SHA (else the run's commit), the run's
 link, three tries two seconds apart; a result that is not posted fails the step."""
+
+REPLACE_RUN = r"""# ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+# the commit while this run goes; where none stands nothing is posted, and a read or a post that
+# fails never stops the run
+sha="$COMMIT"
+if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+api="repos/$GITHUB_REPOSITORY"
+standing=""
+for try in 1 2 3; do
+  if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+    --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+  standing=""
+  if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+  if [ "$try" -lt 3 ]; then sleep 2; fi
+done
+while IFS= read -r context; do
+  if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+  for try in 1 2 3; do
+    if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+      -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+      echo "the earlier result of ${context} no longer counts"
+      break
+    fi
+    if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+    if [ "$try" -lt 3 ]; then sleep 2; fi
+  done
+done <<< "$CONTEXTS"
+"""
+"""The one script of the step that takes an earlier result off the commit while a run repeats it (ADR-3794 point 6):
+for each line of `CONTEXTS` whose newest status is no `pending` it posts `pending`, and nothing for any other."""
 
 LIGHT_RUN = r"""# ADR-2111: values come through env or a read of the run; a failed read only shortens the text
 sha="$COMMIT"
@@ -129,7 +162,11 @@ LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "s
 platform-pr-check that posts no status has `PART_PERMISSIONS`."""
 
 PART_PERMISSIONS = {"contents": "read"}
-"""The job permissions of the part `web` of platform-pr-check: it reads the checkout and posts nothing."""
+"""The job permissions of the job `static` of platform-static: it posts nothing."""
+
+WEB_PERMISSIONS = {"contents": "read", "statuses": "write"}
+"""The job permissions of the part `web` of platform-pr-check: it posts no result and only takes an earlier one off the
+commit when it runs again (`replace_steps`)."""
 
 QUIET_LIGHT = ("platform-static.yml", "static")
 """The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, which
@@ -204,7 +241,7 @@ BRANCH_JOBS: dict[str, tuple[str, ...]] = {
     "platform-runner.yml": ("plan",),
     "platform-web-e2e.yml": ("vitest", "shard"),
     "platform-web.yml": ("web", "vitest", "e2e-static"),
-    "test.yml": ("shard", "timing"),
+    "test.yml": ("shard",),
 }
 """The jobs of each heavy workflow that begin with the step: every one that waits for no other job, so nothing runs
 before it."""
@@ -261,7 +298,6 @@ or the part is cancelled after it; `cancelled` when the part was cancelled befor
 HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "test.yml": {
         "shard": ("test (workflow_dispatch)", ("cancel",)),
-        "timing": ("test (workflow_dispatch)", ("cancel",)),
         "pytest": ("test (workflow_dispatch)", ("final",)),
         "cancelled": ("test (workflow_dispatch)", ("not_run",)),
     },
@@ -269,7 +305,6 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "plan": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "runner": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
-        "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "combine": ("platform-runner (workflow_dispatch)", ("final",)),
         "cancelled": ("platform-runner (workflow_dispatch)", ("not_run",)),
     },
@@ -295,6 +330,39 @@ the aggregator; each job before the aggregator posts `error` when the run is
 cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
 started (`CANCELLED_JOB`). `platform-web` and `platform-guest-linux` have no aggregator, so each of their jobs has a
 context of its own. A status step is a job's last step."""
+
+REPLACE_STEP = "An earlier result counts no longer while this run goes"
+AGAIN = "github.run_attempt > 1"
+"""What the step asks besides in a job that other jobs of its run precede: they took the earlier result off, unless a
+person repeats the failed jobs alone."""
+
+
+def replace_step(contexts: str, condition: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:
+    """The exact step that replaces an earlier result of `contexts`, one a line, by `pending`, as the YAML loads it."""
+    step: dict[str, Any] = {"name": REPLACE_STEP, "if": condition}
+    if workdir:
+        step["working-directory"] = "."
+    env = {"GH_TOKEN": "${{ github.token }}", "CONTEXTS": contexts}
+    if head_input:
+        env["HEAD_INPUT"] = "${{ inputs.head }}"
+    env["COMMIT"] = "${{ github.sha }}" if head_input else "${{ inputs.commit || github.sha }}"
+    return {**step, "env": env, "run": REPLACE_RUN}
+
+
+def heavy_replace(name: str, job_name: str, *, workdir: bool = False) -> list[dict[str, Any]]:
+    """The step of the job `job_name` of the heavy suite file `name`, after its step `BRANCH_STEP` or, in a job that
+    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. A suite that
+    platform-runner.yml calls also takes off the result of that suite, whose own first job a repeat may leave out."""
+    if job_name == CANCELLED_JOB:
+        return []
+    context = HEAVY_STEPS[name][job_name][0]
+    if name == "platform-guest-linux.yml":
+        context += "\n${{ inputs.suite }}\n"
+    condition = suite_condition(name, DISPATCH)
+    if job_name not in BRANCH_JOBS[name]:
+        condition = f"{AGAIN} && {condition}"
+    return [replace_step(context, condition, workdir=workdir)]
+
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
@@ -367,6 +435,15 @@ must stay apart from every required check."""
 RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
 """The job permissions of the release source check: it reads the pull request's facts and posts its status."""
 
+RELEASE_SOURCE_JUDGED = "steps.source.outputs.outdated != 'yes'"
+"""The condition of its steps after the first two: the head it checks was not replaced by a newer one."""
+
+RELEASE_SOURCE_FINAL = f"always() && {RELEASE_SOURCE_JUDGED} && {DISPATCH}"
+"""The condition of its last step."""
+
+RELEASE_SOURCE_OUTDATED_STEP = "Show the replaced head as not judged"
+"""The name of its step for a replaced head, none of `STEPS`: it posts no result (`release_source_outdated`)."""
+
 
 LISTS_STEP = "The two lists of the release gate"
 """The step of the part `platform` that posts the verdicts of the two list checks (ADR-2559, amendment of 2026-12-27) as
@@ -406,10 +483,27 @@ permissions."""
 
 DEVELOP_RESULT = ("platform-pr-check.yml", "check")
 DEVELOP_RESULT_STEP = "Report the light result of this head of develop"
-DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_RESULT_STEP})
-"""The two steps, none of `STEPS`: they report a push as well."""
+DEVELOP_REPLACE_STEP = "An earlier light result of this head of develop counts no longer while this run goes"
+DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_REPLACE_STEP, DEVELOP_RESULT_STEP})
+"""The steps, none of `STEPS`: they report a push as well."""
 DEVELOP_RUN = "github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)"
 """The runs whose result is one of a head of develop: a push, and a start by hand for exactly the head it checks."""
+
+
+def light_replace(job_name: str) -> list[dict[str, Any]]:
+    """The two steps of a part of platform-pr-check: the contexts of a dispatched run and the one of a head of develop.
+    The part `platform` begins every run and has them right after its head check; the part `web` has them after its step
+    `need`, for a repeat of its failed jobs alone, and the job `check` posts its result within seconds and has none."""
+    if job_name == "check":
+        return []
+    again = "" if job_name == "platform" else f"steps.need.outputs.needed == 'yes' && {AGAIN} && "
+    check = LIGHT_CONTEXTS[("platform-pr-check.yml", "check")]
+    dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == "platform" else check
+    develop = replace_step(DEVELOP_CONTEXT, f"{again}{DEVELOP_RUN}", head_input=True)
+    return [
+        replace_step(dispatched, again + DISPATCH, head_input=True),
+        {**develop, "name": DEVELOP_REPLACE_STEP},
+    ]
 
 
 def develop_result() -> dict[str, Any]:
@@ -424,8 +518,38 @@ def develop_result() -> dict[str, Any]:
 
 
 def release_source_final() -> dict[str, Any]:
-    """The last step of the release source check: the result of a dispatched run as the status of the required check."""
-    return status_step("final", RELEASE_SOURCE_CONTEXT)
+    """The last step of the release source check: the result of a dispatched run as the status of the required check. A
+    run for a replaced head has no result (`release_source_outdated`)."""
+    return status_step("final", RELEASE_SOURCE_CONTEXT) | {"if": RELEASE_SOURCE_FINAL}
+
+
+def release_source_outdated() -> dict[str, Any]:
+    """The second step of the release source check (ADR-943, addendum of 2026-12-29): a run for a head a newer one
+    replaced shows that head as `pending` under the required name, on either event, and fails when it cannot, so its
+    green end never stands alone."""
+    lines = [
+        'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"',
+        "for try in 1 2 3; do",
+        '  if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=pending -f context="$CONTEXT" \\',
+        '    -f description="outdated: a newer head replaced this one" -f target_url="$url" > /dev/null; then',
+        "    exit 0",
+        "  fi",
+        '  if [ "$try" -lt 3 ]; then sleep 2; fi',
+        "done",
+        'echo "::error::the commit status ${CONTEXT} (pending) was not posted"',
+        "exit 1",
+        "",
+    ]
+    return {
+        "name": RELEASE_SOURCE_OUTDATED_STEP,
+        "if": "steps.source.outputs.outdated == 'yes'",
+        "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "CONTEXT": RELEASE_SOURCE_CONTEXT,
+            "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+        },
+        "run": "\n".join(lines),
+    }
 
 
 def status_step(

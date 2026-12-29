@@ -268,7 +268,8 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
-        if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
+        statuses = (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN, dispatch_status.REPLACE_RUN)
+        if "run" not in step or step["run"] in statuses:
             continue
         # the step of the two lists reads the verdict its script writes, which a stub leaves out: it runs on a feature
         # branch and on develop alone, with tests of its own (tests/platform/test_list_checks.py)

@@ -4,7 +4,7 @@
 // with its time) on a request that names an order, a refusal never; a pause that ends late (a tab in the background) does
 // not end the read; and how many requests an order takes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HubError } from '../../../src/core/net/signedFetch';
+import { HubError, VERIFICATION_FAILURES } from '../../../src/core/net/signedFetch';
 import { ordered, refreshed } from '../../../src/core/subscriptions/orders';
 
 const EVERY = 60_000;
@@ -275,6 +275,32 @@ describe('a read through a passing failure', () => {
     await expect(ordered(context, '/v1/figures', () => true)).rejects.toBe(refusal);
     await vi.advanceTimersByTimeAsync(5000);
     expect(asked).toHaveLength(1);
+  });
+
+  it.each([...VERIFICATION_FAILURES])(
+    'ends at once with %s on a 503 whose check failed, before its status is looked at',
+    async (code) => {
+      const unverifiedAnswer = new HubError(code, 503);
+      const { asked, context } = hub(unverifiedAnswer, FIGURES);
+      await expect(ordered(context, '/v1/figures', () => true)).rejects.toMatchObject({ code, status: 503 });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(asked).toHaveLength(1);
+      // also on a request that names an order, and with the time to wait of a 503
+      const later = hub(waiting, new HubError(code, 503, null, 1), FIGURES);
+      const read = expect(ordered(later.context, '/v1/figures', () => true)).rejects.toMatchObject({ code });
+      await vi.advanceTimersByTimeAsync(5000);
+      await read;
+      expect(later.asked).toHaveLength(2);
+    },
+  );
+
+  it('still asks an ordinary 503 again beside the codes of a failed check', async () => {
+    expect(VERIFICATION_FAILURES).toEqual(new Set(['signature_invalid', 'time_skew']));
+    const { asked, context } = hub(new HubError('unavailable', 503), FIGURES);
+    const read = ordered(context, '/v1/figures', () => true);
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(read).resolves.toEqual(FIGURES);
+    expect(asked).toHaveLength(2);
   });
 
   it('does not ask again after a malformed order', async () => {

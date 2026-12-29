@@ -30,10 +30,10 @@
 //   task's group, in the read's order within a group; while a task of a creator has no group, that creator's tasks
 //   stand ungrouped as one list. Open at first: the signed-in person's card (else the first), "Waiting" and "Running"
 //   (else the first group). The figures of a card's head and of a group are the hub's (`creators`), none without them.
-// - Shown per session: the model in words (`modelLabel`; its family stays a data attribute, `modelFamily`), the start
-//   time and how many sessions or tasks it started; `shortId` is the agent tool's form of an ID, which the page does
+// - Shown per session: the model in words (`modelLabel`, for every provider the hub's name of it), the start time and
+//   how many sessions or tasks it started; `shortId` is the agent tool's form of an ID, which the page does
 //   not show. Nothing of a session's content.
-import { modelName } from '../chat/claude';
+import { labelledModel } from '../chat/claude';
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -54,6 +54,8 @@ export interface StartSession {
   readonly task_id: string;
   readonly parent_session_id: string | null;
   readonly model_id: string | null;
+  /** The model's name in the hub's catalog as the answer carries it (`modelLabel` checks it). */
+  readonly model_label?: unknown;
   readonly created_at: string;
 }
 
@@ -150,7 +152,12 @@ export function sentFrom(state: StoreState): Sent {
 
 export interface StartTotals {
   readonly sessions: number;
-  readonly models: readonly { readonly model: string | null; readonly count: number }[];
+  readonly models: readonly {
+    readonly model: string | null;
+    /** As in `StartSession`. */
+    readonly model_label?: unknown;
+    readonly count: number;
+  }[];
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -314,6 +321,7 @@ export function fromEntry(entry: SessionEntry): StartSession {
     task_id: entry.row.task_id,
     parent_session_id: typeof row.parent_session_id === 'string' ? row.parent_session_id : null,
     model_id: entry.row.model_id ?? null,
+    model_label: entry.row.model_label,
     created_at: entry.row.created_at,
   };
 }
@@ -612,13 +620,6 @@ export function startLines(
 /** `0193000a-1b2c`: the first two groups of a session ID. */
 export const shortId = (id: string): string => id.split('-').slice(0, 2).join('-');
 
-export type ModelFamily = 'fable' | 'opus' | 'sonnet' | 'haiku' | 'other';
-
-/** The family of a model (it picks the colour of the model's badge; the badge always names the model). */
-export function modelFamily(model: string | null): ModelFamily {
-  const family = model === null ? null : (/^claude-([a-z]+)-/.exec(model)?.[1] ?? null);
-  return family === 'fable' || family === 'opus' || family === 'sonnet' || family === 'haiku' ? family : 'other';
-}
-
-/** The name of a model as Claude Code shows it, null when no model is known. */
-export const modelLabel = (model: string | null): string | null => (model === null ? null : modelName(model));
+/** The name of a model with the `label` the hub names for it, null when no model is known. */
+export const modelLabel = (model: string | null, label?: unknown): string | null =>
+  model === null ? null : labelledModel(model, label);

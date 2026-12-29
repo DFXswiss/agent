@@ -34,6 +34,7 @@ Amended by [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md) (
 - The existing checks of these types stay: the comment rules, the Ready rule, and the label `ci` only after Review 1 stands at the current head.
 - A standing order of the user is an order to merge: the orchestrator asks the hub with `pr merge` without asking the user again for each pull request, and the hub checks every condition at the current head.
 - The hub starts and re-runs workflows for the user's agents, local and hosted alike, as an action of its own; the session operations `github.workflow_dispatch` and `github.rerun` keep their limit to the pull request of the session's own task.
+  [ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md) widens `github.rerun` outside the repositories the hub coordinates.
   The hub does not see the parameters of a session's operation, so only an action of the hub can hold the list of workflows, the branches and the limit of one heavy run at a time.
 - An ordinary task session gains nothing: no other profile changes, and only the platform gives the profile `orchestrator`.
 
@@ -42,7 +43,9 @@ Amended by [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md) (
 - It writes no code, documentation or review, runs no test and opens no pull request: tasks do that.
 - The operation `github.merge` stays refused: there is one way to a merge, through the hub.
 - It reads no production data (`dfx.debug`, `loki.query`): no duty needs it, a task investigates a cause in production, and that data holds text customers typed (section 4).
-- The person's steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
+- The person's steps stay the person's: passkeys, the account's security, personal approvals, and merges into production branches.
+  A new release does too: the hub never starts one for an orchestrator, and in a repository it coordinates it re-runs none either.
+  Outside these repositories the hosted orchestrator of an organization's admin can re-run any run with `workflow-run rerun`, also one of a release or a deployment ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)).
 - It does not administer runner devices.
 
 ### 4. How a prompt injection is bounded
@@ -63,6 +66,10 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What a write can do.**
   A comment, an issue, a label or a draft state changes no code and can be taken back; each is audited as made by the orchestrator's agent for its user, with the user's rights.
 - **What remains.**
+  A deceived orchestrator of an organization's admin could repeat a release or a deployment of a repository the hub does not coordinate, through `workflow-run rerun` ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)), and no person confirms it first.
+  The run may put an older state into production again.
+  What limits it: it repeats only a run GitHub already holds, at that run's commit and with its inputs; GitHub's rights and environment protection judge it, and the audit names the user and the agent.
+  The repository's own commit stays the same, but a workflow or action the run references by a movable ref (a branch or a tag) may have changed since.
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
   It could also carry private text out in the address of a page it opens in the platform browser (`browser.open`, `browser_navigate`, `browser_tabs`: any http or https address of at most 4,096 characters) or in the words of a web search (`WebSearch`, where the session's model access offers it).
@@ -78,6 +85,7 @@ With write rights such a text could do harm, so the bound does not rest on the m
   While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
   Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
   It can also have the hub start or re-run a GitHub workflow (`workflow-run start`, `workflow-run rerun`), only one of the hub's reviewed list, never one that deploys, releases or publishes, with the list's inputs and one heavy run at a time per branch.
+  In a repository the hub does not coordinate it re-runs any run for an admin of the organization, and GitHub judges it ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)).
   On the branch of a pull request that needs the clean Review 1 of the head the hub knows; a push the hub does not know yet at its last check runs unreviewed ([ADR-1259](1259-sessions-start-allowed-workflows.md)).
   On develop, staging and main it needs no Review 1 but the user's admin right in the organization: their commits were reviewed in their own pull requests, and what a deceived orchestrator can cause there is a run that takes the branch's one slot.
   A task that gets a wrong prompt still needs both reviews before anything of it is merged.
@@ -120,6 +128,8 @@ With write rights such a text could do harm, so the bound does not rest on the m
 
 - **Give it every right of a task session**: it would write code itself, and every bound of section 4 would be gone.
 - **Let a task do each comment and label**: a whole session for one sentence, and two sessions on one pull request.
-- **Allow `github.rerun` and `github.workflow_dispatch`**: both refuse a run that belongs to no pull request of the own task, and widening them would widen every session.
+- **Allow `github.rerun` and `github.workflow_dispatch`**: `github.workflow_dispatch` refuses a run that belongs to no pull request of the own task, and widening it would widen every session.
+  For `github.rerun` the hub decides since [ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md): in a repository it coordinates it still refuses such a run, elsewhere a session may re-run a run of a branch.
+  The orchestrator needs neither: the hub starts and re-runs workflows for it as an action of its own.
 - **Allow `dfx.debug` and `loki.query`**: it would bring text from customers into the session that writes on GitHub.
 - **A rule number of its own in the concept**: the order completes [E-91](../KONZEPT.md#e-91), so it stands there.

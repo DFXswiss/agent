@@ -1,7 +1,7 @@
 # ADR-3794: A run that is running shows as running on the pull request
 
 Status: Accepted (2026-12-28), on the owner's order of that day.
-It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): a dispatched run posts no commit status `pending` any more, only its result.
+It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): a dispatched run posts its result, and a commit status `pending` only over an earlier result of the same commit.
 It amends [ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md): the entry `agent/light-checks` is a check run of the App, no commit status.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3: the role `coordinator` gets the operation `run.display`, which writes check runs that only show something.
 It amends [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md) point 1, [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md): a heavy workflow starts only on the branch of an open pull request, with the exceptions of point 9.
@@ -12,7 +12,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
 - Summary: The hub shows every run started with `workflow_dispatch` on the head of an open pull request of a core repository as a check run of the App `dfx-agent`.
   It is `in_progress` while the run goes, gets the run's own conclusion at its end and links the run.
   It is a display: no gate and no rule reads it as a check, and no display can carry the name of a verdict.
-  No commit status is posted as `pending` for something that runs.
+  No commit status is posted as `pending` for something that runs, except over an earlier result of the same commit.
   Every heavy workflow refuses a branch that is not the head of an open pull request; point 9 names the exceptions.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -46,6 +46,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    It covers every workflow the repository has and every starter: the hub, a gate, a session or a person.
    No list of workflows stands in the code.
    A run whose title names another commit than the head gets none unless it succeeded: a start sent for one head can land on the next, where the workflow refuses it, and that red says nothing about the new head.
+   A run of another branch that stands on the same commit gets none either: its workflow refuses that branch (point 9), and a red of that says nothing about the pull request.
 2. **Start and end come from the system.**
    The check run is created `in_progress` when the hub's mirror of the `workflow_run` deliveries holds the run as started, and becomes `completed` with the run's conclusion when the mirror holds its end.
    A queued run gets none, because that would be a third write; a run first seen after its end gets one write with its result.
@@ -57,7 +58,11 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A run without any news for four days gets its check run closed as `cancelled` with the words "no end arrived", never as passed.
    An end that still arrives later gets a check run of its own with the real result.
    Each creation is stored before it is sent, so a hub that stops between the request and its answer still knows of it.
-   Such a creation, like every one without a usable answer, is found again in the mirror by its name, so it is ended too.
+   Such a creation, like every one without a usable answer, is found again in the mirror by its name and by the run it was sent for.
+   One that has already ended counts as the result only when it was sent for the same attempt and says the same conclusion.
+   When its delivery arrives only after a second check run was made, no row names the first one.
+   The job therefore also closes every unfinished check run of the App that no row names, with the result of its run, two minutes after that result was sent, and tries again after an hour while it stays open.
+   This also covers `agent/light-checks`.
 4. **A display is never a verdict.**
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
@@ -72,11 +77,23 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    The catalogue still refuses `checks: write` for every operation but this one and those of the role `approval`.
    A workflow whose name is reserved, or is a check its repository's trusted lifecycle requires, shows as `run of <name>`.
 6. **No `pending` for something that runs.**
-   The workflows of this repository post no `pending` at the start of a run; they post their result as before, so every reader of a result keeps it.
+   The workflows of this repository post no `pending` at the start of a first run; they post their result as before, so every reader of a result keeps it.
+   A run that repeats an earlier one on the same commit is the exception.
+   Its first step replaces an earlier result of its context by `pending`, and posts nothing where none stands or where `pending` stands already.
+   The reason beside the owner's sentence «das gelbe symbol ist das warten symbol, nicht das symbol für laufende runns» is his other one, «ein noch laufender test darf nicht rote ci produzieren».
+   The old red would stand on GitHub's page and in every reader of the hub until the new run ends, because a failed status decides first.
+   GitHub deletes no status and has no state for "running", so `pending` is the only one that is neither red nor a false green.
+   The yellow dot then stands beside the check run that shows the run as running, and its text says that the earlier result no longer counts.
+   Every job that begins a run does this, and a job that waits for others does it when the run is repeated, so "Re-run failed jobs" is covered as well.
+   A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
+   The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when an earlier check fails.
+   `release source branch` stays as well: its run ends within seconds, and only a run for a head a newer one replaced posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
+   A start of `platform-heavy-results-check` replaces its own earlier verdict in the same way.
    The gate `ci-after-review-1.yml` posts nothing before a dispatch, and `error` when GitHub refuses it.
    A `pending` that says something waits stays, and is posted only while nothing of it runs:
    - `light checks of develop` is posted `pending` only on a head for which no light run goes or has finished.
      While a run goes, its own check runs show it.
+     A run that is only queued does not go yet and may be cancelled before a job of it starts, so the release automation waits up to 30 seconds for its start and then posts `pending`.
    - `release gate` posts nothing while all it waits for are light checks that run and it has not spoken on this head yet.
      When it also waits for something nobody started, or already has a status there, it posts `pending`, and its text names what waits and what runs apart.
 
@@ -107,7 +124,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
 The hub shows the runs of every listed core repository without a change there.
 What remains there is the yellow dot their own workflows post, one pull request each:
 
-- DFXswiss/app: `.github/workflows/pr.yml` posts `PR CI / ...` as `pending` at the start of a dispatched run; that post goes, the result stays.
+- DFXswiss/app: `.github/workflows/pr.yml` posts `PR CI / ...` as `pending` at the start of a dispatched run; that post stays only over an earlier result (point 6), and the result stays.
 - DFXswiss/wallet-api: the same for `Wallet API CI / ...`.
 - DFXswiss/front-api: the same for `test (workflow_dispatch)`.
 - The private API repository, whose runs a runner's CI controller reports with its setting `reports`: with `statuses` a running run is a `pending` status.
@@ -118,21 +135,22 @@ Each repository's own readers of the `pending` state are checked in its pull req
 ## Consequences
 
 - Two writes to GitHub for each dispatched run, one when the hub first sees it ended, and no read at all.
+  A check run that no row names costs one more, from what the same budget has left.
 - The entry of the light checks costs as many writes as before.
   Both jobs take their writes from the one budget all such writes of the hub share (`agent_hub.prflow.live`), at most 380 an hour.
   It stays below GitHub's secondary limits of 80 content-creating requests a minute and 500 an hour.
   When the budget is used up, the ends go first, then the starts, then results never shown; the rest waits for a later pass.
 - A heavy run on a branch without a pull request is no longer possible; open the draft first.
-- The workflows post fewer statuses, so a run costs fewer requests with its own token.
+- A first run costs one read of the commit's statuses with its own token in each job that begins it, and posts one status less.
 - GitHub counts a display in its word on the merge, `unstable`, as it counted the status; `checks.only_hub_statuses_open` leaves that to the hub.
 - A click on "Re-run" at a display on GitHub starts nothing; the link leads to the run, which can be run again there.
 - The link of a check run opens GitHub's page of it first, which leads on to the run.
 - A run repeated by hand gets a new check run after the first one ended, and GitHub shows the newest of a name.
-- A suite started again on the same head keeps the status of its earlier result until the new one.
-  The readers still see that it runs, because the commit lists the check runs of its jobs (ADR-2111).
-- `light checks of develop` keeps the result of the run before until a new run posts its own: a run that is cut off leaves no `pending` ("Limits" of ADR-957).
-  A `platform-heavy-results-check` that is cancelled or runs out of time posts `error` over the earlier verdict.
-  Only one that GitHub kills at once leaves the earlier verdict, and its check run shows that it was cut off.
+- A run started again on the same head takes the earlier result off within seconds of its start: GitHub's page, Ready, auto-merge, the coordinator and the stored CI read `pending` until the new result.
+  Between the start of the run and its first step, while it waits for a runner, the earlier result still stands.
+  `tests/platform/test_repeated_run.py` runs the first steps of the workflow files and gives what stands then to each of these readers.
+- A run that is cancelled or runs out of time posts `error`.
+  Only one that GitHub kills without its last step leaves the `pending` it posted, or nothing where none stood before, and its check run shows that it was cut off ("Limits" of ADR-957).
 - A repository the App loses access to keeps what its check runs said last, until GitHub ends them after 14 days.
 - A `queued` entry of the light checks on a head pushed over stays as it is, as its status did.
 - The workflows change with the merge and the hub with its next release to production, so between the two a running run shows nothing, and its result as before.

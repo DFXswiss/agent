@@ -206,6 +206,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
+    # the approving review of a release (`release_review`, ADR-1821 section 7): `POST /pulls/{n}/reviews` asks for
+    # `pull_requests: write`; GitHub counts an approval for a ruleset only from a token that may write `contents`
+    "github.release_review": {**BRANCH, "pull_requests": "write"},
     "github.read_pulls": PULLS,  # the background readers (`ops.READ_*`)
     "github.read_contents": {**CONTENTS, "pull_requests": "read"},  # `GET /pulls/{n}` and a git ref of the watches
     "github.read_refs": CONTENTS,  # a git ref alone: an upstream's tip

@@ -272,7 +272,8 @@ such a device (`agent_hub.requests.purposes`) and stores a `program.login` only 
 PROGRAM_OPTIONS = "login.program_options"
 """The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`,
 `extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Every
-runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`. The hub offers the
+runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`: this one without
+that one means that the login program is missing there (`login_cli_missing` of the clients). The hub offers the
 purposes `program_parallel` and `program_screen` only to a device that announced both (`agent_hub.requests.purposes`):
 an older runner refuses such a body (`upstream_error`), so clients send it the plain login only."""
 SUBSCRIPTION_ADDRESSES = "subscriptions.addresses"
@@ -281,7 +282,7 @@ refuses such a write without it, so it offers a login only to a device that anno
 (`agent_hub.requests.purposes.can`)."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
-the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
+the GitHub review of exactly the released commit through the platform's GitHub App in the approving person's name, as a
 central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
 central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
 `409 peer_outdated` for an executor without it)."""
@@ -338,6 +339,16 @@ opens a released one for a session only when the sealed use allows it, and reads
 program, so the hub lists releases of the second one only to a device that announced this
 (`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
 only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
+PROGRAM_RENEWAL = "central.program_renewal"
+"""The central executor files a handed renewal by the kind its sealed record names (ADR-538 step P2,
+`agent_runner.central.renewals`). An older executor files every one as one of the first kind, so the hub hands a pending
+renewal of the second kind only to an executor that announced this (`agent_hub.central.renewals.hand_over`); without one
+the runner device keeps and writes it itself, as before. Every runner of the release announces it."""
+OWN_WORDS = "subscriptions.own_words"
+"""The runner takes a person's primary record of the first agent program for the login of the own sessions with a name,
+a note or a mailbox too (ADR-1882 as amended on 2026-12-29). An older one takes a record with a name, a note or a use
+for a further one, so such a record that comes back from an organization becomes no primary one while a device of the
+person lacks this (`agent_hub.subscriptions.orgowned.put_item`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -530,7 +541,15 @@ and `ready.hub`, only of a fully configured central executor.
 Since `github.person_act` (ADR-3726) `agent_runner.sync.ws.FEATURES` holds 51, so the largest valid announcement is 68
 tokens and 72 leaves room for four. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
 for it, `vm.cpus`, `telegram`, `subscriptions`, `run.placed` and `prompt.withdraw`, only of a fully configured central
-executor."""
+executor.
+
+Since `subscriptions.own_words` (ADR-1882 as amended on 2026-12-29) `agent_runner.sync.ws.FEATURES` holds 52, so the
+largest valid announcement is 69 tokens and 72 leaves room for three. The token sorts late: a hub of 64, 60 or 56 cuts
+it as well of a fully configured central executor, and the clients then treat that device as an older runner.
+
+Since `central.program_renewal` (ADR-538 step P2) every runner announces one more, so the largest valid announcement is
+70 tokens and 72 leaves room for two. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
+for it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

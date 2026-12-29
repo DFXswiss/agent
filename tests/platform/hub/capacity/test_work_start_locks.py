@@ -176,8 +176,9 @@ def test_a_start_whose_task_or_session_another_writer_holds_waits_and_is_granted
 def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) -> None:
     """ADR-1191 (`starts._unjudged`): a writer holds the audit lock; the renewal of a live grant, a poll before its
     retry time and a `close` answer at once - each would hang until the writer commits if it took the lock, and the
-    answer's timeout fails the test long before. Once the waiting ticket is due, its poll is judged in its request as
-    well, and the writer still takes that ticket's task."""
+    answer's timeout fails the test long before. Once the waiting ticket is due, it is judged as well
+    (in its request, by the fixture `work_starts_judged_in_their_request`), and the writer still takes that ticket's
+    task."""
     _task, granted = scene.task(state="working")
     waiting_task, waiting = scene.task(state="working")
     scene.desk.offline(scene.room)
@@ -228,6 +229,33 @@ def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_l
     assert ended["state"] == starts.IMPOSSIBLE
     assert ended["reason"] == starts.WAIT
     assert _post(scene, request(session)).json() == {"state": "closed"}
+
+
+def test_a_call_that_judges_nothing_takes_neither_the_audit_nor_the_placement_lock(scene: Moves) -> None:
+    """The renewal of a live grant, the poll of a ticket before its retry time, the poll of a held task (`moving`) and a
+    `close` answer while another transaction holds both locks (`occupancy.lock`): each answer is read before they are
+    given back, so a call that waited for either would not answer."""
+    granted, waiting, released = (scene.task(state="working")[1] for _ in range(3))
+    scene.desk.offline(scene.room)
+    assert _post(scene, request(granted)).json() == {"state": "grant"}
+    for ticket, session in ((2, waiting), (3, released)):
+        assert waits(_post(scene, request(session, ticket)).json()) == ("waiting", "busy")
+    _held(scene, released)
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        occupancy.lock(writer)
+
+        def answered(body: dict[str, Any]) -> Any:
+            return worker.submit(_post, scene, body).result(timeout=20).json()  # ends a regression, bounds no time
+
+        assert answered(request(granted)) == {"state": "grant"}
+        assert answered(request(waiting, 2)) == {"state": "waiting"}
+        assert answered(request(released, 3)) == {"state": "moving"}
+        assert answered(request(granted, action="close")) == {"state": "closed"}
+        assert answered(request(granted, 100, action="close")) == {"state": "closed"}  # a ticket never opened
 
 
 def test_a_grant_voided_without_the_audit_lock_reserves_no_disk_any_more(scene: Moves) -> None:
@@ -396,7 +424,7 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
         writer.execute("SET LOCAL lock_timeout = '5s'")
         occupancy.lock(writer)
         polled = worker.submit(_post, scene, request(session, 2)).result(timeout=3)
-        assert polled.json() == {**LEFT, later.POLL_AFTER: later.POLL_MS}  # judged before: the usual interval
+        assert polled.json() == LEFT  # its next judgement is about to come
         _wait_for_waiter(scene)
         judged = f"UPDATE hub.work_start SET {change} WHERE session_id = %(session)s"
         writer.execute(judged, {**values, "session": session})

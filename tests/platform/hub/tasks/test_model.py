@@ -21,7 +21,7 @@ import pytest
 from agent_hub.capacity import room
 from agent_hub.failover import sweep
 from agent_hub.features import Switches
-from agent_hub.scheduler import health, jobs, load
+from agent_hub.scheduler import health, jobs, load, sessionvms
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.taskstate import TaskRow
@@ -33,6 +33,7 @@ from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.failover.test_sweep import fail as failover_fail
 from tests.platform.hub.failover.test_sweep import sweep as failover_sweep
 from tests.platform.hub.failover.test_sweep import working as failover_working
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.sessions.test_device_state import org_desk, state
@@ -199,6 +200,16 @@ def _requested(desk: Desk, session: str) -> list[tuple[str, str | None]]:
     return [(row[0], row[3]["reason"]) for row in audit_rows(desk, "session.requested") if row[2] == session]
 
 
+def _no_vm_on_its_way(desk: Desk, idle: Actor, busy: Actor) -> None:
+    """No new session joins a VM that is made for an earlier one any more (ADR-3028, `sessionvms.AWAIT`), so the load
+    decides again: both devices report at the later time, `idle` with the lower score. One second past the limit: the
+    successor of an ended start is placed a tick after the clock (`failover.successor`), so at exactly the limit its VM
+    is still awaited."""
+    desk.hub.clock.advance(sessionvms.AWAIT.total_seconds() + 1)
+    desk.online(idle, load=(1, 1))
+    desk.online(busy, load=(90, 20))
+
+
 def test_an_outdated_device_holds_no_model_back_and_takes_no_task_with_one(desk: Desk) -> None:
     """ADR-641 section 2 as amended 2026-12-12 (bug: one device without `task.model` refused every chosen model of
     the org with `409 peer_outdated`): with one outdated device a model is accepted at creation and as a change, the
@@ -211,6 +222,7 @@ def test_an_outdated_device_holds_no_model_back_and_takes_no_task_with_one(desk:
     response, body = _create(desk, writer, OPUS_48)
     assert desk.placed(response)["session"]["device_id"] == current.id
     assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", body["task_id"]) == [(OPUS_48,)]
+    _no_vm_on_its_way(desk, old, current)
     task, session = desk.started()  # without a model: the idler device, outdated or not
     assert desk.session(session)["device_id"] == old.id
     assert _put(writer, task, OPUS_48).status_code == 200
@@ -343,7 +355,8 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     task, session = desk.started()
     assert desk.session(session)["device_id"] == old.id
     published.clear()
-    assert _put(writer, task, OPUS_48).status_code == 200
+    with counts_the_occupancy():
+        assert _put(writer, task, OPUS_48).status_code == 200
     ended = desk.session(session)
     assert (ended["device_id"], ended["state"], ended["state_reason"]) == (old.id, "failed", "model_outdated")
     successor, device = _newest_main(desk, task)
@@ -414,9 +427,8 @@ def test_taken_back_starts_are_no_start_failures_of_the_device(desk: Desk) -> No
     it; and no automatic attempt of the platform follows (`agent_hub.sessions.recovery`), only the successor."""
     writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
     _announce(desk, current)
-    desk.online(old, load=(1, 1))
-    desk.online(current, load=(90, 20))
     for _round in range(3):
+        _no_vm_on_its_way(desk, old, current)
         task, session = desk.started()
         assert desk.session(session)["device_id"] == old.id
         assert _put(writer, task, OPUS_48).status_code == 200
@@ -425,6 +437,7 @@ def test_taken_back_starts_are_no_start_failures_of_the_device(desk: Desk) -> No
     with desk.hub.pool.connection() as connection:
         assert health.failures(connection, desk.hub.clock(), [old.id, current.id]) == {}
     assert desk.rows("SELECT count(*) FROM hub.session WHERE recovery_of IS NOT NULL") == [(0,)]
+    _no_vm_on_its_way(desk, old, current)
     _plain, session = desk.started()
     assert desk.session(session)["device_id"] == old.id
 

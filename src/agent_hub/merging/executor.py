@@ -49,6 +49,9 @@
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
   A refusal of GitHub is recorded `refused` only after the same read, since a late earlier write is refused again.
+  The write carries the kept fact whether exactly the pinned head changes a workflow file (`scoped`: yes, no or not
+  known): the writer asks for the permission `workflows` for yes and not known, and a merge that lacks it ends
+  `refused` with `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -79,8 +82,9 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -210,6 +214,26 @@ switch is on (owner decision of 2026-12-27, ADR-1153): a pull request of the cor
 the core repositories by `pull_record_pull_key` and `pull_record_outside_review`; at most two rows each."""
 
 
+_WORKFLOWS_AT_HEAD = (
+    "SELECT f.facts -> 'changes_workflows' FROM hub.core_repo r JOIN hub.core_pull_facts f ON f.repo_id = r.id"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND f.number = %(number)s"
+    " AND r.coordinated AND f.head_sha = %(head)s AND f.base_ref = %(base)s"
+)
+"""The kept fact whether exactly the pinned head changes a workflow file (`hubfacts.WORKFLOWS`) against exactly the
+pinned base, of a pull request of the core repositories: by the unique name of a listed `hub.core_repo`
+(`core_repo_listed_name`, `unlisted_at IS NULL`, so an unlisted row of the same name never matches; a repository read
+only for the overview, `coordinated` false, is for coordination what an unlisted one is, ADR-1516 section 2, so its
+facts never tell either) and the primary key
+of `hub.core_pull_facts`, at most one row; head and base only filter that row."""
+_WORKFLOWS_OUTSIDE = (
+    "SELECT p.merge_facts -> 'changes_workflows' FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_head = %(head)s"
+    " AND p.merge_base = %(base)s"
+)
+"""The same of a pull request outside the core repositories (`requests.OUTSIDE`): the build kept on its own row
+(`agent_hub.records.outside_merge`), by `pull_record_pull_key`, at most one row; head and base only filter it."""
+
+
 def pinned(row: tuple[Any, ...]) -> Pinned:
     return Pinned(
         id=str(row[ID]),
@@ -223,6 +247,20 @@ def pinned(row: tuple[Any, ...]) -> Pinned:
         origin=str(row[ORIGIN]),
         person=row[ACTOR] is not None,
     )
+
+
+def scoped(pool: Pool, row: tuple[Any, ...]) -> Pinned:
+    """The request as the writer writes it (`pinned`), with `Pinned.workflows` from the kept facts of exactly its pinned
+    head against its pinned base (`_WORKFLOWS_AT_HEAD`, `_WORKFLOWS_OUTSIDE`) in three states: True or False as those
+    facts say, None where they do not tell - facts of another head or another base, none at all, a cut or unread file
+    list, or an older build without the fact (ADR-1759 section 3). One statement by a unique key, read by the hub's job
+    right before the write, never in a request (ADR-1191); no read of GitHub."""
+    keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD], "base": row[BASE]}
+    statement = _WORKFLOWS_OUTSIDE if row[ORIGIN] == requests.OUTSIDE else _WORKFLOWS_AT_HEAD
+    with pool.connection() as connection:
+        found = connection.execute(statement, keys).fetchone()
+    told = found[0] if found is not None else None
+    return replace(pinned(row), workflows=told if isinstance(told, bool) else None)
 
 
 _UPDATE = "UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING " + C
@@ -318,7 +356,10 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
 def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
     """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
     outside = row[ORIGIN] == requests.OUTSIDE  # a pull request outside the core repositories: its own row
-    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside)
+    owner = row[ORIGIN] == requests.OWNER  # an owner's pull request no task links: the default workgroup's
+    found = requests.pull(
+        connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside, owner=owner
+    )
     if found is None or not found.linked:
         return "pull_unknown"
     for reason, differs in (
@@ -410,17 +451,27 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
         return None
 
 
-_WAITING = (
-    "SELECT p.state = 'open' AND p.head_sha = %(head)s AND p.base = %(base)s,"
-    " p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure"
+_WAITING_FROM = (
+    ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND p.number = %(number)s"
 )
-"""Whether the reader's row still holds the request's pinned state (open, its head, its base), and the columns
-`hubfacts.fresh` judges the kept facts by - the assessor's own test (the unique name of `hub.core_repo`, the unique key
-of `hub.core_pull` and the primary key of `hub.core_pull_facts`)."""
+
+
+def _waiting() -> LiteralString:
+    """Whether the reader's row still holds the request's pinned state (open, its head, its base), and the columns
+    `hubfacts.fresh` judges the kept facts by - the assessor's own test, the facts with whether a rule of the notice
+    selects the repository now (`mergerules.NOTICE_OWED`, `hubfacts.evidence_owed`): the unique name of
+    `hub.core_repo`, the unique key of `hub.core_pull`, the primary key of `hub.core_pull_facts` and the probes of
+    `mergerules.owes_notice`."""
+    from agent_hub.automerge import mergerules  # noqa: PLC0415 - auto-merge imports the merging area
+
+    return (
+        "SELECT p.state = 'open' AND p.head_sha = %(head)s AND p.base = %(base)s, p.head_sha, f.head_sha, "
+        + mergerules.with_notice("f.facts", "f.repo_id")
+        + _WAITING_FROM
+    )
 
 
 def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
@@ -445,12 +496,12 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     if _authority(connection, row, now) is not None:
         return False
     found = connection.execute(
-        _WAITING,
+        _waiting(),
         {"head": row[HEAD], "base": row[BASE], "org": row[ORG], "repo": row[REPO], "number": row[NUMBER]},
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records())
+    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records(), repo=str(row[REPO]))
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)
@@ -933,7 +984,8 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     if stopped is not None:
         return stopped
     try:
-        written = writer.merge(request, cast(str, assessment.method))
+        # the kept fact of exactly the pinned head decides the permissions of the write (`scoped`, ADR-1759)
+        written = writer.merge(scoped(pool, row), cast(str, assessment.method))
     except WriterError:  # the writer could not begin (its token did not come): nothing was written
         written = Written(UNWRITTEN)
     return _record(pool, clock, row, writer, written)
@@ -942,8 +994,8 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
     """Record the writer's answer: `merged`; for a refusal first the read whether an earlier unclear write of this
     request merged it after all (GitHub refuses a second write of a merged pull request), else `refused`
-    (`github_refused`); back to `queued` after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`,
-    none)."""
+    (`github_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows` is missing); back to `queued`
+    after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`, none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
     out_of_scope = written.outcome == "refused" and written.code == SCOPE_REFUSED
@@ -956,7 +1008,9 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
         if fresh is None:
             return "lost"
         if written.outcome == "refused":
-            reason = SCOPE_REFUSED if out_of_scope else "github_refused"  # ADR-1778: outside the known scope
+            # ADR-1778: outside the known scope; ADR-1759: the permission `workflows` is missing, named as such
+            named = written.code == policy.WORKFLOWS_REFUSED
+            reason = SCOPE_REFUSED if out_of_scope else policy.WORKFLOWS_REFUSED if named else "github_refused"
             released = fresh[ORIGIN] == release_text.ORIGIN and not out_of_scope
             missing = release_review.of_merge(connection, fresh[ID]).failure if released else None
             if missing is not None:  # the GitHub approval of the release never came

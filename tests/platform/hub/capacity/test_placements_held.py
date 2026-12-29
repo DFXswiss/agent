@@ -8,14 +8,16 @@ The scene of `test_work_start_placed.py`: the work VMs are placed and started th
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.workplace import routes
+from agent_hub.scheduler import occupancy
+from agent_hub.workplace import routes, store
 from agent_hub.workplace.store import FORGOTTEN_AFTER, SOURCE_FORGOT
-from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.capacity.test_moves import Moves, _examined
 from tests.platform.hub.capacity.test_work_start_placed import (
     CANCEL,
     STATE,
@@ -27,12 +29,15 @@ from tests.platform.hub.capacity.test_work_start_placed import (
     switches,
 )
 from tests.platform.hub.capacity.test_work_start_placed_switched_off import _placed, _running
+from tests.platform.hub.capacity.test_work_start_placed_timing import _first_rows, _waiting
 from tests.platform.hub.orgs.support import Actor
 
 __all__ = ["scene", "switches"]
 
 INTERVAL_S = 60
 """The source's interval (`agent_runner.workvm.tasks.INTERVAL`)."""
+ANSWERED_S = 20
+"""Ends a test whose request waits for a lock the test holds: no bound of the request's time."""
 
 
 def held(scene: Moves, *named: str, device: Actor | None = None) -> list[str]:
@@ -170,6 +175,52 @@ def test_a_placement_whose_ticket_is_held_waits_for_the_next_list(scene: Moves) 
         assert held(scene) == []
     assert placements(scene, session) == [(scene.room.id, "running", None)]
     assert held(scene) == [placement]
+
+
+def test_a_list_waits_for_no_lock_of_the_placements_or_the_audit(scene: Moves) -> None:
+    """Every list - one that changes nothing, one that marks a placement, clears its mark or ends it - is answered
+    while another transaction holds the global audit lock and the placement lock (`occupancy.lock`), also as the first
+    call of its write log key: that row is stored to wait for its place (`readwait.WORK_PLACEMENT_ROUTES`). Each answer
+    is read before the locks are given back, so a list that waited for either would not answer (`ANSWERED_S`)."""
+    hub = scene.desk.hub
+    session, placement = _running(scene)
+
+    def listed(*named: str) -> list[str]:
+        _first_rows(hub.app.state.hub.read_log)
+        with ThreadPoolExecutor(max_workers=1) as asks, hub.pool.connection() as holder, holder.transaction():
+            occupancy.lock(holder)
+            stored = _waiting(hub)
+            ended = asks.submit(held, scene, *named).result(timeout=ANSWERED_S)
+            assert _waiting(hub) == stored + 1
+        return ended
+
+    assert (listed(placement), marked(scene, session)) == ([], False)  # changes nothing
+    assert (listed(), marked(scene, session)) == ([], True)
+    assert (listed(placement), marked(scene, session)) == ([], False)
+    assert (listed(), marked(scene, session)) == ([], True)
+    later(scene)
+    assert listed() == [placement]
+    assert placements(scene, session) == [(scene.room.id, "cancelled", SOURCE_FORGOT)]
+
+
+def test_a_list_reads_only_the_live_placements_and_their_tickets(scene: Moves) -> None:
+    """`store.HELD_SQL` reads `hub.work_placement` by a partial index of the live placements and `hub.work_start` by
+    its primary key: of an estate's history of ended placements it examines no row (`_examined`)."""
+    for _ in range(2):
+        _running(scene)
+    assert held(scene) == []
+    later(scene)
+    assert len(held(scene)) == 2
+    _session, named = _running(scene)
+    _running(scene)
+    now = scene.now()
+    values = {"held": [named], "source": scene.short.id, "due": now - FORGOTTEN_AFTER, "step": store.HELD_STEP}
+    indexes, examined = _examined(scene, store.HELD_SQL, values, "work_placement")
+    assert indexes
+    assert indexes <= {"work_placement_live", "work_placement_target"}
+    assert examined == 2  # the two live ones, not the two ended ones
+    tickets, _rows = _examined(scene, store.HELD_SQL, values, "work_start")
+    assert tickets == {"work_start_pkey"}
 
 
 def test_the_list_is_served_while_the_switch_is_off(scene: Moves) -> None:

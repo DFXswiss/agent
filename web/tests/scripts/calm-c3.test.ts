@@ -6,7 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import * as calm from '../../e2e/volume/calm.ts';
 import { askedProblems, C2_ACCEPTED, CALM, moreProblems, problemsOf } from '../../e2e/volume/calm.ts';
-import { DIALOG_LISTS, EVERY_VIEW, openDialogLists, type OpenPlace } from '../../e2e/volume/more-controls.ts';
 
 const raw = (height: number, fullList = false) => ({
   fullList,
@@ -48,17 +47,16 @@ describe('calm guard: "more" controls and lists in dialogs', () => {
   it('finds them on a landing page, on a list page and in a view that no route opens', () => {
     const found = { dialogLong: ['picks shows 12 rows'], buttons: [button('Load more'), button('Save')] };
     const problems = ['C3 list in a dialog picks shows 12 rows > 10', '"more" control "Load more" (rows)'];
-    expect(moreProblems(found, new Set())).toEqual(problems);
+    expect(moreProblems(found)).toEqual(problems);
     for (const fullList of [true, false]) {
       const page = { ...raw(0, fullList), long: [], ...found };
       expect(problemsOf('desktop', page, null)[0]).toBe(problems[0]);
     }
   });
 
-  it('names a control once and lets only the texts through that are still open', () => {
+  it('names a control once', () => {
     const buttons = [button('50 more entries – show'), button('50 more entries – show'), button('Save')];
-    expect(moreProblems({ dialogLong: [], buttons }, new Set())).toHaveLength(1);
-    expect(moreProblems({ dialogLong: [], buttons }, new Set(['# more entries – show']))).toEqual([]);
+    expect(moreProblems({ dialogLong: [], buttons })).toHaveLength(1);
   });
 
   it('finds what stands below a list that brings rows by itself, on every page', () => {
@@ -67,16 +65,6 @@ describe('calm guard: "more" controls and lists in dialogs', () => {
     expect(moreProblems(found)).toEqual([problem]);
     expect(problemsOf('phone', { ...raw(0, true), ...found }, null)).toEqual([problem]);
     expect(moreProblems({ dialogLong: [], buttons: [] })).toEqual([]);
-  });
-
-  it('lets a long list in a dialog through only while its file is an open place', () => {
-    const [[id, file]] = Object.entries(DIALOG_LISTS) as [[string, string]];
-    const place = { file, kind: 'list', what: 'WindowedList', count: 1 } as const;
-    const found = { dialogLong: [`${id} shows 40 rows`, 'picks shows 12 rows'], buttons: [] };
-    const other = 'C3 list in a dialog picks shows 12 rows > 10';
-    expect(moreProblems(found, new Set(), openDialogLists([place]))).toEqual([other]);
-    for (const places of [[], [{ ...place, kind: 'text' as const }]])
-      expect(moreProblems(found, new Set(), openDialogLists(places))).toHaveLength(2);
   });
 });
 
@@ -87,14 +75,6 @@ describe('calm guard: what a landing page asks for', () => {
   it('finds an endpoint asked for more than ten entries, but no signed log and nothing of a full list', () => {
     expect(problemsOf('desktop', page, null, 'route:/test')).toEqual([problem]);
     expect(problemsOf('desktop', { ...page, fullList: true }, null, 'route:/test')).toEqual([]);
-    expect(askedProblems({}, 'route:/test')).toEqual([]);
-  });
-
-  it('lets a view through only up to the number of its open place', () => {
-    const place = (file: string, count: number): OpenPlace => ({ file, kind: 'asked', what: '/v1/test/*/rows', count });
-    for (const file of ['route:/test', EVERY_VIEW])
-      expect(askedProblems(page, 'route:/test', [place(file, 50)])).toEqual([]);
-    expect(askedProblems(page, 'route:/test', [place('route:/test', 49)])).toEqual([problem]);
-    expect(askedProblems(page, 'route:/test', [place('route:/other', 50)])).toEqual([problem]);
+    expect(askedProblems({})).toEqual([]);
   });
 });

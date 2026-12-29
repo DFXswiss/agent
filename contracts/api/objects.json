@@ -529,6 +529,10 @@
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
         },
+        "serving_org_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "ADR-371 section 1 (contracts/changes/ADR-371-serving-org.md): the organization whose subscriptions serve a hosted orchestrator (ADR-320) that failed for want of a model access; a login of one of them continues the task, never the owner's own access. Absent for every other task and from an older hub"
+        },
         "status_id": {
           "anyOf": [
             {
@@ -774,6 +778,17 @@
             }
           ],
           "description": "the model the session was started on; null: the family's default model"
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         }
       },
       "description": "ADR-791 as amended by ADR-1027: the provider family and model a session is bound to for its whole lifetime, as a session row names them; `openrouter` for a session bound to DFX access, else the family of the session's own combination, else of its task's. The device state keeps the two families of common.json#/$defs/model_family"
@@ -1612,6 +1627,17 @@
               "type": "null"
             }
           ]
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         },
         "agent_kind": {
           "type": "string",
@@ -6922,6 +6948,17 @@
             }
           ]
         },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
+        },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
         }
@@ -8046,6 +8083,11 @@
             },
             "at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "review": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "only of a row with the role reviewed in the answer to a request with before or limit: the number of its reviewing session within the task, by its first review; absent when more reviews exist than the hub reads (LISTS-TOOK-PART)"
             }
           },
           "required": [
@@ -8133,6 +8175,17 @@
               "type": "null"
             }
           ]
+        },
+        "model_label": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_text"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the name of `model_id` in the hub's model catalog, the same field for a model of every provider; null without a model and for one the catalog does not name (absent from an older hub)"
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
@@ -8417,6 +8470,7 @@
         "closed",
         "waits_for",
         "earlier_open",
+        "no_change_yet",
         "draft",
         "fork",
         "release_base",
@@ -9614,6 +9668,17 @@
             }
           ],
           "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
+        },
+        "first_review_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "only in the answer of the workgroup route to a request with before or limit: the time of the first review of the pull request, whatever the page, null without one; never inside a place of GET /v1/me/pr-involvement (LISTS-TOOK-PART)"
         }
       },
       "required": [
@@ -12228,7 +12293,8 @@
             "merge_order",
             "coordinator",
             "release",
-            "records_outside"
+            "records_outside",
+            "owner"
           ]
         },
         "grant_id": {
@@ -12465,7 +12531,7 @@
     },
     "step_confirmation": {
       "type": "object",
-      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers; act is the act of the person on GitHub the request asks for (then fields is empty), null for every other step",
       "properties": {
         "confirmation_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -12500,6 +12566,16 @@
         },
         "fields": {
           "$ref": "#/$defs/step_confirmation_fields"
+        },
+        "act": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/person_act_asked"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -12510,7 +12586,8 @@
         "target",
         "created_at",
         "expires_at",
-        "fields"
+        "fields",
+        "act"
       ],
       "additionalProperties": false
     },
@@ -12578,6 +12655,16 @@
         "fields": {
           "$ref": "#/$defs/step_confirmation_fields"
         },
+        "act": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/person_act_asked"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "outcome": {
           "type": "string",
           "enum": [
@@ -12595,6 +12682,7 @@
         "created_at",
         "expires_at",
         "fields",
+        "act",
         "outcome"
       ],
       "additionalProperties": false
@@ -14413,6 +14501,7 @@
               "type": "string",
               "enum": [
                 "account_unknown",
+                "account_unconfirmed",
                 "right_unread"
               ]
             },
@@ -14429,7 +14518,7 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none"
+      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none; account_unconfirmed (ADR-3819): GitHub has not named the account for the caller's own token yet, so nothing of a repository the hub does not keep is read or shown"
     },
     "person_act": {
       "type": "object",
@@ -14547,6 +14636,547 @@
       ],
       "additionalProperties": false,
       "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at the end of that time)"
+    },
+    "own_quota": {
+      "type": "object",
+      "description": "the quotas of the caller's own subscription of one provider, the same fields for every one (agent_hub.models.own_quotas): its windows, since when the provider refuses the reading and the limit that holds now; no window and two nulls without a subscription or before its first reading",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fetched_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "device_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity",
+              "fetched_at",
+              "device_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "unreadable": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "since"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limited": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the latest observed limit (ADR-081 section 6)",
+              "properties": {
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "until": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "readable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "until",
+                "readable"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "windows",
+        "unreadable",
+        "limited"
+      ],
+      "additionalProperties": false
+    },
+    "person_act_asked": {
+      "type": "object",
+      "description": "ADR-3819: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs; account_id is the GitHub account that writes the act",
+      "properties": {
+        "account_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "ready",
+            "approve",
+            "close",
+            "reopen",
+            "rerun",
+            "dispatch"
+          ]
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
+        },
+        "number": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "merge",
+                "squash",
+                "rebase"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_=+/-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failed_only": {
+          "type": "boolean"
+        },
+        "passed_over": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2112
+          }
+        }
+      },
+      "required": [
+        "act",
+        "repo",
+        "number",
+        "base",
+        "head_sha",
+        "method",
+        "run_id",
+        "workflow",
+        "branch",
+        "node_id",
+        "account_id",
+        "failed_only",
+        "passed_over"
+      ],
+      "additionalProperties": false
+    },
+    "person_acts_page": {
+      "type": "object",
+      "description": "ADR-3726, ADR-3819: what a person may do on one pull request with their own GitHub account, the answer of GET /v1/orgs/{org}/person-acts, whose description says what each field means, and of POST /v1/orgs/{org}/person-pulls",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "merged"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draft": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the head branch"
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_=+/-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "$ref": "#/$defs/github_right"
+        },
+        "acts": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "properties": {
+              "act": {
+                "type": "string",
+                "enum": [
+                  "merge",
+                  "ready",
+                  "approve",
+                  "close",
+                  "reopen"
+                ]
+              },
+              "refusal": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "conditions": {
+                "type": "array",
+                "maxItems": 80,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2112
+                }
+              }
+            },
+            "required": [
+              "act",
+              "refusal",
+              "conditions"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "release_wg": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "newest": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/person_act"
+          }
+        },
+        "outside": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "unknown",
+                        "unread"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "waiting": {
+                  "type": "boolean"
+                },
+                "asked_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "read_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "methods": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "merge",
+                          "squash",
+                          "rebase"
+                        ]
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "method": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "merge",
+                        "squash",
+                        "rebase"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ruled": {
+                  "type": "array",
+                  "maxItems": 3,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "merge",
+                      "squash",
+                      "rebase"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "outcome",
+                "waiting",
+                "asked_at",
+                "read_at",
+                "methods",
+                "method",
+                "ruled"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "state",
+        "draft",
+        "base",
+        "head",
+        "head_sha",
+        "node_id",
+        "right",
+        "acts",
+        "release_wg",
+        "newest",
+        "outside"
+      ],
+      "additionalProperties": false
     }
   }
 }

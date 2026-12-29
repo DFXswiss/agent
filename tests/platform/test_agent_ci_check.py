@@ -411,7 +411,7 @@ def test_the_legacy_suite_runs_like_test_yml(root: Path) -> None:
     done = recorder.done
     assert "Node.js 24" not in done
     assert "Rust (rustup)" not in done
-    assert done[-11:] == [
+    assert done[-10:] == [
         "trust on 5432",
         "PostgreSQL 5432",
         "agent@5432",
@@ -422,7 +422,6 @@ def test_the_legacy_suite_runs_like_test_yml(root: Path) -> None:
         "legacy suite",
         "coverage combine",
         "coverage report (fail_under)",
-        "timing tests",
     ]
     assert done.index("ci may use docker") < done.index("legacy suite")  # A38_TEST_DOCKER
     # the workspace belongs to ci after every install that wrote into it as root

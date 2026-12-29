@@ -27,6 +27,7 @@ import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useQueryParam } from '../calm/useQuery';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
@@ -131,6 +132,7 @@ export function SubscriptionManager() {
       ...(whole && asking !== null && asking > 0 && { tone: 'bad' as const }),
     },
   ];
+  // the hub's number alone decides on the way to the full list, never what of the first rows opens here
   const more = total !== null && total > limit;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="submanage.manager">
@@ -155,10 +157,10 @@ export function SubscriptionManager() {
       )}
       <AddedNote waiting={waiting} testId="submanage" />
       <LoadState state={state} reload={reload} part={own} rows={listed} />
-      {whole && listed === 0 && waiting.length === 0 && (
+      {whole && listed === 0 && !more && waiting.length === 0 && (
         <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
       )}
-      {listed > 0 && (
+      {(listed > 0 || more) && (
         <Overview
           figures={figures}
           total={whole ? total : null}
@@ -167,14 +169,16 @@ export function SubscriptionManager() {
           allTo="/subscriptions/manage/all"
           testId="submanage.overview"
         >
-          <OverviewList
-            items={shown}
-            getKey={managedKey}
-            Row={ManagedRow}
-            label={t('subscription-login.list')}
-            rowAttributes={compactRow}
-            testId="submanage.list"
-          />
+          {listed > 0 && (
+            <OverviewList
+              items={shown}
+              getKey={managedKey}
+              Row={ManagedRow}
+              label={t('subscription-login.list')}
+              rowAttributes={compactRow}
+              testId="submanage.list"
+            />
+          )}
           {more && <MoreLine testId="submanage.order" />}
         </Overview>
       )}
@@ -193,10 +197,12 @@ const providerFilter = (label: string): FilterDef => ({
 const matchesProvider = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
   values.program === '' || entry.item.provider === values.program;
 
-const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
-  matchesProvider(entry, values) &&
-  (values.use === '' || kindOfUse(entry.item) === values.use) &&
-  (values.state === '' || entry.item.status === values.state);
+const matchesManaged =
+  (user: string | null) =>
+  (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
+    matchesProvider(entry, values) &&
+    (values.use === '' || kindOfUse(entry.item, user) === values.use) &&
+    (values.state === '' || entry.item.status === values.state);
 
 /** The full list of "Manage subscriptions" (`/subscriptions/manage/all`): every subscription as the row of the
  *  landing page, the ones that need attention first, with search (name, address, note, mailbox), order and the
@@ -207,7 +213,10 @@ export function SubscriptionManagerAll() {
 }
 
 function OwnAll() {
+  const { app } = useAppEnv();
   const { t, locale } = useI18n();
+  const user = useStore((state) => state.me.userId, app.store);
+  const matches = useMemo(() => matchesManaged(user), [user]);
   const { state, reload } = useManaged(false);
   const own = state.found;
   const items = own?.items;
@@ -265,7 +274,7 @@ function OwnAll() {
       sorts={sorts}
       filters={filters}
       held={held}
-      matches={matchesManaged}
+      matches={matches}
       {...((!whole || unread) &&
         rows.length > 0 && {
           intro: <LoadState state={state} reload={reload} part={own} rows={rows.length} />,

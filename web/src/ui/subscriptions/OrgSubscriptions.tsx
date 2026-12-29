@@ -188,6 +188,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           input={{
             program: row.provider,
             subscriptionId: row.key,
+            stored: true,
             // on an older device, and where the record does not open, the plain login keeps no name, note or mailbox: one
             // that an own save may have stored since the list was read
             ...(!row.byId && writes.settled() && { plain: true }),

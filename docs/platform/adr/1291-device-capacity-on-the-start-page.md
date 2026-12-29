@@ -4,6 +4,7 @@ Status: Accepted (2026-12-15; order of the owner).
 Behind the feature switch `start_device_capacity` (ADR-906 §11; its switches are in `src/agent_hub/features.json`).
 While the switch is on it amends [ADR-1189](1189-start-page-net-free.md) §1 (what stands on the start page) and §7 (one place of each view), [ADR-796](796-calm-pages.md) §9 (C2 and C6 on the start page) and [08-monitoring.md](../spec/08-monitoring.md) §6.3 (the charts of the monitoring page).
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what the figure of the devices' chart is stands behind the i symbol.
+Amended 2026-12-28 by [ADR-3861](3861-start-page-overview-only.md) (sections 1 and 3): on the start page the device charts follow the one period of the page and have no range switch; `capacity_range` and `hours_range` set the monitoring page alone.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no

@@ -241,6 +241,12 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     [{ family: 'openrouter', model_id: 'vendor/model-1' }, 'vendor/model-1 (DFX access over OpenRouter)'],
     [{ family: 'openai', model_id: 'model-2' }, 'model-2 (ChatGPT subscriptions and OpenAI API keys)'],
     [{ family: 'google', model_id: 'model-3' }, 'model-3 (Google subscriptions and API keys)'],
+    // the name the hub sends with the model of either provider, also of one the session no longer runs on
+    [{ family: 'claude', model_id: 'model-4', model_label: 'Model 4' }, 'Model 4 (Claude subscriptions and API keys)'],
+    [
+      { family: 'openai', model_id: 'model-5', model_label: 'Model 5' },
+      'Model 5 (ChatGPT subscriptions and OpenAI API keys)',
+    ],
   ])('names the model a session is bound to with its provider family (ADR-791)', async (binding, model) => {
     const { events } = await lookPage('idle', null, { binding });
     fireEvent.keyDown(window, { key: 'o', ctrlKey: true });

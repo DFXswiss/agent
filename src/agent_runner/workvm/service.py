@@ -580,6 +580,21 @@ class SlowStartAlarm:
         await audit_alert(self.context, target, START_WAIT_ALERT, seconds)
 
 
+class WaitSaid:
+    """Hands the hub's word on the waiting start of an operation to the pipeline, which tells the session
+    (`manager.Deps.wait_said`, `Pipeline.vm_wait`); without a pipeline nobody is told."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    def __call__(self, operation_id: str, said: str | None, end: float) -> None:
+        from agent_runner.operations import pipeline  # noqa: PLC0415 - the pipeline imports the extension points
+
+        found = pipeline.existing(self.context)
+        if found is not None:
+            found.vm_wait(operation_id, said, end)
+
+
 class DeviceName:
     """The name of this device in an organization for the texts of the work VM queue (`manager.Deps.device_name`): the
     label of its latest `device.profile`, read as `list_members` reads it (`projection.device_label`); None while it
@@ -1618,6 +1633,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         image_tag=image.own_tag(config.workvm_template or default_template()),
         review_facts=functools.partial(review_records.read, context),
         slow_start=SlowStartAlarm(context),
+        wait_said=WaitSaid(context),
         moves=moves_of(context),
         device_name=DeviceName(context),
         spawn=spawn,

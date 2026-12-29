@@ -330,7 +330,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "due-tests.yml": {**OFF, "digest": "064320f5e8d7b3f5"},
     # every heavy suite on one commit of develop, by hand only
     "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
-    "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
+    "platform-guest-linux.yml": {**SUITE, "digest": "da9374c5e69c5b18"},
     # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
     # the volume run of the hub (ADR-1191 section 7): by hand only
@@ -341,11 +341,11 @@ WORKFLOWS: dict[str, dict[str, str]] = {
         "digest": "1cb0e25a439f9a91",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
-    "platform-runner.yml": {**SUITE, "digest": "af6478fba7e7c8f4"},
+    "platform-runner.yml": {**SUITE, "digest": "0a5335d7701b8b7f"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "1947ff1e3026ad83"},
     "platform-web.yml": {**SUITE, "digest": "bef5403e4d5dc3f9"},
-    "test.yml": {**SUITE, "digest": "5a60b069240cb41d"},
+    "test.yml": {**SUITE, "digest": "d16eacdce406b10b"},
 }
 
 # The checks of the platform CI (.agent/ci.json, run by the CI controller of agent.dfx.swiss) are no GitHub Actions

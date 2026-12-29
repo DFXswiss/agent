@@ -53,7 +53,7 @@ export function ConfirmationsSection() {
             />
           </Overview>
         )}
-        <ConfirmationsNotice text={notice} />
+        <ConfirmationsNotice text={notice} list={list} />
       </div>
     </>
   );

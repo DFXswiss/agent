@@ -11,7 +11,8 @@ every workflow the repository has, by no list in the code. The runs are those of
 (E-93). A run that GitHub skipped, and one whose newest delivery is older than `RECENT`, gets none. Nor does a run whose
 title names another commit than the head, unless it succeeded: a dispatch names a branch, so a start sent for one head
 may land on the next one, where its workflow refuses it, and its red says nothing about that commit (`cistatus.own`). A
-run whose title names no commit is shown, since nothing proves that it belongs elsewhere.
+run whose title names no commit is shown, since nothing proves that it belongs elsewhere. A run of another branch that
+stands on the same commit is not shown: it is no run of the pull request, and its workflow may have refused the branch.
 
 **What it costs.** Two writes a run: one when it starts and one when it ends. A queued run has none, since that would be
 a third; one that ended before the hub saw it start gets the one write with its result. A run repeated while its check
@@ -29,8 +30,10 @@ arrives later gets a check run of its own with the real result.
 
 **A creation is stored before it is sent** (`SENDING`), so a hub that stops between the request and its answer leaves a
 row that says so. Its check run, like that of any creation without a usable answer, is found by its name in the mirror
-(`checkrun.ORPHAN`) and followed. Only when nothing was found, and the commit is still the head, is it sent again. When
-GitHub took nothing for certain, the row goes back to what it said before.
+(`checkrun.ORPHAN`), with the run and the attempt in its `external_id`, and followed. Only when nothing was found, and
+the commit is still the head, is it sent again. When GitHub took nothing for certain, the row goes back to what it said
+before. When the delivery of the first one comes only after the second was sent, no row names the first: it is closed
+with the result of its run once that ended (`_STRAY`), and so is a late entry of the light checks.
 
 **A display, never a verdict** (`agent_hub.dfx_app.display`). The name is the workflow's own, as GitHub shows it; one
 that a gate or the repository's trusted lifecycle reads as a verdict gets `run of` before it (`display.name_of`), and
@@ -44,7 +47,7 @@ the mirror is rebuilt the pass does nothing; a development or staging hub has no
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -75,6 +78,13 @@ ENDLESS = "no_end"
 """The failure stored with a check run closed for that reason."""
 RETRY_FIRST = timedelta(seconds=30)
 RETRY_MAX = timedelta(minutes=15)
+SETTLED = timedelta(minutes=2)
+"""How long a row must say how its run ended before another check run of it is closed: the deliveries of what the job
+just wrote arrive in the meantime."""
+TRIED_FOR = timedelta(hours=1)
+"""How long a closed stray is left alone: the delivery of its end takes it out of `_STRAY`."""
+_TRIED: dict[int, datetime] = {}
+"""The strays this process closed, until when they are left alone. No fact: after a restart one is closed once more."""
 RUNNING, COMPLETED = "in_progress", "completed"
 CANCELLED = "cancelled"
 WORDS: Mapping[str, str] = {
@@ -110,7 +120,7 @@ _NEW = (
     + " JOIN LATERAL (SELECT DISTINCT ON (x.id) x.* FROM hub.gh_workflow_run x WHERE x.repository_id = m.id"
     "   AND x.head_sha = p.head_sha AND x.owner = m.owner ORDER BY x.id, x.attempt DESC) w"
     "   ON w.event = 'workflow_dispatch' AND w.status IN ('in_progress', 'completed') AND w.as_of > %(since)s"
-    "   AND w.conclusion IS DISTINCT FROM 'skipped'"
+    "   AND w.conclusion IS DISTINCT FROM 'skipped' AND COALESCE(w.head_branch = p.head, true)"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " LEFT JOIN hub.core_run_check d ON d.repo_id = p.repo_id AND d.run_id = w.id"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
@@ -120,7 +130,8 @@ _NEW = (
 )
 """The dispatched runs on the heads of a page of pull requests that have no check run yet, one of an earlier attempt
 that ended, or one closed without an end that has arrived since: each run at its newest attempt
-(`gh_workflow_run_head`), with the delivery that wrote it."""
+(`gh_workflow_run_head`), with the delivery that wrote it. A run of another branch that stands on the same commit is not
+one of the pull request."""
 _OPEN = (
     "SELECT d.org_id, d.repo_id, NULL, r.full_name, d.head_sha, m.id, m.owner, d.run_id,"
     " COALESCE(w.attempt, d.attempt), COALESCE(w.status, 'in_progress'), w.conclusion, NULL, NULL,"
@@ -147,7 +158,26 @@ _KEEP = (
     " next_at = EXCLUDED.next_at, failure = EXCLUDED.failure"
 )
 """What GitHub shows of a run, or may show, and when a failed write is tried again."""
-STATEMENTS = (_PAGE, _NEW, _OPEN, _KEEP, checkrun.ORPHAN)
+_STRAY = (
+    "SELECT c.id, COALESCE(d.org_id, l.org_id), r.full_name, c.head_sha, c.name, d.run_id,"
+    " COALESCE(d.conclusion, l.state), l.description, l.target_url"
+    " FROM hub.gh_check_run c JOIN hub.gh_repo m ON m.id = c.repository_id AND m.owner = c.owner"
+    " JOIN hub.core_repo r ON r.full_name = m.full_name AND split_part(r.full_name, '/', 1) = m.owner"
+    + checkrun.EXTERNAL
+    + " LEFT JOIN hub.core_run_check d ON c.name <> %(light)s AND d.repo_id = r.id AND d.run_id = e.part[1]::bigint"
+    " AND d.state = 'completed' AND d.posted_at <= %(settled)s AND NOT starts_with(COALESCE(d.failure, ''), 'unclear:')"
+    " LEFT JOIN hub.core_head_light l ON c.name = %(light)s AND l.repo_id = r.id AND l.head_sha = c.head_sha"
+    " AND l.state <> 'pending' AND l.posted_at <= %(settled)s AND l.failure IS NULL"
+    " AND l.check_run_id IS DISTINCT FROM c.id"
+    " WHERE c.app_id = %(app)s AND c.status <> 'completed' AND (c.name = %(light)s OR NOT starts_with(c.name, %(own)s))"
+    " AND (d.run_id IS NOT NULL OR l.head_sha IS NOT NULL) AND c.id <> ALL(%(tried)s) AND NOT EXISTS (SELECT 1"
+    "   FROM hub.core_run_check o WHERE o.repo_id = r.id AND o.head_sha = c.head_sha AND o.check_run_id = c.id)"
+    " ORDER BY c.as_of, c.id LIMIT %(limit)s"
+)
+"""The displays that say something goes although no row names them, while the row of their run or of the light checks of
+their commit says how it ended (`gh_check_run_app_open`): the check run of a creation without an answer whose delivery
+came only after another one had been made."""
+STATEMENTS = (_PAGE, _NEW, _OPEN, _KEEP, _STRAY, checkrun.ORPHAN)
 """`tests/platform/hub/prflow/test_runchecks_timing.py` times each; `cistatus` times that of the titles."""
 
 
@@ -307,13 +337,14 @@ def _read(pool: Any, now: datetime) -> tuple[list[Shown], list[Shown]]:
     return followed, list(found.values())
 
 
-def _orphan(pool: Any, one: Shown) -> int | None:
-    """GitHub's ID of the check run an unclear creation made, from the mirror."""
+def _orphan(pool: Any, one: Shown) -> tuple[int, bool] | None:
+    """GitHub's ID of the check run an unclear creation made, from the mirror, and whether it ended."""
     params = {"repository": one.mirror[0], "owner": one.mirror[1], "sha": one.sha, "name": one.name}
-    params |= {"app": display.app()[0], "repo": one.repo_id, "ended": not one.runs}
+    params |= {"app": display.app()[0], "repo": one.repo_id, "ended": one.ended}
+    params |= {"run": one.run_id, "attempt": one.attempt, "conclusion": one.result}
     with transaction(pool) as connection:
         row = connection.execute(checkrun.ORPHAN, params).fetchone()
-    return None if row is None else int(row[0])
+    return None if row is None else (int(row[0]), bool(row[1]))
 
 
 def _store(
@@ -359,9 +390,10 @@ def _keep(pool: Any, one: Shown, ident: int | None, outcome: str, now: datetime)
 def _write(pool: Any, one: Shown, writer: Any, now: datetime) -> str | None:
     """Bring the check run of `one` to the state of its run: the outcome of the write, None where none was needed."""
     if one.lost:
-        ident = _orphan(pool, one) if one.runs or one.ended else None
-        if ident is not None:
-            if one.ended != one.runs:  # it says already what it should
+        found = _orphan(pool, one) if one.runs or one.ended else None
+        if found is not None:
+            ident, said = found
+            if said == one.ended:  # it says already what it should
                 _keep(pool, one, ident, DONE, now)
                 return None
             one = replace(one, ident=ident, before=replace(one.before, ident=ident))
@@ -383,9 +415,67 @@ def _write(pool: Any, one: Shown, writer: Any, now: datetime) -> str | None:
     return str(outcome)
 
 
+@dataclass(frozen=True)
+class Stray:
+    """A display no row names that still says something goes (`_STRAY`)."""
+
+    ident: int
+    org: str
+    repo: str
+    sha: str
+    name: str
+    conclusion: str
+    said: str
+    url: str
+
+    @classmethod
+    def of(cls, row: Sequence[Any]) -> Stray:
+        ident, org, repo, sha, name, run, ended, said, url = row
+        if run is not None:
+            url, said = f"https://github.com/{repo}/actions/runs/{run}", WORDS[ended]
+        else:
+            ended = cistatus.CONCLUSIONS[ended]
+        return cls(int(ident), str(org).lower(), str(repo), str(sha), str(name), str(ended), str(said), str(url))
+
+    def body(self, now: datetime) -> dict[str, Any]:
+        """Its end as GitHub gets it (`display.refusal` holds the form)."""
+        output = {"title": self.said, "summary": f"Another entry of this name shows it: {self.url}"}
+        found = {"name": self.name, "head_sha": self.sha, "status": COMPLETED, "conclusion": self.conclusion}
+        return {**found, "details_url": self.url, "completed_at": stamp(now), "output": output}
+
+
+def _strays(pool: Any, now: datetime) -> list[Stray]:
+    for ident in [ident for ident, again in _TRIED.items() if again <= now]:
+        del _TRIED[ident]
+    params = {"app": display.app()[0], "light": cistatus.CONTEXT, "own": display.OWN_PREFIX, "limit": PAGE}
+    params |= {"settled": now - SETTLED, "tried": list(_TRIED)}
+    with transaction(pool) as connection:
+        return [Stray.of(row) for row in connection.execute(_STRAY, params).fetchall()]
+
+
 def _place(one: Shown) -> tuple[bool, bool]:
     """The place of a write in a pass (module docstring, "What it costs")."""
     return not (one.runs and one.ended), one.ended
+
+
+def _close(
+    pool: Any, now: datetime, writer: Any, budget: live.Pace, permitted: Callable[[str, str], bool]
+) -> dict[str, int]:
+    """End the strays with what is left of the budget."""
+    counted: dict[str, int] = {}
+    for one in _strays(pool, now):
+        if not permitted(one.org, one.repo):
+            continue
+        if not budget.room(now, live.ENTRY_KEEP):
+            break  # a later pass finds the rest again
+        outcome, _ = writer.send(one.org, one.repo, one.ident, one.body(now))
+        budget.spend(1)
+        counted[outcome] = counted.get(outcome, 0) + 1
+        if outcome == RATE_LIMITED:
+            budget.hold(now + live.HOLD)
+            break
+        _TRIED[one.ident] = now + TRIED_FOR
+    return counted
 
 
 def run_pass(pool: Any, now: datetime, writer: Any, pace: live.Pace | None = None) -> dict[str, int]:
@@ -398,12 +488,11 @@ def run_pass(pool: Any, now: datetime, writer: Any, pace: live.Pace | None = Non
     if position is None or position[0]:
         return {"rebuilding": 1}
 
-    def permitted(one: Shown) -> bool:
-        org = str(one.org_id).lower()
-        return org in writer.organizations() and bool(writer.permits(org, one.repo))
+    def permitted(org: str, repo: str) -> bool:
+        return org in writer.organizations() and bool(writer.permits(org, repo))
 
     followed, new = _read(pool, now)
-    due = sorted((one for one in (*followed, *new) if permitted(one)), key=_place)
+    due = sorted((one for one in (*followed, *new) if permitted(str(one.org_id).lower(), one.repo)), key=_place)
     counted: dict[str, int] = {}
     budget = live.Pace() if pace is None else pace
     for index, one in enumerate(due):
@@ -418,6 +507,9 @@ def run_pass(pool: Any, now: datetime, writer: Any, pace: live.Pace | None = Non
         if outcome == RATE_LIMITED:
             budget.hold(now + live.HOLD)
             break  # nothing else gets through now; a later pass tries again
+    else:
+        for outcome, count in _close(pool, now, writer, budget, permitted).items():
+            counted[outcome] = counted.get(outcome, 0) + count
     if counted:
         LOG.info("prflow.run_checks %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

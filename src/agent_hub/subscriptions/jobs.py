@@ -62,9 +62,9 @@ ADDRESS_SECONDS = 3600.0
 ADDRESS_START_SECONDS = 600.0
 """The first pass after a start of the hub: the measuring devices had their first rounds since."""
 UNADDRESSED_NAMED = 500
-"""The most records one pass names (`UNADDRESSED`)."""
-UNADDRESSED = "SELECT id, kind FROM hub.credential WHERE address_legacy ORDER BY id LIMIT %s"
-"""The records from before without an address, by the partial index `credential_address_legacy`."""
+"""The most records one transaction of a pass names (`UNADDRESSED`); a pass goes on until it named all."""
+UNADDRESSED = "SELECT id, kind FROM hub.credential WHERE address_legacy AND id > %s ORDER BY id LIMIT %s"
+"""The next records from before without an address, by the partial index `credential_address_legacy`."""
 OUTCOME_START_SECONDS = 120.0
 """The first pass after a start of the hub: the devices connect again and measure what has no outcome before the hub
 names `no_device` for a record that waited over the restart."""
@@ -314,15 +314,21 @@ def expire_outcomes(context: Any) -> int:
 def name_unaddressed(context: Any) -> int:
     """Log the subscriptions from before that still have no address of their owner (ADR-1892 section 6e), by record ID
     and program, never an address: the measuring device stores it with its first round, and what stays here waits for a
-    new login, which its owner is asked for once (`need.unlisted`). The number of records."""
-    with transaction(context.pool) as connection:
-        found = connection.execute(UNADDRESSED, (UNADDRESSED_NAMED,)).fetchall()
-        told = need.unlisted(connection, context.clock(), UNADDRESSED_NAMED) if found else []
-    publish_rows(told, context.pool)
-    for record, kind in found:
-        LOG.warning("subscription_without_address record=%s kind=%s", record, kind)
-    LOG.info("subscriptions_without_address count=%d", len(found))
-    return len(found)
+    new login, which its owner is asked for once (`need.unlisted`). `UNADDRESSED_NAMED` records per transaction until
+    none is left; the number of records."""
+    named, after = 0, UUID(int=0)
+    while True:
+        with transaction(context.pool) as connection:
+            found = connection.execute(UNADDRESSED, (after, UNADDRESSED_NAMED)).fetchall()
+            told = need.unlisted(connection, context.clock(), [row[0] for row in found]) if found else []
+        publish_rows(told, context.pool)
+        for record, kind in found:
+            LOG.warning("subscription_without_address record=%s kind=%s", record, kind)
+        named += len(found)
+        if len(found) < UNADDRESSED_NAMED:
+            LOG.info("subscriptions_without_address count=%d", named)
+            return named
+        after = UUID(str(found[-1][0]))
 
 
 JOBS = (

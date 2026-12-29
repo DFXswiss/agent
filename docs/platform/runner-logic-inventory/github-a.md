@@ -58,12 +58,12 @@
 - risk: high
 
 ### GA-02  Which workflow run a task may re-run
-- where: `src/agent_runner/github/actions.py` `rerun_check` (288), `_own_pull` (271), `rerun` (319)
-- names: `agent_runner.github.actions:rerun_check`, `agent_runner.github.actions:_own_pull`, `agent_runner.github.actions:rerun`, `agent_runner.github.actions:NOT_OWN`, `agent_runner.github.actions:RUNNING`
+- where: `src/agent_runner/github/actions.py` `rerun_check`, `_own_pull`, `rerun`; `src/agent_runner/github/rerun_facts.py` `older_hub`
+- names: `agent_runner.github.actions:rerun_check`, `agent_runner.github.actions:_own_pull`, `agent_runner.github.actions:rerun`, `agent_runner.github.rerun_facts:older_hub`, `agent_runner.github.rerun_facts:NOT_OWN`, `agent_runner.github.actions:RUNNING`
 - kind: admit, policy-check, fallback, local-state
-- decides: that a run may be re-run only when it belongs to a pull request of the session's own task and has finished; it looks at this device's operation records first and asks the hub's registrations only when none matches.
+- decides: that a run has finished and whether it belongs to a pull request of the session's own task, a fact on which the hub decides since ADR-3800 (check H4d), and alone towards a hub before `limits.api` 20; it looks at this device's operation records first and asks the hub's registrations only when none matches.
 - inputs: `results.task_pulls` (local `runner.operation`, then the hub with `hub=True`), GitHub run and pull request, the run attempt.
-- hub knows today: the inputs (the task's registered `github.create_pull_request` operations) and the outcome; it does not decide.
+- hub knows today: the inputs (the task's registered `github.create_pull_request` operations), the facts of the run and the outcome; it decides which other run passes, but takes `own` as the device names it.
 - two devices differ: a task whose session moved sees a different local set; the hub fallback mostly heals this, but the order "local first" means a stale local row can admit what the hub no longer links.
 - verdict: moves
 - why: "run belongs to a pull request of this task" is a rights rule over the hub's own task-to-pull-request links; the hub (or the central executor with the hub's list) decides it, and the executor only posts the re-run.

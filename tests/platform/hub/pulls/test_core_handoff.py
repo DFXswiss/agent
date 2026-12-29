@@ -234,6 +234,21 @@ def test_merged_closed_reopened_and_draft_are_changes(writer: Connection) -> Non
     ]
 
 
+def test_a_closing_delivery_names_its_pull_request_closed(writer: Connection) -> None:
+    """A pull request closed or merged by a delivery is named so (`Read.closed`): `enqueue` lets the hub decide the
+    waiting links of its repository again at once (`automerge.hubdecide.again`), a later pull request that waited for
+    it among them."""
+    listed(writer)
+    assert [read.closed for read in opened(writer)] == [False]
+    closing = gh.pull_request(double(), pull(state="closed", closed=1200), "closed", 1200)
+    assert [read.closed for read in hand(writer, "pull_request", closing, 2)] == [True]
+    reopened = hand(writer, "pull_request", gh.pull_request(double(), pull(), "reopened", 1300), 3)
+    assert [read.closed for read in reopened] == [False]
+    merged = pull(state="closed", closed=1400, merged_at=1400)
+    closed = hand(writer, "pull_request", gh.pull_request(double(), merged, "closed", 1400, merged_by="merger"), 4)
+    assert [read.closed for read in closed] == [True]
+
+
 def ready(writer: Connection, seq: int = 2, when: int = 1100, **change: Any) -> list[Read]:
     payload = gh.pull_request(double(), pull(**change), "ready_for_review", when)
     return hand(writer, "pull_request", payload, seq, at=seq)

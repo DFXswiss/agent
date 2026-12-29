@@ -32,7 +32,6 @@ from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations import test_child_retry as attempts
 from tests.platform.hub.operations import test_remote_children as children
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.quiet import quiet
 
 TAKE = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
 BLOCKED = "SELECT count(*) FROM pg_catalog.pg_locks WHERE pid = %s AND NOT granted"
@@ -47,6 +46,13 @@ def _holding(database: HubDatabase, *keys: int) -> Iterator[psycopg.Connection[A
         for key in keys:
             holder.execute(TAKE, (key,))
         yield holder
+
+
+def _free(database: HubDatabase, key: int) -> bool:
+    """Whether another connection gets the advisory lock `key` at once."""
+    with psycopg.connect(database.writer_url) as other, other.transaction():
+        row = other.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (key,)).fetchone()
+    return row == (True,)
 
 
 def _audited(ops: Ops) -> int:
@@ -348,7 +354,7 @@ def test_a_placement_that_comes_to_an_audit_row_is_done_again_under_the_audit_lo
     assert _chain_ok(ops)
 
 
-# --- a hundred waiting children ---------------------------------------------------------------------------------------
+# --- several waiting children -----------------------------------------------------------------------------------------
 
 COPIES = """
 WITH source AS (
@@ -367,16 +373,15 @@ INSERT INTO hub.session_transition
 SELECT (jsonb_populate_record(t, jsonb_build_object('session_id', session_id))).* FROM made
 """
 """Further waiting first children like the one given (its ID, their number), each with a live request of its own."""
-WAITING = 100
+WAITING = 5
 
 
-@pytest.mark.timing
-def test_a_hundred_waiting_children_hold_the_placement_lock_for_one_decision_at_a_time(
+def test_waiting_children_hold_the_placement_lock_for_one_decision_at_a_time(
     ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`WAITING` children wait and another connection holds the audit lock: one pass places them all, and no turn holds
-    the placement lock for 100 ms, from the moment it has it to its commit. Every statement keeps the budget of 100 ms
-    (`tests/platform/hub/statement_budget.py`)."""
+    """`WAITING` children wait and another connection holds the audit lock: one pass places them all, each in a turn of
+    its own that takes the placement lock once and commits before the next one begins, so another transaction waits for
+    one decision at most, never for the whole pass."""
     [child] = children._requested(ops, children._leftover_parent(ops), 1, monkeypatch)
     ops.desk.execute(COPIES, child, WAITING - 1)
     room = 2 * WAITING * placement.CHILD_MIB
@@ -384,27 +389,23 @@ def test_a_hundred_waiting_children_hold_the_placement_lock_for_one_decision_at_
         ops.scene.other_device,
         {**CAPACITY, "vm_memory_budget_mib": room, "memory_free_mib": room, "vm_slots_free": 200},
     )
-    quiet(migrated_db, "hub.session", "hub.operation", "hub.session_transition")
-    taken: list[float] = []
-    spans: list[float] = []
+    locks: list[int] = []
+    turns: list[tuple[int, int, bool]] = []
     take, turn = occupancy.lock_alone, reschedule._turn
 
-    def timed_lock(connection: Any) -> None:
+    def counted_lock(connection: Any) -> None:
         take(connection)
-        taken.append(time.perf_counter())
+        locks.append(1)
 
-    def timed_turn(*args: Any, **kwargs: Any) -> int:
+    def counted_turn(*args: Any, **kwargs: Any) -> int:
+        before = len(locks)
         done = turn(*args, **kwargs)
-        spans.append(time.perf_counter() - taken[-1])
+        turns.append((len(locks) - before, done, _free(migrated_db, occupancy.LOCK)))
         return done
 
-    monkeypatch.setattr(occupancy, "lock_alone", timed_lock)
-    monkeypatch.setattr(reschedule, "_turn", timed_turn)
+    monkeypatch.setattr(occupancy, "lock_alone", counted_lock)
+    monkeypatch.setattr(reschedule, "_turn", counted_turn)
     with _holding(migrated_db, AUDIT_LOCK):
         placed = reschedule.reschedule(ops.hub.app.state.hub, [UUID(ops.desk.wg)])
-    ranked = sorted(spans)
-    print(f"placement lock held: {len(spans)} turns, median {ranked[len(ranked) // 2] * 1000:.1f} ms,")
-    print(f"slowest {ranked[-1] * 1000:.1f} ms, all {sum(spans) * 1000:.0f} ms")
     assert placed == WAITING
-    assert len(spans) == WAITING
-    assert ranked[-1] < 0.1, ranked[-5:]
+    assert turns == [(1, 1, True)] * WAITING  # one lock, one child, and the lock is free after each turn

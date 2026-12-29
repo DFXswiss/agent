@@ -10,6 +10,7 @@ import {
   finishTodo,
   pullPath,
   readFindings,
+  readFirstFindings,
   readOutside,
   readPull,
   readRecords,
@@ -17,7 +18,7 @@ import {
   reopenTodo,
   todoErrorReason,
 } from '../../../src/core/records/api';
-import { blockersFirst, type Finding, HEAD_RECORDS, isTodo, leftBy, PAGE } from '../../../src/core/records/model';
+import { type Finding, HEAD_RECORDS, isTodo, leftBy, PAGE } from '../../../src/core/records/model';
 import { OPERATION_PARAMS, TASK_TODO, TEXT_PAGES, todoValid } from '../../../src/core/records/sealed';
 import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { type TaskWorld, taskWorld } from '../tasks/world';
@@ -197,7 +198,7 @@ describe('readOutside', () => {
       head_records: head,
     }));
     const view = await readOutside(t.context, t.org, REF);
-    expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/pulls/DFXswiss/agent/${NUMBER}/records`);
+    expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/pulls/DFXswiss/agent/${NUMBER}/records?limit=1`);
     expect(view).toMatchObject({ headSha: HEAD, state: null, outside: true, served: true, decision: null });
     expect(view.counts).toEqual({ open_blockers: 1, todos_left: 2 });
     expect(view.head.map((row) => row.record.id)).toEqual([R1, R2, R4]);
@@ -616,16 +617,38 @@ describe('readRecords and readFindings', () => {
     expect((await readRecords(t.context, t.org, REF, null)).nextCursor).toBe(NEXT);
   });
 
-  it('reads the findings of the contract fixture below the organization and orders merge blockers first', async () => {
+  it('reads the findings of the contract fixture below the organization in the order the hub is asked for', async () => {
     const t = await taskWorld();
     const record = findingsBasic.record.id;
-    t.client.on(`GET /v1/orgs/${t.org}/records/${record}/findings`, () => ({
-      ...findingsBasic,
-      findings: [...findingsBasic.findings].reverse(),
-    }));
-    const found = await readFindings(t.context, t.org, record);
-    expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/records/${record}/findings`);
-    expect(blockersFirst(found).map((item) => item.class)).toEqual(['merge_blocker', 'task_todo']);
+    const path = `/v1/orgs/${t.org}/records/${record}/findings`;
+    const findings = [...findingsBasic.findings].reverse();
+    t.client.on(`GET ${path}`, () => ({ ...findingsBasic, findings }));
+    // nothing is ordered here: the answer stands as the hub gave it
+    expect(await readFindings(t.context, t.org, record, 'class')).toEqual(findings);
+    expect(await readFindings(t.context, t.org, record, 'position')).toEqual(findings);
+    expect(t.client.calls.map((call) => call.target)).toEqual([`${path}?order=class`, `${path}?order=position`]);
+  });
+
+  it('reads the first findings in the order of their class with the hub number of all of them', async () => {
+    const t = await taskWorld();
+    const record = findingsBasic.record.id;
+    const route = `GET /v1/orgs/${t.org}/records/${record}/findings`;
+    t.client.on(route, () => ({ ...findingsBasic, total: 12 }));
+    const found = await readFirstFindings(t.context, t.org, record, 10);
+    expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/records/${record}/findings?limit=10&order=class`);
+    expect(found).toEqual({ findings: findingsBasic.findings, total: 12 });
+    // a hub that names no number, and one that answers with more than was asked for
+    t.client.on(route, () => findingsBasic);
+    expect((await readFirstFindings(t.context, t.org, record, 10)).total).toBeNull();
+    expect(await rejects(readFirstFindings(t.context, t.org, record, 1))).toBe('unavailable');
+  });
+
+  it('asks for the records of the earlier heads alone and takes the hub number', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET ${pullPath(t.org, REF)}/records`, () => ({ records: [], next: null, total: 3 }));
+    expect((await readRecords(t.context, t.org, REF, NEXT, { limit: 10, earlier: true })).total).toBe(3);
+    const query = new URLSearchParams({ before: NEXT, limit: '10', heads: 'earlier' });
+    expect(t.client.calls[0]!.target).toBe(`${pullPath(t.org, REF)}/records?${query.toString()}`);
   });
 
   it('refuses a merge blocker without its harm, a finding of another record and an answer of another record', async () => {
@@ -638,12 +661,12 @@ describe('readRecords and readFindings', () => {
     ];
     for (const findings of bad) {
       t.client.on(`GET /v1/orgs/${t.org}/records/${R1}/findings`, () => findingsAnswer(record, findings));
-      expect(await rejects(readFindings(t.context, t.org, R1))).toBe('unavailable');
+      expect(await rejects(readFindings(t.context, t.org, R1, 'class'))).toBe('unavailable');
     }
     t.client.on(`GET /v1/orgs/${t.org}/records/${R1}/findings`, () => ({ findings: [] }));
-    expect(await rejects(readFindings(t.context, t.org, R1))).toBe('unavailable');
+    expect(await rejects(readFindings(t.context, t.org, R1, 'class'))).toBe('unavailable');
     t.client.on(`GET /v1/orgs/${t.org}/records/${R1}/findings`, () => findingsAnswer(reviewRecord(R2, 1, {}), []));
-    expect(await rejects(readFindings(t.context, t.org, R1))).toBe('unavailable');
+    expect(await rejects(readFindings(t.context, t.org, R1, 'class'))).toBe('unavailable');
   });
 });
 

@@ -6,10 +6,16 @@ always created and waits `scheduling` with a reason of `WAITING`) and its last t
 of `REASONS` with its fixed `next` step; nothing the hub sends is printed as text (unknown hub reasons become
 `task_waiting`).
 
-A missing, expired or unreadable own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
-`fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
-when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
-none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
+A task without a named program runs on a subscription of any registered provider, so the check reads every own record of
+every one (`subscriptions.own_records`) and has a finding only while none of them can be used: a record can that serves
+a session, by its use or as the one of the own sessions, with a login that has not expired. Otherwise each provider with
+a stored record is named with the state closest to that (`STATES`), and every provider while the user stored none;
+`unused` is a login whose record is only measured, and its finding names those records (`subscription_ids`). That is no
+check of one organization: a record may serve another one than the task's. A missing, expired, unreadable or unused
+login (`LOGIN_REASONS`) is no finding while the user's setting `fallback.own_to_dfx` is on (ADR-081 section 1: a task
+of the preference `auto` or `subscription` then uses DFX access when the own access cannot be used; read with
+`agent_platform.modelaccess.fallback_body`, defaults when the hub sends none). A missing API key stays one: an explicit
+`api_key` preference has no fallback (ADR-081 section 1).
 
 A running task whose newest session (by `created_at`) is still in `agent_starting` or `prompt_delivering` more than
 `STUCK_SECONDS` after it entered that state (its newest transition into it, else its creation) is
@@ -46,14 +52,13 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform.account import Account
-from agent_platform.claude import KIND as CLAUDE_KIND
 from agent_platform.claude import LOGIN_TOKEN
-from agent_platform.credentials import read_record
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.modelaccess import FALLBACK_DEFAULTS, fallback_body
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.subscription_kinds import API_KEY_KINDS, BY_KIND, SUBSCRIPTIONS
 
 REASONS: dict[str, str] = {
     "no_org": "Create an organization or join one (`agent-platform org create` / `org join`).",
@@ -65,6 +70,23 @@ REASONS: dict[str, str] = {
     "claude_unreadable": (
         "Store the Claude login again (`agent-platform claude connect` or `agent-platform claude setup-token --email "
         "<address>`)."
+    ),
+    "claude_unused": (
+        "The Claude login is stored in a subscription that is only measured, so no session uses it. `subscription_ids`"
+        " names it; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to an organization."
+    ),
+    "openai_missing": (
+        "Run `agent-platform program login`, or store the token of your ChatGPT login (`agent-platform credentials"
+        " set-subscription --family openai`)."
+    ),
+    "openai_expired": (
+        "Run `agent-platform program login` again, or store a new token of your ChatGPT login (`agent-platform"
+        " credentials set-subscription --family openai`)."
+    ),
+    "openai_unreadable": "Store the ChatGPT login again (`agent-platform program login`).",
+    "openai_unused": (
+        "The ChatGPT login is stored in a subscription that is only measured, so no session uses it. `subscription_ids`"
+        " names it; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to an organization."
     ),
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
@@ -130,7 +152,8 @@ REASONS |= FAILED
 # The same step by the model access the task's owner chose (`agent_hub.sessions.model_kinds`: a task without a pin goes
 # on only with an access that choice takes), as the card of the web app says it (`askedAccess`): no login of another
 # kind continues the task, and none does while only DFX access is allowed. `OTHERS`: the hub tells nobody else the
-# owner's choice.
+# owner's choice. `chosen_access` names it `FOREIGN`.
+FOREIGN = "others"
 OTHERS = "This task waits until its owner connects the model access it uses."
 ACCESS: dict[str, str] = {
     "auto": FAILED["model_access_unavailable"],
@@ -147,6 +170,14 @@ ACCESS: dict[str, str] = {
         " (`agent-platform settings set --model-access auto`), then write to the task to continue it."
     ),
 }
+# The same step for a hosted orchestrator that an organization serves (`serving_org_id` of the task row), of either
+# agent program: only a subscription of that organization continues it, whatever the task is pinned to and its owner
+# chose.
+SERVED = (
+    "This task runs on the subscriptions of an organization of its owner, and none of them gives it access now. An"
+    " admin of that organization signs in to one of them again or connects another one; the task then continues by"
+    " itself. `agent-platform subscriptions list` shows them to its members. A login of your own does not continue it."
+)
 # The same step for a task pinned to a combination (ADR-1027) whose session found no access of the pinned kind
 # (`combination_unavailable` with the detail `credential`, or `model_access_unavailable`), by provider family and access
 # kind.
@@ -228,15 +259,33 @@ the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resumi
 session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
-CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadable"})
-"""The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
+UNUSED, EXPIRED, UNREADABLE, MISSING = STATES = ("unused", "expired", "unreadable", "missing")
+"""What keeps a provider's own logins from serving a session, the one closest to a usable login first (`_logins`)."""
+LOGIN_REASONS = frozenset(f"{entry.family}_{state}" for entry in SUBSCRIPTIONS for state in STATES)
+"""The findings of the own subscription logins, one of each state per registered provider, which `fallback.own_to_dfx`
+covers (ADR-081 section 1)."""
+RENEWED = "oauth_login"
+"""The kind of a login a device renews before its token expires, while it holds its refresh token."""
+
+
+def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
+    """The task failed for want of a model access; `session`: its main session, which alone tells that of a pinned
+    task whose reason names no more than its combination."""
+    reason = row.get("state_reason")
+    if row.get("state") != "failed":
+        return False
+    no_record = reason == "combination_unavailable" and (session or {}).get("combination_detail") == "credential"
+    return no_record or reason == "model_access_unavailable"
 
 
 def chosen_access(account: Account, row: dict[str, Any]) -> str | None:
-    """The model access the owner of a failed task without a pin chose (`GET /v1/me`), when the next step depends on it
-    (`task_next`); None for any other task and for one of somebody else, whose choice the hub does not tell."""
-    waits = row.get("state") == "failed" and row.get("state_reason") == "model_access_unavailable"
-    if not waits or isinstance(row.get("combination"), dict) or row.get("owner_id") != account.user_id:
+    """Whose login the next step of a failed task names (`task_next`): `FOREIGN` for a task of somebody else, whose
+    choice the hub does not tell, else the model access the owner chose (`GET /v1/me`) when the step depends on it - for
+    a task without a pin that no organization serves; None for any other task."""
+    if row.get("state") == "failed" and row.get("owner_id") != account.user_id:
+        return FOREIGN
+    decided = isinstance(row.get("combination"), dict) or row.get("serving_org_id") is not None
+    if decided or not _without_access(row):
         return None
     settings = account.me().get("settings")
     access = str(settings.get("model_access")) if isinstance(settings, dict) else "auto"
@@ -247,49 +296,90 @@ def task_next(row: dict[str, Any], session: dict[str, Any] | None = None, access
     """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67); `session` is
     its main session, whose `combination_detail` names what a pinned task is missing. A pinned task without an access
     gets the step of its pin (`CONNECT`), whichever of the two reasons names it, any other one the step of `access`
-    (`ACCESS`), its owner's choice (`chosen_access`)."""
+    (`ACCESS`), its owner's choice (`chosen_access`); to anybody but its owner (`FOREIGN`) either one waits for its
+    owner's login (`OTHERS`). A task that an organization serves gets the step of that organization's subscriptions
+    instead (`SERVED`)."""
     reason = row.get("state_reason")
     if row.get("state") == "scheduling":
         return WAITING.get(str(reason), REASONS["task_waiting"])
-    if row.get("state") == "failed":
-        pinned = row.get("combination")
-        no_record = reason == "combination_unavailable" and (session or {}).get("combination_detail") == "credential"
-        if isinstance(pinned, dict) and (no_record or reason == "model_access_unavailable"):
-            key = (str(pinned.get("provider_family")), str(pinned.get("access_kind")))
-            return CONNECT.get(key, REASONS["task_failed"])
-        if reason == "model_access_unavailable":
-            return OTHERS if access is None else ACCESS[access]
+    if row.get("state") != "failed":
+        return None
+    if not _without_access(row, session):
         return REASONS["task_failed"]
-    return None
+    if row.get("serving_org_id") is not None:
+        return SERVED
+    pinned = row.get("combination")
+    if isinstance(pinned, dict):
+        step = CONNECT.get((str(pinned.get("provider_family")), str(pinned.get("access_kind"))))
+    else:
+        step = OTHERS if access is None else ACCESS.get(access, OTHERS)
+    if step is None:
+        return REASONS["task_failed"]
+    return OTHERS if access == FOREIGN else step
 
 
 def finding(check: str, reason: str) -> dict[str, str]:
     return {"check": check, "reason": reason, "next": REASONS[reason]}
 
 
-def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, str]]:
-    found: list[dict[str, str]] = []
-    claude = None
-    if CLAUDE_KIND in kinds:
-        record, body = read_record(account, CLAUDE_KIND)
-        if body is None:
-            claude = "claude_unreadable" if record is not None else "claude_missing"
-        elif body.get("kind") == LOGIN_TOKEN:
-            try:
-                expired = parse_time(body.get("expires_at")) <= datetime.now(UTC)
-            except CryptoError:
-                expired = True
-            claude = "claude_expired" if expired else None
-    else:
-        claude = "claude_missing"
-    api_key = None if "anthropic_api_key" in kinds else "api_key_missing"
-    if access == "subscription" and claude is not None:
-        found.append(finding("credentials", claude))
-    elif access == "api_key" and api_key is not None:
-        found.append(finding("credentials", api_key))
-    elif access == "auto" and claude is not None and api_key is not None:
-        found.append(finding("credentials", claude))
-    return found
+def _expired(body: dict[str, Any]) -> bool:
+    """A checked login that must be made again: without a token, or with one that expired and that no device renews - it
+    renews a login of `RENEWED` that holds its refresh token (`agent_runner.quota.renewal.renewable`). A token copied
+    from a program's local login (`LOGIN_TOKEN`) always names its expiry; any other one without an expiry counts."""
+    if "token" not in body:  # logged out: the record keeps its name and use and holds no login
+        return True
+    if "expires_at" not in body:
+        return body.get("kind") == LOGIN_TOKEN
+    if body.get("kind") == RENEWED and "refresh_token" in body:
+        return False
+    return parse_time(body["expires_at"]) <= datetime.now(UTC)
+
+
+def _state(body: dict[str, Any] | None, *, serves: bool) -> str | None:
+    """What keeps the login of one own record (`OwnRecord.login`) from serving a session (`STATES`), None when nothing
+    does."""
+    if body is None:
+        return UNREADABLE
+    if _expired(body):
+        return EXPIRED
+    return None if serves else UNUSED
+
+
+def _logins(account: Account) -> list[dict[str, Any]]:
+    """The findings of the own subscription logins (module docstring), none while one of them works. An unused one names
+    its records (`subscription_ids`), since `subscriptions list` leaves out one before its first measurement."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    states = {entry.family: MISSING for entry in SUBSCRIPTIONS}
+    unused: dict[str, list[str]] = {entry.family: [] for entry in SUBSCRIPTIONS}
+    for record in subscriptions.own_records(account, BY_KIND):
+        state = _state(record.login(), serves=record.serves())
+        record.clear()
+        if state is None:
+            return []
+        family = BY_KIND[record.kind].family
+        states[family] = min(states[family], state, key=STATES.index)
+        if state == UNUSED:
+            unused[family].append(record.id)
+    stored = {family: state for family, state in states.items() if state != MISSING}
+    return [
+        {
+            **finding("credentials", f"{family}_{state}"),
+            **({"subscription_ids": sorted(unused[family])} if state == UNUSED else {}),
+        }
+        for family, state in (stored or states).items()
+    ]
+
+
+def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, Any]]:
+    """The findings of the model access the user's setting walks; the own records are opened only when it needs
+    them."""
+    keyed = bool(API_KEY_KINDS & kinds)
+    if access == "api_key":
+        return [] if keyed else [finding("credentials", "api_key_missing")]
+    if access == "subscription" or (access == "auto" and not keyed):
+        return _logins(account)
+    return []
 
 
 def _devices(account: Account) -> list[dict[str, str]]:
@@ -449,7 +539,7 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     fallback = fallback_body(settings, None, None) or FALLBACK_DEFAULTS
     if access != "platform":
         found = _credentials(account, access, kinds)
-        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in CLAUDE_REASONS)]
+        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in LOGIN_REASONS)]
     findings += _devices(account)
     if task is not None:
         try:

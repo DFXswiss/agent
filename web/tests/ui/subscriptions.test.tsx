@@ -1243,6 +1243,15 @@ describe('the page', () => {
     expect(fact(id(5), 'use')).toBe('pool, 2 organizations');
   });
 
+  it('names the own sessions of a use, and never counts the person among the organizations', async () => {
+    const t = await fullWorld();
+    await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: false, orgs: [t.org, t.me.id] } });
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    toggle(account(id(5)), true);
+    expect(fact(id(5), 'use')).toBe('own sessions, 1 organization');
+  });
+
   it('"Fable": every figure, the order and the totals of the variant `fable`', async () => {
     const t = await fullWorld();
     const fableOrder = [id(2), id(1), id(8), id(5), id(3), id(4), id(6), id(7), id(9)];

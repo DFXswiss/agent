@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import psycopg
+
 from agent_hub.crypto.encoding import format_time
 from agent_hub.storage import contents
 from agent_hub.storage.counts import Pruned
@@ -90,6 +92,41 @@ def test_pages_newest_first(scene: Scene) -> None:
     assert ([item["scope_seq"] for item in first["removed"]], first["next_before"]) == ([seqs[2], seqs[1]], seqs[1])
     rest = removed(scene, task=task, limit="2", before=str(first["next_before"])).json()
     assert ([item["scope_seq"] for item in rest["removed"]], rest["next_before"]) == ([seqs[0]], None)
+
+
+def test_a_page_without_a_limit_holds_a_thousand_and_names_the_next(
+    scene: Scene, owner: psycopg.Connection[Any]
+) -> None:
+    """More placeholders than one page: without `limit` the answer holds the newest 1,000 and names where the next
+    page begins. Those of another task and of another scope are not listed."""
+    (task, session), (other, _session) = scene.start_session(), scene.start_session()
+    for scope, of, first, last in (
+        (scene.wg, task, 1, 1_002),
+        (scene.wg, other, 1_003, 1_004),
+        (scene.draft.default_wg, task, 1, 2),
+    ):
+        owner.execute(
+            "INSERT INTO hub.event_removed (scope_id, scope_seq, id, org_id, wg_id, task_id, session_id, author_id,"
+            " kind, ts, size, received_at, reason, removed_at) SELECT %(scope)s, n,"
+            " overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, %(org)s, %(scope)s, %(task)s,"
+            " %(session)s, %(author)s, 'workvm.run', %(now)s, 9000, %(now)s, 'cleanup-2026-12', %(now)s"
+            " FROM generate_series(%(first)s::int, %(last)s::int) n",
+            {
+                "scope": scope,
+                "org": scene.org,
+                "task": of,
+                "session": session,
+                "author": scene.device.id,
+                "now": scene.world.hub.clock(),
+                "first": first,
+                "last": last,
+            },
+        )
+    newest = removed(scene, task=task).json()
+    assert [item["scope_seq"] for item in newest["removed"]] == list(range(1_002, 2, -1))
+    assert newest["next_before"] == 3
+    rest = removed(scene, task=task, before="3").json()
+    assert ([item["scope_seq"] for item in rest["removed"]], rest["next_before"]) == ([2, 1], None)
 
 
 def test_rights_and_parameters(scene: Scene) -> None:

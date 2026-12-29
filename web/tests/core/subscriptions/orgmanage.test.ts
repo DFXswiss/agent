@@ -120,9 +120,9 @@ describe("the organization's subscriptions of both providers", () => {
   });
 
   it('reads the first ones alone for the landing page, with the numbers of all', async () => {
-    const [now, older] = [await manageWorld(), await manageWorld({ older: true })];
+    const [now, before] = [await manageWorld(), await manageWorld({ older: true })];
     const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
-    for (const w of [now, older]) {
+    for (const w of [now, before]) {
       for (let index = 0; index < 11; index += 1) await w.put(seat(index), body({ name: `Seat ${index}` }));
       // the oldest one, so no row of the first ten names it
       await w.put(P1.replace('00f1', '0001'), programBody(), { program: true, primary: true });
@@ -133,11 +133,11 @@ describe("the organization's subscriptions of both providers", () => {
     expect(found.items.map((item) => item.id)).toEqual([2, 10, 9, 8, 7, 6, 5, 4, 3, 1].map(seat));
     expect(found).toMatchObject({ numbers: { total: 12, waiting: 1, unlisted: [] } });
     expect(now.t.client.of(list(now.t.org)).map((call) => call.target)).toEqual([`${path}&sort=attention&limit=10`]);
-    // a hub without the pages names every one, and the first ones of its list are shown
-    const before = await loadOrgManaged(older.t.context, older.t.org, true);
-    expect(before.items).toHaveLength(10);
-    expect(before.items[0]!.id).toBe(seat(2));
-    expect(before.numbers).toEqual({ total: 12, waiting: null, unlisted: null });
+    // a hub without the pages refuses them: the list is not read whole to count and order it here
+    await expect(loadOrgManaged(before.t.context, before.t.org, true)).rejects.toMatchObject({
+      code: 'request_invalid',
+    });
+    expect(before.t.client.of(list(before.t.org))).toHaveLength(1);
   });
 
   it('holds one with an open form that the first ones no longer name, read again by its ID', async () => {
@@ -326,14 +326,21 @@ describe('changing a managed subscription', () => {
     // both in one write
     await labelManaged(w.t.context, second, { name: ' Renamed ', note: '' });
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
-    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
+    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID; the write says
+    // that the login is the stored one
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
-      [P2, ['expected_version', 'record']],
+      [P2, ['expected_sig', 'expected_version', 'record', 'same_login']],
     ]);
     expect(w.owner(P2)).toBe('org');
     // logged out: the owner's words and the address stay, nothing a device could use or renew
     await logoutManaged(w.t.context, second);
     expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
+    expect(Object.keys(w.hub.puts.at(-1)!.body).sort()).toEqual([
+      'expected_sig',
+      'expected_version',
+      'logout',
+      'record',
+    ]);
     // a sealed use is mirrored and stays with a logged-out record, of either program
     const use = { pool: false, orgs: [w.t.org] };
     await w.put(P3, programBody({ use, email: 'third@example.com' }), { program: true });
@@ -358,15 +365,19 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
     await logoutManaged(w.t.context, { id: A, owned });
     expect(await w.opened(A)).not.toHaveProperty('token');
+    expect(w.hub.puts.filter((put) => put.id === A).map((put) => [put.body.same_login, put.body.logout])).toEqual([
+      [true, undefined],
+      [true, undefined],
+      [undefined, true],
+    ]);
     expect(w.hub.puts.filter((put) => put.id === A && 'use' in put.body)).toEqual([]);
   });
 
   it.each([
-    [SEAT, false, `/v1/subscriptions/${SEAT}`],
-    [MINE, false, '/v1/me/credentials/openai_subscription'],
-    [MINE, true, '/v1/me/credentials/openai_subscription'],
-  ])('changes the own subscription %s and removes it, at an older hub too (%s)', async (id, older, path) => {
-    const w = await manageWorld({ older });
+    [SEAT, `/v1/subscriptions/${SEAT}`],
+    [MINE, '/v1/me/credentials/openai_subscription'],
+  ])('changes the own subscription %s and removes it', async (id, path) => {
+    const w = await manageWorld();
     await fill(w);
     await labelManaged(w.t.context, { id }, { name: 'Mine' });
     await labelManaged(w.t.context, { id }, { note: 'by hand' });
@@ -380,31 +391,48 @@ describe('changing a managed subscription', () => {
         return [target, same, address !== undefined];
       });
     // the first provider's writes go to `hub.handle`, which the client double does not record; the owner's words are no
-    // new login, which an older hub refuses to hear, and name no address; the logout is none of them and names it
-    const changed = older
-      ? [
-          [path, true, false],
-          [path, undefined, false],
-        ]
-      : [[path, true, false]];
-    expect(writes).toEqual(id === SEAT ? [] : [...changed, ...changed, ...changed, [path, undefined, true]]);
+    // new login and name no address; the logout is none of them and names it
+    const said = [path, true, false];
+    expect(writes).toEqual(id === SEAT ? [] : [said, said, said, [path, undefined, true]]);
+    // the first name of the login of the own sessions seals its owner's permission for them
+    const own = { pool: false, orgs: [w.t.me.id] };
     expect(await w.opened(id)).toEqual(
       id === SEAT
         ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine' }
-        : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine' },
+        : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine', use: own },
     );
     expect(w.owner(id)).toBe('me');
-    const removal = removeSubscription(w.t.context, id, id === MINE);
-    if (older) {
-      // it could remove another login than this one: refused, and nothing is removed
-      await expect(removal).rejects.toMatchObject({ code: 'removal_hub_outdated' });
-      expect(w.hub.rows.has(id)).toBe(true);
-      w.hub.rows.delete(id);
-    } else await removal;
+    await removeSubscription(w.t.context, id, id === MINE);
     expect(w.hub.rows.has(id)).toBe(false);
     // one that is gone counts as removed, and no other login goes with it
     const others = w.hub.rows.size;
     await removeSubscription(w.t.context, id, true);
+    expect(w.hub.rows.size).toBe(others);
+  });
+
+  it('neither changes nor removes the own login of the second provider at an older hub', async () => {
+    const w = await manageWorld({ older: true });
+    await fill(w);
+    const { record } = w.hub.rows.get(MINE)!;
+    // that hub compares no signature, so the write could replace a record created again under the same ID
+    const outdated = { code: 'signature_hub_outdated' };
+    await expect(labelManaged(w.t.context, { id: MINE }, { name: 'Mine' })).rejects.toMatchObject(outdated);
+    await expect(logoutManaged(w.t.context, { id: MINE })).rejects.toMatchObject(outdated);
+    const sent = w.t.client.of('PUT /v1/me/credentials/openai_subscription').map((call) => call.body as object);
+    // each is asked for once more without its word (`same_login`, `logout`), and no write goes without the signature
+    expect(sent.map((put) => ['same_login' in put, 'expected_sig' in put])).toEqual([
+      [true, true],
+      [false, true],
+      [false, true],
+      [false, true],
+    ]);
+    // it could remove another login than this one: refused, and nothing is removed
+    await expect(removeSubscription(w.t.context, MINE, true)).rejects.toMatchObject({ code: 'removal_hub_outdated' });
+    expect(w.hub.rows.get(MINE)!.record).toBe(record);
+    // one that is gone there counts as removed, and no other login goes with it
+    w.hub.rows.delete(MINE);
+    const others = w.hub.rows.size;
+    await removeSubscription(w.t.context, MINE, true);
     expect(w.hub.rows.size).toBe(others);
   });
 
@@ -429,7 +457,7 @@ describe('changing a managed subscription', () => {
     ]);
   });
 
-  it("sets and removes the own mailbox of every one, and refuses a use for a person's primary one", async () => {
+  it("sets and removes the own mailbox of every one, and stores a use of a person's first one", async () => {
     const w = await manageWorld();
     await fill(w);
     const mailbox = {
@@ -451,9 +479,11 @@ describe('changing a managed subscription', () => {
       expect(await w.opened(id)).toEqual(before);
     }
     const writes = w.hub.puts.length;
-    const use = setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] });
-    await expect(use).rejects.toMatchObject({ code: 'invalid_argument' });
-    expect(w.hub.puts).toHaveLength(writes);
+    // it is a subscription like any other from then on (ADR-1882, amendment of 2026-12-28)
+    const use = { pool: true, orgs: [] };
+    await expect(setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, use)).resolves.toEqual(use);
+    expect([(await w.opened(MINE)).use, w.hub.rows.get(MINE)!.primary]).toEqual([use, false]);
+    expect(w.hub.puts).toHaveLength(writes + 1);
   });
 
   it('stores no record again whose address nobody can name', async () => {
@@ -502,6 +532,40 @@ describe('changing a managed subscription', () => {
     await expect(change()).rejects.toMatchObject({ code: 'version_conflict' });
     w.hub.failPut = [new HubError('rights_denied', 403)];
     await expect(change()).rejects.toMatchObject({ code: 'rights_denied' });
+  });
+
+  it.each([
+    ['claude', body, false, false],
+    ['openai', programBody, true, false],
+    ['openai', programBody, true, true],
+  ] as const)('writes only over the record it opened (%s)', async (_provider, login, program, primary) => {
+    const w = await manageWorld();
+    const place = { program, own: true, primary };
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    // deleted and created again while the change was made: the same ID, the same version, another login
+    w.hub.meanwhile = async () => {
+      w.hub.rows.delete(P2);
+      await w.put(P2, login({ email: 'two@example.com', name: 'Newer' }), place);
+    };
+    const byKind = 'PUT /v1/me/credentials/openai_subscription';
+    if (primary) {
+      const answer = w.t.client.request.bind(w.t.client);
+      w.t.client.request = async (method: string, target: string, sent: { body?: unknown } = {}) => {
+        const { meanwhile } = w.hub;
+        if (`${method} ${target}` === byKind) {
+          w.hub.meanwhile = null;
+          await meanwhile?.();
+        }
+        return answer(method, target, sent);
+      };
+    }
+    const change = () => changeSubscription(w.t.context, P2, (found) => void (found.note = 'again'));
+    await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+    const newer = login({ email: 'two@example.com', name: 'Newer' });
+    expect(await w.opened(P2)).toEqual(newer);
+    // asked for anew, it changes the login that is there now
+    await change();
+    expect(await w.opened(P2)).toEqual({ ...newer, note: 'again' });
   });
 
   it('refuses a record that is gone, not the asked one or malformed, and without a session', async () => {
@@ -592,12 +656,82 @@ describe.each(BOTH)('a login that ended ($provider)', ({ provider, login, place,
     expect(await w.opened(P3)).toEqual(login({ email: 'one@example.com' }));
   });
 
+  it.each([
+    ['a new record', 0],
+    ['a record that existed', 1],
+  ])('is compared again when the other login changed after the comparison: %s', async (_what, writes) => {
+    const w = await manageWorld();
+    const same = { email: 'one@example.com' };
+    const again = async () => {
+      await w.put(P1, login(same), { ...first, ts: EARLIER });
+      w.hub.rows.delete(P2);
+      for (let write = 0; write <= writes; write += 1) await w.put(P2, login(same), place);
+    };
+    /** Another login of the first record right before the hub decides: the state it compares alone tells. */
+    const changed = async () => {
+      const { version } = w.hub.rows.get(P1)!;
+      w.hub.rows.delete(P1);
+      for (let write = 1; write < version; write += 1) await w.put(P1, login(same), first);
+      // deleted and created again: the same ID and the same version
+      await w.put(P1, login({ email: 'two@example.com' }), { ...first, ts: EARLIER });
+    };
+    await again();
+    w.hub.meanwhile = changed;
+    expect(await check(w, P2)).toEqual(STAYS);
+    expect(await w.opened(P2)).toEqual(login(same));
+    // gone meanwhile: nothing is left it is a second login of
+    await again();
+    w.hub.meanwhile = async () => void w.hub.rows.delete(P1);
+    expect(await check(w, P2)).toEqual(STAYS);
+    expect(await w.opened(P2)).toEqual(login(same));
+    // a hub that compares no other record: the browser reads it once more right before, and the way back goes on
+    await again();
+    w.hub.alone = true;
+    expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
+    if (writes === 0) expect(w.hub.rows.has(P2)).toBe(false);
+    else expect(await w.opened(P2)).toEqual({ ...out, email: 'one@example.com' });
+  });
+
+  it('is compared again when the other login moved away before the way back', async () => {
+    const w = await manageWorld();
+    await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await w.put(P2, login({ email: 'one@example.com' }), place);
+    const handle = w.hub.handle;
+    w.hub.handle = (method, id, sent) => {
+      if (method === 'GET') w.hub.rows.delete(P1);
+      return handle(method, id, sent);
+    };
+    expect(await check(w, P2)).toEqual(STAYS);
+    expect([...w.hub.rows.keys()]).toEqual([P2]);
+  });
+
+  it('of the same millisecond as another one stays only with the smaller ID, whichever is checked first', async () => {
+    const [small, large] = [P1, P2].sort() as [string, string];
+    for (const order of [
+      [small, large],
+      [large, small],
+    ]) {
+      const w = await manageWorld();
+      for (const id of [large, small]) await w.put(id, login({ email: 'one@example.com' }), place);
+      const refused = [];
+      for (const id of order) if ((await check(w, id)).refused !== null) refused.push(id);
+      expect([refused, [...w.hub.rows.keys()]]).toEqual([[large], [small]]);
+    }
+  });
+
   it('is logged out instead of removed at a hub that cannot remove one state alone; its refusals are passed on', async () => {
-    const w = await manageWorld({ older: true });
+    const w = await manageWorld();
+    w.hub.older = true;
     await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
     await w.put(P2, login({ email: 'one@example.com' }), place);
     expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
     expect(await w.opened(P2)).toEqual({ ...out, email: 'one@example.com' });
+    // one that does not compare the signature either: nothing is taken back, and the check says so
+    const before = await manageWorld({ older: true });
+    await before.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await before.put(P2, login({ email: 'one@example.com' }), place);
+    await expect(check(before, P2)).rejects.toMatchObject({ code: 'signature_hub_outdated' });
+    expect(await before.opened(P2)).toEqual(login({ email: 'one@example.com' }));
     const now = await manageWorld();
     await now.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
     await now.put(P2, login({ email: 'one@example.com' }), place);

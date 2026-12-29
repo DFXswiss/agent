@@ -160,7 +160,8 @@ def test_the_called_suites_are_the_ones_of_the_definition() -> None:
 def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
     data = load(name)
     given = data[True]["workflow_call"]["inputs"]
-    assert set(given) == {"commit"}
+    # the called guest tests also know the status of the suite that calls them (ADR-3794)
+    assert set(given) == ({"commit", "suite"} if name == "platform-guest-linux.yml" else {"commit"})
     assert {key: given["commit"][key] for key in ("required", "default", "type")} == {
         "required": False,
         "default": "",
@@ -177,7 +178,7 @@ def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
     # the suite passes it on to the one it calls
     for job in data["jobs"].values():
         if str(job.get("uses") or "").startswith("./"):
-            assert job["with"] == {"commit": "${{ inputs.commit }}"}
+            assert job["with"]["commit"] == "${{ inputs.commit }}"
 
 
 # --- the reports of the suites --------------------------------------------------------------------------------------
@@ -200,10 +201,8 @@ def test_every_job_that_runs_pytest_or_vitest_uploads_its_report_also_after_a_fa
     uploads = report_uploads()
     assert {name: file for name, (file, _job, _step) in uploads.items()} == {
         "results-test-${{ matrix.shard }}": "test.yml",
-        "results-test-timing": "test.yml",
         "results-runner-${{ matrix.shard }}": "platform-runner.yml",
         "results-runner-realhub-${{ matrix.part }}": "platform-runner.yml",
-        "results-timing-${{ matrix.part }}": "platform-runner.yml",
         "results-guest-linux": "platform-guest-linux.yml",
         "results-linux-root": "platform-guest-linux.yml",
         "results-vitest": "platform-web.yml",

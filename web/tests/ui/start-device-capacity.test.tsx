@@ -1,8 +1,8 @@
 // U-WEB-ui-start-device-capacity (ADR-1291): while the hub has `start_device_capacity` on (and the device capacity
 // charts), the start page of net free shows under "Model availability" the subscriptions' chart and below it
-// "Devices: net free" with the link to the monitoring page, the devices' "Net free over time" (the component, route and
-// range switch of the monitoring page) and the two hourly charts of the used device capacity, open; the monitoring page
-// shows the hourly charts too, closed until asked for. Off, nothing of it; for an organization the user is no member of
+// "Devices: net free" with the link to the monitoring page, the devices' "Net free over time" (the component and route
+// of the monitoring page) and the two hourly charts of the used device capacity, open, all in the one period of the
+// page (ADR-3861); the monitoring page shows the hourly charts too, closed until asked for, with their own switch. Off, nothing of it; for an organization the user is no member of
 // (no verified log), nothing; a failed read with its reason and "Reload", an hour not computed yet with its sentence,
 // a window without any total with the sentence why.
 // The tests set the switches themselves (never the shipped value). uPlot is replaced as in `start-net-free.test.tsx`.
@@ -89,7 +89,7 @@ describe('the device capacity on the start page', () => {
     expect(subscriptions.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const situations = screen.getByTestId('home.situations');
     expect(situations.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the chart of the monitoring page, open, with its range switch; then the two hourly charts, open
+    // the chart of the monitoring page, open, in the period of the page; then the two hourly charts, open
     expect(await within(devices).findByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
     // the total explained as the core-weighted average, and as measured headroom, not schedulable capacity
@@ -158,18 +158,37 @@ describe('the device capacity on the start page', () => {
     );
   });
 
-  it('keeps its own range in the address and reads the route again for it', async () => {
+  it('follows the one period of the page with every chart, which has no switch of its own there', async () => {
     const t = await world(ALL_ON);
     const { router } = open(t);
     const hours = await screen.findByTestId('monitoring.hours');
     await within(hours).findByTestId('monitoring.hours.person');
     expect(t.client.of(HOURS).at(-1)!.target).toContain('range=24h');
-    fireEvent.keyDown(within(hours).getByRole('radiogroup', { name: 'Time range' }), { key: 'ArrowRight' });
+    const period = screen.getByRole('radiogroup', { name: 'Time range' });
+    expect(screen.getByTestId('home.filters')).toContainElement(period);
+    fireEvent.keyDown(period, { key: 'ArrowRight' });
     await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toContain('range=7d'));
-    expect(router.state.location.search).toBe('?hours_range=7d');
-    expect(hours).toHaveAttribute('data-range', '7d');
-    // the chart of the devices keeps its own range
+    await waitFor(() => expect(t.client.of(CAPACITY_READ).at(-1)!.target).toContain('range=7d'));
+    expect(router.state.location.search).toBe('?range=7d');
+    for (const chart of ['monitoring.hours', 'monitoring.capacity', 'subscriptions.hours'])
+      expect(screen.getByTestId(chart)).toHaveAttribute('data-range', '7d');
+  });
+
+  it('keeps the switches and the ranges in the address on the monitoring page', async () => {
+    const t = await world(ALL_ON);
+    const { router } = open(t);
+    // the parameters of the monitoring page mean nothing on the start page
+    await act(() => router.navigate(`/o/${t.org}?hours_range=7d&capacity_range=7d`));
+    expect(await screen.findByTestId('monitoring.hours')).toHaveAttribute('data-range', '24h');
     expect(screen.getByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
+    await act(() => router.navigate(`/o/${t.org}/monitoring?hours_range=7d`));
+    const closed = await screen.findByTestId('monitoring.hours.disclosure');
+    fireEvent.click(within(closed).getByText('Used device capacity per hour'));
+    const hours = await within(closed).findByTestId('monitoring.hours');
+    expect(hours).toHaveAttribute('data-range', '7d');
+    fireEvent.click(within(hours).getByTestId('monitoring.hours.range.30d'));
+    await waitFor(() => expect(hours).toHaveAttribute('data-range', '30d'));
+    expect(new URLSearchParams(router.state.location.search).get('hours_range')).toBe('30d');
   });
 
   it('names the further people as one part, and an hour not computed yet', async () => {

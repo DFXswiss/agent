@@ -1,7 +1,8 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1, HOME-TOTALS): `useTaskCounts` asks one organization's route
 // for one organization and the hub's counters over every organization of the user but the ones not shown
 // (`GET /v1/me/tasks/counts?exclude_org=…`) for several – it adds nothing up –, shows zero without an organization,
-// drops an answer that arrives after the organizations changed, stays pending without a request while more than
+// drops an answer that arrives after the organizations changed, shows no figure of the organization or filter before
+// while the next answer is open, stays pending without a request while more than
 // `EXCLUDED_MAX` organizations are left out, and asks the hub for the workgroups a view chose (one by its
 // organization's route, several by `GET /v1/me/tasks/counts?wg=…`; more than `WG_MAX`: pending).
 import { renderHook, waitFor } from '@testing-library/react';
@@ -84,6 +85,43 @@ describe('useTaskCounts', () => {
     pending[1]!.reject(new HubError('unavailable', 503));
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(result.current).toEqual({ counts: expect.objectContaining({ total: 3 }), failed: false });
+  });
+
+  it('shows no figure of the organization or filter before while the next answer is open, and keeps its own on a read again', async () => {
+    const t = await taskWorld();
+    const open: { target: string; resolve: (value: unknown) => void }[] = [];
+    const later = (_body: unknown, target: string) => new Promise((resolve) => open.push({ target, resolve }));
+    t.client.on('GET /v1/orgs/a/tasks/counts', later);
+    t.client.on('GET /v1/orgs/b/tasks/counts', later);
+    const { result, rerender } = renderHook(
+      ({ org, filter, refresh }) => useTaskCounts([org], filter, [], [], [], refresh),
+      { wrapper: wrapper(t), initialProps: { org: 'a', filter: null as string | null, refresh: '' } },
+    );
+    const answer = async (index: number, total: number) => {
+      await waitFor(() => expect(open).toHaveLength(index + 1));
+      open[index]!.resolve({ ...ANSWER, total });
+      await waitFor(() => expect(result.current.counts?.total).toBe(total));
+    };
+    const pending = { counts: null, failed: false };
+    await answer(0, 1);
+    // the same question read again: its figures stay until the new ones are there
+    rerender({ org: 'a', filter: null, refresh: 'again' });
+    expect(result.current.counts?.total).toBe(1);
+    await answer(1, 2);
+    // the organization changes: at once no figure of the first one, until the second one answers
+    rerender({ org: 'b', filter: null, refresh: 'again' });
+    expect(result.current).toEqual(pending);
+    await answer(2, 7);
+    // another filter of the same organization
+    rerender({ org: 'b', filter: 'mine=1', refresh: 'again' });
+    expect(result.current).toEqual(pending);
+    await answer(3, 4);
+    expect(open.map((item) => item.target)).toEqual([
+      '/v1/orgs/a/tasks/counts',
+      '/v1/orgs/a/tasks/counts',
+      '/v1/orgs/b/tasks/counts',
+      '/v1/orgs/b/tasks/counts?mine=1',
+    ]);
   });
 
   it('reads nothing while its tab is hidden and reads at once when it is shown (ADR-1191)', async () => {

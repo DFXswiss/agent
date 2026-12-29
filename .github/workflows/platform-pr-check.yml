@@ -90,15 +90,13 @@ permissions:
   contents: read
 
 concurrency:
-  # Develop has a group per head, so no newer merge replaces or cancels its run and every head a release pull request
-  # develop -> staging carries gets a finished result (ADR-957, addendum "Every head of develop gets its light
-  # result"). A re-run or a start by hand for the same head waits for the run before it. Its name begins with no ref, so
-  # no other branch leads into it, except one whose name differs from develop only in case, at the same commit; it
-  # cancels no run in progress. Every other run shares the group of its ref: a newer commit cancels the older run at
-  # once.
-  group: >-
-    platform-pr-check-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+  # One group per branch, develop included: a newer commit cancels the queued or running run of the older one at once
+  # (ADR-957, addendum "A newer head of develop cancels the light runs of older heads"). The release pull request
+  # develop -> staging carries the newest head of develop, so it reads that head's run. A cancelled run is no success:
+  # the status `light checks of develop` of its head stays `pending` or ends `error`, unless its result was stored
+  # before.
+  group: platform-pr-check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
@@ -121,8 +119,8 @@ jobs:
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
     # statuses: the commit status of the static checks of a dispatched run (ADR-2111, ADR-2775), of which a push or
-    # merge queue run posts none, the statuses of the two lists of the release gate and, on a branch, the one of the
-    # check `heavy test rows`, which is no light check (ADR-3478)
+    # merge queue run posts none, the statuses of the two lists of the release gate and, on a branch, a final one of
+    # the check `heavy test rows`, which is no light check (ADR-3478)
     permissions:
       actions: read
       checks: read
@@ -166,6 +164,78 @@ jobs:
               exit 1
               ;;
           esac
+      - name: An earlier result counts no longer while this run goes
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: |
+            platform-pr-check / check (workflow_dispatch)
+            platform-static / static (workflow_dispatch)
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
+      - name: An earlier light result of this head of develop counts no longer while this run goes
+        if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: light checks of develop
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -336,8 +406,9 @@ jobs:
             refs/heads/develop) hold=(all) ;;
             # the queue judges one squashed commit, on which the rows the branch entered do not show
             refs/heads/gh-readonly-queue/*) hold=(own) ;;
-            # `heavy test rows` (ADR-3478): no light check, so a red verdict fails no step. The hub reads the verdict
-            # from the annotation of this title on this job (`agent_hub.automerge.heavyrows`); the status shows it
+            # `heavy test rows` (ADR-3478): no light check, so neither open runs nor a red verdict fail a step. The hub
+            # reads the verdict from the level of the annotation of this title on this job
+            # (`agent_hub.automerge.heavyrows`: notice green, warning open, error red); the status shows a final one
             *) hold=(own --rows) ;;
           esac
           out="$RUNNER_TEMP/lists"
@@ -358,6 +429,11 @@ jobs:
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
             if [ -n "$soon" ]; then echo "::warning title=$context::$soon"; fi
+            # a heavy run has no row yet: the check has no result, so it gets no status, neither red nor pending
+            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then
+              rows=open
+              continue
+            fi
             for try in 1 2 3; do
               if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
                 -f description="$description" -f target_url="$url" > /dev/null; then
@@ -519,8 +595,10 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
+    # statuses: a repeat of the failed jobs alone takes the earlier result off the commit (ADR-3794)
     permissions:
       contents: read
+      statuses: write
     timeout-minutes: 10
     steps:
       - name: The event, branch and head are the ones this job may run for
@@ -578,6 +656,78 @@ jobs:
           else
             echo "needed=yes" >> "$GITHUB_OUTPUT"
           fi
+      - name: An earlier result counts no longer while this run goes
+        if: steps.need.outputs.needed == 'yes' && github.run_attempt > 1 && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-pr-check / check (workflow_dispatch)
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
+      - name: An earlier light result of this head of develop counts no longer while this run goes
+        if: >-
+          steps.need.outputs.needed == 'yes' && github.run_attempt > 1 && github.ref == 'refs/heads/develop'
+          && (github.event_name == 'push' || inputs.head == github.sha)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: light checks of develop
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.need.outputs.needed == 'yes'
         with:
@@ -905,7 +1055,7 @@ jobs:
           limit=540
           other=13
           static=2
-          if [ "$EVENT" = push ]; then other=71; static=5; fi
+          if [ "$EVENT" = push ]; then other=79; static=5; fi
           api="repos/$GITHUB_REPOSITORY"
           now=$(date -u +%s)
           filter='[.jobs[] | select(.started_at != null and .conclusion != "skipped")

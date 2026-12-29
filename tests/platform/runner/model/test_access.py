@@ -18,12 +18,12 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.credentials import cache
 from agent_runner.model import access, ordered, orders
 from agent_runner.model.access import AccessRefused, Stamp, provisions
 from agent_runner.model.orders import Order
 from agent_runner.model.selection import BUILTIN
 from agent_runner.sessions.start import Starter
+from tests.platform.kind_cases import body_of, each_kind
 
 from ..credentials.kit import make_record
 from ..sessions.kit import PLATFORM, deciding, desired, session_id
@@ -50,6 +50,8 @@ CREDENTIAL = "guest/session-credential.request.json"
 Body = Callable[[Env], Awaitable[None]]
 OWN = Order(1, "subscription", "own")
 API = Order(1, "api_key", "own")
+OWNER = desired().owner_id
+ANOTHER = "01a269d0-0000-7000-8000-0000000000ff"
 
 
 def run(dsn: str, body: Body, **kwargs: Any) -> None:
@@ -189,13 +191,89 @@ def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> No
         assert report.reason == "model_access_unavailable"
         assert "kind=anthropic_api_key reason=key_missing" in "\n".join(found.lines)
         assert [item["reason"] for item in await found.of_kind("access_refused")] == ["unreadable", "unreadable"]
-        # a further subscription's body under the owner's own kind is no own subscription at all: missing
-        # (and nothing is logged as unusable for it)
-        store_record(env, "claude_subscription", {**subscription_body(), "use": {"pool": False, "orgs": []}}, version=2)
-        await cache.refresh_owner(env.context, desired().owner_id)
-        unusable = "\n".join(found.lines).count("credential_unusable")
-        assert await access.owner_opened(found.session_env, desired().owner_id, "claude_subscription") == access.MISSING
-        assert "\n".join(found.lines).count("credential_unusable") == unusable
+
+    run(store_dsn, body)
+
+
+@each_kind()
+@pytest.mark.parametrize("use", [None, {"pool": False, "orgs": [OWNER]}], ids=["no-use", "owner"])
+@pytest.mark.parametrize("words", [{}, {"name": "Mine"}, {"note": "for reviews"}], ids=["unnamed", "name", "note"])
+def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(
+    store_dsn: str, subscription_kind: str, words: dict[str, str], use: dict[str, Any] | None
+) -> None:
+    """With the owner's sealed permission the words change nothing, for either kind. Without a use a named record of
+    the first program is a further one its owner only measures, whatever the hub says of it; one of the second program
+    serves, because such primary records are in use."""
+
+    async def body(env: Env) -> None:
+        login = body_of(subscription_kind)
+        for name in ("name", "note", "use"):
+            login.pop(name, None)
+        login |= {**words, "mailbox": {}, **({} if use is None else {"use": use})}
+        store_record(env, subscription_kind, login)
+        found = await model_kit(env)
+        opened = await access.owner_opened(found.session_env, desired().owner_id, subscription_kind)
+        if use is None and words and subscription_kind == "claude_subscription":
+            assert opened == access.SEALED_USE
+            assert f"kind={subscription_kind} reason=sealed_use" in "\n".join(found.lines)
+            return
+        assert isinstance(opened, access.Opened)
+        assert opened.secret == login["token"]
+        assert "credential_unusable" not in "\n".join(found.lines)
+
+    run(store_dsn, body)
+
+
+@each_kind()
+@pytest.mark.parametrize(
+    ("use", "served"),
+    [
+        ({"pool": False, "orgs": []}, False),
+        ({"pool": False, "orgs": [ANOTHER]}, False),
+        ({"pool": True, "orgs": []}, False),
+        ({"pool": False, "orgs": "everybody"}, False),
+        (None, False),
+        # the owner named in a use out of the form of its contract is no permission
+        ({"pool": False, "orgs": [OWNER, OWNER]}, False),
+        ({"pool": False, "orgs": [OWNER], "wgs": []}, False),
+        ({"orgs": [OWNER]}, False),
+        ({"pool": 0, "orgs": [OWNER]}, False),
+        ({"pool": False, "orgs": [OWNER, "01930001-0000-4000-8000-000000000001"]}, False),
+        ({"pool": False, "orgs": [OWNER, *(f"01930001-0000-7000-8000-{n:012x}" for n in range(50))]}, False),
+        ({"pool": False, "orgs": [ANOTHER, OWNER]}, True),
+        ({"pool": False, "orgs": [OWNER, *(f"01930001-0000-7000-8000-{n:012x}" for n in range(49))]}, True),
+    ],
+)
+def test_the_sealed_use_of_a_primary_record_holds_for_the_own_sessions(
+    store_dsn: str, subscription_kind: str, use: dict[str, Any] | None, served: bool
+) -> None:
+    """The hub names the primary record, so a record its owner only measures or released to others would give the own
+    sessions its token: the runner refuses it for either kind unless the sealed use names the owner."""
+
+    async def body(env: Env) -> None:
+        login = {**body_of(subscription_kind), "use": use}
+        store_record(env, subscription_kind, login)
+        found = await model_kit(env)
+        opened = await access.owner_opened(found.session_env, desired().owner_id, subscription_kind)
+        if served:
+            assert isinstance(opened, access.Opened)
+            assert opened.secret == login["token"]
+            return
+        assert opened == access.SEALED_USE
+        assert f"kind={subscription_kind} reason=sealed_use" in "\n".join(found.lines)
+
+    run(store_dsn, body)
+
+
+def test_a_start_on_a_record_sealed_for_others_is_refused_with_its_reason(store_dsn: str) -> None:
+    async def body(env: Env) -> None:
+        login = {**body_of("claude_subscription"), "use": {"pool": False, "orgs": []}}
+        store_record(env, "claude_subscription", login)
+        found = await model_kit(env)
+        report = await start(found, access=OWN)
+        assert (report.started, report.reason) == (False, "model_access_unavailable")
+        assert credentials(found) == []
+        assert await found.of_kind("access_refused") == [{"session_id": session_id(), "seq": 1, "reason": "sealed_use"}]
 
     run(store_dsn, body)
 

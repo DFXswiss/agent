@@ -12,7 +12,10 @@ import {
   overruns,
   PAGE_BUDGET_MS,
   pageTimeLine,
+  type ResourceEntry,
   violations,
+  visitMs,
+  waitedOf,
 } from '../../e2e/volume/page-budget.ts';
 import { WEB_DIR } from '../helpers';
 
@@ -94,9 +97,51 @@ describe('the page budget', () => {
     expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', null, [])).toBe(
       'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=- hub=-',
     );
-    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [{ name: '/v1/a', hubMs: null }, ...read])).toBe(
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [{ name: '/v1/a', hubMs: null }])).toBe(
       'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=-',
     );
+  });
+
+  it('keeps a known overrun of a visit in which a request named no hub time, marked as a lower bound', () => {
+    // the list enters `hub=61+` over its bound and takes `hub=7+` within it for no proof (`scripts/page_times.py`)
+    const at = new Date('2026-12-28T16:00:00.123Z');
+    const blind = { name: '/v1/c', hubMs: null };
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [blind, { name: '/v1/b', hubMs: 61 }])).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=61+',
+    );
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 20.5, [{ name: '/v1/a', hubMs: 7 }, blind])).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=20.5 hub=7+',
+    );
+  });
+
+  it('takes the requests of a visit from the timings of the tab with their hub times unrounded (`inAppVisit`)', () => {
+    const entry = (name: string, startTime: number, responseEnd: number, hub?: number): ResourceEntry => ({
+      name: `https://hub.test${name}`,
+      startTime,
+      responseEnd,
+      serverTiming: [{ name: 'db', duration: 99 }, ...(hub === undefined ? [] : [{ name: 'hub', duration: hub }])],
+    });
+    const entries = [
+      entry('/v1/a?x=1', 10, 20, 50.4),
+      entry('/v1/b', 12, 30),
+      entry('/v1/stream', 11, 25, 1),
+      entry('/assets/app.js', 11, 25, 1),
+      entry('/v1/before', 9.9, 20, 1),
+      entry('/v1/after', 15, 40.1, 1),
+      entry('/v1/edge', 10, 40, 0.1),
+    ];
+    expect(waitedOf(entries, 10, 40)).toEqual([
+      { name: '/v1/a', hubMs: 50.4 },
+      { name: '/v1/b', hubMs: null },
+      { name: '/v1/edge', hubMs: 0.1 },
+    ]);
+    // content that did not show: every request from the start on counts
+    expect(waitedOf(entries, 10, Infinity).map((request) => request.name)).toContain('/v1/after');
+    expect(visitMs(1000.25, 1100.65)).toBeCloseTo(100.4, 10);
+    expect(visitMs(1000.25, null)).toBeNull();
+    const waited = waitedOf(entries, 10, 40);
+    expect(overruns(visitMs(1000.25, 1100.65), waited, PAGE_BUDGET_MS, HUB_BUDGET_MS)).toHaveLength(2);
+    expect(violations(visitMs(1000.25, null), waited)).toEqual(['the content did not show', '/v1/b names no hub time']);
   });
 
   it('keeps a time just over each bound over it: nothing is rounded before the list judges it', () => {

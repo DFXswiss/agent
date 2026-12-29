@@ -16,10 +16,14 @@ Measured around the hub app's whole ASGI stack (`monitorops.test_notices_timing.
 - `GET /v1/device/moved-target-rule`.
 
 Each decision (`store.decide`, one case in its own transaction) is timed on its own connection.
+
+Every test run (ADR-3753): `test_step_4_reads_a_session_s_turn_and_previous_answer_by_their_indexes` proves the plans of
+the two reads of step 4 on a hundredth of this volume, without a time.
 """
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -115,8 +119,13 @@ LINK_BATCH = 2_000
 """Links per committed batch of `LINKS`: at most 2,000 distinct tasks, so 2,000 advisory locks per transaction."""
 
 
-def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now: Any) -> None:
-    """`SEED` for the measured task and session, then fresh statistics of every table the decision reads."""
+SMALL_SHARE = 100
+"""The part of the volume the test every run executes seeds: one row in this many."""
+
+
+def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now: Any, *, share: int = 1) -> None:
+    """`SEED` for the measured task and session, one row in `share` of it, then fresh statistics of every table the
+    decision reads."""
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull_task WHERE task_id = %s LIMIT 1", task)
     values = {
         "org": ops.desk.org,
@@ -129,31 +138,47 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now
         "repo": repo,
         "now": now,
         "old": now - timedelta(days=3),
-        "sessions": OTHER_SESSIONS,
-        "subagents": TASK_SUBAGENTS,
-        "transitions": OTHER_TRANSITIONS,
-        "history": SESSION_HISTORY,
-        "operations": OTHER_OPERATIONS,
-        "task_operations": TASK_OPERATIONS,
-        "task_links": TASK_LINKS,
+        "sessions": OTHER_SESSIONS // share,
+        "subagents": TASK_SUBAGENTS // share,
+        "transitions": OTHER_TRANSITIONS // share,
+        "history": SESSION_HISTORY // share,
+        "operations": OTHER_OPERATIONS // share,
+        "task_operations": TASK_OPERATIONS // share,
+        "task_links": TASK_LINKS // share,
     }
     for statement in SEED:
         owner.execute(statement, values)
     owner.commit()
-    for first in range(1, OTHER_LINKS + 1, LINK_BATCH):
-        owner.execute(LINKS, {**values, "first": first, "last": min(first + LINK_BATCH - 1, OTHER_LINKS)})
+    links = OTHER_LINKS // share
+    for first in range(1, links + 1, LINK_BATCH):
+        owner.execute(LINKS, {**values, "first": first, "last": min(first + LINK_BATCH - 1, links)})
         owner.commit()  # a transaction of its own per batch (`LINK_BATCH`)
     counted = {
         table: owner.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0]  # type: ignore[index]
         for table in ("session", "session_transition", "operation", "core_pull_task")
     }
-    assert counted["session"] >= OTHER_SESSIONS + TASK_SUBAGENTS, counted
-    assert counted["session_transition"] >= OTHER_TRANSITIONS + SESSION_HISTORY, counted
-    assert counted["operation"] >= OTHER_OPERATIONS + TASK_OPERATIONS, counted
-    assert counted["core_pull_task"] >= OTHER_LINKS + TASK_LINKS, counted
+    assert counted["session"] >= (OTHER_SESSIONS + TASK_SUBAGENTS) // share, counted
+    assert counted["session_transition"] >= (OTHER_TRANSITIONS + SESSION_HISTORY) // share, counted
+    assert counted["operation"] >= (OTHER_OPERATIONS + TASK_OPERATIONS) // share, counted
+    assert counted["core_pull_task"] >= (OTHER_LINKS + TASK_LINKS) // share, counted
     print("seeded", counted)
     for table in ("session", "session_transition", "operation", "core_pull_task", "moved_target_event"):
         owner.execute(f"ANALYZE hub.{table}")
+
+
+def _others(ops: Ops, owner: psycopg.Connection[Any], now: Any, rows: int) -> None:
+    """`VOLUME` with `rows` rows, then fresh statistics."""
+    owner.execute(
+        VOLUME,
+        {
+            "org": ops.desk.org,
+            "wg": ops.desk.wg,
+            "device": str(ops.scene.other_device.id),
+            "now": now,
+            "rows": rows,
+        },
+    )
+    owner.execute("ANALYZE hub.moved_target_event")
 
 
 def _order(ops: Ops, session: str, task: str, now: Any) -> str:
@@ -178,6 +203,12 @@ def _order(ops: Ops, session: str, task: str, now: Any) -> str:
     return case
 
 
+def _reads_by(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...], index: str) -> None:
+    """The plan of the read enters `index` by the session: a read that walks all of the index names it too."""
+    plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+    assert re.search(rf"\b{index}\b.*\n\s*Index Cond: .*\bsession_id\b", plan), plan
+
+
 def _turn_before(ops: Ops, session: str) -> list[float]:
     """The durations of step 4's read of the turn right before a turn's start (`store._TURN_BEFORE`), which the timed
     decisions do not reach (their turn is a person's): on the measured session's 20,000 transitions, from its newest
@@ -185,10 +216,7 @@ def _turn_before(ops: Ops, session: str) -> list[float]:
     and one after it (by `seq`, the hub's order)."""
     durations: list[float] = []
     with transaction(ops.hub.pool) as connection:
-        plan = "\n".join(
-            row[0] for row in connection.execute("EXPLAIN " + store._TURN_BEFORE, (session, TURN_SEQ)).fetchall()
-        )
-        assert "session_transition_pkey" in plan, plan
+        _reads_by(connection, store._TURN_BEFORE, (session, TURN_SEQ), "session_transition_pkey")
         for index in range(WARM + CALLS):
             start = SESSION_HISTORY // 2 if index % 2 else TURN_SEQ
             began = time.perf_counter()
@@ -204,13 +232,32 @@ def _previous(ops: Ops, session: str) -> list[float]:
     durations: list[float] = []
     with transaction(ops.hub.pool) as connection:
         params = (session, str(uuid7()))
-        plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + store._PREVIOUS, params).fetchall())
-        assert "moved_target_event_session" in plan, plan
+        _reads_by(connection, store._PREVIOUS, params, "moved_target_event_session")
         for _ in range(WARM + CALLS):
             began = time.perf_counter()
             assert connection.execute(store._PREVIOUS, params).fetchone() is not None
             durations.append(time.perf_counter() - began)
     return durations
+
+
+def test_step_4_reads_a_session_s_turn_and_previous_answer_by_their_indexes(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """The turn right before a turn's start is read by the primary key of the transitions and the session's previous
+    counted decision by its partial index; the one answer the hub ordered for the session is found."""
+    now = ops.hub.app.state.hub.clock()
+    task, session = ops.session()
+    _pull(ops, task)
+    _others(ops, owner, now, OTHER_ROWS // SMALL_SHARE)
+    _seed(ops, owner, task, session, now, share=SMALL_SHARE)
+    _order(ops, session, task, now)
+    with transaction(ops.hub.pool) as connection:
+        _reads_by(connection, store._TURN_BEFORE, (session, TURN_SEQ), "session_transition_pkey")
+        previous = (session, str(uuid7()))
+        _reads_by(connection, store._PREVIOUS, previous, "moved_target_event_session")
+        found = connection.execute(store._PREVIOUS, previous).fetchone()
+        assert found is not None
+        assert (found[0], found[2]) == (store.ORDERED, TURN_SEQ), found
 
 
 @pytest.mark.timing
@@ -221,17 +268,7 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     now = ops.hub.app.state.hub.clock()
     _runner(ops)
-    owner.execute(
-        VOLUME,
-        {
-            "org": ops.desk.org,
-            "wg": ops.desk.wg,
-            "device": str(ops.scene.other_device.id),
-            "now": now,
-            "rows": OTHER_ROWS,
-        },
-    )
-    owner.execute("ANALYZE hub.moved_target_event")
+    _others(ops, owner, now, OTHER_ROWS)
     sessions: list[tuple[str, str]] = []
     for index in range(LISTED):
         task, session = ops.session()

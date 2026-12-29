@@ -70,7 +70,7 @@ class Kept:
 
     def _answer(self, statement: str, params: tuple[Any, ...]) -> list[Any]:
         if statement == parity_led.CHANGES:
-            return [row[:2] for row in reversed(self.changes) if row[2] == params[0]][: params[1]]
+            return [row[:2] for row in reversed(self.changes) if (ORG, row[2]) == params[:2]][: params[2]]
         if statement == parity_led.PROCESSES:
             before = [at for kind, at in self.processes if kind == "start" and at <= params[0]]
             return [row for row in self.processes if row[1] >= max(before, default=params[1])][: params[2]]
@@ -78,10 +78,10 @@ class Kept:
             return [(seq,) for seq, at, *_ in self.rows if at <= params[1]][-1:]
         if statement == parity_store.EARLIER:
             return [row for row in self.results if params[2] < -row[0] < params[3]][: params[4]]
-        since, until, proofs, wg, position, most = params
+        since, until, proofs, org, wg, position, most = params
         newest = statement == parity_led.NEWEST_PROOF
         page = [row for row in self.rows if (row[0] < position if newest else row[0] > position)]
-        page = [] if wg != WG else page[::-1][:most] if newest else page[:most]
+        page = [] if (org, wg) != (ORG, WG) else page[::-1][:most] if newest else page[:most]
         if not page:
             return [(0, None, None, None, None)]
         times = [row[1] for row in page]

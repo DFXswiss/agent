@@ -343,12 +343,13 @@ class Estate:
                 " VALUES (%s, %s, %s, 0, %s)",
                 (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
             ),
-            # a used step confirmation of an agent's request, every column filled (ADR-1750 gap G1)
+            # a used step confirmation of an agent's request, an act of the person, every column filled (ADR-1750 gap
+            # G1, ADR-3819)
             (
                 "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
-                " created_at, expires_at, decided_at, outcome, proven_by, used_at)"
-                " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
-                " 'confirmed', 'AAAA', %s)",
+                " created_at, expires_at, decided_at, outcome, proven_by, used_at, act, envelope)"
+                " VALUES (%s, %s, %s, 'POST', '/v1/orgs/{org}/person-acts', '/v1/orgs/AAAA/person-acts', %s, %s, %s,"
+                " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
@@ -1178,10 +1179,11 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now, new_id()),
             ),
             (
-                # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
+                # a refused start of heavy checks, every column filled (migrations 20261223180000_ci_start and
+                # 20261228231658_ci_start_rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
-                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
-                " 'refused', 'unknown_check', %s, %s, %s)",
+                " created_at, ended_at, device_id, rerun) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'],"
+                " %s, 'refused', 'unknown_check', %s, %s, %s, true)",
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (
@@ -1192,6 +1194,14 @@ class Estate:
                 " 'platform-web.yml', 'develop', 7, %s, true, 5, 1, true, %s, %s, 'rerun-0001', 'unsettled',"
                 " 'no_outcome', %s, %s, %s, %s, 'orchestrator')",
                 (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now, new_id()),
+            ),
+            (
+                # an unsettled re-run outside the list, every column filled (20261228190500_workflow_run_outside)
+                "INSERT INTO hub.workflow_run_outside (id, org_id, repo, workflow, branch, head_sha, run_id,"
+                " run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason, created_at,"
+                " claimed_at, ended_at) VALUES (%s, %s, 'dfxswiss/example', 'release.yaml', 'develop', %s, 6, 1, true,"
+                " %s, %s, 'outside-0001', 'unsettled', 'no_outcome', %s, %s, %s)",
+                (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now),
             ),
             (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
@@ -1285,8 +1295,33 @@ class Estate:
                 (*(new_id(), new_id(), org, writer.id, now, now), *(new_id(), new_id(), org, writer.id, now, now)),
             ),
             (
-                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, 101, %s, %s)",
-                (writer.id, now, now),
+                # a pull request the writer named in a repository the hub does not keep, every column filled, and one
+                # that waits for its first read (migration 20261228191500_person_acts_any_repository)
+                "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
+                " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id, waiting, stale, frozen,"
+                " methods, method, acts, ruled) VALUES"
+                " (%s, %s, 'dfxswiss/example', 172, %s, %s, 'read', 101, 'admin', 'open', true, 'develop',"
+                " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101, false, false, false,"
+                " ARRAY['merge', 'squash'], 'squash', '[]', ARRAY['merge'])",
+                (writer.id, org, now, now),
+            ),
+            (
+                "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at) VALUES"
+                " (%s, %s, 'dfxswiss/example', 173, %s)",
+                (writer.id, org, now),
+            ),
+            (
+                # a re-run of the failed jobs alone
+                "INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, run_id,"
+                " failed_only, passed_over, role, role_read_at, created_at) VALUES"
+                " (%s, %s, %s, %s, 101, 'rerun', 'dfxswiss/agent', 9002, true, '{}', 'write', %s, %s)",
+                (new_id(), new_id(), org, writer.id, now, now),
+            ),
+            (
+                # `proven_account` is always null (migration 20261228231500_person_proof_record)
+                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account,"
+                " proof_record, proof_sig) VALUES (%s, 101, %s, %s, 101, %s, %s)",
+                (writer.id, now, now, new_id(), bytes(64)),
             ),
             (
                 "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) SELECT id, 101, org_id,"
@@ -1348,6 +1383,13 @@ class Estate:
                 " default_handling, default_modes, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
                 " 'claude-opus-5-5', 'orchestrator', ARRAY['coordinator'], %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695,
+                # addendum of 2026-12-28)
+                "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, writer.id, writer.id, now, now),
             ),
             # the organization's unique name and a former one (ADR-2813)
             (
@@ -1753,7 +1795,8 @@ class Estate:
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (
                 "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
-                " base_version, sealed, sig, created_at) VALUES (%s, %s, %s, 2, %s, %s, 1, %s, %s, %s)",
+                " base_version, sealed, sig, created_at, generation, generation_sig)"
+                " VALUES (%s, %s, %s, 2, %s, %s, 1, %s, %s, %s, %s, %s)",
                 (
                     new_id(),
                     device.id,
@@ -1763,6 +1806,8 @@ class Estate:
                     secrets.token_bytes(80),
                     secrets.token_bytes(64),
                     now,
+                    secrets.token_hex(32),
+                    secrets.token_bytes(64),
                 ),
             ),
             # a minted GitHub token handed to a central executor (ADR-538 section 6, step P4): alike

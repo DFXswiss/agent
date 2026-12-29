@@ -326,7 +326,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       return (
         !followUp &&
         keysAre(body, ['kind']) &&
-        (body.kind === 'anthropic_api_key' || (typeof body.kind === 'string' && isSubscriptionKind(body.kind)))
+        (body.kind === 'anthropic_api_key' ||
+          body.kind === 'github' ||
+          (typeof body.kind === 'string' && isSubscriptionKind(body.kind)))
       );
     case 'claude.login':
       // ADR-1892: `owner` names the organization that owns the subscription, in the root (with the subscription) and

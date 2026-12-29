@@ -3,13 +3,15 @@
     ["credential_id", "uuid"],
     ["device_id", "uuid"],
     ["version", "integer"],
-    ["claimed_at", "timestamp with time zone"]
+    ["claimed_at", "timestamp with time zone"],
+    ["claim_id", "uuid"]
   ],
   "primary_key": ["credential_id", "device_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "which device may renew a subscription login at the provider now (migration 20261228114003_renewal_claim)"
+      "which device may renew a subscription login at the provider now (migration 20261228114003_renewal_claim)",
+      "`claim_id`: which claim a return ends (migration 20261228224638_renewal_claim_id)"
     ]
   }
 }

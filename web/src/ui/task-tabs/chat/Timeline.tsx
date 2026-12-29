@@ -20,7 +20,7 @@
 // The placeholder of an event the hub's cleanup removed (kind `event.removed`, the owner's decision of 2026-12-15) is a
 // neutral row like an unverifiable one: „Eintrag entfernt (Aufräumen 2026-12)“, never content.
 import '../../../core/i18n/lazy/chat-list';
-import { REMOVED_KIND, type TimelineItem } from '../../../core/chat/timeline';
+import { type ItemSource, REMOVED_KIND, type TimelineItem } from '../../../core/chat/timeline';
 import { deliveredOrder, editedFiles, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';
@@ -84,6 +84,12 @@ function Row({ item }: { readonly item: TimelineItem }) {
 
 const key = (item: TimelineItem): string => item.key;
 
+/** The rows that come with the task and not with a page of its events: they stand whatever page is loaded, and older
+ *  lines come in below them (`rowBelowInserted`). */
+const STANDING: ReadonlySet<string> = new Set<ItemSource>(['countdown', 'transition', 'task']);
+
+const standing = (item: TimelineItem): RowAttributes => (STANDING.has(item.source) ? { 'data-standing': true } : {});
+
 function attributes(item: TimelineItem): RowAttributes {
   if (item.kind === 'unverifiable')
     return {
@@ -100,6 +106,7 @@ function attributes(item: TimelineItem): RowAttributes {
     'data-testid': 'chat.item',
     'data-kind': item.kind,
     'data-seq': item.seq,
+    ...standing(item),
   };
 }
 
@@ -112,6 +119,7 @@ function claudeAttributes(item: TimelineItem): RowAttributes {
     'data-kind': item.kind,
     ...(item.kind === 'unverifiable' ? { 'data-code': item.code! } : { 'data-seq': item.seq }),
     ...(item.subagent !== null && { 'data-subagent': item.subagent.path.join('.') }),
+    ...standing(item),
   };
 }
 

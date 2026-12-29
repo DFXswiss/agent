@@ -47,8 +47,7 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -n 4 -m \"not timing\" --junitxml={out}/results.xml {paths}",
-        "python -m pytest -m timing --junitxml={out}/results-timing.xml {paths}"
+        "python -m pytest -n 4 --junitxml={out}/results.xml {paths}"
       ],
       "needs": [
         "AGENT_TEST_PG",
@@ -63,8 +62,7 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live and not timing\" --junitxml={out}/results.xml {paths}",
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 0 -m \"timing and not linux and not live\" --junitxml={out}/results-timing.xml {paths}"
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live\" --junitxml={out}/results.xml {paths}"
       ],
       "needs": [
         "AGENT_HUB_TEST_POSTGRES",
@@ -2886,7 +2884,9 @@
       "tests/platform/runner/profiling/test_install.py"
     ],
     "src/agent_runner/supervisor.py": [
-      "tests/platform/runner/test_supervisor.py"
+      "tests/platform/runner/test_supervisor.py",
+      "tests/platform/hub/models/test_subscription_need_serving.py",
+      "tests/platform/runner/quota/test_passing_renewal_failures.py"
     ],
     "src/agent_runner/taskseal.py": [
       "tests/platform/runner/test_taskseal.py",
@@ -2989,7 +2989,8 @@
     ],
     "web/src/core/personacts/acts.ts": [
       "web/tests/core/personacts/acts.test.ts",
-      "web/tests/ui/person-acts.test.tsx"
+      "web/tests/ui/person-acts.test.tsx",
+      "web/tests/ui/release-approval.test.tsx"
     ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"

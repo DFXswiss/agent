@@ -42,6 +42,7 @@ from agent_hub.automerge.conditions import (
     class_reason,
     classed,
     method_of,
+    owned,
 )
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.mergepolicy import constraints
@@ -70,6 +71,7 @@ PLACES: Mapping[str, str] = {
     "not_open": "open",
     "waits_for": "no_person_wait",
     "earlier_open": "earlier_done",
+    "no_change_yet": "has_change",
     "draft": "no_draft",
     "draft_hold": "no_hold",
     "fork": "own_branch",
@@ -138,6 +140,7 @@ PLACES: Mapping[str, str] = {
     "task_closed": "last_attempt",
     "link_conditions": "last_attempt",
     "github_refused": "last_attempt",
+    "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
     "cancelled": "last_attempt",
@@ -183,6 +186,7 @@ ATTEMPT_REASONS = frozenset(
         "order_ended",
         "task_closed",
         "github_refused",
+        "workflows_permission_missing",
         "not_found",
         "attempts_exhausted",
         "read_failed",
@@ -283,8 +287,6 @@ class Details:
     time_limit: frozenset[int] = frozenset()
     ignores: tuple[tuple[str, str], ...] = ()
     """The rows of the list of test runs the pull request ignores and may not, each with the reason (ADR-3374)."""
-    notice: tuple[tuple[str, str], ...] = ()
-    """The control checks the hub judged itself and that did not pass, each with the reason (ADR-3826)."""
 
 
 @dataclass(frozen=True)
@@ -403,6 +405,9 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "merge_method": method_of,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
+BY_OWNER = "by_owner"
+"""The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
+at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
 
 
 def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
@@ -416,16 +421,21 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
             word = inputs.unread or "not_read_yet"
         elif rule.code == "release_gate":
             word = inputs.release_gate
+        if rule.code == "protected_path" and facts is not None and owned(facts) and facts.protected is not False:
+            word = BY_OWNER  # a protected path holds no owner's pull request (`conditions.owned`)
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
-        # every finished pull request by itself it holds nothing (`Conditions.self_merge`)
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        lifted = "not_applicable" if inputs.conditions.self_merge is True else "fail"
+        lifted = "not_applicable" if inputs.conditions.self_merge is True or owned(facts) else "fail"
         rules.append(["not_eligible", "pass" if holds else lifted, word])
         # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
-        rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
+        if owned(facts):
+            rules.append([NOT_ADMIN, "pass", BY_OWNER])
+        else:
+            rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
 
 
@@ -463,6 +473,7 @@ FOUND: frozenset[str] = frozenset(
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
         "waits_for_nobody", "waits_for_person", "none_earlier", "earlier_open",
+        "change_there", "no_change",
         "own_branch", "fork", "base_allowed", "base_not_allowed", "no_release", "release", "on_path", "off_path",
         "head_allowed", "head_not_allowed",
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
@@ -477,7 +488,7 @@ FOUND: frozenset[str] = frozenset(
         "check_queued", "check_queued_since", "check_skipped", "check_cancelled", "check_timed_out", "check_ignored",
         "not_started_review1", "not_started_waits", "not_started_sent", "not_started_refused", "not_started_step",
         "ignore_unnamed", "ignore_too_far", "ignore_task_closed", "ignore_own_task", "ignore_unread",
-        "notice_missing",
+        "notice_missing", "aggregate_foreign", "aggregate_earlier", "aggregate_unread",
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
@@ -485,7 +496,7 @@ FOUND: frozenset[str] = frozenset(
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
         "duties_asked", "approvals_reached", "approvals_short",
-        "from_admin", "from_member", "ordered_by_admin",
+        "from_admin", "from_member", "ordered_by_admin", "from_owner",
         "switch_on", "switch_off", "account_set", "account_missing", "not_set_off", "set_off",
         "quiet_over", "quiet_waits",
         "not_frozen", "frozen", "facts_fresh", "facts_waiting", "same_commit", "new_commit", "policy_current",
@@ -573,6 +584,7 @@ class Tree:
             found.append(self.rule("draft_hold", "not_held", "held", link=PULL))
             found.append(self.rule("waits_for", "waits_for_nobody", "waits_for_person", link=PULL))
             found.append(self.rule("earlier_open", "none_earlier", "earlier_open", link=PULL))
+            found.append(self.rule("no_change_yet", "change_there", "no_change", link=PULL))
         return group("ready", found)
 
     def target(self) -> Node:
@@ -701,7 +713,7 @@ class Tree:
             judged=judged,
             now=self.source.now,
             details=self.source.details,
-            missing=[*missing, *self.ignores(), *self.notice()],
+            missing=[*missing, *self.ignores()],
         )
         if overall.state == RUNNING and missing and not any(node.found.startswith(GOING) for node in alone):
             # the rule's word for a required check without a run is "pending", but nothing runs
@@ -745,7 +757,11 @@ class Tree:
         ]
 
     def ignores(self) -> list[Node]:
-        """The rows of the list of test runs the pull request ignores and may not (`agent_hub.automerge.ignores`)."""
+        """What holds the head among the checks by the facts' list of refused rows (`agent_hub.automerge.ignores`):
+        the rows of the list of test runs the pull request ignores and may not, linked to its files, and what the build
+        holds the head for itself (`check_details.HELD`), linked by its stored reason (`HELD_LINKS`): a missing notice
+        of a database change to the pull request's text, an aggregate of the light checks that does not count to its
+        checks. A fixed lookup of the stored word: nothing is counted, ordered or judged in the request (E-101)."""
         details = self.source.details
         return [
             Node(
@@ -755,26 +771,9 @@ class Tree:
                 key=_slug("ignored", "", name),
                 name=name,
                 read_at=self.source.facts_at,
-                link=FILES,
+                link=HELD_LINKS.get(reason, FILES),
             )
             for name, reason in (() if details is None else details.ignores)
-        ]
-
-    def notice(self) -> list[Node]:
-        """The control checks the hub judged itself and that did not pass (`agent_hub.automerge.rules.database_notice`,
-        ADR-3826): no run of GitHub is behind them, so the reason says what the pull request's text lacks."""
-        details = self.source.details
-        return [
-            Node(
-                "check",
-                OPEN,
-                reason if reason in FOUND else "check_failed",
-                key=_slug("notice", "", name),
-                name=name,
-                read_at=self.source.facts_at,
-                link=PULL,
-            )
-            for name, reason in (() if details is None else details.notice)
         ]
 
     def gate(self) -> Node:
@@ -797,7 +796,8 @@ class Tree:
     def files(self) -> Node:
         found = [self.migrations()]
         if self.stage == FEATURE:
-            found.append(self.rule("protected_path", "paths_free", "paths_protected", link=FILES))
+            owner = {BY_OWNER: "from_owner"}
+            found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
             found.append(self.change_class())
         return group("files", found)
 
@@ -885,9 +885,10 @@ class Tree:
         return group("extra", entries)
 
     def author(self) -> Node:
-        """Whether the pull request comes from an admin (`agent_hub.automerge.admins`), or an admin's merge order covers
+        """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), or an admin's merge order covers
         it; without either a person merges it."""
-        found = self.rule(NOT_ADMIN, "from_admin", "from_member")
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words={BY_OWNER: "from_owner"})
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
         return found
@@ -1040,6 +1041,15 @@ PULL: Mapping[str, str | int] = {"kind": "pull"}
 FILES: Mapping[str, str | int] = {"kind": "files"}
 CHECKS_TAB: Mapping[str, str | int] = {"kind": "checks"}
 SETTINGS: Mapping[str, str | int] = {"kind": "settings"}
+HELD_LINKS: Mapping[str, Mapping[str, str | int]] = {
+    "notice_missing": PULL,
+    "aggregate_foreign": CHECKS_TAB,
+    "aggregate_earlier": CHECKS_TAB,
+    "aggregate_unread": CHECKS_TAB,
+}
+"""Where a reason the build holds the head for itself leads (`Tree.ignores`): the notice of a database change is a line
+of the pull request's text, the aggregate a status among its checks; every other entry is a row of the list of test
+runs, a file of the pull request."""
 
 
 def _none_asked(node: Node) -> Node:

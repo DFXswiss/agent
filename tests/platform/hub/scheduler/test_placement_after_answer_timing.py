@@ -18,10 +18,14 @@ Measured per route, `TRIES` calls each, and printed (the figures of #2763):
   of its connection, by lock and owner. The route holds the audit lock for its own events; the worker's placement holds
   the placement lock and never the audit lock (ADR-2964);
 - the delay until the device learns its session: from the call's start at the client to the `session.start` hint
-  for that session (`agent_hub.stream.publish`), one hint per call."""
+  for that session (`agent_hub.stream.publish`), one hint per call.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls on the scene's two
+devices and judges no time: which lock the route and the worker hold, and that the device is told each session."""
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -307,21 +311,9 @@ def test_a_call_measured_at_the_client_leaves_a_held_worker_held(world: World, *
     assert device_of(after) is not None
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(1200)
-def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement_after_the_answer(
-    world: World,
-    *,
-    fleet: Fleet,
-    migrated_db: HubDatabase,
-    owner: psycopg.Connection[Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    desk = Desk(org_device_scene(world))
-    hub = desk.hub
-    _estate(desk, owner)
-    _seed(desk, owner)
-    quiet(migrated_db, *SEEDED, "hub.credential", "hub.access_limit", "hub.audit")
+def _placed(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float]]:
+    """`TRIES` new tasks, then a follow-up of each once its main session ended: `_measured` judges the locks and the
+    hint of every call, and every follow-up's main session is placed. The seconds of the requests by name."""
     writer = desk.scene.writer
     tasks: list[str] = []
 
@@ -331,10 +323,10 @@ def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement
         tasks.append(response.json()["task"]["task_id"])
         return str(response.json()["session"]["session_id"])
 
-    with watched(hub.app, monkeypatch) as placements:
+    with watched(desk.hub.app, monkeypatch) as placements:
         placements.measured(CREATE, CREATE, created)
         for task in tasks:
-            desk.execute(_ENDED, hub.clock(), task)
+            desk.execute(_ENDED, desk.hub.clock(), task)
         remaining = iter(tasks)
 
         def prompted() -> str:
@@ -349,5 +341,33 @@ def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement
         tasks,
     )
     assert placed[0][0] == TRIES, "every follow-up's main session is placed"
-    over = {name: max(values) for name, values in placements.requests.items() if max(values) > BOUND}
+    return placements.requests
+
+
+def test_the_worker_places_under_its_own_lock_and_never_under_the_audit_lock(
+    world: World, *, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "TRIES", 2)
+    desk = Desk(org_device_scene(world))
+    for device in (desk.scene.device, desk.scene.other_device):
+        desk.online(device)
+    _placed(desk, monkeypatch)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_answer_the_audit_lock_and_the_device_before_and_after_the_placement_after_the_answer(
+    world: World,
+    *,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    desk = Desk(org_device_scene(world))
+    _estate(desk, owner)
+    _seed(desk, owner)
+    quiet(migrated_db, *SEEDED, "hub.credential", "hub.access_limit", "hub.audit")
+    requests = _placed(desk, monkeypatch)
+    over = {name: max(values) for name, values in requests.items() if max(values) > BOUND}
     assert not over, over

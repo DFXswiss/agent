@@ -12,7 +12,8 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   token not real) - what RUN-09 does before answering `done`; `"store": {"kind": "claude_subscription", "email"}`
   writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10); a login that names a further
   subscription (`subscription_id` of its request) writes exactly that one (`PUT /v1/device/subscriptions/{id}`) and
-  keeps its name, note, use and mailbox, as the runner does. Answers
+  keeps its name, note, use and mailbox, as the runner does; the hub lists it once its measurement has an outcome,
+  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). Answers
   `{"request_id", "kind", "body"}` (the opened request body). With `"request_id"` that open request is answered
   instead of the newest, with `"skip": [request_id, ...]` the newest open one not named there (logins side by side,
   KOR-73). A step `{"picture": {"frame", "image"}}` posts the picture of a check for humans to the hub's relay instead
@@ -46,6 +47,8 @@ Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Signed = Callable[[str, str, str, Json | None], httpx.Response]
 """`(device_id, method, path, body)` → the hub's answer to a device-signed request."""
+Measured = Callable[[str, str, str], None]
+"""`(device_id, owner_id, subscription_id)`: the device reports the outcome of the subscription's first measurement."""
 ENC_ALG = "HPKE-X25519-A256GCM"
 KEPT = ("name", "note", "use", "mailbox")
 """What a login keeps of the body of the subscription it names (`agent_runner.credentials.subscriptions.KEPT`)."""
@@ -225,6 +228,7 @@ def answer(
     device: str,
     steps: Sequence[Json],
     *,
+    measured: Measured,
     request_id: str | None = None,
     skip: Sequence[str] = (),
 ) -> Json:
@@ -257,6 +261,8 @@ def answer(
                 store=dict(step["store"]),
                 subscription_id=opened.get("subscription_id"),
             )
+            if step["store"].get("kind") == "claude_subscription" and opened.get("subscription_id") is not None:
+                measured(device, user, str(opened["subscription_id"]))
         seq += 1
         header = {
             "v": 1,

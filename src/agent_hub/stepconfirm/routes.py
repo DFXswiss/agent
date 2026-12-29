@@ -30,9 +30,11 @@ PATH = "/v1/me/step-confirmations"
 
 
 class ConfirmRequest(Strict):
-    """`{assertion}`: a passkey assertion over the challenge of a `POST /v1/me/recovery/begin` ceremony."""
+    """`{assertion, request?}`: a passkey assertion over the challenge of a `POST /v1/me/recovery/begin` ceremony, and
+    for an act of the person on GitHub the device request the person's browser sealed for it (`gate.ACT`)."""
 
     assertion: RecoveryAssertion
+    request: dict[str, Any] | None = None
 
 
 def _open(context: HubContext, user: UUID, window: paging.Window) -> dict[str, Any]:
@@ -53,7 +55,7 @@ async def post_step_confirmation_confirm(
     context: Context, principal: CurrentPrincipal, confirmation_id: str, body: ConfirmRequest
 ) -> dict[str, Any]:
     user, ident = cast(UUID, principal.principal_id), path_id(confirmation_id)
-    return await asyncio.to_thread(person.confirm, context, user, ident, body.assertion)
+    return await asyncio.to_thread(person.confirm, context, user, ident, body.assertion, body.request)
 
 
 @router.post(PATH + "/{confirmation_id}/decline", auth="browser", right="user", feature=STEP_CONFIRMATION)

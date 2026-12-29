@@ -9,7 +9,7 @@ and the scheduler's candidate population (`occupancy_calls.candidates`). Every s
 The estate is the fixture `watch_estate`, set up before the test's call (each test file imports it). The scene runs
 once with the switch `central_images` off and once with it on, in a file of its own each
 (`test_occupancy_pr_watch_timing.py` and `test_occupancy_pr_watch_on_timing.py`): each run builds the whole estate, so
-one file per run keeps each within a part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`)."""
+one file per run gives each a run of its own."""
 
 from __future__ import annotations
 

@@ -1,7 +1,8 @@
 // The GitHub approval that goes with a release approval (ADR-1821 section 7): the request `github.release_review`, sealed
-// to the platform's central executor (ADR-538), which submits the approving person's review of exactly the released
-// commit through that person's own connected account. It holds the release text, the approval's signature and the
-// approval key's point - what the executor verifies itself before it writes. It is never posted on its own:
+// to the platform's central executor (ADR-538), which submits the review of exactly the released commit through the
+// platform's GitHub App, in the name of the person who approved. It holds the release text, the approval's signature and
+// the approval key's point - what the executor verifies itself before it writes. The person needs no GitHub account. It is
+// never posted on its own:
 // `releaseApproval.send` hands the envelope in with the approval, and the hub releases it only with the approval that
 // orders the merge.
 import { b64uEncode } from '../encoding/b64u';

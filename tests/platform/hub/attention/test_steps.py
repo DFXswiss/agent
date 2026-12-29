@@ -1,7 +1,7 @@
 """U-HUB-attention (open steps, ADR-2911): `GET /v1/me/open-steps` lists every task that waits for the caller across all
 their organizations - the most urgent first, within an urgency the longest waiting first -, page by page without a gap
-or a repetition, only of workgroups they read now, and nothing that waits for somebody else or is closed; and it answers
-within 100 ms in every single run beside many other records (ADR-1191)."""
+or a repetition, only of workgroups they read now, and nothing that waits for somebody else or is closed; and it finds
+them by their index beside many other records, within 100 ms in every single run (ADR-1191; marked `timing`)."""
 
 from __future__ import annotations
 
@@ -180,15 +180,16 @@ def test_a_malformed_query_is_refused(situation: Situation, params: dict[str, st
     assert response.json() == {"error": "request_invalid", "detail": {"pointers": [pointer]}}
 
 
-# ------------------------------------------------------------------------------------------------- the time bound
+# ------------------------------------------------------------------------------------------------- many records
 
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-STEPS = 2_000
-"""The open steps of the measured person: far beyond what one person has."""
-OTHERS = 200_000
-"""The records of the same workgroup that wait for nobody or for somebody else."""
+STEPS, OTHERS = 250, 10_000
+"""The open steps of the person, more than two pages of 100, and the records of the same workgroup that wait for nobody
+or for somebody else, in the test of every run."""
+MANY_STEPS, MANY_OTHERS = 2_000, 200_000
+"""The same for the measurement marked `timing`: far more steps than one person has."""
 _V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 _TASKS = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, urgency, created_at, state_at, last_activity_at,"
@@ -213,9 +214,8 @@ def _v7() -> UUID:
     return UUID(bytes=bytes(raw))
 
 
-@pytest.fixture
-def person(migrated_db: HubDatabase) -> UUID:
-    """A person with `STEPS` open steps beside `OTHERS` other records (written without triggers, as
+def _person(migrated_db: HubDatabase, count: int, others: int) -> UUID:
+    """A person with `count` open steps beside `others` other records (written without triggers, as
     `test_inputs_timing.py` writes its rows)."""
     org, wg, owner, other = _v7(), _v7(), _v7(), _v7()
     values: dict[str, Any] = {
@@ -224,8 +224,8 @@ def person(migrated_db: HubDatabase) -> UUID:
         "owner": owner,
         "other": other,
         "now": FIXED_NOW,
-        "rows": STEPS + OTHERS,
-        "steps": STEPS,
+        "rows": count + others,
+        "steps": count,
     }
     with statement_budget.fixture_setup("person"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
@@ -245,27 +245,73 @@ def person(migrated_db: HubDatabase) -> UUID:
         )
         admin.execute(_TASKS, values)
         admin.execute(_RECORDS, values)
-    quiet(migrated_db, "hub.task", "hub.task_attention", "hub.org_member", "hub.wg_access")
     return owner
 
 
-@pytest.mark.timing
-def test_every_page_of_many_steps_answers_within_the_bound(
+SEEDED = ("hub.task", "hub.task_attention", "hub.org_member", "hub.wg_access")
+"""The tables `_person` fills whose statistics the plan of a page rests on."""
+
+
+@pytest.fixture
+def person(migrated_db: HubDatabase) -> UUID:
+    """The person of the test of every run: fresh statistics for the plan, and no wait for autovacuum, whose deadline
+    (`tests/platform/hub/quiet.py`) serves a measurement alone."""
+    owner = _person(migrated_db, STEPS, OTHERS)
+    with migrated_db.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {', '.join(SEEDED)}")
+    return owner
+
+
+@pytest.fixture
+def busy_person(migrated_db: HubDatabase) -> UUID:
+    owner = _person(migrated_db, MANY_STEPS, MANY_OTHERS)
+    quiet(migrated_db, *SEEDED)
+    return owner
+
+
+def _found_by_the_index(connection: psycopg.Connection[Any], person: UUID) -> None:
+    """The steps are read from the person's range of `task_attention_step`: a walk of the whole index would name it
+    too."""
+    lines = [
+        str(row[0])
+        for row in connection.execute(
+            f"EXPLAIN (ANALYZE) {steps.page_query(after=False)}", {"user": person, "limit": 101}
+        ).fetchall()
+    ]
+    plan = "\n".join(lines)
+    ranges = [lines[place + 1] for place, line in enumerate(lines[:-1]) if "task_attention_step" in line]
+    assert ranges, plan
+    assert all("Index Cond: (ref_id = " in line for line in ranges), plan
+    assert "Seq Scan on task_attention" not in plan, plan
+
+
+def test_every_page_of_many_steps_is_found_by_the_index_without_a_repetition(
     hub_pool: ConnectionPool[psycopg.Connection[Any]], person: UUID
 ) -> None:
     with hub_pool.connection() as connection:
         connection.autocommit = True
-        plan = "\n".join(
-            str(row[0])
-            for row in connection.execute(
-                f"EXPLAIN (ANALYZE) {steps.page_query(after=False)}", {"user": person, "limit": 101}
-            ).fetchall()
-        )
-        assert "task_attention_step" in plan, plan
-        assert "Seq Scan on task_attention" not in plan, plan
+        _found_by_the_index(connection, person)
+        seen: list[str] = []
+        cursor = None
+        while True:
+            page = steps.list_steps(connection, person, before=cursor, limit=100)
+            seen += [item["task"]["task_id"] for item in page["items"]]
+            cursor = page["next_before"]
+            if cursor is None:
+                break
+    assert (len(seen), len(set(seen))) == (STEPS, STEPS)
+
+
+@pytest.mark.timing
+def test_every_page_of_many_steps_answers_within_the_bound(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], busy_person: UUID
+) -> None:
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        _found_by_the_index(connection, busy_person)
         slowest, seen, cursor = 0.0, [], None
         while True:
-            read = partial(steps.list_steps, connection, person, before=cursor, limit=100)
+            read = partial(steps.list_steps, connection, busy_person, before=cursor, limit=100)
             for _ in range(TRIES):
                 started = time.perf_counter()
                 page = read()
@@ -275,5 +321,5 @@ def test_every_page_of_many_steps_answers_within_the_bound(
             if cursor is None:
                 break
     print(f"ADR-1191 list_steps, the slowest of {TRIES} runs of each page: {slowest * 1000:.2f} ms")
-    assert (len(seen), len(set(seen))) == (STEPS, STEPS)
+    assert (len(seen), len(set(seen))) == (MANY_STEPS, MANY_STEPS)
     assert slowest < BOUND

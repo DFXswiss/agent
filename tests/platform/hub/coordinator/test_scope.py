@@ -252,6 +252,24 @@ def test_with_the_records_deciding_the_scope_comes_from_the_records(ops: Ops) ->
     assert on[0].scopable  # the clean Review 1 record makes the head scopable
 
 
+def test_a_scope_names_a_bounded_number_of_earlier_records_the_newest_first(ops: Ops) -> None:
+    """Of 22 earlier review records with merge blockers a scope names the newest 20 (`scope.FINDINGS_MAX`); a newer
+    record without merge blockers and a newer one of the head itself take no place."""
+    task, session, repo, now = _observed(ops)
+    ids, since = (task, session, repo), now - timedelta(minutes=50)
+    heads = [f"{number:040x}" for number in range(1, 23)]  # the newest first
+    records = [
+        _record(ops, ids, 2, head, blockers=1, at=now - timedelta(minutes=10 + number))
+        for number, head in enumerate(heads, 1)
+    ]
+    _record(ops, ids, 1, heads[0], blockers=0, at=now - timedelta(minutes=9))
+    _record(ops, ids, 2, HEAD, blockers=1, at=now - timedelta(minutes=8))
+    with ops.hub.pool.connection() as connection:
+        found = scope.record_findings(connection, UUID(repo), NUMBER, HEAD, since)
+    assert len(found) == 20
+    assert found == tuple(machine.Found(*item, 1) for item in zip(records[:20], [2] * 20, heads[:20], strict=True))
+
+
 def test_a_scope_of_records_names_the_record_and_its_findings(app: GitHubApp, github: GitHub) -> None:
     """A scope judged for a candidate of the records names the reviewed Review 1 record and the earlier records with
     merge blockers, and no comment (`machine.Scope.record_id`, `machine.Scope.records`); a `full` one too."""

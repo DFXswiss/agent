@@ -65,14 +65,13 @@ def stamp(**fields: Any) -> access.Stamp:
 @pytest.mark.parametrize(
     ("given", "expected"),
     [
-        (stamp(opened=RECORD), RECORD),  # the owner's own of the first program
-        (stamp(record=RECORD), RECORD),  # a login of the second program, the owner's or the organization's
+        (stamp(record=RECORD), RECORD),  # a login of either program, the owner's or the organization's
         (stamp(operator=(SHARED, (0, 0, 1, 0))), RECORD),  # a shared subscription of the pool
         (stamp(operator=("sub-x", (0, 0, 1, 0))), served.UNKNOWN),
-        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of an earlier runner
-        (stamp(opened="own-a"), served.UNKNOWN),
+        (stamp(operator=("team", (0, 0, 1, 0)), record=RECORD), served.NONE),  # a token file of an earlier runner
+        (stamp(record="own-a"), served.UNKNOWN),
         (stamp(), served.UNKNOWN),
-        (stamp(access="api_key", opened=RECORD), served.NONE),
+        (stamp(access="api_key", record=RECORD), served.NONE),
         (stamp(access="platform"), served.NONE),
     ],
 )
@@ -99,20 +98,21 @@ def test_a_credential_names_its_record_only_to_a_guest_that_knows_the_field(monk
     def marked(given: access.Stamp, credential: dict[str, Any]) -> Any:
         return asyncio.run(served.marked(env, "s1", "vm-1", given, credential))
 
-    assert marked(stamp(opened=RECORD), body) == {**body, "subscription_id": RECORD}
+    assert marked(stamp(record=RECORD), body) == {**body, "subscription_id": RECORD}
     assert body == {"access": "subscription"}  # the given body stays as it is
     assert asked == [("vm-1", guest_features.SERVED_BY)]
     knows[0] = False
-    assert marked(stamp(opened=RECORD), body) is body
+    assert marked(stamp(record=RECORD), body) is body
     knows[0] = True
     assert marked(stamp(), body) is body  # a subscription whose record is not known
     assert marked(stamp(access="platform"), body) == {**body, "subscription_id": None}
     # what the session holds is noted before every delivery, whatever the guest knows
     assert noted == [("s1", RECORD), ("s1", RECORD), ("s1", served.UNKNOWN), ("s1", served.NONE)]
     # the relay form: the relay names the record with every answer, since its order may change under one grant
+    # - so the mark is noted before the delivery, whose answer may be lost (Review 1 of #3329)
     relayed = {"relay": {"grant_id": RECORD}}
-    assert marked(stamp(opened=RECORD, grant=RECORD), relayed) is relayed
-    assert len(noted) == 4
+    assert marked(stamp(record=RECORD, grant=RECORD), relayed) is relayed
+    assert noted[4:] == [("s1", served.RELAY)]
 
 
 OTHER = "01930050-0000-7000-8000-000000000051"
@@ -129,8 +129,13 @@ OTHER = "01930050-0000-7000-8000-000000000051"
         (RECORD, [OTHER, served.UNKNOWN], "subscription", (RECORD, True)),
         (RECORD, [OTHER, served.RELAY], "subscription", (RECORD, True)),  # the relay may be ahead
         # it says that there is none
-        (None, [OTHER, RECORD], "subscription", (None, True)),
+        (None, [served.NONE], "api_key", (None, True)),
+        (None, [served.NONE, served.RELAY], "subscription", (None, True)),  # a token file of the operator
         (None, None, "platform", (None, True)),
+        # - of a session that runs on a subscription by now: served by its access before (Review 1 of #3329)
+        (None, [served.NONE, RECORD], "subscription", (None, False)),
+        (None, [OTHER, RECORD], "subscription", (None, False)),
+        (None, None, "subscription", (None, False)),
         # it does not know the field: the only record the session ever held
         ("absent", [RECORD], "subscription", (RECORD, True)),
         ("absent", [RECORD, served.RELAY], "subscription", (RECORD, True)),
@@ -249,12 +254,12 @@ def test_late_usage_counts_for_the_subscription_that_served_the_request(
         await found.consume()
         assert await totals(found) == {a: 1500, RECORD: 23, None: 7}
         assert await unknown(found) == [False, False, False, False, True]
-        # a record the session never held is not taken from the guest, and "none" is an answer
+        # a record the session never held is not taken from the guest, and a null is no subscription's
         found.guest.emit(sid, "usage", record(model, input_tokens=1, subscription_id=OTHER))
         found.guest.emit(sid, "usage", record(model, input_tokens=1, subscription_id=None))
         await found.consume()
         assert await totals(found) == {a: 1500, RECORD: 23, None: 9}
-        assert (await unknown(found))[-2:] == [True, False]
+        assert (await unknown(found))[-2:] == [True, True]
         await found.env.sync.pusher.drain()  # the hub checks the items against contracts/outbox/usage.json
 
     case(store_dsn, tmp_path, body)
@@ -329,6 +334,34 @@ def test_a_session_from_before_the_set_was_kept_counts_only_on_its_first_order(
         # the next delivery keeps the set, with what is known of the time before
         await served.note(found.kit.session_env, sid, OTHER)
         assert await held(found) == [expected or served.UNKNOWN, OTHER]
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    ("holder", "expected"),
+    [
+        ("relay", {"subscription_id": OTHER}),
+        (None, {"subscription_id": OTHER}),  # the answer of a delivery was lost: the guest may hold either form
+        ("entry:" + SHARED, {"subscription_id": None, "subscription_unknown": True}),
+    ],
+)
+def test_a_relayed_session_from_before_the_set_was_kept_takes_the_record_the_relay_names(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, holder: str | None, expected: dict[str, Any]
+) -> None:
+    """Review 1 of #3329: the relay may follow an order before this device sees it, so the set such a session is rebuilt
+    with is never whole. Red before: a right record of the relay was refused. A direct credential keeps the check."""
+
+    async def body(found: FKit) -> None:
+        env, sid, shared = found.kit.session_env, session_id(), shares(found, monkeypatch)
+        given = order(1, "subscription", "shared", subscription_id=RECORD)
+        found.set_desired(state(listed(1, given), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(given))).started
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = NULL, held_holder = %s", (holder,))
+        session = await found.stored(sid)
+        async with found.env.pool.connection() as conn:
+            assert await served.of_request(conn, env.desired, session, {"subscription_id": OTHER}) == expected
 
     case(store_dsn, tmp_path, body)
 

@@ -281,14 +281,15 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
    `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
    replaces that run by a new one under its next key; never a light check's run that ended `failure` or `success`,
-   also after a restart of the controller, and within one run of the controller no heavy one either.
+   also after a restart of the controller, and within one run of the controller no heavy one that ended `success`
+   (a heavy one that ended `failure` runs again since the addendum of 2026-12-29, point 7).
    After a restart of the controller a new command runs a heavy check again whatever its end
    (the escape hatch of #889: its red status otherwise keeps blocking the merge), under its next key (the ledger keeps
    the key and end of such a run, `ended`, so the runner never joins the old end).
    A handled command starts nothing again, and nothing runs again by itself except below.
    A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
-   schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
+   schedule says; a heavy check does so once, and only after a restart of the runner cut it ([ADR-1929, amendment](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
@@ -298,7 +299,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
    the stopped attempt's `cancelled` (post-merge Review 1 of #895).
    A check that ended under a later key than its
-   first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
+   first (a run again after an infrastructure fault, or by a new command) is kept with that key in
    the ledger (`ended`), with its end and status: a restarted controller restores such a check that ended for good -
    `success`, `failure` (`failed`, `timed_out`), or an `error` judged for good (the retry schedule's bound reached,
    its reason not listed, no schedule, a heavy check) - as ended with its status, and it starts nothing until a new
@@ -415,3 +416,36 @@ Decision point 4 no longer holds for the newest head of `staging` in `DFXswiss/a
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): point 4 holds for every head again, and no release needs a heavy run on its head; a whole suite starts only when a person orders it.
 Every other branch keeps point 4.
+
+## Addendum of 2026-12-29: a member runs ended checks of a head again
+
+The owner's rule [E-102](../KONZEPT.md#e-102) asks for what "Re-run jobs" does on github.com.
+Until now a check that failed or passed never ran again on its head: only an `error` did, by a new command, and a push was the only other way.
+
+1. A member with write rights in the workgroup names ended checks of the current head of an open pull request, and each runs again whatever its end was, light or heavy (`rerun` of `POST /v1/workgroups/{wg}/ci-starts`, `task ci-rerun`, `pr ci-start --rerun`).
+   GitHub asks for write access as well.
+2. It takes the way of a member's start: the hub stores it and answers at once, and the CI controller takes it once and queues the check under a new key in the same run.
+   A check that is still open goes on.
+3. The hub refuses no rerun for a missing Review 1, because a check that ended had started under the rule already.
+   The controller's own hold stays, so nothing runs on a head without its Review 1 ([ADR-902](902-no-ci-before-review-1.md)).
+4. A release pull request a task leads takes a rerun only from a workgroup of its tasks, like every other pull request.
+   One no task leads has no workgroup at the hub, so the hub takes its rerun from any workgroup of the organization, and the controller decides.
+   The controller takes a rerun only for the workgroup that bears the head's run, which is the repository's for a release rule and else that of the task the head is attributed to, and refuses every other one (`unknown_check`).
+   It also refuses a rerun that names a heavy check without a run on the head under its current definition, whoever asks: it knows the runs from its own ledger, never from a status of the head, so a rerun never starts a heavy suite for the first time.
+   A member starts such a check with a plain start.
+   So a rerun of a pull request with tasks of two workgroups counts only from the one whose task bears the run.
+   An open rerun blocks a second one of the same check only within its workgroup, and the members' starts of the workgroups of a device take turns on its page, so no workgroup holds up another one's.
+5. A session asks for the same with the operation `ci.rerun`.
+   It acts for the owner of its task, whose write rights the hub checks as for the member's own rerun, because a session has the rights of the person it works for.
+   It names the checks itself after it read with `get_task` how each ended, so the device decides nothing (E-76).
+   A session never starts a heavy suite itself, so the hub refuses its rerun at once (`not_ended`) unless it keeps a final result of every named check, `agent/<name>`, on the head, and the controller judges the run itself (point 4).
+   The device reads a session's rerun in a list of its own (`session_reruns`), so a controller from before that rule takes none.
+   A light check has no result of its own where the repository's `statuses` are `aggregate`, so only a member runs it again there.
+6. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.
+7. A plain start or the comment command that orders a heavy check whose run ended `failure` runs it again under its next key, in the same run of the controller too.
+   Before, that worked only after a restart of the controller; until then the hub showed the start as `taken` and nothing ran, as for the check `test` of DFXswiss/backend#7169 on 2026-12-29.
+   It gives nobody a new right, because the same member may start every heavy check of the head by a plain start.
+   Unlike a rerun (point 4), a plain start counts from every workgroup with a task of the pull request, so a member of a second one may repeat such a check too.
+   A check that passed and a light check that failed still run again only by a rerun.
+8. A run that ended `cancelled` while its head is still the followed one, such as by used-up credit, shows the status `error`, and a plain start or the comment command treats it like an `error`: the check, light or heavy, runs again under its next key, also after a restart of the controller, whose ledger keeps such an end.
+   Nothing runs it again by itself, because the hub's retry schedule names faults only.

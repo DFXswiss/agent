@@ -69,6 +69,7 @@ release commit):
    switches, and what still executes ends with `timeout` as before; a refused drain is red and switches nothing) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
    hub connection, end the drain.
    Changed by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md): the drain neither waits for nor counts test runs and the start and instructions of subagents; the new daemon takes them up again.
+   Since its amendment of 2026-12-28 the drain does not hold a new test run either: the sentences here and below that no executor starts while the marker holds mean every other operation.
    Red before the clone is done: the old release runs on (started again), its drain
    ended.
    Red after it (link, start, connection): the way back - stopped cluster, the old `current` on the store the

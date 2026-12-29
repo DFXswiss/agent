@@ -1123,6 +1123,7 @@ def _orphan(pool: Any, head: Head) -> int | None:
     """GitHub's ID of the check run a creation without a usable answer made, from the mirror."""
     params = {"repository": head.mirror[0], "owner": head.mirror[1], "sha": head.sha, "name": CONTEXT}
     params |= {"app": display.app()[0], "repo": head.repo_id, "ended": False}
+    params |= {"run": None, "attempt": None, "conclusion": None}
     with transaction(pool) as connection:
         row = connection.execute(checkrun.ORPHAN, params).fetchone()
     return None if row is None else int(row[0])

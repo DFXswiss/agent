@@ -31,13 +31,13 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   `vm_size_invalid` (`cpus_in`).
 
 - **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
-  handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
-  None - also from an older hub; before the first device state after a start of the runner it refuses `not_ready`
-  (not known yet). The area decides nothing about it: the hub chose
-  the schedule, the controller carries it out, and without it repeats nothing. A controller whose links lead to an
-  organization's page names that organization as its configuration writes it (`org`: the ID, the unique name or a former
-  one), and the answer's `org` is `{org_id, unique_name}` of the organization the same device state names behind it
-  (`org_names`, ADR-2813, `org_behind`), None without one - also from an older hub.
+  handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` and, when sent, `heavy`
+  in their bounds), else None - also from an older hub; before the first device state after a start of the runner it
+  refuses `not_ready` (not known yet). The area decides nothing about it: the hub chose the schedule, the controller
+  carries it out, and without it repeats nothing. A controller whose links lead to an organization's page names that
+  organization as its configuration writes it (`org`: the ID, the unique name or a former one), and the answer's `org`
+  is `{org_id, unique_name}` of the organization the same device state names behind it (`org_names`, ADR-2813,
+  `org_behind`), None without one - also from an older hub.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -474,22 +474,40 @@ def record_of(found: review_records.Reviews) -> str:
 def schedule_of(value: object) -> dict[str, Any] | None:
     """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
     bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
-    **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's."""
+    **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's. The
+    schedule of a heavy check (`heavy`) is handed on only when the hub sent one."""
     if not isinstance(value, Mapping):
         return None
-    runs, waits, reasons = value.get("attempts"), value.get("backoff_s"), value.get("reasons")
+    waits = value.get("backoff_s")
+    runs = _runs_of(value)
     if (
         value.get("api") != 1
-        or not _count(runs, 1, ATTEMPTS_MAX)
+        or runs is None
         or not isinstance(waits, list)
         or not 1 <= len(waits) <= ATTEMPTS_MAX - 1
         or not all(_count(wait, 0, BACKOFF_MAX_S) for wait in waits)
+    ):
+        return None
+    found = {**runs, "backoff_s": list(waits)}
+    if "heavy" not in value:
+        return found
+    heavy = _runs_of(value["heavy"])
+    return None if heavy is None else {**found, "heavy": heavy}
+
+
+def _runs_of(value: object) -> dict[str, Any] | None:
+    """`{attempts, reasons}` of a schedule (`schedule_of`) within the contract's bounds, else None."""
+    if not isinstance(value, Mapping):
+        return None
+    runs, reasons = value.get("attempts"), value.get("reasons")
+    if (
+        not _count(runs, 1, ATTEMPTS_MAX)
         or not isinstance(reasons, list)
         or not 1 <= len(reasons) <= 32
         or not all(isinstance(reason, str) and SCHEDULE_REASON.fullmatch(reason) for reason in reasons)
     ):
         return None
-    return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}
+    return {"attempts": runs, "reasons": list(reasons)}
 
 
 def org_behind(value: object, segment: str) -> dict[str, Any] | None:
@@ -706,14 +724,16 @@ class Area:
 
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The open starts of checks, the members' and the hub's own, and as `automatic` the hub's own alone
-        (`ci.starts.HubStarts.open`), None from a hub that does not list them apart; `unknown_op` while the device is
-        not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its
-        switch `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`);
-        `fresh` true asks the hub also while the read rests."""
+        (`ci.starts.HubStarts.open`), None from a hub that does not list them apart, and as `reruns` the members'
+        reruns of ended checks and as `session_reruns` the sessions', none from a hub that knows none; `unknown_op`
+        while the device is not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub
+        offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
+        (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
         found = await self.starts.open(fresh=body.get("fresh") is True)
-        return {"starts": found, "automatic": self.starts.automatic, "action": self.starts.on}
+        lists = {"starts": found, "automatic": self.starts.automatic, "reruns": self.starts.reruns}
+        return {**lists, "session_reruns": self.starts.session_reruns, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

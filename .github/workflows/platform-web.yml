@@ -89,6 +89,41 @@ jobs:
             refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
           [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
           echo "Open pull request: ${found//$'\n'/, }"
+      - name: An earlier result counts no longer while this run goes
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-web / web (workflow_dispatch)
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -180,6 +215,41 @@ jobs:
             refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
           [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
           echo "Open pull request: ${found//$'\n'/, }"
+      - name: An earlier result counts no longer while this run goes
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-web / vitest (workflow_dispatch)
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -274,6 +344,40 @@ jobs:
             refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
           [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
           echo "Open pull request: ${found//$'\n'/, }"
+      - name: An earlier result counts no longer while this run goes
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-web / e2e static (workflow_dispatch)
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}

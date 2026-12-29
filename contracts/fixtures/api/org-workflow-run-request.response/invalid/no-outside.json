@@ -1,0 +1,22 @@
+{
+  "id": "0193002d-0000-7000-8000-000000000001",
+  "repo": "dfxswiss/example",
+  "action": "rerun",
+  "workflow": "release.yaml",
+  "branch": "develop",
+  "number": null,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_id": 123456789,
+  "failed_only": true,
+  "actor_id": "0193002d-0000-7000-8000-000000000002",
+  "state": "sent",
+  "reason": null,
+  "created_at": "2026-12-28T10:00:00.000Z",
+  "ended_at": "2026-12-28T10:00:05.000Z",
+  "run": {
+    "id": 123456789,
+    "attempt": 2,
+    "status": "queued",
+    "conclusion": null
+  }
+}

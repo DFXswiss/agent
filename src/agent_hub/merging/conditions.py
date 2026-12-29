@@ -28,7 +28,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details, ignores, review_columns
+from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -42,12 +42,27 @@ from agent_hub.records.lists import DECIDING
 
 Connection = psycopg.Connection[Any]
 READ_AUDIT = "read.workgroup.merge_conditions"
+VIEWED = ("approvals", "head_at", "check_details", check_rules.ROWS, hubfacts.EVIDENCE_CHECK)
+"""The keys of the kept facts `PULL` reads, each exactly as the facts have it (Review 2 of #4245): the view shows the
+approvals, the time of the head and the details of the checks, and judges the facts by what `constraints.fact_states`
+reads of them (`hubfacts.fresh`: the state of the rows and the mark of the judged evidence). A JSON null stays null,
+since the enforcement reads a key with null as present: dropped, facts with a mark of null read as facts without one
+and the view showed constraints as held that the enforcement refuses."""
 
 PULL = (
     "SELECT r.id, r.org_id, p.state, p.base, p.head_sha,"
     " CASE WHEN p.mergeable_current THEN p.mergeable END, p.read_at, p.created_at,"
-    " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_build_object('approvals', f.facts -> 'approvals',"
-    " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at,"
+    # what the view shows of the kept facts and what `hubfacts.fresh` and `constraints.fact_states` read of them (the
+    # state of the rows, the mark of the judged evidence, the approvals, and whether the repository owes the mark), each
+    # key exactly as the facts have it: absent where they lack it, a JSON null as null (`VIEWED`)
+    " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL WHEN jsonb_typeof(f.facts) <> 'object' THEN f.facts ELSE"
+    " (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(f.facts) e WHERE e.key IN ("
+    + ", ".join(f"'{key}'" for key in VIEWED)
+    + ")) || jsonb_build_object('"
+    + mergerules.NOTICE_OWED
+    + "', "
+    + mergerules.owes_notice("f.repo_id")
+    + ") END, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
     " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false),"
     " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
@@ -183,7 +198,6 @@ def _details(kept: Any) -> tree.Details | None:
         helpers=frozenset(kept["helpers"]),
         time_limit=frozenset(kept["time_limit"]),
         ignores=tuple((str(row), str(reason)) for row, reason in kept.get(ignores.KEY, ())),
-        notice=tuple((str(name), str(reason)) for name, reason in kept.get(check_details.NOTICE, ())),
     )
 
 
@@ -210,7 +224,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     of_head = [[check.kind, check.name, check.status, check.conclusion]
                for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
     fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
-    held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now)
+    held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now, repo=repo)
     current = facts if isinstance(facts, dict) and built_head == head else {}
     counted, head_at = current.get("approvals"), current.get("head_at")
     wanted = strictest(row[12])

@@ -20,7 +20,7 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform.account import Account
+from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, post_event, pull, rows_of, seal, uuid_argument
@@ -105,10 +105,22 @@ def settings(account: Account, org: str) -> tuple[dict[str, dict[str, Any]], int
 
 
 def recent(account: Account, org: str, wg: str | None) -> list[dict[str, Any]]:
-    """The newest `session.skills` rows of the org audit (of the workgroup with `wg`)."""
+    """The newest `RECENT` `session.skills` rows of the org audit (of the workgroup with `wg`). A page may hold fewer
+    rows than asked for, even none, and still name the next one (`agent_hub.audit.walk`), so it reads on along
+    `next_before`; a cursor that is no text or repeats is `response_invalid`."""
     query = {"action": AUDIT_ACTION, "limit": str(RECENT), **({"wg": wg} if wg is not None else {})}
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{urlencode(query)}")
-    rows = [row for row in rows_of(answer, "rows") if audit_row(row) and row.get("action") == AUDIT_ACTION]
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    while True:
+        answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{urlencode(query)}")
+        rows += [row for row in rows_of(answer, "rows") if audit_row(row) and row.get("action") == AUDIT_ACTION]
+        cursor = answer.get("next_before")
+        if cursor is None or len(rows) >= RECENT:
+            break
+        if not isinstance(cursor, str) or cursor in seen:
+            raise unverified("response_invalid")
+        seen.add(cursor)
+        query["before"] = cursor
     return [
         {
             "at": row["at"],
@@ -118,7 +130,7 @@ def recent(account: Account, org: str, wg: str | None) -> list[dict[str, Any]]:
             "result": row["result"],
             **{name: row["detail"].get(name) for name in ("outcome", "origin", "sha", "skills", "error")},
         }
-        for row in rows
+        for row in rows[:RECENT]
     ]
 
 

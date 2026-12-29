@@ -11,7 +11,7 @@ workspace may use, which every fetch of an answer checks again (`hours.still_sho
 after old use was reported that lies before the past the job summed; then by `READERS` readers of one user at once, who
 all get their figures; then behind a job that stood still for `BEHIND` and has `LATE_LEFT` late rows of another
 organization to move. Every request and every statement, also those of the orders' thread, must hold the bound, no
-percentile (ADR-1191 section 2). Marked `timing`: CI runs it without coverage tracing."""
+percentile (ADR-1191 section 2). Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

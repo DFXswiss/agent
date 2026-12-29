@@ -18,6 +18,7 @@ Statements above that it changes for
 `openai` carry the marker "Amended 2026-12-14 for `openai`": the Summary, decision 1 of section 1, sections 3, 6, 7
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence.
 It widens the open deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai` by decision A of 14.12.2026, which the owner's orchestrator chose and reported, with the owner's words „entscheide das selbst“, in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), limited until ADR-538 P6 and bound by four conditions (amendment, point 2; recorded with pull request #1176).
+Amended 2026-12-29 (section "Amendment (2026-12-29, pull request #4288)"): a task the hub chose a program for while nobody had an access goes on with a login of either program, and its next attempt chooses again.
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -151,8 +152,9 @@ Every other triple is refused (`400 request_invalid`).
   The detail of every `409 combination_unavailable` of the API has the one key `reason`.
 - Every task answer of a pinned task carries `combination {agent_program, provider_family, access_kind, model_id}`;
   a task without a pin (created before the migration or while the switch was off) carries none.
-- `agent_program`, `provider_family` and `access_kind` never change after creation: a write that would change one is
+- No request changes `agent_program`, `provider_family` or `access_kind` after creation: a write that would change one is
   refused with `409 combination_fixed`.
+  The hub alone chooses them again in one case (section "Amendment (2026-12-29, pull request #4288)").
   The model may change only inside the pinned combination, else `409
   combination_fixed` (ADR-791 §8: it serves the next main session).
 - `GET /v1/workgroups/{wg}` carries, while the switch is on, `agent_default {agent_program, provider_family,
@@ -208,14 +210,16 @@ The accesses of the first and of the second agent program are treated the same: 
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
 - **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
+  One and the same device has to do all of it, also admit the accesses of the organization an admin's private one is served by ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)): two devices that each do a part of it run no session.
   This holds for own and shared accesses of both programs alike.
   An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk.
   One its provider refused or that needs a login does not, whether a device opens it or not: that is asked before the device is, as in the walk ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)).
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count, each judged by its own limits and its reading.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
+  A verdict can hold for platform devices alone or for the other ones alone; then the subscription counts for exactly the devices it holds for (`choice.Access.where`), as in the placement.
   The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and one a person released counts for both, of the second program while a device opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27, point 7).
-  Without any access that takes part the task runs the first program.
+  Without any access that takes part the task gets the first program, and the choice is made again once there is one (section "Amendment (2026-12-29, pull request #4288)").
 - **Tasks created before the first placement**: a task the hub chose a program for keeps the access that won (`hub.task_combination.access_key`).
   Until its first session is placed it counts as one placement on that access; from then on its placement counts, so neither a retry nor a placement that ended counts twice.
   A captured task without a session does not count.
@@ -227,7 +231,11 @@ The accesses of the first and of the second agent program are treated the same: 
 - **What a client offers**: `agent_program_choice` of `GET /v1/workgroups/{wg}` says that the hub makes this choice.
   Only then a client offers the models of both programs for a task without a combination, also while the stored default names the third program.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
-  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
+  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device that can use that access can take the child now; otherwise it runs its task's program.
+  A device whose runner refused that access, or that does not open it, never takes the child, its parent's device included.
+  The same choice decides each next attempt of such a subagent, at once and from the queue, among the accesses of its program and the devices with room for it now; while only a device without room, a closed one or one that is offline can use an access, the attempt waits.
+  When no device of the workgroup could ever use one, the next attempt runs its task's program, and one that waited already is placed as before, so its start names the missing access.
+  Only the devices whose runner takes a next attempt (`subagent.retry`, the parent's own one with `subagent.beside`) count for that, and the choice is made among the accesses they open: an access only another device opens never keeps the attempt waiting, nor does it hide one of theirs.
   Neither program is a default there: without a free access of the other program the subagent stays with its task's.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
   A subagent that names a model of its task's family runs that model, in either program.
@@ -306,6 +314,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   name the missing part.
   Nothing is tried on another program, family or access kind.
   After `credential` the task continues by itself once its owner stores a record of the pinned kind, for both agent programs alike (ADR-079 section 4).
+  A task whose program the hub chose and that never worked continues with a record of either program and is chosen again (section "Amendment (2026-12-29, pull request #4288)").
 - **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
   first one of the family's table among the model a subagent's request names, its owner's setting for subagents and the
   task's model, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
@@ -521,8 +530,10 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
   A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
+  While no organization of its owner has a subscription its owner's own accesses decide, and one that found no access and never worked is chosen again (section "Amendment (2026-12-29, pull request #4288)", points 6 and 7).
 - **Devices.**
   A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
+  A subagent of such a session is of neither type: its first placement and every next attempt ask only for its program's runtime (`agent_hub.scheduler.load.inputs`, `child`).
   The device state names the guest change a window needs (`guest_change`), and the runner starts it only in a VM whose guest holds it.
 - **The web app.**
   A task of the second program has the first program's terminal tab (`?tab=terminal`, 06-web.md §5.2a) under its own name, and a task started on it, an analysis and the orchestrator's page open there; only a task of the third program opens the chat instead.
@@ -647,6 +658,7 @@ Decided by the task's implementation, each with its reason:
    `google` keeps its program's own default (point e of
    section 12), which is on its list.
    *Amended 2026-12-28 (section "Amendment (2026-12-28, pull request #3768)", point 1): the family's default is the newest Sol model `gpt-6.2-sol`, which every access kind of the family runs; `gpt-5.2-codex` stays a model of the API key only.*
+   *Amended 2026-12-29 (section "Amendment (2026-12-29, pull request #4133)", point 4): it runs on no access any more.*
 3. **Built-in tools beyond the contract.**
    With the configuration of section 9 the pinned version still offered an
    image viewer, thread goals, a question to the user and its bundled skills.
@@ -736,13 +748,14 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
    The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
-   One login is excepted from the renewal: a person's primary full login of `claude_subscription` is renewed only by a central executor ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: the need of every login"; 05-runner.md §10.6).
+   It renews every one of them, a person's primary login of either program included ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-28; 05-runner.md §10.6).
    With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
    That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
    Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
    A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
    A device that repeatedly could not open a record of the owner comes after every candidate that opens them all (added by #3714, `hub.quota_unopened`): a failure counts for one hour and only for the version that did not open.
    It moves the duty among the candidates and changes none: with an eligible central executor only central executors are asked, and an owner whose candidates all fail keeps the order of before.
+   Every failure of a round counts, also the ones reported after the first one moved the duty: the hub takes the report from every eligible device, because a device can only speak against itself, and compares complete counts.
    *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
    Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
@@ -851,6 +864,77 @@ Decided by the pull request, each with its reason:
    Reason: the workgroup's default program was the only reason for the refusal, for both programs alike.
 4. **A pinned combination stays fixed for both programs.**
    The trigger `task_combination_fixed` (owner decision 6 of 2026-12-12) is deliberate and holds for both programs.
+   It lets one change through since 2026-12-29 (section "Amendment (2026-12-29, pull request #4288)").
    The tool's `next` text of `combination_fixed` names the way out: a new task with that model.
 5. **No data correction.**
    A session of the second program runs the model the hub sends it (`desired.program.model_id`), a task the hub chose stores no model, and a stored `gpt-5.2-codex` on a subscription is passed over by `session_model`, so no stored row needs a change.
+
+## Amendment (2026-12-29, pull request #4133): a retired model is passed over for every program
+
+Owner order of 2026-12-27: there is no difference between the subscriptions of the providers.
+A session of the second program already ran its family's default in place of a model its access refuses (amendment of 2026-12-28, point 1).
+A session of the first program that required a retired model got no access and failed, and a workgroup default that named one refused every new task.
+Decided by the pull request, each with its reason:
+
+1. **One rule and one place for the end day.**
+   A model ends on the day its provider names (`retires`, UTC), read by `agent_hub.agents.retirement`.
+   From that day on `ModelCatalog.allowed` leaves a model of the first program out and `programs.FamilyModel.runs` one of the others, so no picker offers it and no request may name it.
+   `GET /v1/orgs/{org}/models` names it under `withheld` with the reason `retired`.
+   A model the catalog withholds for that reason already is treated the same.
+2. **A stored model that ended is passed over.**
+   The session runs the next model named for it that has not ended, else the default of its program (`access.running`, `programs.session_model`).
+   That holds for the model of a `subagent.request`, the setting for subagents, the task's model, a role model, the owner's default and a session's binding.
+   The access decision, the answer to a child's registration and the device state name the same model, and it is a preference, so it bars no access.
+   A device decides none of it (rule E-76): a subagent the hub lists runs the model of its entry, and only one without an entry keeps the model its request named (`prompts.resume.child_model`).
+   *Amended 2026-12-29 (pull request #4241): one without an entry keeps the model its start took - the one the hub decided for it, or its program's default when the hub named none -, not the one its request named.*
+   A workgroup default gives a new task its combination without the model (`pinning.for_new_task`).
+   A person's settings can still be saved with the ended model in them, since a client repeats the stored one with every save; no request can choose it anew (`me.routes.check_model`).
+   No stored row changes.
+   Reason: a session that fails on the end day helps nobody, and the provider answers no request for the model.
+3. **A running session keeps its access.**
+   The order stays on its subscription over the end day; the session takes the other model with its next start or resume.
+   A turn that still asks for the ended model gets the provider's refusal, as before.
+   A running subagent whose gateway checks its order after the end day is refused (`model_not_served`), as for every other model the hub names in place of the running one.
+4. **`gpt-5.2-codex` runs on no access.**
+   The provider removed it for a subscription login on 2026-04-14 (<https://learn.chatgpt.com/docs/changelog>) and names 2026-07-23 for the API (<https://developers.openai.com/api/docs/deprecations>).
+   The first day is `FamilyModel.kinds`, the second `FamilyModel.retires`; the end day of the API never hides a model for a subscription that still runs it, since each access kind has its own evidence.
+   It stays in the table so that a stored value is known as a model of the family.
+5. **No default may have an end day.**
+   A test holds that for the defaults of both programs, so a provider's notice moves the default first.
+
+A model the catalog loses for another reason (`docs/platform/runbooks/model-removal.md`) is not retired: a session that requires it still gets no access.
+
+## Amendment (2026-12-29, pull request #4288): a task without any access is chosen again
+
+Owner order of 2026-12-27: there is no difference between the subscriptions of the providers.
+A task created while nobody had an access got the first program and kept it, so only a login of that program continued it; a login of the second one left it failed.
+Decided by the pull request, each with its reason:
+
+1. **A login of either program continues it.**
+   That holds for a task whose program the hub chose (`hub.task_combination.by_hub`), whose model no person chose and none of whose sessions ever worked, while its access kind is not DFX access.
+   The owner's preference still decides the kind: a stored API key continues it only where the preference takes one.
+   Reason: with such a task nobody decided for a program and no conversation belongs to one.
+2. **The next attempt chooses the program again.**
+   Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).
+   That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up.
+   Reason: a login that continues a task which then starts on the other program would end in the same failure.
+3. **What somebody decided stays.**
+   A combination a person named, an admin-set default, a program a named model decided and a model a person chose are never chosen again.
+   A task that worked once keeps its program as well.
+4. **Nothing new is stored.**
+   The condition follows from the stored rows, so tasks from before the release take part.
+   The trigger `task_combination_fixed` refused every change of the pin; it now lets the hub's choice through for a task with `by_hub` that has a main session failed for want of an access and none that worked, and nothing else (migration `20261229073033_combination_chosen_again`).
+   `by_hub` and `model_by_default` never change.
+5. **The attempts of these tasks are created right after the answer.**
+   The write of the login creates up to two attempts of other tasks itself; the choice reads every subscription of the workgroup, so it stays out of that request ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+6. **A hosted orchestrator takes part by its own rule.**
+   The hub gives it no pin for the first program, so one created while its organization had no subscription continued only with a login of the first one.
+   Without a pin, without a named model and without work it now continues with a subscription of either program of an organization of its owner, and the hub makes the choice of section 13 again before the attempt.
+   The second program chosen like this is pinned with `by_hub`, so it is as open as the first one.
+   A second program pinned before this release carries no `by_hub` and stays: the stored row does not tell the hub's choice from a person's.
+7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
+   It walks those then as every session does, but it got the first program whatever its owner held.
+   Now the choice of a new task (section 5) decides among them, at the creation and before the next attempt.
+8. **The renewed choice takes no lock of its own.**
+   It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
+   The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.

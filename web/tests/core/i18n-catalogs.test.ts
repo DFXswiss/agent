@@ -88,13 +88,11 @@ describe('the subscriptions of both providers in the texts', () => {
   const CHATGPT = /\bChatGPT\b|\bOpenAI\b|\bCodex\b/;
   /** The texts about a subscription that name one provider only, because they are about exactly that one. */
   const ONE_PROVIDER = [
-    // the name of a stored record, and the login of exactly that provider
+    // the name of a stored record, and the heading of exactly that provider's login
     'credentials-shell.kind.claude_subscription',
     'credentials-shell.kind.openai_subscription',
     'credentials.claude.title',
-    'credentials.claude.flow.title',
     'credentials.program-subscription.title',
-    'credentials.program-login.title',
     'credentials.model.openai.subscription',
     // why the token of a local Claude Code login cannot be renewed, shown for a record with that origin only
     'credentials.list.renew.why.login_token',

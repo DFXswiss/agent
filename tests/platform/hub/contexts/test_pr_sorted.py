@@ -196,8 +196,11 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
         found = reader.get(path(checkpoints), params={"state": "open", name: value}, extensions=NOT_CONTRACT)
         refused = (400, {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}})
         assert error(found) == refused, (name, value[:60])
-    for query in ({}, {"state": "obligation"}, {"state": "open", "task": plain}, {"task": plain}):
-        for name, value in (("sort", "newest"), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
+    owed = {"state": "obligation"}
+    for query in ({}, owed, {"state": "open", "task": plain}, {"task": plain}, {**owed, "task": plain}):
+        # the open obligations take the orders by time only
+        sort = "need" if query == owed else "newest"
+        for name, value in (("sort", sort), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
             found = reader.get(path(checkpoints), params={**query, name: value}, extensions=NOT_CONTRACT)
             assert error(found) == (400, {"error": "request_invalid"}), (query, name)
 
@@ -224,7 +227,8 @@ def test_the_total_of_every_list(checkpoints: Checkpoints, monkeypatch: pytest.M
 
 def test_the_total_and_the_pages_of_the_open_obligations(checkpoints: Checkpoints) -> None:
     """The links whose merge still owes a review, over several pages, two of them made at one moment: every one once,
-    newest first, alone, of their person and of an age, and `total` is their number on the first page alone."""
+    newest first or the oldest first, alone, of their person and of an age, and `total` is their number on the first
+    page alone; a cursor of one order is refused with the other."""
     task, session = checkpoints.outbox.session()
     ages = (FRESH, FRESH + 1, FRESH + 1, FRESH + 2, 90000.0)
     tags = [linked(checkpoints, task, 40 + number, age=age, session=session) for number, age in enumerate(ages)]
@@ -236,6 +240,14 @@ def test_the_total_and_the_pages_of_the_open_obligations(checkpoints: Checkpoint
     for query, count in (({}, 5), ({"person": rows[0]["person_id"]}, 5), ({"age": "24h"}, 1)):
         first, paged = every_page(checkpoints, 2, state="obligation", total="true", **query)
         assert ([row["tag"] for row in paged], first["total"]) == ([row["tag"] for row in rows][-count:], count), query
+        first, back = every_page(checkpoints, 2, state="obligation", total="true", sort="oldest", **query)
+        assert (back, first["total"]) == (paged[::-1], count), query
+    cursors = {
+        sort: read(checkpoints, state="obligation", limit="1", sort=sort)[1]["next_cursor"] for sort in store.OWED_SORTS
+    }
+    for made, sort in itertools.product(store.OWED_SORTS, store.OWED_SORTS):
+        status = read(checkpoints, state="obligation", limit="1", sort=sort, cursor=cursors[made])[0]
+        assert status == (200 if made == sort else 400), (made, sort)
     assert whole["total"] == 5
 
 

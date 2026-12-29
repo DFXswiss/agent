@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -357,8 +358,8 @@ STATUS_GH = """#!/usr/bin/env python3
 # names the call after which the light run posts `success`: `read` or `post`, the first one, or `third read`, the one
 # right before the step posts on a commit without a status. FAKE_FAIL fails every
 # `read`, `post` or `tip`; with `lost` GitHub stores the second post, the light run posts `success` of its next run
-# before it, and the answer to the post is lost. `going` lists the commits with a run of platform-pr-check that goes;
-# FAKE_FAIL `runs` fails the question for it.
+# before it, and the answer to the post is lost. `going` lists for each commit the
+# answers to the questions for its run of platform-pr-check, of which the last one stays; FAKE_FAIL `runs` fails them.
 import json, os, sys
 from pathlib import Path
 
@@ -376,7 +377,9 @@ if kind == "tip":
     sys.exit(0)
 if kind == "runs":
     assert "/platform-pr-check.yml/runs?branch=develop&head_sha=" in target
-    print(int(target.partition("head_sha=")[2] in state["going"]))
+    answers = state["going"].get(target.partition("head_sha=")[2]) or [""]
+    print(answers.pop(0) if len(answers) > 1 else answers[0])
+    path.write_text(json.dumps(state))
     sys.exit(0)
 sha = target.split("/")[4]
 own = state["statuses"].setdefault(sha, [])
@@ -429,7 +432,11 @@ def again(status: list[str]) -> list[str]:
 
 
 def run_open(
-    tmp: Path, known: dict[str, list[list[str]]] | None = None, *, going: tuple[str, ...] = (), **fake: str
+    tmp: Path,
+    known: dict[str, list[list[str]]] | None = None,
+    *,
+    going: dict[str, list[str]] | None = None,
+    **fake: str,
 ) -> tuple[int, dict[str, list[list[str]]], list[str], str]:
     """The step under bash with a fake `gh` and `sleep`, with the statuses `known` per commit, newest first: its exit
     code, the statuses after it, the `gh` calls and the output."""
@@ -439,7 +446,7 @@ def run_open(
     statuses = {sha: [[n, *one] for n, one in enumerate(found, start=1)] for sha, found in (known or {}).items()}
     state = {
         "tip": fake.get("tip", HEAD),
-        "going": going,
+        "going": going or {},
         "next": 100,
         "posts": 0,
         "reads": 0,
@@ -492,12 +499,40 @@ def test_the_open_status_is_posted_once_and_never_over_a_light_run(tmp_path: Pat
 
 def test_a_run_that_goes_is_never_shown_as_waiting(tmp_path: Path) -> None:
     """ADR-3794: it shows as a check run in progress by itself, and GitHub draws every `pending` as waiting."""
-    code, after, calls, out = run_open(tmp_path, tip=TIP, going=(HEAD, TIP))
+    code, after, calls, out = run_open(tmp_path, tip=TIP, going={HEAD: ["goes"], TIP: ["goes"]})
     assert (code, after) == (0, {HEAD: [], TIP: []}), out
     assert not [call for call in calls if "POST" in call]
     # a question GitHub does not answer never hides that nothing has finished
-    code, after, _calls, out = run_open(tmp_path, going=(HEAD,), fail="runs")
+    code, after, _calls, out = run_open(tmp_path, going={HEAD: ["goes"]}, fail="runs")
     assert (code, after) == (0, {HEAD: [OPEN]}), out
+
+
+def test_a_run_that_only_waits_for_its_start_shows_as_waiting(tmp_path: Path) -> None:
+    """Red before: a queued run counted as one that goes, so one cancelled before its start left no status at all. The
+    step waits for the start first, since the run of a push starts within seconds as a rule."""
+    code, after, calls, out = run_open(tmp_path, going={HEAD: ["queued"] * 10 + ["goes"]})
+    assert (code, after) == (0, {HEAD: []}), out
+    code, after, calls, out = run_open(tmp_path, going={HEAD: ["queued"]})
+    assert (code, after) == (0, {HEAD: [OPEN]}), out
+    # cancelled while it waited
+    code, after, calls, out = run_open(tmp_path, going={HEAD: ["queued", "queued", ""]})
+    assert (code, after) == (0, {HEAD: [OPEN]}), out
+    assert len([call for call in calls if "POST" in call]) == 2  # one of each of the two last runs
+    # a result that comes while the step waits stays alone
+    code, after, calls, out = run_open(tmp_path, going={HEAD: ["queued"]}, race="third read")
+    assert (code, after) == (0, {HEAD: [PASSED]}), out
+
+
+@pytest.mark.parametrize(
+    ("runs", "said"),
+    [([], ""), (["completed"], ""), (["queued", "completed"], "queued"), (["completed", "in_progress"], "goes")],
+)
+def test_the_state_of_the_runs_is_read_from_github_s_answer(runs: list[str], said: str) -> None:
+    query = re.search(r"head_sha=\$1\" --jq '(.*?)'", open_step()["run"], re.DOTALL)
+    assert query
+    answer = json.dumps({"workflow_runs": [{"status": status} for status in runs]})
+    done = subprocess.run(["jq", "-r", query.group(1)], input=answer, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == said
 
 
 @pytest.mark.parametrize("race", ["read", "third read", "post"])

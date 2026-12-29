@@ -45,7 +45,7 @@ A ticket whose devices are left out only by that hold waits `refused` instead, w
 Until the target accepts the attempt, the ticket's open grant counts the run on the target and books its RAM there; with `accepted` the target holds the VM, the grant goes back in the same statement (`store.ACCEPTED`), and the accepted or running attempt counts the run there while its lease lives, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
 So the transfer of the workspace never holds the target's own work and CI VMs or other placed runs, and the open run ticket without a grant is no waiting start and no turn of its source (`starts.NOT_PLACED_RUN`).
 The source renews its ticket's time for one attempt lease (90 s, the time a target has) with every ask, also while it streams the workspace, so a transfer or a slow request of the source never makes it look gone.
-The backstop of a waiting run ticket counts from the end of its last attempt, as the source's own queue bound does, or, when that is later, from its last judgement with a reason the backstop does not bound (`starts.anew`, #3871).
+The backstop of a waiting run ticket counts from its first judgement with a reason the backstop bounds after its last attempt or after a judgement with another reason (`starts.counted`), however long before that the last judgement was.
 
 ### 3. One authorization per operation
 
@@ -110,7 +110,7 @@ The run's row and events stay on the session's device; the VM on the target belo
 
 Every new or changed request is a few indexed statements, measured whole at production volume (hub call inventory, entry V66).
 Only a judgement of a run ticket, which may place it, takes the placement lock (since #2805 alone, without the global audit lock); the poll of a closed run ticket, of one with a live attempt and of one before its retry time answers without it, as the report and the cancel do (`starts._unjudged_run`, as #1850's `_unjudged` for the other kinds).
-Since #2805 a judgement whose request meets that lock or a row of the start held is made right after the answer by the hub's worker (`agent_hub.capacity.later`), and the answer `unplaced` names in `poll_after_ms` when the source asks again.
+Since #2805 a judgement whose request meets that lock or a row of the start held, and since #4170 every judgement, is made right after the answer by the hub's worker (`agent_hub.capacity.later`), and the answer `unplaced` names in `poll_after_ms` when the source asks again.
 Over the bound and not explained, recorded there: one cancel of 111.2 ms, its `COMMIT` 107.9 ms (the violation V66), one `COMMIT` of 294.9 ms of a work start of kind `run` (V23), the caller's device state in 6 of 65 runs, at the code before and after (V1), and one first work start of kind `run` of 164.6 ms in the end-to-end scene while other jobs shared the work VM's one core.
 The caller's device state again on 2026-12-22 (V1): 143.3 ms on 12172df, 104.7 ms in one of eight runs, and, since the hint of f2d87cc, 128.5 ms and 103.4 ms in the end-to-end scene at abb0dbd.
 On the merge with develop 5dce3f9 (2026-12-22) the first call of `POST /v1/tasks` (V7) went over the bound in 3 of 15 runs of its placement timing test (106.1 and 107.9 ms, one not kept), and in none of five runs of develop's own code; its disk reservations' read is about 0.2 ms slower with this change, which does not explain it; the cause is not known.

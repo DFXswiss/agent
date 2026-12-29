@@ -32,7 +32,9 @@ class SubscriptionKind:
     api_key_kind: str
     """The credential record kind of an API key of the same provider."""
     name: str
-    """The provider as a person reads it."""
+    """The subscription as a person reads it."""
+    company: str
+    """The provider behind it, by whose name its API keys go."""
 
 
 def load() -> tuple[SubscriptionKind, ...]:

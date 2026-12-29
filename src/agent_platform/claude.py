@@ -13,6 +13,24 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
 `replace`; a `409 version_conflict` is retried once on the re-read record.
 
+A user without a primary record may hold the login in one of the other own records, and then it goes into that one
+(`agent_platform.ownlogins`, the rule of every provider). Before the provider is asked
+for the account only the same token settles that nothing is stored (`_settled`); an address is compared once the
+provider was asked, because the local login's may be the one of another account. Only the record in the state that was
+compared is written: when another write reached it meanwhile, the own records are read and compared again from the
+start, `ownlogins.COMPARISONS` times at most, then `hub_refused` `version_conflict`. When none holds the login and the
+account of one of them is not known (it does not open, or nothing names its address), `sync` stores nothing
+(`own_unreadable`, which `watch` reports once), because nobody asked for a second record; `connect` and `setup-token`,
+which a person asks for, create one then. The answer names the record that holds the login, whom it serves (`use`) and
+the command that changes that (`credentials.whom`), because a record that is only measured serves no session. The
+address the hub keeps beside a record counts only for the record of the same signature, and a hub that does not
+compare the signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and
+created again under the same ID could lose the login of another account. A record that names no address gets one with
+the login: the address the provider named for the token, else the one the hub keeps beside the record, else the local
+one (`ownlogins.into`). Until the login is stored no address the hub keeps is written over: only missing ones are
+added, with the address it keeps, and another one goes with the login itself (`subscriptions.change`). `sync` writes
+for that by the rule of an unchanged token below.
+
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
 (`oauthAccount.emailAddress` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`; only `emailAddress` and
@@ -29,14 +47,16 @@ The account (HOT-39, ADR-081 section 8): when the record is about to be written,
 endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
 client settings of `agent_runner.quota.reader`) and sends the account it names as `account_ref`
 (`agent_runner.quota.account`) beside the record. A token the endpoint refuses (`401`/`403`) is stored without it; any
-other failure is `claude_account_unreadable` and nothing is stored. A setup token (`claude setup-token`) has no profile
-scope and the usage endpoint refuses it as well: its account is never named, so a setup-token copy of an
-organization's account is neither refused here nor recognised by a measurement - an accepted residual risk (ADR-081
-section 8). When the hub answers `409
+other failure is `claude_account_unreadable` and nothing is stored. `watch` keeps the answer for its token and asks
+again after `ASK_AGAIN_S` (`Profiles`), so a login that waits asks for nothing in every round. A setup token (`claude
+setup-token`) has no profile scope and the usage endpoint refuses it as well: its account is never named, so a
+setup-token copy of an organization's account is neither refused here nor recognised by a measurement - an accepted
+residual risk (ADR-081 section 8). When the hub answers `409
 subscription_duplicate_account` (the account is already a subscription of one of the user's organizations) the result
-is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then stores nothing for that
-token or that account (no profile read, no hub write) until Claude Code is signed in with another account; `service
-install` syncs once first and installs nothing for such an account.
+is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then sends nothing for that
+token or that account (no profile read, no hub write) until Claude Code is signed in with another account or
+`ASK_AGAIN_S` have passed: the organization may have logged that subscription out since, so the hub is asked again;
+`service install` syncs once first and installs nothing for such an account.
 
 `claude setup-token` runs the local program in a pseudo-terminal (`agent_runner.login.pty`); the program opens the
 browser itself and finishes through its own localhost callback, so the user only approves. The token is read from the
@@ -47,7 +67,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -59,15 +78,18 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
+from agent_platform import subaddresses
 from agent_platform.account import Account
-from agent_platform.credentials import Guard, is_email, put_record
+from agent_platform.credentials import Guard, ReadFirst, Told, is_email, put_record, whom
 from agent_platform.errors import PlatformError
+from agent_platform.ownlogins import COMPARISONS, Held, Moved, OwnLogin, holding, into, own_logins, token_digest
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
+from agent_runner.crypto.ids import uuid7
 from agent_runner.login import setup_token as screen_labels
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.quota import account as accounts
@@ -81,6 +103,8 @@ SETUP_TOKEN = "setup_token"
 _TOKEN_RE = re.compile(r"[!-~]{1,4096}")
 SETUP_TIMEOUT_S = 600.0
 WATCH_INTERVAL_S = 300
+ASK_AGAIN_S = 3600
+"""How long `watch` keeps a refused account from the hub, counted in its rounds, before it asks once more."""
 PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
 PROFILE_ENV = "AGENT_PLATFORM_ANTHROPIC_PROFILE_URL"
 DUPLICATE = "subscription_duplicate_account"
@@ -200,10 +224,6 @@ class Refusal:
     account_ref: str | None
 
 
-def token_digest(token: str) -> str:
-    return hashlib.sha256(token.encode("ascii")).hexdigest()
-
-
 def profile_client() -> httpx.Client:
     """The HTTP client of the profile read, with the time window and settings of every request to the provider's OAuth
     endpoints (`quota.reader`); replaced in tests, they never reach the provider."""
@@ -246,6 +266,26 @@ def read_profile(environ: Mapping[str, str], token: str) -> Named | None:
     return Named(found, _profile_email(document))
 
 
+class Profiles:
+    """What the profile endpoint named for the newest token, a refusal included, kept by `watch` over its rounds: the
+    provider is asked once per token and once more after `ASK_AGAIN_S`. A failed read is not kept."""
+
+    def __init__(self) -> None:
+        self._token = ""
+        self._named: Named | None = None
+        self._age = 0.0
+
+    def passed(self, seconds: float) -> None:
+        self._age += seconds
+
+    def read(self, environ: Mapping[str, str], token: str) -> Named | None:
+        digest = token_digest(token)
+        if digest != self._token or self._age >= ASK_AGAIN_S:
+            self._named = read_profile(environ, token)
+            self._token, self._age = digest, 0.0
+        return self._named
+
+
 def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     """The address of the record (module docstring): the profile's; else the local login's (`local`, only for a login
     token) when the endpoint refused the token or names the same account; else None."""
@@ -256,8 +296,56 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     return local.email if named is None or named.account_ref == local.account_ref else None
 
 
-class _Unchanged(Exception):
-    """The same token would be written again without an address (`store`): nothing is written."""
+class _Skipped(Exception):
+    """Nothing is written (`store`), for this `reason`: the same token would be written again without an address
+    (`unchanged`), or an own record whose account is not known may hold the login (`OWN_UNREADABLE`)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        self.reason = reason
+
+
+OWN_UNREADABLE = "own_unreadable"
+
+
+def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, Any] | None:
+    """The answer when a login token would replace another kind of login, which it does only with `replace`."""
+    if replace or login["kind"] != LOGIN_TOKEN or held.kind == LOGIN_TOKEN:
+        return None
+    answer = {"stored": False, "reason": "setup_token_kept", "email": held.address}
+    return {**answer, **whom(held.id, held.use)}
+
+
+def _settled(
+    logins: list[OwnLogin], login: Mapping[str, Any], *, replace: bool, only_changed: bool
+) -> dict[str, Any] | None:
+    """The answer when the own record of the same token settles, before the provider is asked for the account, that
+    nothing is stored: the token is unchanged (as in `_guard`), or it stands there as another kind of login. The
+    address of the local login settles nothing here: it may be the one of another account than the token's."""
+    held = holding(logins, login, None)
+    if held is None:
+        return None
+    if only_changed and (held.email is not None or login["email"] is None):
+        return {"stored": False, "reason": "unchanged", "email": held.address, **whom(held.id, held.use)}
+    return _kept(held, login, replace)
+
+
+def _into(
+    account: Account, kind: str, held: OwnLogin, login: Mapping[str, Any], *, replace: bool, verified: bool
+) -> dict[str, Any] | None:
+    """`ownlogins.into`, unless a login token would replace another kind of login (`_kept`)."""
+    return _kept(held, login, replace) or into(account, kind, held, login, verified=verified)
+
+
+def _nothing_stored(reason: str, holder: OwnLogin | None, told: Told) -> dict[str, Any]:
+    """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
+    command that changes that (`credentials.whom`), as every other answer about it: the own record `holder`, else the
+    primary one (`told`). With `OWN_UNREADABLE` no record is known to hold the login, so none is named."""
+    if reason != "unchanged":
+        return {"stored": False, "reason": reason, "email": None}
+    if holder is None:
+        return {"stored": False, "reason": reason, **told.answer()}
+    return {"stored": False, "reason": reason, "email": holder.address, **whom(holder.id, holder.use)}
 
 
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
@@ -276,48 +364,81 @@ def store(
     refused: Refusal | None = None,
     local: LocalAccount | None = None,
     given: str | None = None,
+    profiles: Profiles | None = None,
 ) -> dict[str, Any]:
     """Write the record with the account behind its token and that account's address (module docstring; `local`: the
-    local login a login token was read from, `given`: the address the caller named for a setup token); nothing is
-    stored without an address (`login_unnamed`); `subscription_duplicate_account` when the hub refuses the account, or
-    when it is the account of `refused` (then the hub is not asked)."""
-    token = str(body["token"])
+    local login a login token was read from, `given`: the address the caller named for a setup token, `profiles`: the
+    provider's answers `watch` keeps); nothing is stored without an address (`login_unnamed`);
+    `subscription_duplicate_account` when the hub refuses the account, or when it is the account of `refused` (then the
+    hub is not asked). Without a primary record a login one of the user's own records holds goes into that one
+    (`_into`), compared again when that one changed meanwhile. The answer names the record that holds the login and
+    whom it serves, the primary one's by the body this write sealed (`credentials.Told`); so does the
+    `addresses_incomplete` of a login that is stored while its address is still due for an organization
+    (`subaddresses.add_stored`), whose `next` is the command that stores it."""
+    kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
-    refill = [False]
+    own: list[OwnLogin] = []
+    fresh = uuid7()  # the ID of the record when none is stored
+    # `first`: every comparison writes over the one record the first of them read
+    refill, unknown, told, first = [False], [False], Told(), ReadFirst()
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        own[:], unknown[0] = [], False
+        if record is None:
+            own[:], unknown[0] = own_logins(account, kind)
+            settled = _settled(own, new, replace=replace, only_changed=only_changed)
+            # the same token is left only when its record names no address and the local login knows one (`_settled`)
+            refill[:] = [only_changed and any(item.token == token_digest(token) for item in own)]
+            return settled
         skipped = rules(new, record, current)
         # the same token passed the guard only to get an address (`_guard`): written only when it gets one
         refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
         return skipped
 
     def fields() -> dict[str, Any]:
-        found = read_profile(environ, token)
+        found = read_profile(environ, token) if profiles is None else profiles.read(environ, token)
         ref = None if found is None else found.account_ref
         named.append(ref)
         if refused is not None and ref is not None and ref == refused.account_ref:
             raise _duplicate(token, ref)
-        email = email_of(found, local) or given
+        known = email_of(found, local)
+        email = known or given
         # a refill writes only with an address and only while the profile names the account: a refused profile would
         # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
         if refill[0] and (email is None or found is None):
-            raise _Unchanged
+            raise _Skipped("unchanged")
         if email is None:  # no subscription is stored without its address (ADR-1892 section 6e)
             raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
+        holder = holding(own, body, email)
+        if holder is not None:
+            raise Held(holder, verified=found is not None and known is not None)
+        if only_changed and unknown[0]:  # one of the own records may hold it, and nobody asked for a second one
+            raise _Skipped(OWN_UNREADABLE)
         return {} if ref is None else {"account_ref": ref}
 
-    try:
-        result = put_record(account, KIND, body, guard, fields)
-    except _Unchanged:
-        return {"stored": False, "reason": "unchanged", "email": None}
-    except PlatformError as error:
-        if error.fields.get("hub_error") != DUPLICATE:
-            raise
-        raise _duplicate(token, named[-1]) from None
-    return result if "email" in result else {**result, "email": body["email"]}
+    for _attempt in range(COMPARISONS):
+        try:
+            result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first, told=told)
+        except _Skipped as skipped:
+            return _nothing_stored(skipped.reason, holding(own, body, None), told)
+        except Moved:
+            continue
+        except Held as held:
+            written = _into(account, kind, held.login, body, replace=replace, verified=held.verified)
+            if written is None:
+                continue
+            return written
+        except PlatformError as error:
+            told.add_incomplete(error)
+            if error.fields.get("hub_error") != DUPLICATE:
+                raise
+            raise _duplicate(token, named[-1]) from None
+        # an answer about one of the own records names that one already
+        return {**told.answer(), **result}
+    raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
 def login_body(token: str, expires_ms: int, email: str | None = None) -> dict[str, Any]:
@@ -331,14 +452,29 @@ def connect(
     replace: bool,
     only_changed: bool,
     refused: Refusal | None = None,
+    profiles: Profiles | None = None,
 ) -> dict[str, Any]:
     token, expires = current_login(environ, int(time.time() * 1000))
     if refused is not None and token_digest(token) == refused.token:
         raise _duplicate(token, refused.account_ref)  # the same token again: neither the provider nor the hub is asked
     local = local_account(environ)
     body = login_body(token, expires, local.email)
-    result = store(account, body, environ, replace=replace, only_changed=only_changed, refused=refused, local=local)
-    return {**result, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
+    login = {"kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
+    try:
+        result = store(
+            account,
+            body,
+            environ,
+            replace=replace,
+            only_changed=only_changed,
+            refused=refused,
+            local=local,
+            profiles=profiles,
+        )
+    except PlatformError as error:
+        subaddresses.add_stored(error, **login)
+        raise
+    return {**result, **login}
 
 
 def preflight(account: Account, environ: Mapping[str, str]) -> None:
@@ -352,6 +488,37 @@ def preflight(account: Account, environ: Mapping[str, str]) -> None:
         return
 
 
+def _reported(result: Mapping[str, Any], reported: bool) -> bool:
+    """Says once on stderr that `watch` stores nothing because of an own record of an unknown account; whether that is
+    still the state."""
+    waits = result.get("reason") == OWN_UNREADABLE
+    if waits and not reported:
+        print(
+            f"agent-platform: claude sync waits ({OWN_UNREADABLE}): one of your subscriptions does not open here or"
+            " names no account, so it may hold this login; nothing is stored until that one is logged in again or"
+            " `agent-platform claude connect` stores this login as a new one",
+            file=sys.stderr,
+        )
+    return waits
+
+
+def _sync_failed(error: PlatformError) -> bool:
+    """Says on stderr why a round of `watch` failed; whether the login is stored all the same, because only its address
+    is still due for an organization (`addresses_incomplete`)."""
+    if not subaddresses.add_stored(error):
+        reason = f" ({error.fields['reason']})" if "reason" in error.fields else ""
+        print(f"agent-platform: claude sync failed: {error.code}{reason}", file=sys.stderr)
+        return False
+    entries = cast(list[dict[str, Any]], error.fields[subaddresses.INCOMPLETE])
+    count, causes = sum(len(item["orgs"]) for item in entries), ", ".join(str(item["cause"]) for item in entries)
+    print(
+        f"agent-platform: claude sync stored the login; only its address is still due for {count} of your"
+        f" organizations ({causes}): `agent-platform subscriptions addresses` stores it",
+        file=sys.stderr,
+    )
+    return True
+
+
 def watch(
     open_account: Callable[[], Account],
     environ: Mapping[str, str],
@@ -362,36 +529,46 @@ def watch(
     sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
-    than a lost pairing are reported on stderr (codes only). An account the hub refused as a duplicate is reported
-    once; then that token and that account are no longer sent (module docstring)."""
-    runs = stored = 0
+    than a lost pairing are reported on stderr (codes only); a login stored while only its address is still due counts
+    as stored (`_sync_failed`). An account the hub refused as a duplicate is reported
+    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring). `own_unreadable`
+    is reported once as well (`_reported`), and the provider is not asked in every round (`Profiles`)."""
+    runs = stored = asked = 0
     refused: Refusal | None = None
+    reported = False
+    profiles = Profiles()
     while iterations is None or runs < iterations:
         if runs:
             (sleep or time.sleep)(interval)
+            profiles.passed(interval)
         runs += 1
+        known = refused if (runs - asked) * interval < ASK_AGAIN_S else None
         try:
             account = open_account()
             try:
                 upkeep(account)
-                result = connect(account, environ, replace=False, only_changed=True, refused=refused)
+                result = connect(account, environ, replace=False, only_changed=True, refused=known, profiles=profiles)
             finally:
                 account.close()
             stored += 1 if result["stored"] else 0
+            reported = _reported(result, reported)
             refused = None
         except PlatformError as error:
             if error.code in ("agent_revoked", "not_paired", "state_damaged"):
                 raise
             if error.code != DUPLICATE:
-                print(f"agent-platform: claude sync failed: {error.code}", file=sys.stderr)
+                if _sync_failed(error):
+                    stored, reported, refused = stored + 1, False, None
                 continue
             found = error.detail["refusal"]
             assert isinstance(found, Refusal)
+            if known is None or found.account_ref != known.account_ref:
+                asked = runs  # the hub refused it in this round
             if refused is None or found.account_ref != refused.account_ref:
                 print(
                     f"agent-platform: claude sync stopped ({DUPLICATE}): the account of this computer's Claude Code is"
                     " already a subscription of one of your organizations; nothing is stored until Claude Code is"
-                    " signed in with another account",
+                    " signed in with another account or the organization no longer uses this one",
                     file=sys.stderr,
                 )
             refused = found
@@ -508,15 +685,29 @@ async def _run_setup_token(program: str, environ: Mapping[str, str], cwd: Path, 
         process.kill()
 
 
-def setup_token(account: Account, environ: Mapping[str, str], home: Home, email: str | None) -> dict[str, Any]:
-    """`claude setup-token --email <address>`: nothing names the account of such a token (module docstring), so the
-    address is asked for before the program starts."""
+def store_token(
+    account: Account, environ: Mapping[str, str], email: str | None, token: Callable[[], str]
+) -> dict[str, Any]:
+    """Store a long-lived token, made here (`setup_token`) or entered by hand (`credentials set-subscription`): nothing
+    names the account of such a token (module docstring), so `email` is asked for before `token` gets it."""
     if email is None or not is_email(email):
         raise PlatformError("invalid_argument", reason="email_required" if email is None else "email")
-    program = claude_program(environ)
-    print("agent-platform: `claude setup-token` opens a page; the user clicks Authorize there", file=sys.stderr)
-    home.ensure_dir()
-    token = asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
-    body = {"token": token, "email": email, "kind": SETUP_TOKEN}
-    result = store(account, body, environ, replace=True, given=email)
+    body = {"token": token(), "email": email, "kind": SETUP_TOKEN}
+    return store(account, body, environ, replace=True, given=email)
+
+
+def setup_token(account: Account, environ: Mapping[str, str], home: Home, email: str | None) -> dict[str, Any]:
+    """`claude setup-token --email <address>` (`store_token`)."""
+
+    def made() -> str:
+        program = claude_program(environ)
+        print("agent-platform: `claude setup-token` opens a page; the user clicks Authorize there", file=sys.stderr)
+        home.ensure_dir()
+        return asyncio.run(_run_setup_token(program, environ, home.path, SETUP_TIMEOUT_S))
+
+    try:
+        result = store_token(account, environ, email, made)
+    except PlatformError as error:
+        subaddresses.add_stored(error, kind=SETUP_TOKEN)
+        raise
     return {**result, "kind": SETUP_TOKEN}

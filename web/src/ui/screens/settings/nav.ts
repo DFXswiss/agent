@@ -30,8 +30,12 @@ export const nav: NavEntry[] = [
     id: 'settings-connections',
     order: 92,
     to: '/settings/connections',
-    // the list pages of its card "Mailboxes"
-    also: ['/settings/connections/mailboxes', '/settings/connections/mailboxes/workgroups'],
+    // the list pages of its sections "GitHub" and "Mailboxes"
+    also: [
+      '/settings/connections/github',
+      '/settings/connections/mailboxes',
+      '/settings/connections/mailboxes/workgroups',
+    ],
     labelKey: 'shell.page.connections',
     category: 'account',
     hidden: signedOut,

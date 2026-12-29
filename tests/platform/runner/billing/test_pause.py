@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 from agent_runner.billing import pause, reconcile
 from agent_runner.billing import state as billing
+from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.reconcile.engine import Run
@@ -314,6 +315,26 @@ def test_waiting_resumes_a_vm_that_stopped_and_a_session_that_changed(rig: Rig, 
             await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (row.id,))
         await pause.enforce(pk.deliverer, desired(True))
         assert ("control", (third, "suspend")) not in pk.guest.calls
+
+    run(rig, body)
+
+
+def test_a_continuation_after_a_credit_waits_for_room(rig: Rig) -> None:
+    """The VM of the paused session finds no room (`capacity_exhausted`): the session stays `suspended` and the pause
+    open, and a later run continues it. Red before: the session failed, and its interrupted turn was lost."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(1, state="working")
+        await pause.enforce(pk.deliverer, desired(True))
+        pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
+        await pause.enforce(pk.deliverer, desired(False))
+        assert (await pk.session(sid)).state == "suspended"
+        assert await env.rows("SELECT resumed_at IS NULL FROM runner.credit_pause") == [(True,)]
+        assert pk.guest.texts() == []
+        pk.kit.vms.error = None  # room again
+        await pause.enforce(pk.deliverer, desired(False))
+        assert pk.guest.texts() == [pause.CONTINUATION]
 
     run(rig, body)
 

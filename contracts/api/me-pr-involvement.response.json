@@ -153,6 +153,17 @@
         }
       ],
       "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
+    },
+    "first_review_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "only in the answer to a request with before or limit: the time of the first review of the pull request under the named tags, whatever the page, null without one (LISTS-TOOK-PART)"
     }
   },
   "required": [

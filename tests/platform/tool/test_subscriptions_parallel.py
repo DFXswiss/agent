@@ -16,8 +16,11 @@ import pytest
 
 from agent_platform import devicereq, subscriptions
 from agent_platform.account import Account
+from agent_platform.credentials import put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
+from agent_runner.crypto.credential import open_credential
+from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -27,7 +30,7 @@ from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import assign_device
 from .test_admit import team
-from .test_subscriptions import completes, login_of, sealed, stored
+from .test_subscriptions import completes, held, login_of, own_login, sealed, stored
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0 picture").decode()
@@ -159,19 +162,18 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(
     runs_both(hub, device, side=False)
     found = tool.run("subscriptions", "add", *program.flag, "--name", "x", "--register-name", "Ada")[1]
     assert (found["error"], found["reason"]) == ("no_device", "device_outdated")
-    # the new login of a record with its own mailbox too; without one the device from before is fine
+    # the new login of a stored record too, with a mailbox or without: one may be stored until the device writes
     boxed = add(hub, account.id, sealed(hub, account, login_of(kind, name="Boxed", mailbox=BOX), kind=kind))
     assert tool.run("subscriptions", "login", "--id", boxed)[1]["reason"] == "device_outdated"
     automatic = tool.run("subscriptions", "add", "--program", "--automatic")[1]  # the second program's needs it too
     assert automatic["reason"] == "device_outdated"
-    relay(hub).script[program.request] = [[(program.authorize, False)]]
     plain = add(hub, account.id, sealed(hub, account, login_of(kind, name="Plain"), kind=kind))
-    again = tool.run("subscriptions", "login", "--id", plain, "--wait", "5")[1]
-    assert opened(hub, again["request_id"]) == program.root(plain, side=False)
-    # an older device of the first program runs one login at a time; the second program's ID always goes with its slot
-    assert slot_of(hub, again["request_id"]) == (None if program is FIRST else plain)
+    assert tool.run("subscriptions", "login", "--id", plain)[1]["reason"] == "device_outdated"
+    assert relay(hub).requests == {}
     runs_both(hub, device)
-    relay(hub).script[program.request] = [[(program.authorize, False)]]
+    relay(hub).script[program.request] = [[(program.authorize, False)]] * 2
+    again = tool.run("subscriptions", "login", "--id", plain, "--wait", "5")[1]
+    assert opened(hub, again["request_id"]) == program.root(plain)
     boxed_again = tool.run("subscriptions", "login", "--id", boxed, "--automatic", "--wait", "5")[1]
     assert opened(hub, boxed_again["request_id"]) == program.root(boxed, mode="automatic")
     assert slot_of(hub, boxed_again["request_id"]) == boxed
@@ -183,6 +185,22 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(
     state_of(hub).parallel.clear()
     state_of(hub).options.clear()
     assert tool.run("subscriptions", "login", "--id", broken)[1]["reason"] == "device_outdated"
+
+
+@BOTH
+def test_a_login_the_device_did_not_store_names_the_own_account_only_for_a_stored_one(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    parallel_device(tool, hub, account)
+    relay(hub).script[program.request] = [[({"step": "failed", "code": "token_invalid"}, True)]] * 3
+    login = {**login_of(program.kind), "mailbox": BOX}
+    held = add(hub, account.id, sealed(hub, account, login, kind=program.kind))
+    again = tool.run("subscriptions", "login", "--id", held, "--automatic", "--wait", "5")[1]
+    # the device compares only an automatic login with the account the record had
+    manual = tool.run("subscriptions", "login", "--id", held, "--wait", "5")[1]
+    new = tool.run("subscriptions", "add", *program.flag, "--name", "x", "--wait", "5")[1]
+    reasons = [found["reason"] for found in (again, manual, new)]
+    assert reasons == ["login_not_stored", "login_not_usable", "login_not_usable"]
 
 
 @pytest.mark.parametrize(("refusal", "code"), [("not_found", "not_found"), ("forbidden", "hub_refused")])
@@ -584,13 +602,12 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(
     checked = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
     assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", True, device)
     assert opened(hub, checked["request_id"]) == {"subscription_id": record_id}
-    if program is FIRST:
-        # a device whose login program is missing takes no mailbox check of a subscription either (it serves that login)
-        state_of(hub).cli_missing.add(device)
-        refused = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
-        assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing")
-        assert "mailbox check" in refused["next"]
-        state_of(hub).cli_missing.clear()
+    # a device whose login program is missing takes no mailbox check of a subscription either (it serves that login)
+    state_of(hub).cli_missing.add(device)
+    refused = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
+    assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing")
+    assert "mailbox check" in refused["next"]
+    state_of(hub).cli_missing.clear()
     code, ported = tool.run(*argv, "--mailbox-port", "143", stdin=PASSWORD)
     assert code == 0, ported
     assert stored(hub, account, record_id)["mailbox"] == {**BOX, "imap_port": 143}
@@ -606,6 +623,30 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(
     ):
         found = tool.run("subscriptions", "mailbox", "--id", record_id, *options, stdin=stdin)[1]
         assert found["error"] == "invalid_argument", options
+
+
+@BOTH
+def test_the_primary_record_of_either_provider_takes_an_own_mailbox(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    """The user's primary record is written by its kind, without a use, and its login stays the stored one."""
+    device = parallel_device(tool, hub, account)
+    record_id = own_login(hub, account, program.kind, name="Seat", note="n")
+    before = held(hub, account, program.kind)
+    argv = ("subscriptions", "mailbox", "--id", record_id)
+    code, done = tool.run(*argv, *MAILBOX, *MAILBOX_EMAIL, "--mailbox-password-stdin", stdin=PASSWORD)
+    assert code == 0, done
+    assert (done["version"], done["mailbox"]) == (2, "sub@example.com")
+    assert held(hub, account, program.kind) == {**before, "mailbox": BOX}
+    relay(hub).script["mailbox.check"] = [[({"step": "done", "valid": True}, True)]]
+    checked = tool.run(*argv, "--check", "--wait", "5")[1]
+    assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", True, device)
+    assert opened(hub, checked["request_id"]) == {"subscription_id": record_id}
+    assert tool.run(*argv, "--clear")[1]["mailbox"] is None
+    assert held(hub, account, program.kind) == before
+    puts = state_of(hub).kind_puts
+    assert [(put["same_login"], "use" in put, "address" in put) for put in puts] == [(True, False, False)] * 2
+    assert state_of(hub).puts == []
 
 
 @BOTH
@@ -668,3 +709,60 @@ def test_the_relayed_picture_is_shown_only_when_it_verifies(
     assert devicereq.picture(account_, pictured, {"frame": 1, "envelope": {}}) is None  # only a login has one
     for item in (None, "junk", {"frame": 1}, {"frame": 1, "envelope": {"header": {}}}):
         assert devicereq.picture(account_, prepared, item) is None, item
+
+
+def _open_account(tool: Tool) -> Account:
+    return Account.open(Home.from_env(tool.env))
+
+
+@BOTH
+def test_a_new_token_keeps_the_words_and_the_mailbox_of_the_login_it_replaces(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    kind = program.kind
+    use = {"pool": False, "orgs": [account.id]}
+    old = {**login_of(kind), "name": "Seat", "note": "team", "use": use, "mailbox": BOX}
+    hub.credentials[(account.id, kind)] = {"record": sealed(hub, account, old, kind=kind), "version": 1}
+    new = {**login_of(kind), "token": "another-token", "email": "new@example.com"}
+    user = _open_account(tool)
+    try:
+        assert put_record(user, kind, dict(new))["version"] == 2
+    finally:
+        user.close()
+    record = hub.credentials[(account.id, kind)]["record"]
+    assert parse_json(open_credential(account.cred_keys[1], record, account.identity.sig_public())) == {
+        **new,
+        "name": "Seat",
+        "note": "team",
+        "use": use,
+        "mailbox": BOX,
+    }
+
+
+@BOTH
+@pytest.mark.parametrize("older", [False, True])
+def test_a_new_token_never_replaces_another_login_that_took_the_place(
+    tool: Tool, hub: HubFake, account: User, program: Program, older: bool
+) -> None:
+    """The login that was read is deleted and another one stored before the write. The hub refuses it at the ID and the
+    tool does not ask again; a hub that compares the version first is asked once more, and the tool finds another ID."""
+    kind = program.kind
+    slot = (account.id, kind)
+    hub.credentials[slot] = {"record": sealed(hub, account, login_of(kind), kind=kind), "version": 1}
+    another = {"record": sealed(hub, account, {**login_of(kind), "name": "another"}, kind=kind), "version": 1}
+    puts: list[int] = []
+
+    def replaced(_body: Any, _request: Any) -> tuple[int, Any] | None:
+        puts.append(1)
+        hub.credentials[slot] = another
+        return (409, {"error": "version_conflict", "detail": {"expected": 1}}) if older else None
+
+    hub.hooks[("PUT", f"/v1/me/credentials/{kind}")] = replaced
+    user = _open_account(tool)
+    try:
+        with pytest.raises(PlatformError) as refused:
+            put_record(user, kind, {**login_of(kind), "token": "another-token", "email": "new@example.com"})
+    finally:
+        user.close()
+    assert refused.value.fields["hub_error"] == ("version_conflict" if older else "request_invalid")
+    assert (len(puts), hub.credentials[slot]) == (1, another)

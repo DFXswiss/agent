@@ -4,9 +4,9 @@ comments while it is off (`agent_hub.pulls.review_source`) - in every reader of 
 columns of `hub.core_pull` that decides: the coordinator's facts and its carry-over (`coordinator.store._REVIEWS`,
 `carry.OWN`), the guard's Review 2 (`openpulls.store._REVIEW2`), the start of heavy checks (`cistart.store.PULL`), the
 reader's heal of the columns (`pulls.store.stored_pulls`, `reader._differs`), the merge's words of the columns
-(`automerge.review_columns.COLUMNS`), the web's answers of the pull request's page and the task's glance
-(`pulls.read.PULL`, `glance.read._PULLS`: `review_source.SHOWN`) and the mirror's comparison
-(`ghmirror.compare.REVIEWS`).
+(`automerge.review_columns.COLUMNS`), the web's answers of the pull request's page, the list, its totals and the
+task's glance (`pulls.read.PULL`, `pulls.read.pulls`, `pulls.read.summary`, `glance.read._PULLS`:
+`review_source.SHOWN`) and the mirror's comparison (`ghmirror.compare.REVIEWS`).
 
 The two directions end to end: a pull request open at the activation with two clean review comments at its current
 head reads as not reviewed everywhere and gets its review job; one with two clean review records after the way back
@@ -31,6 +31,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.automerge import review_columns
+from agent_hub.automerge.rules import checks
 from agent_hub.cistart import store as cistart
 from agent_hub.coordinator import carry, machine, store
 from agent_hub.ghmirror import compare
@@ -68,6 +69,8 @@ REVIEWED: dict[str, Any] = {
     for name, value in (("result", "no_defect"), ("head_sha", HEAD), ("on_head", True), ("count", 1))
 }
 """The review columns of a head with both runs clean, as the reader wrote them from the source it counted then."""
+READY: dict[str, Any] = {"merge_ready": True, "class": "merge_ready"}
+"""What the reader writes with them once nothing else is open (`pulls.derive.derive` writes both together)."""
 FIRST = UUID(int=0)
 VIEWER = UUID(int=1)
 """The caller of the pull request's page; it ignores nothing."""
@@ -111,12 +114,16 @@ def _head(ops: Ops, *, records: bool) -> tuple[str, str, str]:
     review comments, with the columns the reader wrote from them: task, session and repository. The reviews are the
     pull request's author's, as the guard counts them (`openpulls.store._REVIEW2`), so the source alone decides."""
     task, session = _on(ops)
-    repo = _pull(ops, task, merge_ready=True, **REVIEWED)
+    repo = _pull(ops, task, **READY, **REVIEWED)
     author = ops.desk.rows("SELECT author FROM hub.core_pull WHERE repo_id = %s", repo)[0][0]
     for run in (1, 2):
         given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {"comment": 700 + run}
         _review(ops, repo, run, "no_defect", at=_now(ops), author=author, **given)
     return task, session, repo
+
+
+ROWS_GREEN = {checks.ROWS: "success"}
+"""The kept facts of a head whose heavy runs have their rows (ADR-3478)."""
 
 
 def _switches(ops: Ops, records: bool) -> features.Switches:
@@ -159,11 +166,15 @@ def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
             f"SELECT {review_columns.COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s", [repo]
         )
         words = review_columns.words(cast(tuple[Any, ...], columns.fetchone()))
-        # the web's answers: the pull request's page and the task's glance show the columns as the state
+        # the web's answers: the pull request's page, the list, its totals and the task's glance show the columns
         page = read.pull(connection, org, VIEWER, REPO, NUMBER, records=records)
+        [listed] = read.pulls(connection, org, VIEWER, read.Filter(), records=records)["pulls"]
+        totals = read.summary(connection, org, VIEWER, records=records)["totals"]
         glanced, _total = glance_read.pulls_of(connection, UUID(task), org, records=records)
     return {
         "page": _shown(page),
+        "list": _shown(listed),
+        "summary": (totals["open"], totals["merge_ready"]),
         "glance": _shown(glanced[0]),
         "facts": (facts.review1 is not None, facts.review2 is not None),
         "own": own,
@@ -183,6 +194,8 @@ NOT_REVIEWED = {
     "stale": True,
     "differs": True,
     "page": (False, False, False),
+    "list": (False, False, False),
+    "summary": (1, 0),
     "glance": (False, False, False),
 }
 REVIEWED_READS = {
@@ -193,6 +206,8 @@ REVIEWED_READS = {
     "stale": False,
     "differs": None,
     "page": (True, True, True),
+    "list": (True, True, True),
+    "summary": (1, 1),
     "glance": (True, True, True),
 }
 
@@ -250,7 +265,9 @@ def _asks(ops: Ops, repo: str) -> dict[str, Any]:
         answer = device_reviews.device_reviews(
             connection, view, str(ops.desk.org), asked, switches=_switches(ops, records=True)
         )
-    merge = prflow_facts.assessment_of(prflow_facts.from_records(PASSING, (None,) * 13 + columns), DECIDED_AT)
+    merge = prflow_facts.assessment_of(
+        prflow_facts.from_records(PASSING, (None,) * 13 + columns), DECIDED_AT, ROWS_GREEN
+    )
     ready = replace(merge, review2_model_read=True, ready_hold={"state": "none"})
     device = review_records._parsed(answer, HEAD, NUMBER)
     assert device is not None
@@ -298,7 +315,7 @@ def test_nothing_asks_for_a_review_of_a_head_that_changed_nothing_that_counts(
         judged = asyncio.run(review_carry.judge(app, found))
         with ops.hub.pool.connection() as connection, connection.transaction():
             review_carry.keep(connection, found, judged, switches=_switches(ops, True), now=_now(ops))
-    _set(ops, repo, merge_ready=kept)
+    _set(ops, repo, **(READY if kept else {"merge_ready": False}))
     reads, asks = _reads(ops, task, repo, records=True), _asks(ops, repo)
     now = _now(ops)
     _session(ops, session, "working")

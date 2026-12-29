@@ -60,14 +60,16 @@ _EDGES = (
     f" WHERE {_OF_TASK} AND e.ref = r.ref ORDER BY e.scope_seq DESC LIMIT 1) l"
 )
 _EVENTS = (
-    "SELECT ref, scope_seq, received_at, header_text, ct, sig FROM (SELECT found.*, sum(bytes)"
-    " OVER (ORDER BY ref DESC, scope_seq DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS above"
+    "SELECT ref, scope_seq, received_at, header_text, ct, sig FROM (SELECT found.*, sum(bytes) OVER down"
+    " - first_value(bytes) OVER down AS beyond"
     " FROM (SELECT e.* FROM unnest(%(runs)s::text[]) AS r(ref) CROSS JOIN LATERAL (SELECT e.ref, e.scope_seq,"
     " e.received_at, e.header_text, e.ct, e.sig, e.size + octet_length(e.header_text) + 64 AS bytes FROM hub.event e"
-    f" WHERE {_OF_TASK} AND e.ref = r.ref ORDER BY e.scope_seq DESC LIMIT %(events)s) e) found) listed"
-    " WHERE coalesce(above, 0) <= %(max_bytes)s ORDER BY ref DESC, scope_seq DESC"
+    f" WHERE {_OF_TASK} AND e.ref = r.ref ORDER BY e.scope_seq DESC LIMIT %(events)s) e) found"
+    " WINDOW down AS (ORDER BY ref DESC, scope_seq DESC ROWS UNBOUNDED PRECEDING)) listed"
+    " WHERE beyond <= %(max_bytes)s ORDER BY ref DESC, scope_seq DESC"
 )
-"""The newest events of each run of the page, as many as begin within `PAGE_BYTES`."""
+"""The newest events of each run of the page, the first and as many behind it as `PAGE_BYTES` holds with their own
+bytes."""
 
 
 def task_runs(

@@ -588,6 +588,7 @@ def test_provenance_names_every_trusted_input() -> None:
         "facts_guard_source": "status",
         "merge_order": False,
         "from_admin": True,
+        "from_owner": False,
         "change_class": "tests",
         "merge_method": "squash",
     }

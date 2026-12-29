@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,7 +29,9 @@ from agent_runner.config import (
 )
 from agent_runner.encoding import b64u_decode, b64u_encode
 from agent_runner.errors import RunnerError
+from agent_runner.sync import ws
 from tests.platform.runner import decided
+from tests.platform.runner.central.test_archive import tls_material
 
 SECRETISH = "s3cr3t-VALUE-must-not-leak"
 
@@ -132,8 +135,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 def test_every_name_is_listed_once() -> None:
     # VM_DISK_GIB is retired (ADR-1085); WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable
     # disk; the 21 settings of MOVED_TO_HUB and the former VM_CPUS, VM_MEMORY_MIB and WORKVM_MAX_SIZE are the hub's
-    # decisions (ADR-820, WP-00); the two settings of the operator's token files are retired (ADR-538, 2026-12-27)
-    assert len(NAMES) == len(set(NAMES)) == 51
+    # decisions (ADR-820, WP-00); the two settings of the operator's token files are retired (ADR-538, 2026-12-27), and
+    # so is CENTRAL_BUILDS: the hub's switch central_builds decides (ADR-538 section 4c)
+    assert len(NAMES) == len(set(NAMES)) == 50
     assert not set(config_module.TOKEN_FILE_NAMES) & set(NAMES)
     assert not set(config_module.MOVED_TO_HUB) & set(NAMES)
     assert len(config_module.MOVED_TO_HUB) == len(set(config_module.MOVED_TO_HUB)) == 24
@@ -364,7 +368,7 @@ def test_the_pool_size_is_no_setting() -> None:
     assert not hasattr(config_module, "POOL_SIZE")
     assert "POOL_SIZE" not in NAMES
     assert "POOL_SIZE" not in config_module._INTEGERS
-    assert ("POOL_SIZE", "VM_DISK_GIB", *config_module.TOKEN_FILE_NAMES) == config_module.RETIRED_NAMES
+    assert ("POOL_SIZE", "VM_DISK_GIB", *config_module.TOKEN_FILE_NAMES, "CENTRAL_BUILDS") == RETIRED_NAMES
 
 
 @pytest.mark.parametrize("value", ["20", "40", "abc", ""])
@@ -384,6 +388,29 @@ def test_retired_pool_size_is_ignored(value: str, kind: str | None, base: dict[s
     assert cfg.ignored == ("POOL_SIZE",)
     assert cfg.pool_size == 1  # the hub's `pool.session`
     assert "AGENT_RUNNER_POOL_SIZE" not in environment(cfg)
+
+
+@pytest.mark.parametrize("value", ["on", "off", "yes", ""])
+@pytest.mark.parametrize("kind", [None, "platform", "org"])
+def test_a_left_over_central_builds_is_ignored(
+    value: str, kind: str | None, base: dict[str, str], tmp_path: Path
+) -> None:
+    """The hub's switch `central_builds` decides the image builds (ADR-538 section 4c): a left-over setting - any
+    value, every device kind - is no config_invalid, is not written back and changes nothing of what the runner
+    announces; the archive channel alone does."""
+    if kind != "org":  # a central executor's archive channel, which an organization's device cannot have
+        tls_material(tmp_path / "tls")
+        archive = {"URL": "https://archive.example", "LISTEN": "127.0.0.1:8444", "TLS": str(tmp_path / "tls")}
+        base.update({f"{PREFIX}ARCHIVE_{name}": found for name, found in archive.items()})
+    without = load(base, device_kind=kind)
+    cfg = load({**base, PREFIX + "CENTRAL_BUILDS": value}, device_kind=kind)
+    assert (without.ignored, cfg.ignored) == ((), ("CENTRAL_BUILDS",))
+    assert dataclasses.replace(cfg, ignored=()) == without
+    assert environment(cfg) == environment(without)
+    assert PREFIX + "CENTRAL_BUILDS" not in environment(cfg)
+    announced = ws.features(SimpleNamespace(config=cfg))
+    assert announced == ws.features(SimpleNamespace(config=without))
+    assert ("central.builds" in announced) is (kind != "org")
 
 
 MOVED_VALUES = {

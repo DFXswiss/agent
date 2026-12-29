@@ -12,8 +12,18 @@ export type RequestState = (typeof REQUEST_STATES)[number];
 export const ACTORS = ['user', 'hub'] as const;
 /** `release`: the merge request the release approval of DFXswiss/agent created (ADR-1821 section 5).
  * `records_outside`: the hub asked it for a pull request outside the core repositories (switch
- * `pull_records_outside_hub`, `agent_hub.records.outside_merge`). */
-export const ORIGINS = ['api', 'auto_merge', 'merge_order', 'coordinator', 'release', 'records_outside'] as const;
+ * `pull_records_outside_hub`, `agent_hub.records.outside_merge`).
+ * `owner`: the hub asked it for a finished pull request of a person whose pull requests it merges at once and that no
+ * task links (`agent_hub.automerge.unlinked`). */
+export const ORIGINS = [
+  'api',
+  'auto_merge',
+  'merge_order',
+  'coordinator',
+  'release',
+  'records_outside',
+  'owner',
+] as const;
 /** The release bases of ADR-1660 section 1: a request into one and a grant for one are confirmed as a release. */
 export const RELEASE_BASES: readonly string[] = ['staging', 'main'];
 
@@ -69,6 +79,8 @@ export const REASONS = [
   'read_failed',
   'unclear',
   'github_refused',
+  // ADR-1759 section 3: GitHub refused a merge that changes a workflow file for the missing `workflows` permission
+  'workflows_permission_missing',
   'not_found',
   'attempts_exhausted',
   'cancelled',
@@ -279,6 +291,7 @@ export const RULES = [
   'closed',
   'waits_for',
   'earlier_open',
+  'no_change_yet',
   'draft',
   'fork',
   'release_base',

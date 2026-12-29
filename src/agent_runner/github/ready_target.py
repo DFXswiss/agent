@@ -115,7 +115,9 @@ def registration(found: object, *, workgroup_key: bytes, epoch: int) -> dict[str
 REFUSED_SENTENCES: Mapping[str, str] = {
     "not_own": "The pull request is not one of this task's own pull requests; it stays a draft.",
     "not_coordinated": (
-        "The hub keeps no facts of this repository's pull requests, so it never marks one ready; a person does."
+        "The hub keeps no facts of this repository's pull requests, so it marks none of them ready for a session. A"
+        " person does it with their own GitHub account: on the pull request's page at agent.dfx.swiss, or with"
+        " `agent-platform pr ready <owner/name#number>`. Wait for nobody: finish the rest of your work."
     ),
     "not_open": "The pull request is not open.",
     "stale_head": "The pull request's head moved since it was read; read it again and ask for exactly its head.",
@@ -135,6 +137,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     "earlier_open": (
         "The line Merge order of the pull request's text names an earlier pull request that is still open, so it stays"
         " a draft; it is free once the earlier one is merged or closed, or the text no longer names it."
+    ),
+    "no_change_yet": (
+        "The head of this pull request changes no file against its base, so there is nothing to review or to merge and"
+        " it stays a draft: push the change of the task, then have that head reviewed."
     ),
     "summary_missing": (
         "The pull request text lacks the English or the German summary block, or breaks another rule its repository"

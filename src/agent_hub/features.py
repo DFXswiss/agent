@@ -638,6 +638,22 @@ went stale. All twelve request paths that count the occupancy have their own tim
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
 marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
 results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
+CENTRAL_BUILDS = "central_builds"
+"""The hub orders the image builds of the signed build rules, branch rules and external rules alike (ADR-538 section
+4c, docs/platform/runbooks/central-executor.md sections 9 to 10, `agent_hub.centralbuilds`): on, the job
+`centralbuilds.loop` reads the heads of the rules in force and decides every build, the desired state orders the steps
+of a central executor (`central.builds`) and the builds of a runner device (`central_builds`), and both report through
+`POST /v1/device/central-builds/steps` and `POST /v1/device/central-builds/reports`. It is the one control of the
+builds: a runner has no setting for them, a central executor announces `central.builds` once its archive channel is
+set up. Off, the hub orders no new build: the job reads no branch head, makes no build for one and starts no waiting
+build, which stays `waiting`. A build that runs already (`agent_hub.centralbuilds.loop.RUNNING`, from `judge` to
+`publish`) is finished as while the switch is on - its losses, retries and placement, its orders in both desired-state
+lists, its reports, its publication and its place in the occupancy -, as a newer head never cancels a running build
+either; so nothing but the ordering depends on the switch, and no route is behind it. With nothing running the job only
+asks whether a build runs. Whatever the switch says, the build rules are signed, stored, listed
+(`GET /v1/platform/build-rules`, with the published images) and handed to the executor (`central.build_rules`), so they
+can be prepared while it is off. Switched on again, the next pass judges the current heads and starts the waiting
+builds; one of a rule removed meanwhile ends `superseded`, also while no rule is in force any more."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -721,6 +737,7 @@ FEATURES = (
     HUB_SELF_MERGE,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
+    CENTRAL_BUILDS,
     ORG_KAS,
     ORG_PROGRAM_SUBSCRIPTIONS,
 )

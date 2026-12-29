@@ -2,7 +2,7 @@
   "source": "src/agent_runner/login/program_login.py",
   "why": "The login of one kind has a flow of its own.",
   "found": {
-    "kind": 2,
+    "kind": 1,
     "alias": 2
   }
 }

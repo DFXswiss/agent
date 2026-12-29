@@ -8,9 +8,12 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import signals
@@ -21,7 +24,9 @@ from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, MemoryPublisher, Published
 from agent_hub.stream.sse import UNKNOWN, frame_wg
+from tests.platform.hub.attention import test_inputs_timing
 from tests.platform.hub.attention.support import Situation, attention_frames
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -502,6 +507,35 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     record = situation.record(task)
     assert record is not None
     assert (record.kind, record.seq) == (("done", "idle"), 2)
+
+
+def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another task holds 20,000 links and operations. Whether the planner knows the task or not (its custom and its
+    generic plan), the statement finds an open link and a running operation by the indexes that lead with the task and
+    scans neither table. The other task's rows are never read as this task's."""
+    monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
+    task, other = test_inputs_timing._seed(migrated_db)
+    now = datetime.now(UTC)
+    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "$2").replace("%%", "%")
+    with migrated_db.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE) {', '.join(test_inputs_timing.SEEDED)}")
+        admin.execute(f"PREPARE inputs AS {numbered}", prepare=False)
+        for mode in ("force_custom_plan", "force_generic_plan"):
+            admin.execute(f"SET plan_cache_mode = {mode}")
+            found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
+            plan = "\n".join(str(line) for (line,) in found)
+            assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
+            for index in ("pr_link_task_open", "operation_task_running"):
+                # an index named without this condition would be walked over the rows of every task
+                keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
+                assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)
+        reads = store.read_inputs_all(admin, [task, other], now)
+    # no link of the other task is named, so nothing is known of its pull requests
+    assert (reads[task].inputs.pull, reads[task].inputs.operation_running) == (None, False)
+    assert (reads[other].inputs.pull, reads[other].inputs.operation_running) == ("pull_unread", True)
 
 
 def test_an_attention_frame_reaches_only_the_readers_of_its_workgroup() -> None:

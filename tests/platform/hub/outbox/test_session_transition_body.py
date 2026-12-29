@@ -1,7 +1,8 @@
 """`agent_hub.outbox.bodies.SessionTransitionBody._optional_fields`, every branch: optional fields are left out, never
-null; a failed session does not wait; only a failed start names its restored checkpoint; a cut names its prompt and a
-prompt only a cut; only the stopping and the end of a session with `device_short` name a cut, without wait, choice or
-resync; `jobs` goes with a state that has not failed and not with a cut."""
+null, except the model and the program version a session has none of any more (`resets`); a failed session does not
+wait; only a failed start names its restored checkpoint; a cut names its prompt and a prompt only a cut; only the
+stopping and the end of a session with `device_short` name a cut, without wait, choice or resync; `jobs` goes with a
+state that has not failed and not with a cut."""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ def _body(**fields: Any) -> dict[str, Any]:
 TAKEN = [
     pytest.param(_body(), id="plain"),
     pytest.param(_body(agent_version="2.1.0", model_id="claude-opus-5-5", vm_id="vm-0123abcd"), id="optional fields"),
+    pytest.param(_body(agent_version=None, model_id=None), id="no version and no model any more"),
     pytest.param(_body(state="suspended", reason="model_quota_exhausted", wait_until=AT, dfx_choice=True), id="wait"),
     pytest.param(_body(state="failed", reason="vm_start_failed", restored_object=OBJECT), id="restored"),
     pytest.param(_body(**CUT), id="cut stopped"),
@@ -37,9 +39,7 @@ REFUSED = [
     *(
         pytest.param(_body(**{name: None}), id=f"{name} null")
         for name in (
-            "agent_version",
             "model_access",
-            "model_id",
             "claude_session_id_present",
             "vm_id",
             "dfx_choice",
@@ -74,3 +74,17 @@ def test_the_copy_takes(body: dict[str, Any]) -> None:
 def test_the_copy_refuses(body: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         SessionTransitionBody.model_validate(body)
+
+
+@pytest.mark.parametrize(
+    ("fields", "resets"),
+    [
+        ({}, set()),
+        ({"agent_version": "2.1.0", "model_id": "claude-opus-5-5"}, set()),
+        ({"model_id": None}, {"model_id"}),
+        ({"agent_version": None, "model_id": "claude-opus-5-5"}, {"agent_version"}),
+        ({"agent_version": None, "model_id": None}, {"agent_version", "model_id"}),
+    ],
+)
+def test_a_null_resets_and_a_field_left_out_does_not(fields: dict[str, Any], resets: set[str]) -> None:
+    assert SessionTransitionBody.model_validate(_body(**fields)).resets() == resets

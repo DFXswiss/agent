@@ -497,7 +497,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `ci.check` (`task`, `session` set; `ref` = the run, one pull request head as the CI controller follows it; ADR-691)
   - Scope: wg
   - Author: device
-  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`)
+  - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`).
+    A session the hub moved off the author device still counts as running there (`LATE_KINDS`).
 
 ### 4.4 Credential record **(new)**
 
@@ -528,7 +529,8 @@ The rotation of `CK` (§5.10) seals them again like every primary record.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
-the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
+the user's local Claude Code login by the agent tool, ADR-056; also `oauth_login` and the further fields of its
+contract, for the primary record like every other one, ADR-1882 as amended on 2026-12-29), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
@@ -558,7 +560,15 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+The web client signs a new version of a subscription record at the later of its own time and the verified `ts` of the version it replaces, and a new record and every record of another kind at its own time.
 Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
+For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
+Once it took a record as stored again, it refuses every version of the ID signed before that login, however high its number, also after a restart.
+Of two logins at the same version it keeps the one signed later, whichever the hub served first; refusing the earlier one alone sets no such limit for other versions.
+A former version signed by a clock that was ahead can still take the place of a newer login when the hub serves it, and a device that holds nothing of the record takes what the hub serves first.
+The device forgets the start once, for 90 days, neither of its caches held the record and the hub served no former version of it; from then on it is a device that holds nothing of the record.
+Where the hub hides from the device that a record was stored again, the device keeps the former login.
+In each case it is a record a permitted author of the owner signed.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the
@@ -733,7 +743,8 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
-A person's own act on GitHub, `github.person_act` of ADR-3726, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
+When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
 `{"v","id","user","device","kind","in_reply_to","seq","final","ts","enc_alg"}` (`seq` starting at 1, `final`
@@ -1416,6 +1427,17 @@ item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
   that does not verify under the key its copy holds, is refused only once that copy reached the hub's platform-log
   head (`central.platform_head`); before, the executor waits, because the sender may be certified again with new keys
   in the entries it does not have yet (ADR-471).
+- **Generation (since `central.api` 4).**
+  A subscription ID and a version do not name one login: a record deleted and stored again under the same ID reaches the same versions.
+  `generation = hex(SHA-256(P‖"central-renewal-generation\0"‖base_record.sig))` with the 64 raw bytes of the signature of the record the renewal replaces does: it is stable for this renewal and differs between two logins.
+  It tells the hub nothing it does not hold, because the hub stores the signed record itself.
+- **Signature of the generation.**
+  `generation_sig = Ed25519_sender(P‖"central-renewal-generation-sig\0"‖canonical(fields + {"generation","sealed"}))`, beside the unchanged signature above, so an executor of a release before opens every copy.
+  The hub stores the two together or neither, and checks this signature like the other one.
+  The executor checks it too and refuses a hand-over whose opened `base_record` does not yield the generation; a signature that fails waits for the platform log as above.
+- **Test vector.**
+  A signature of the 64 bytes `00 01 … 3f` yields the generation
+  `93a6e4f15dc234822d12e7cfbfd5f6360c51a658eea961bbecbfcb19c0c2b8a5`.
 - **Recipients.**
   The sender seals only for devices whose central certificate (§4.15a) it verified itself: the root's
   signature, and its own verified platform log certifying the device at the certificate's `seq`.
@@ -2375,7 +2397,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078);
   for a GitHub App company record its public `app {app_id, slug}` (hub table `github_app`, ADR-681 – the App's public page is `github.com/apps/<slug>`; never the private key, a token or a person's login)
   - Purpose: lifecycle, identity choice, naming the kind and slug of a company account
-- Data: The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note
+- Data: The number of a user's subscriptions per provider and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note
   - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only an ID: a person's through an organization both are active members of, ADR-754, the organization's for one it owns, ADR-1892)
 - Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
   - Purpose: returning each row's address with the row and telling the writers where one is due
@@ -2454,6 +2476,18 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: routing of device requests
 - Data: Device request kind `github.person_act` (ADR-3726): who asked for which act, the repository, pull request, base and head, run or workflow and branch, the conditions the person passed over, the GitHub account and the role GitHub gives it, when, and the outcome; the request's body and the answer are HPKE end to end, and the account's token never reaches the hub
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
+- Data: The run a session's `github.rerun` names (ADR-3800, `rerun_target` of the registration), of any repository: the repository, the run's ID, the event, the branch and the workflow file, and whether the run is of a pull request of the task or of a fork; the hub decides on them and stores none of them
+  - Purpose: deciding whether the session may re-run the run (check H4d)
+- Data: The release branches of an organization (ADR-3800, amendment of 2026-12-29, `hub.org_release_branches`): at most 10 names of branches, no repository, with the admin who set them and when; the audit row `org.release_branches` names them before and after
+  - Purpose: deciding whether a session may re-run a run (check H4d)
+- Data: An admin's re-run in a repository outside the list the hub coordinates (ADR-3800, `hub.workflow_run_outside`): the repository, the run's ID and attempt, its branch, workflow file and commit as far as the hub's mirror holds them, whether only the failed jobs run again,
+  who asked with which agent, the key that marks a repetition (`idempotency_key`, chosen by the caller), the state with its reason and the times
+  - Purpose: judging the request, telling a repetition from a new request, sending it to GitHub once, showing its state to the user who asked and to the organization's admins
+- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge,
+  the author's account number, the role of the person's account, the allowed merge methods and those a rule excludes, and when it was asked and read; never a title, a text or a file name
+  - Purpose: judging that person's act there; shown to that person alone
+- Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
+  - Purpose: the person confirms exactly this act; the envelope is never answered
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:
   the row stays, unclaimed, E-66) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them;

@@ -504,6 +504,25 @@ def test_two_devices_one_device_and_the_built_path_give_the_same_run(scene: dict
     assert not [kind for _i, kind, _b in scene[DEVICE_B].world.events if kind == "test.run"]
 
 
+def test_a_placed_run_tells_its_session_why_it_waits_for_a_device(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run hands its source the way to its session (`manager.Deps.wait_said`), and the sentence ends with the
+    placement."""
+    from agent_runner.workvm import manager  # noqa: PLC0415
+
+    heard: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(manager, "_no_wait_said", lambda operation, said, _end: heard.append((operation, said)))
+    answers = iter([None])
+    result = play(scene, FakeHub(choose=lambda refused: next(answers, DEVICE_B)))
+    assert result["state"] == "passed"
+    told = [said for operation, said in heard if operation == OP]
+    assert len(told) == len(heard)
+    assert told[0] is not None
+    assert told[0].startswith("Waiting for a device that takes the test run: no device that has the disk for it")
+    assert set(told[1:]) == {None}
+
+
 def test_the_target_applies_the_hub_s_lifetime_to_the_placed_run_s_vm(scene: dict[str, Device]) -> None:
     """ADR-1849 for a placed run: the target holds its VM, so the target reads the hub's lifetime and bounds it; the
     result the session's device records names that lifetime, as a run on the session's own device does."""

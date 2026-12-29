@@ -172,6 +172,34 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
             raise
 
 
+@asynccontextmanager
+async def write_client(context: Any, found: app.App, op_type: str, repo: str) -> AsyncIterator[GitHubClient]:
+    """A client for one write of the App that reads nothing at GitHub (rule E-93): the installation is the one the
+    record names for the owner of `repo`, and the token asks for exactly what the type writes with (`app.wanted`), for
+    this repository alone; GitHub refuses the token where the installation grants less. `app.NotInstalled` when the
+    record names no installation for the owner, or GitHub knows it no more or not for this repository."""
+    settings = settings_for(context)
+    owner, name = repo.split("/", 1)
+    number = found.installation_of(owner)
+    if number is None:
+        raise app.NotInstalled(repo, found.slug)
+    try:
+        jwt = app.jwt_of(found, settings.wall())
+    except app.AppKeyInvalid:
+        raise NotConnected from None
+    async with settings.client(jwt, quota.app_gate(found.app_id)) as signer:
+        try:
+            token, _until = await app.mint(signer, number, repositories=[name], permissions=app.wanted(op_type))
+        except GitHubError as error:
+            if app.refusal(error) == app.REFUSED_REPOSITORY:
+                raise app.NotInstalled(repo, found.slug) from None
+            raise
+    client = settings.client(token, quota.installation_gate(number))
+    client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
+    async with client:
+        yield client
+
+
 async def app_installation_lists(
     context: Any, operation: Any, data: Mapping[str, Any], path: str, key: str
 ) -> list[list[Any]]:

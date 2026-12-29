@@ -74,8 +74,9 @@ which goes on after it; a pass that reads to the end lets the next one start wit
 failing at the front never use up the pages of every pass and hide the newer ones. A broken connection still ends the
 pass at its next page read.
 
-A start leaves out each required workflow that has a run of the head already by the kept facts of exactly it, as long as
-they name another one that has none (`live._ran`): with one of two workflows green or running, only the other starts.
+A start leaves out each workflow, required or not, that has a run of the head already by the kept facts of exactly it,
+as long as they name a required one that has none (`live._ran`): with one of two workflows green or running, only the
+other starts. A run that was only skipped is none.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,

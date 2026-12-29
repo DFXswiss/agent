@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["identity", "text"],
+    ["app", "text"],
+    ["account", "text"],
+    ["rate_limit", "integer"],
+    ["remaining", "integer"],
+    ["free_percent", "double precision"],
+    ["reset_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["resource", "identity"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "each GitHub identity's name and current share left (ADR-1914, 20261228173500_github_quota_rows)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ]
+  }
+}

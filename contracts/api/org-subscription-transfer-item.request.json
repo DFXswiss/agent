@@ -11,6 +11,11 @@
     "expected_version": {
       "$ref": "../common.json#/$defs/count"
     },
+    "expected_sig": {
+      "description": "the signature of the stored record the caller opened, as in PUT /v1/subscriptions/{id}; read only with record",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
     "use": {
       "type": "object",
       "description": "the plaintext mirror of the use sealed in the moved record, as in PUT /v1/subscriptions/{id}; only with record (400 request_invalid, pointer /use). Absent, from a client before 2026-12-27: the mirror moves with the record; an openai_subscription record that comes to an organization without one serves that organization, a claude_subscription record is measured only, and a record that comes back to a person serves nobody else",
@@ -32,6 +37,10 @@
         "orgs"
       ],
       "additionalProperties": false
+    },
+    "own_words": {
+      "type": "boolean",
+      "description": "whether the sealed body holds a name, a note or a use; only with record (400 request_invalid, pointer /own_words). Where a runner without subscriptions.own_words takes a record with one for a further record, it stays one on the way back to a person who has such a device; false: the body holds none of them, and the devices do not matter. Absent, from a client before 2026-12-29: it may hold one"
     },
     "failed": {
       "type": "string",

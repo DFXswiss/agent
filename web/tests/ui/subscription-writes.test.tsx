@@ -14,10 +14,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { type Labels, MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setIdentity } from '../../src/core/store/slices/me';
+import { setPhase } from '../../src/core/store/slices/session';
 import { nextInOrder } from '../../src/core/subscriptions/order';
+import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
-import { Writes } from '../../src/ui/subscriptions/writes';
+import { OWN, Writes } from '../../src/ui/subscriptions/writes';
 import {
   fill,
   manageDevices,
@@ -227,6 +229,12 @@ const watch = () => {
       [...all()]
         .flatMap((value) => (value instanceof Map ? [...value.keys()] : []))
         .filter((key) => typeof key === 'function').length,
+    /** The owners of these lists, each as often as a list shows it. */
+    owners: () =>
+      [...all()]
+        .flatMap((value) => (value instanceof Map ? [...value] : []))
+        .flatMap(([key, owners]) => (typeof key === 'function' ? (owners as readonly string[]) : []))
+        .sort(),
     kept: () => {
       const values = [...all()].flatMap((value) => (value instanceof Map ? [...value.values()] : []));
       return values.filter((value) => value instanceof Writes).length;
@@ -1536,6 +1544,32 @@ describe('the focus after a save that failed', () => {
     read.release();
     await found.findByTestId(failed);
     await waitFor(() => expect(pressed).toHaveFocus());
+  });
+});
+
+// two lists of one owner could stand at different records, and what a save left is forgotten with the last card while the
+// newer one proves it: the pages show no such two
+describe('the pages that show subscriptions', () => {
+  it('have at most one list of each owner, also after going from one to the next', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    manageDevices(w);
+    setPhase(w.t.store, 'unlocked');
+    const held = watch();
+    const { router } = mount(w.t, routes as never, MANAGE);
+    const both = [OWN, w.t.org];
+    for (const [path, owners] of [
+      [MANAGE, both],
+      [ALL, [OWN]],
+      [`${ALL}?org=${w.t.org}`, [w.t.org]],
+      ['/subscriptions/orgs', [w.t.org]],
+      [MANAGE, both],
+    ] as const) {
+      await flush(() => router.navigate(path));
+      await waitFor(() => expect(held.owners(), path).toEqual(owners));
+      await settle();
+      expect(held.owners(), path).toEqual(owners);
+    }
   });
 });
 

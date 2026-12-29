@@ -221,7 +221,7 @@ def test_only_the_answers_of_a_page_of_the_hours_are_kept_longer(
     monkeypatch.setattr(orders, "monotonic", lambda: clock[0])
 
     def left(asked: str) -> orders.Order:
-        assert orders.repeated(hub_context, USER, asked, lambda: asked.encode, scope=orders.USAGE) is None
+        assert orders.repeated(hub_context, USER, asked, lambda: asked.encode, scope=orders.USAGE).left is not None
         [order] = [order for order in orders._ORDERS.values() if order.asked == (orders.UNNAMED, asked)]
         order.answer.result(WAIT)
         _ended(order)
@@ -233,7 +233,7 @@ def test_only_the_answers_of_a_page_of_the_hours_are_kept_longer(
     old = left("old")
     clock[0] += orders.KEPT_SECONDS + 0.1
     # no longer kept: the repetition leaves a new order
-    assert orders.repeated(hub_context, USER, "old", lambda: "again".encode, scope=orders.USAGE) is None
+    assert orders.repeated(hub_context, USER, "old", lambda: "again".encode, scope=orders.USAGE).left is not None
     assert old.id not in orders._ORDERS
     assert page.id in orders._ORDERS
     clock[0] += orders.PAGE_KEPT_SECONDS
@@ -357,15 +357,98 @@ def test_an_order_whose_reads_were_not_recorded_is_dropped(hub_context: _Hub, he
 
 
 def test_a_failed_answer_is_handed_out_once(hub_context: _Hub) -> None:
+    """PR-3672, Review 1 run 3: of requests that take a failed answer at the same time, one alone gets it (`taking`,
+    one step under the lock); the others are answered as for an order no longer kept. Its status is that of the
+    failure when the hub raised it (`failed`); made figures are taken by every request while they are kept."""
+
     def failed() -> bytes:
         raise HubError("unavailable")
 
     order = _place(hub_context, "a", work=failed)
     with pytest.raises(HubError):
         order.answer.result(WAIT)
+    assert orders.failed(order) == frozenset({503})
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        taken = list(pool.map(lambda _n: orders.taking(order), range(32)))
+    assert taken.count(True) == 1
     with pytest.raises(HubError):
         orders.handed(order)
     assert orders.find(hub_context, USER, order.id) is None
+
+    def broken() -> bytes:
+        raise RuntimeError("a defect")
+
+    other = _place(hub_context, "b", work=broken)
+    with pytest.raises(RuntimeError):
+        other.answer.result(WAIT)
+    assert orders.failed(other) == frozenset()
+    made = _place(hub_context, "c")
+    made.answer.result(WAIT)
+    assert (orders.taking(made), orders.taking(made), orders.failed(made)) == (True, True, frozenset())
+    assert orders.find(hub_context, USER, made.id) is made
+
+
+def test_a_repetition_takes_an_answer_only_once_it_may_leave(hub_context: _Hub) -> None:
+    """PR-3672, Review 1 run 3: a client that names no order (`repeated`, SUB-USAGE-ORDER) leaves an order whose read it
+    records; a made answer stays kept while its read is not confirmed, and the repetition after that takes it once."""
+    left = orders.repeated(hub_context, USER, "span", lambda: lambda: b"figures", scope=orders.USAGE).left
+    assert left is not None
+    assert left.answer.result(WAIT) == b"figures"
+    assert orders.repeated(hub_context, USER, "span", lambda: lambda: b"other", scope=orders.USAGE) == (
+        orders.Repetition()
+    )
+    assert orders.find(hub_context, USER, left.id, scope=orders.USAGE) is left
+    orders.recording(left, frozenset({429})).recorded(None)
+    taken = orders.repeated(hub_context, USER, "span", lambda: lambda: b"other", scope=orders.USAGE)
+    assert taken == orders.Repetition(taken=left)
+    assert orders.find(hub_context, USER, left.id, scope=orders.USAGE) is None
+
+
+def test_a_flushing_thread_that_cannot_start_is_logged(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`_want` when the interpreter ends: the thread is not marked as running, and the next row tries to start it."""
+
+    class _Gone:
+        def submit(self, *_args: Any) -> Any:
+            raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+
+    monkeypatch.setattr(orders, "_flusher", _Gone())
+    orders.unordered(hub_context, frozenset({200})).recorded(readlog.Stored(seq=1, hash="a"))
+    assert orders._flushing[0] is None
+    assert "the flushing thread could not be started" in caplog.text
+
+
+def test_a_stop_waits_only_for_a_transaction_of_its_own_hub_and_tries_none_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR-3672, Review 1 run 3: the flushing thread serves every hub of the process; a hub's stop waits for the thread's
+    transaction with its own rows, not for one of another hub, and a transaction of a stopping hub that fails is not
+    tried again."""
+    first, second = _Hub(), _Hub()
+    begun, go, tried = threading.Event(), threading.Event(), []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        tried.append(context)
+        begun.set()
+        assert go.wait(WAIT)
+        raise RuntimeError("the pool is closing")
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    monkeypatch.setattr(orders, "sleep", lambda _seconds: None)
+    orders.unordered(first, frozenset({200})).recorded(readlog.Stored(seq=1, hash="a"))
+    assert begun.wait(WAIT)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            pool.submit(orders.stop, second).result(5.0)  # the running transaction is the first hub's
+            stopping = pool.submit(orders.stop, first)
+            time.sleep(0.05)
+            assert not stopping.done()
+        finally:
+            go.set()
+        stopping.result(WAIT)
+    _settled_flush()
+    assert tried == [first]
 
 
 def _ended(order: orders.Order) -> None:
@@ -491,6 +574,249 @@ def test_a_stopping_hub_waits_for_the_order_being_made_and_drops_its_others() ->
     assert ended == ["ended"]
     assert waiting.answer.cancelled()
     assert orders.find(context, USER, running.id) is None
+
+
+@pytest.mark.parametrize("left", ["place", "repeated"])
+def test_a_stop_waits_for_an_order_dropped_while_it_is_made(left: str) -> None:
+    """PR-3797 finding D: the request that left an order whose work runs is not recorded, so it drops the order
+    (`_lose`); the order is no longer kept, but its work still uses the pool, and the stop of its hub waits for it. So
+    also for the order of a client of `GET /v1/me/subscriptions/usage` that names no order (`repeated`)."""
+    context, begun, go = _Hub(), threading.Event(), threading.Event()
+
+    def work() -> bytes:
+        begun.set()
+        assert go.wait(WAIT)
+        return b"made"
+
+    if left == "place":
+        running = orders.place(context, USER, "a", work, leaving=True)
+    else:
+        found = orders.repeated(context, USER, "span", lambda: work, scope=orders.USAGE).left
+        assert found is not None
+        running = found
+    assert begun.wait(WAIT)
+    orders.recording(running, frozenset({200, 429})).settle()
+    assert running.dropped
+    assert orders.find(context, USER, running.id, scope=running.scope) is None
+    with ThreadPoolExecutor(1) as pool:
+        stopping = pool.submit(orders.stop, context)
+        time.sleep(0.05)
+        assert not stopping.done()
+        go.set()
+        stopping.result(WAIT)
+    assert running.answer.result(0) == b"made"
+    assert not orders.durable(running)
+
+
+@pytest.fixture
+def gate() -> Iterator[threading.Event]:
+    """The flushing thread held until the event is set (`orders._flusher`, one thread): what it is given waits."""
+    found = threading.Event()
+    held = orders._flusher.submit(found.wait, WAIT)
+    yield found
+    found.set()
+    held.result(WAIT)
+
+
+def test_a_waiting_row_holds_no_answer_and_their_number_is_bounded(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-3797 finding C: while confirming stalls, a row that waits for the flushing thread holds neither its order nor
+    the answer, so an answer no longer kept is freed. At most `PENDING_MOST` rows wait: the order of a row beyond is
+    dropped and never handed out, and a row without an order is not taken."""
+    monkeypatch.setattr(orders, "_confirm", lambda _context, rows: set(rows))
+    monkeypatch.setattr(orders, "PENDING_MOST", 3)
+
+    def left(asked: str, seq: int) -> orders.Order:
+        order = orders.place(hub_context, USER, asked, lambda: asked.encode() * 1000, leaving=True)
+        order.answer.result(WAIT)
+        orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=seq, hash=asked))
+        return order
+
+    evicted = left("evicted", 1)
+    # the answer lies in the order's `Future`: once that is freed, so is the answer
+    freed = weakref.ref(evicted.answer), weakref.ref(evicted)
+    orders.forget(evicted)  # no longer kept, as by `KEPT` or `KEPT_SECONDS`
+    del evicted
+    until = time.monotonic() + WAIT
+    while any(reference() is not None for reference in freed):  # the thread lets go of it after the answer is set
+        assert time.monotonic() < until, "an answer no longer kept is held by its waiting row"
+        gc.collect()
+        time.sleep(0.001)
+    kept = [left(asked, seq) for seq, asked in ((2, "b"), (3, "c"))]
+    beyond = left("d", 4)
+    assert beyond.dropped
+    # so is the order of a client of `GET /v1/me/subscriptions/usage` that names no order (`repeated`)
+    usage = orders.repeated(hub_context, USER, "span", lambda: lambda: b"usage", scope=orders.USAGE).left
+    assert usage is not None
+    orders.recording(usage, frozenset({200, 429})).recorded(readlog.Stored(seq=6, hash="u"))
+    assert usage.dropped
+    assert orders.repeated(hub_context, USER, "span", lambda: lambda: b"again", scope=orders.USAGE).left is not usage
+    orders.unordered(hub_context, frozenset({200})).recorded(readlog.Stored(seq=5, hash="e"))
+    assert sum(len(rows) for _context, rows in orders._PENDING.values()) == 3
+    gate.set()
+    _settled_flush()
+    assert [orders.durable(order) for order in (*kept, beyond)] == [True, True, False]
+    assert orders.find(hub_context, USER, beyond.id) is None
+
+
+def _dropped_later(context: _Hub) -> list[orders.Order]:
+    """An order with its answer whose read is recorded and which is then no longer kept, in a list: its holder, as a
+    request that still runs, until the list is emptied; else only its waiting row knows it."""
+    order = orders.place(context, USER, "dropped", lambda: b"dropped" * 1000, leaving=True)
+    order.answer.result(WAIT)
+    orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=1, hash="dropped"))
+    orders.forget(order)  # no longer kept, as by `KEPT` or `KEPT_SECONDS`
+    return [order]
+
+
+def _freed(references: tuple[weakref.ref[Any], ...], when: str) -> None:
+    until = time.monotonic() + WAIT
+    while any(reference() is not None for reference in references):
+        assert time.monotonic() < until, f"a dropped order or its answer is held {when}"
+        gc.collect()
+        time.sleep(0.001)
+
+
+def test_an_order_dropped_after_a_failed_confirmation_is_freed_at_once(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-4096 (to-do of Review 2 of PR-3797): a failed transaction whose rows and those recorded meanwhile exceed
+    `PENDING_MOST` drops the orders of the oldest (`_confirm_all`); no local of the flushing thread keeps such an order,
+    nor its answer, alive through the pause before the next try or while that next transaction stalls."""
+    monkeypatch.setattr(orders, "PENDING_MOST", 2)
+    paused, pause_ends, confirming, confirm_ends = (threading.Event() for _ in range(4))
+    calls: list[int] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        calls.append(len(rows))
+        if len(calls) == 1:
+            for seq in (2, 3):  # recorded meanwhile: with the failed row one more than `PENDING_MOST`
+                orders.unordered(context, frozenset({200})).recorded(readlog.Stored(seq=seq, hash=str(seq)))
+            raise RuntimeError("the database is away")
+        confirming.set()
+        assert confirm_ends.wait(WAIT)
+        return set(rows)
+
+    def pause(_seconds: float) -> None:
+        paused.set()
+        assert pause_ends.wait(WAIT)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    monkeypatch.setattr(orders, "sleep", pause)
+    holder = _dropped_later(hub_context)
+    freed = weakref.ref(holder[0].answer), weakref.ref(holder[0])
+    try:
+        gate.set()
+        assert paused.wait(WAIT)
+        # dropped by the failed transaction while its holder still ran; now the holder ends
+        assert holder[0].dropped
+        holder.clear()
+        _freed(freed, "through the pause before the next try")
+        pause_ends.set()
+        assert confirming.wait(WAIT)
+        _freed(freed, "while the next confirmation stalls")
+    finally:
+        pause_ends.set()
+        confirm_ends.set()
+    _settled_flush()
+    # the failed row was dropped, not tried again; the two recorded meanwhile were confirmed
+    assert calls == [1, 2]
+
+
+def test_an_overflow_after_a_failed_confirmation_drops_a_live_order_behind_rows_without_one(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-4096 (to-do of Review 2): in a failed transaction a row without an order (`unordered`) and the row of an order
+    already freed stand before the row of a live order, all three beyond `PENDING_MOST` with the rows recorded meanwhile
+    (`_lose_each`): the live order is dropped, and exactly the rows within the bound are tried again."""
+    monkeypatch.setattr(orders, "PENDING_MOST", 4)
+    monkeypatch.setattr(orders, "sleep", lambda _seconds: None)
+    meanwhile = [readlog.Stored(seq=seq, hash=str(seq)) for seq in (5, 6, 7)]
+    tried: list[list[Any]] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        tried.append(list(rows))
+        if len(tried) == 1:  # with the four failed rows three beyond `PENDING_MOST`
+            for row in meanwhile:
+                orders.unordered(context, frozenset({200})).recorded(row)
+            raise RuntimeError("the database is away")
+        return set(rows)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+
+    def left(asked: str, seq: int) -> tuple[orders.Order, readlog.Stored]:
+        order = orders.place(hub_context, USER, asked, asked.encode, leaving=True)
+        order.answer.result(WAIT)
+        row = readlog.Stored(seq=seq, hash=asked)
+        orders.recording(order, frozenset({200})).recorded(row)
+        return order, row
+
+    unordered = readlog.Stored(seq=1, hash="unordered")
+    orders.unordered(hub_context, frozenset({200})).recorded(unordered)
+    holder, freed_row = left("freed", 2)
+    orders.forget(holder)  # no longer kept, and nobody holds it: its row waits with a dead reference
+    freed = (weakref.ref(holder),)
+    del holder
+    _freed(freed, "by its waiting row")
+    (live, live_row), (survivor, survivor_row) = left("live", 3), left("survivor", 4)
+    gate.set()
+    _settled_flush()
+    assert tried == [[unordered, freed_row, live_row, survivor_row], [survivor_row, *meanwhile]]
+    assert live.dropped
+    assert orders.find(hub_context, USER, live.id) is None
+    assert (orders.durable(live), orders.durable(survivor)) == (False, True)
+
+
+class _Ended(BaseException):
+    """A failure that is no `Exception`, as `KeyboardInterrupt` or `SystemExit`, but the test's own: pytest goes on."""
+
+
+def test_a_failure_that_is_no_exception_ends_the_run_and_marks_its_transaction_as_ended(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event, caplog: pytest.LogCaptureFixture
+) -> None:
+    """PR-4096 (to-do of Review 2): `_confirm` raises a `BaseException` that is no `Exception` (`_confirm_all`): the
+    transaction's event in `_RUNNING` is set and removed, the run is marked as ended (`_flushing`), a stop of the hub
+    does not wait, nothing is tried again, and the next recorded row starts a new run that confirms it."""
+    paused: list[float] = []
+    monkeypatch.setattr(orders, "sleep", paused.append)
+    running: list[threading.Event] = []
+    calls: list[int] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        calls.append(len(rows))
+        if len(calls) == 1:
+            running.append(orders._RUNNING[id(context)])
+            raise _Ended
+        return set(rows)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    orders.unordered(hub_context, frozenset({200})).recorded(readlog.Stored(seq=1, hash="a"))
+    try:
+        gate.set()
+        _settled_flush()
+        [ended] = running
+        assert ended.is_set()
+        assert id(hub_context) not in orders._RUNNING
+        stopping = threading.Thread(target=orders.stop, args=(hub_context,), daemon=True)
+        stopping.start()
+        stopping.join(WAIT)
+        assert not stopping.is_alive(), "the stop waits for a transaction that ended"
+    finally:
+        # also after a defect: no event left behind that a later stop waits for
+        for ended in running:
+            with orders._LOCK:
+                if orders._RUNNING.get(id(hub_context)) is ended:
+                    del orders._RUNNING[id(hub_context)]
+            ended.set()
+    order = orders.place(hub_context, USER, "b", lambda: b"b", leaving=True)
+    order.answer.result(WAIT)
+    orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=2, hash="b"))
+    _settled_flush()
+    assert orders.durable(order)
+    # the first run logs its end after it is marked as ended: the one thread runs the second only after that
+    assert "the flushing thread ended by a failure" in caplog.text
+    assert (calls, paused) == ([1, 1], [])
 
 
 # --- the route ---

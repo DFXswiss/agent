@@ -4,14 +4,20 @@ session, newest first and paged; the total of the period only on the first page;
 
 from __future__ import annotations
 
+from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
 
+from agent_hub.analysis import figures
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.analysis.support import NOT_FOUND, Reads, invalid
+from tests.platform.hub.analysis import test_usage_timing as volume
+from tests.platform.hub.analysis.support import NOT_FOUND, Reads, invalid, pages_read
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
+from tests.platform.hub.quiet import quiet
 
 ZERO = {
     "requests": 0,
@@ -189,3 +195,49 @@ def test_a_task_sums_only_its_sessions_started_in_the_period(reads: Reads) -> No
     assert (body["total"]["sessions"], body["total"]["requests"]) == (1, 1)
     both = reads.ok("usage", since=format_time(reads.ago(days=21)), by="task")
     assert (both["rows"][0]["sessions"], both["rows"][0]["requests"]) == (2, 10)
+
+
+TASKS = 3_000
+SESSIONS = 2 * TASKS
+OPERATIONS = 6_000
+PAGES = {"newest": 200, "60 days back": 300}
+"""The pages of tables and indexes the choice of 51 of the tasks may touch, about 160 and 260. With the tasks of the
+other workgroup read as well they are about 320, and with those after a past period about 6,000 (`tasks_statement`)."""
+
+
+def test_a_page_of_many_tasks_reads_few_pages_and_the_total_holds_beside_writers(
+    reads: Reads, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scene of `test_usage_timing.py` with 3,000 tasks and as many of another workgroup. Writers then move
+    counters and operations and add charges and sessions, while requests and passes of the job run beside them."""
+    for name, value in {"SESSIONS": SESSIONS, "OPERATIONS": OPERATIONS, "WRITTEN": 200}.items():
+        monkeypatch.setattr(volume, name, value)
+    params: dict[str, Any] = {"org": reads.scene.org, "wg": reads.wg, "owner": reads.scene.writer.id}
+    params |= {"device": reads.scene.device.id, "now": reads.now(), "span": timedelta(days=91)}
+    params |= {"tasks": TASKS, "sessions": SESSIONS, "operations": OPERATIONS}
+    with migrated_db.admin() as admin:
+        for statement in (volume._TASKS, volume._SESSIONS, volume._USAGE, volume._OPERATIONS):
+            admin.execute(statement, params)
+        admin.execute(volume._OTHER_TASKS, {**params, "wg": reads.other_wg})
+    quiet(migrated_db, "hub.task", "hub.session")
+    page = {"wg": reads.wg, "since": reads.ago(days=92), "limit": 51}
+    with reads.hub.pool.connection() as connection:
+        touched = {
+            label: pages_read(connection, partial(volume._page, params={**page, "until": reads.ago(days=back)}))
+            for label, back in {"newest": 0, "60 days back": 60}.items()
+        }
+    assert {label: count for label, count in touched.items() if count > PAGES[label]} == {}, touched
+    since = format_time(reads.ago(days=92))
+    total = reads.ok("usage", since=since)["total"]
+    assert (total["sessions"], total["tasks"]) == (SESSIONS, TASKS)
+    assert (total["requests"], total["runtime_ms"]) == (3 * SESSIONS, SESSIONS * 1_200_000)
+    assert (total["operations"], total["failed_operations"]) == (OPERATIONS, OPERATIONS // 10)
+    seen = [total["requests"]]
+
+    def ask(_note: str) -> None:
+        for by in ("task", "session"):
+            seen.append(reads.ok("usage", since=since, by=by)["total"]["requests"])
+            figures.run_fold(reads.hub.app.state.hub)
+
+    volume._beside_writers(reads, migrated_db, {}, ask)  # asserts the total after the last write
+    assert seen == sorted(seen)  # every write only adds requests

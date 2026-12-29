@@ -13,7 +13,7 @@ another account each call, as V48's own test sends it, so the route reads and wr
 `central_images` off and once with it on, in a file of its own each (`test_occupancy_my_login_timing.py` and
 `test_occupancy_my_login_on_timing.py`, `test_occupancy_device_login_timing.py` and
 `test_occupancy_device_login_on_timing.py`): each run builds the whole estate, so one file per run keeps each well
-within a part of the job `timing`. The fixtures are those of `tests/platform/hub/credentials/conftest.py`.
+within a run of its own. The fixtures are those of `tests/platform/hub/credentials/conftest.py`.
 
 The decisions of the model access each write leaves for after its answer (`agent_hub.models.pending`: every live
 session of the owner, 23 in these estates) run on the real notification worker, as in production (`real_decisions`),
@@ -45,6 +45,9 @@ from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIE
 from tests.platform.hub.tasks.support import Desk as Tasks
 
 KIND = "claude_subscription"
+NAMED = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
+"""The combination the measured tasks name: the request itself continues such a task, while one whose program the hub
+chose is the worker's (`agent_hub.sessions.rechoice`) and would leave the measured call without its attempt."""
 OFF = pytest.mark.parametrize("central_images", [False], ids=["central_images-off"], indirect=True)
 """The run with the switch off (the figure before)."""
 ON = pytest.mark.parametrize("central_images", [True], ids=["central_images-on"], indirect=True)
@@ -55,7 +58,7 @@ ON = pytest.mark.parametrize("central_images", [True], ids=["central_images-on"]
 def owner_estate(volume: None, desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Estate:
     """V48's estate (its fixture `volume`) with the scheduler's candidate population and the measured tasks, quieted."""
     tasks = Tasks(desk.scene)
-    started = candidates(tasks, owner)
+    started = candidates(tasks, owner, NAMED)
     quiet(migrated_db, *dict.fromkeys((*OWN_SEEDED, *SEEDED)))
     return Estate(tasks, started)
 
@@ -64,7 +67,7 @@ def owner_estate(volume: None, desk: Desk, owner: psycopg.Connection[Any], migra
 def device_estate(first: Json, desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> Estate:
     """M54's estate (its fixture `first`) with the scheduler's candidate population and the measured tasks, quieted."""
     tasks = Tasks(desk.scene)
-    started = candidates(tasks, owner)
+    started = candidates(tasks, owner, NAMED)
     quiet(migrated_db, *dict.fromkeys((*PLACED_SEEDED, *SEEDED)))
     return Estate(tasks, started)
 

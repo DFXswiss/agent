@@ -20,7 +20,7 @@ Status: Accepted (2026-12-27).
 ## Decision
 
 1. **One registry.**
-   `contracts/subscriptions/kinds.json` holds for each kind its record kind, provider family, agent program, agent name, API key kind and the name a person reads.
+   `contracts/subscriptions/kinds.json` holds for each kind its record kind, provider family, agent program, agent name, API key kind and the two names a person reads: `name` for the subscription and `company` for the provider, by whose name its API keys go.
    The hub and the runner each ship a byte copy and the same reader (`agent_hub/subscription_kinds.py`, `agent_runner/subscription_kinds.py`), because neither may import the other; the agent tool uses the runner's.
    The web has a typed twin (`web/src/core/subscriptions/kinds.ts`) that a test compares with the contract.
    No reader exports a name for a single kind, so code can only treat all of them.
@@ -29,17 +29,22 @@ Status: Accepted (2026-12-27).
    A table written by hand elsewhere, keyed by kind, stays a finding even when it is complete today: a third kind would be missing in it.
 3. **The check.**
    `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest`, `web/src` and the schemas and lists of `contracts/`.
-   It finds a kind in a string, in SQL text, in a catalog key or as an object key, and a kind put together from its parts, in an f-string or a template, with `+`, `+=`, `%` or `format`, also with a field, a conversion or a width (`{0.family}_subscription`, `{0:{1}}_subscription`).
+   It finds a kind in a string, in SQL text, in a catalog key or as an object key, and a kind put together from its parts, in an f-string or a template, with `+`, `+=`, `%` or `format`, also with a field, a conversion or a width (`{0.family}_subscription`, `{0:{1: >1}}_subscription`).
    Its ending may be a constant, also an imported one, and what stands inside a call, a list or another operator is judged by itself.
    It finds a constant or alias that holds some but not all kinds, through imports, and a lookup in a constant table with constant keys (`CREDENTIAL_KINDS[OPENAI]["subscription"]`); and a comparison with the family, program or agent name of some kinds.
    The ending counts as a whole word in each of these forms: `_subscriptions` is none.
    A constant joined with `+` stands for its whole text and for the texts of its parts, so `FAMILY + "/default"` still asks for one provider; of a whole SQL statement only the text counts.
    In Python a name is taken for the constant of the module unless the scan proves that it means something else.
    It is proven for a name that a function, a comprehension or the lines before in a class body bind to something that tells of no kind, no provider and no module, and for one a function imports itself.
-   A `:=` in a default, a decorator, a base or an annotation binds its name around the function, class or lambda it belongs to.
+   A `:=` in a default, a decorator, a base or an annotation binds its name around the function, class or lambda it belongs to; in a function such a name is uncertain and hides no constant.
    The parameters of a lambda and the `:=` in its body are names of that lambda alone, a class inside a class does not see the fields of the outer one, and `except ... as` takes its name away again behind the handler.
+   **In doubt a place is a finding, and a repair of the check never takes one away.**
+   Where a name, a sign or a text has several readings, the place is found when one of them makes it one, and a file that has one reading to its end is read.
+   Two property tests hold the check to it with generated heads of loops, slashes and names bound again, and `kind_generated.json` keeps what two earlier versions of the script found.
    In every doubtful case the place is a finding and a person decides: a class field of the same name, a parameter with the constant as its default, a loop over the constant, a name that `global`, a loop or a branch binds again.
-   The text of a name that is bound again is not certain either, so a kind may be put together from it.
+   The text of a name that is bound again is not certain either: it is unknown or what any of its bindings gives, so a kind may be put together from it.
+   Every import that binds a name counts, and so does the constant of the module when a function binds the name it imports once more: together the readings may single out a kind that none of them does alone.
+   A kind joined from constant texts is found wherever it is split, also inside the name of its provider, and also when its halves stand in two files.
    In a contract a description, a list of values, a constant value, a pattern, a default or a field name is a finding when it names some of the kinds and not all.
    A list that names every kind is none, also when the branches of a schema (`oneOf`, `anyOf`) share it out.
    `enum` and `const` side by side hold together, so a `const` for one kind is a finding beside an `enum` of all.
@@ -48,7 +53,7 @@ Status: Accepted (2026-12-27).
    In a script the expressions of a template (`${...}`) are read like any other code.
    One reader goes through each file of `web/src` once and keeps a stack of what is open, so it tells texts, nested templates, comments, regular expressions and the contents of elements apart.
    A file it cannot read to the end fails the check with the line and the reason, on every branch: nothing behind that place would be found.
-   A `/` or a `<T> (` that has two readings is no reason to fail: the reader takes the usual one, and the other when the file has no end that way.
+   A `/` or a `<T> (` that has two readings is no reason to fail: the reader takes the usual one, and the other when the file has no end that way, however many such places there are.
    What a regular expression holds that may be a division is read as code as well.
    The table may be wrapped by `dict` or `MappingProxyType` or joined with `|` or `**`.
    It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
@@ -93,7 +98,9 @@ Status: Accepted (2026-12-27).
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
    The platform check `static` of `.agent/ci.json` starts for a change of any folder the script reads (`AREAS`), so also for one of `web/src` or `contracts` alone (`STATIC_PATHS` of `scripts/agent_ci_check.py`).
-   A run takes about 20 s on one core, and about twice that when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
+   A run takes about 19 s on one core, and about 5 s more when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
+   Of the merge base it judges only the files the answer needs, and it parses a file again only when its text differs from the tree.
+   The constants are still resolved across all files, so a constant that changes in an imported file counts.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.
    Where the code does not treat every kind alike yet, the other kinds are strict expected failures that name who repairs it; the repair makes them pass, which fails the run until the exception is deleted.
@@ -119,6 +126,7 @@ The review looks for these:
 - a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
 - a kind joined by a call (`"_".join((family, "subscription"))`, in the web `family.concat('_subscription')`) or filled in whole (`"%s%s" % (family, ENDING)`);
 - a kind whose ending the check does not follow: one in a local variable, a choice (`ENDING if new else ""`) or, in the web, behind a namespace (`names.ENDING`), and one cut elsewhere (`family + "_" + WORD`) in a file that shows no other word of the topic;
+- a kind that `%` or `format` fills inside the name of its provider (`"%sude_subscription"`), and the exact number of kinds in a text with more than 256 readings, which the check still reports as a place;
 - a name of the web that hides an imported constant: the check takes it for the constant;
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
 - a lookup by a call (`CREDENTIAL_KINDS.get(family)`), one in a table made of keywords or pairs (`dict(first=...)`) and one in a table of the web (`KINDS['claude']`);

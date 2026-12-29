@@ -38,6 +38,8 @@ def test_the_schedule_fits_the_contract_and_names_infrastructure_faults_only() -
             "start_failed",
             "runner_restarted",
         ],
+        # a heavy check runs again by itself once, and only after the platform's own restart cut it
+        "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     }
     # the end of a check's own command, and a check a person or a newer head stopped, never run again by themselves
     assert not {"failed", "timed_out", "passed", "cancelled", "superseded", "stopped", "closed"} & set(found["reasons"])

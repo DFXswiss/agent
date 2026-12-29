@@ -178,9 +178,9 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
 - Command: `agent-runner doctor`
   - Purpose: checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`;
     HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`;
-    details in `runbooks/runner-installation.md` §4), the second program's login command (`program_login_cli`: the installed pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, no setting;
+    details in `runbooks/runner-installation.md` §4), Codex's login command (`program_login_cli`: the installed pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, no setting;
     checked as `login_cli` against the golden's `codex` pin; missing or failing: fail `program_login_cli_missing`, but missing on a device without the login browser (stripped, rule E-62): ok `stripped`; §10.2b), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6:
-    ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program (`claude`, `codex`) in the daemon's `PATH` or the directory of the second program's fixed login command, the `login` extra, the Chromium of the login,
+    ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program (`claude`, `codex`) in the daemon's `PATH` or the directory of Codex's fixed login command, the `login` extra, the Chromium of the login,
     each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value;
     it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the retired settings of the operator's token files (`operator_subscriptions`: ok `off`, warn `token_files_ignored` with the value `replaced_by_further_subscription_use_pool` while one of them is set;
     ADR-538 §5a), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip;
@@ -203,7 +203,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
 - Command: `agent-runner operations drain [--wait S]` / `agent-runner operations resume`
   - Purpose: before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`;
     the types of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) are left out, since the next daemon takes them up again (§12 step 6);
-    from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
+    from then on no executor but that of a new `test.run` starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
     refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`)
 - Command: `agent-runner service install` / `service uninstall`
   - Purpose: §1.1
@@ -318,11 +318,15 @@ CPU and disk.
   - Default: empty / empty
   - Notes: D-538-6, pull request #1632, a central executor only (both or neither, only with `ARCHIVE_URL`, refused on org devices): the `host:port` its archive channel listens on with its own TLS front, and the directory with that front's `cert.pem` and `key.pem` for the name of `ARCHIVE_URL`.
     While one is missing or the TLS material does not load the executor announces no `central.builds` (`agent_runner.central.buildseams.channel_ready`)
+- Name: `CENTRAL_BUILDS`
+  - Default: retired on 2026-12-28
+  - Notes: it turned the image builds of a central executor on; the hub's feature switch `central_builds` decides them now (ADR-538 §4c point 12), and the executor announces `central.builds` by its archive channel alone.
+    A value is accepted without a check on every device and has no effect: the daemon logs `config_ignored` with the name and the reason `decided_by_hub`
 - Name: `BUILD_CREDENTIALS_SOCKET`
   - Default: empty
   - Notes: amendment of #1632, a central executor only (refused on org devices), an absolute path: the secrets socket of the executor's own device, DFX's per-device mechanism of the operator's per-device secrets repository (one age file per value for the attested YubiKey of that device, served as `NAME=value` lines).
     An external image rule reads its credentials there at each step, into memory only (`agent_runner.central.credsocket`); unset, or a socket that is missing, no socket, of another owner, open to others or does not answer, refuses every step of such a rule, which never falls back to a central secret.
-    While the builds are configured and the socket passes those checks, the executor announces `central.builds.socket`, by which alone the hub gives it an external rule
+    While the archive channel is set up and the socket passes those checks, the executor announces `central.builds.socket`, by which alone the hub gives it an external rule
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
@@ -632,11 +636,15 @@ Steps (each idempotent):
   `session_transition` the runner reports the session's full current state from `runner.session` as a
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
+  Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it (`transition_resets`, §6).
+  A refused transition or report that named such a null is answered without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
+  While it still names the session's current state, the same body goes again without the null fields and without an added `resync`, also for a session that ended here: nothing else would report its `stopped` or `failed` again.
+  When the session has moved on, its full current state goes instead.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
   with the highest `origin_seq` always stays; nothing while the hub's position is unknown); `prompt_event` rows whose
-  delivery is final and unchanged for 24 h are deleted.
+  delivery is final and unchanged for 24 h are deleted; `subscription_generation` rows end 90 days after their record (§10.6).
 - Scope queues (ADR-047, KOR-08): an `event` the runner cannot seal yet (no key of the needed epoch, no verified log
   head) moves with every later item of its scope (an `operation_transition` naming a held result belongs to it) to
   `runner.outbox_held`, outside the numbering; the other later items are renumbered gaplessly and pushed at once, and
@@ -953,7 +961,7 @@ point 9).
   sessions per VM (ADR-075 addendum 2, HOT-32) -, in the hub's order (§3.3.3), else smallest VM ID first.
   A VM that holds a session of another agent program than the new one is passed over in every step, running or stopped, preferred or not, and nobody waits for one on its way (`program`, ADR-3028).
   The one exception is a session that resumes on its own VM.
-  The program of a session on a VM is the one the device recorded (`runner.session.agent_program`), before that the one its placement named (`VmEnv.programs`), after a restart of the runner the hub's entry (`agent_program` of the device state), else the first program.
+  The program of a session on a VM is the one the device recorded (`runner.session.agent_program`), before that the one its placement named (`VmEnv.programs`), after a restart of the runner the hub's entry (`agent_program` of the device state), else Claude Code.
   A VM keeps the size it started with (it does
   not grow, ADR-075 addendum 3), so its fixed RAM and CPUs and its tasks' measured use decide how many tasks it takes.
   A running VM of an older golden than the newest ready one takes no new task either: its guest validates against
@@ -1116,8 +1124,14 @@ the clone failed) is refused with that code (`capacity_exhausted` …; the hub p
 a subagent's parent learns the failed start); a resume that left its own VM and found no room anywhere
 (`capacity_exhausted`) waits (`vm_full` with that code as `stay=`), a real failure (a clone, a VM set aside) fails it
 as before.
-Every wait is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
+Every wait of these is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
 a move is logged as `reason=moved from= via=`.
+A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`, and the session fails with it; the hub then goes on elsewhere for a pending prompt, a monitor, a fix order or a conflict notice.
+Every other resume fails the session as well, such as one for a person's terminal, a Telegram message, a merge obligation, a working mode or the end of a model pause.
+Only the wake for a finished subagent, operation or open step (§9) and the continuation of a turn that failed or was paused for credit wait instead: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert), and a later run tries again.
+A ping wakes the session only while it is younger than 3600 s; after that the session sees it with its next prompt.
+The two continuations wait without a time limit.
+A prompt that arrives ends the wait: its own resume fails, and the hub places it elsewhere.
 New tasks and new subagents avoid a full VM by the rule above; a
 new subagent passes its parent's VM of an older golden or size over before its room is measured
 (`passed_over=<vm>:golden|size`) and takes it back only as the fallback of `capacity_exhausted` when it has room.
@@ -1966,7 +1980,7 @@ Per session (created by `agent-guest-control`):
     the user's hosted orchestrator - gets `RuntimeMaxSec=infinity`: elapsed time never ends it, before or after its
     pairing, after a reload, a resume or a move to another VM.
     The runner sends `limits.runtime_unbounded: true` only for such a session and only to a guest with the change
-    `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`); `runtime_max_sec` (8 h) still bounds a turn of the piped second program.
+    `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`); `runtime_max_sec` (8 h) still bounds a turn of the piped Codex.
     The idle suspend leaves such a session alone as well, also before its pairing.
     Every other session, an older guest and a session the hub lists without the mark keep the limits above; stops,
     revocations, pauses and the other bounds are unchanged.
@@ -2553,8 +2567,9 @@ The record is bound to the request, never read from what the session runs on whe
 - Relay form: the relay names the record in its answer (`x-agent-subscription-id`, §10.2a; `none` for an access without one), because it follows the session's newest order under one grant.
 - `runner.session.held_records` keeps the records the session may have been served by, also over a restart of the daemon: the one of every credential, written before its delivery (`model.served.note`), in the relay form the one of every order this device saw (`note_order`).
 - A named record counts only when the session held it.
-  In the relay form, and for a session from before the column, the runner does not know the whole set and takes the record as named; the hub keeps it only when it may serve the session.
+  In the relay form (its mark is written before the relay form goes out), and for a session from before the column whose guest is not known to hold a direct credential, the runner does not know the whole set and takes the record as named; the hub keeps it only when it may serve the session.
 - A `usage` record with null gives null: an access without a record.
+  While the session runs on a subscription the request was served by its access before, for example an API key, so the item says `subscription_unknown` as below, except for a session that never held anything but a token file.
 - A `usage` record without the field (an older guest or relay, an entry from before the change, a request nothing was sent for) counts for the session's record while the session held exactly one and never an access without one.
   Otherwise it gives null and nothing is guessed.
 - Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
@@ -3303,7 +3318,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     A hand-over that other rules cut short makes the conversation get the current ones whole, also when it knew them before.
   - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
   - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
-  - The second agent program gets all of them in front of the first prompt after which they fit its limit (`codex_stdio.MAX_PROMPT`), which holds the longest prompt of the platform.
+  - Codex gets all of them in front of the first prompt after which they fit its limit (`codex_stdio.MAX_PROMPT`), which holds the longest prompt of the platform.
     The third one resumes no conversation.
 
 ## 9. Pings (ADR-020)
@@ -3507,6 +3522,13 @@ What stays on the runner is execution, its own check, measurement and reporting:
   whose catalog does not serve it is refused by the check (`model_not_served`).
   Access kind and model are reported
   in `session_transition`.
+  A field left out there means "unchanged".
+  Once the model step ran, a session on its program's default model reports `model_id: null`, and one whose golden image
+  names no version of its program `agent_version: null`: "none any more", so the hub drops the model or version it
+  kept (`sessions.records.transition_body`).
+  The runner sends null only while the newest device state says `transition_resets: true`
+  (`SyncRuntime.take`); an older hub refuses a transition with a null as a whole (`request_invalid`), so it gets the
+  field left out and keeps the former value.
 - **A removed own record** (§2.6): when the owner removed the record a session runs on, the runner withdraws its
   token from the gateway at once, before any order of the hub arrives.
   This is a security property of the device and
@@ -3592,7 +3614,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   finishes that answer instead of stopping it).
   The request keeps its model-request slot until the answer ended,
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile.
-  An answer on a person's own subscription or key is not read on when the session stops reading it, for the first and the second program alike: the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped it, for a count alone.
+  An answer on a person's own subscription or key is not read on when the session stops reading it, for Claude Code and Codex alike: the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped it, for a count alone.
   An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
@@ -3660,7 +3682,7 @@ Each request of a run is checked against what the last pass resolved, with a ref
 
 - an unknown or ended grant is `401`, a run without an access it can use `503`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
 - the grant and the access are looked up again after the body arrived and once more when the provider is connected, before the first byte is sent; the credential that holds then is the one sent;
-- the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
+- the wire is the one of Claude Code (`anthropic-messages`), for the families `claude` and `openrouter`.
 
 At the start of a pass a run the hub no longer lists, or lists with another key, leaves the relay, and one whose access changed is answered `503` until the new access is resolved.
 Nothing that fails later in the pass brings either back, and the executor does this before it asks the hub for its secrets; a desired state that arrives while it waits for them is applied with the next round.
@@ -3681,12 +3703,12 @@ A failure of this part leaves the sessions of the relay as they are.
 
 ### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
 
-The second agent program (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are
-handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0).
+Codex (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are
+handled exactly like Claude Code's (ADR-1027 and ADR-538 as amended by PR-0).
 Where the session's VM takes the
 relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
 record for an order `own`, and for an order `shared` the `openai_subscription` record with exactly the ordered ID - an
-organization's, or a person's released one under its sealed use like one of the first program (ADR-1882 as amended on 2026-12-27) -, only while the executor holds its owner's credential key (else `unreadable`, never another record
+organization's, or a person's released one under its sealed use like a Claude one (ADR-1882 as amended on 2026-12-27) -, only while the executor holds its owner's credential key (else `unreadable`, never another record
 and never the owner's own); the executor's cache of the records follows the organization's change notice and list like that of every device that holds the organization's key
 (`credentials.program_records.reread` and `reread_regularly`, §10.2b "An organization's records by ID"),
 and the session keeps the label `subscription` (`model.ordered.label_of`).
@@ -3700,6 +3722,11 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
+  A subscription record of either program whose body holds a `use` serves the owner's own sessions only when that use names the owner, on the direct path and at the relay; a null or malformed one names nobody.
+  Without a `use` it serves them, but not a `claude_subscription` with a name or a note: that is a further one whose owner has not chosen its use, which is measured only.
+  An `openai_subscription` with a name or a note and without a `use` still serves them, because such primary records are in use.
+  Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a mailbox changes nothing.
+  The clients and the login on the device seal the `use` that names the owner with the first name or note of a primary record of either program.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
@@ -3717,7 +3744,8 @@ Otherwise the runner provisions the direct form:
   record of the same owner at the same version - a login moved away and another one moved in, or a new login after a
   deletion, before this device renewed - is a new provisioning, never the one the gateway holds.
   The cache takes a verified record of another ID in the place of the cached one of the kind, also at a lower version,
-  for the kinds a transfer moves (`credentials.cache.fetch`, `cache.ORG_KINDS`; a missed `404` between them), and the
+  for a subscription of either kind and a GitHub connection (`credentials.cache.gives_way`; a missed `404` between
+  them), and the
   device's reads and writes of one record at the hub run one after the other under one lock (`cache._fetch_lock`), so
   a late answer never brings the former record back and a purge never deletes a record cached after its read.
   A change of the holder (another owner, another record or another entry of the organization's pool - also the first
@@ -3726,8 +3754,10 @@ Otherwise the runner provisions the direct form:
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
   Without a stamp in the daemon (after its restart, or while a delivery that changed the holder is not confirmed) the
   holder the session's row keeps decides: `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
-  family's record, never a secret.
+  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with the
+  record the guest holds, `owner:<owner>:<record>`, for both programs and every access kind, never a secret.
+  A release before kept `owner:<owner>` without the record for the first program's family; such a row says nothing about the record and counts as the owner's record a delivery names (`model.access.same_holder`), until the guest took the next delivery and the row names its record.
+  So a switch of a subagent in place between its owner's own subscription and API key changes the holder, as it always did for the second program: a refused or lost delivery withdraws the access.
   Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
   (`model.access.before_delivery`): a delivery of the same holder and kind leaves it, one while the guest provably holds
   nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
@@ -3793,7 +3823,7 @@ Otherwise the runner provisions the direct form:
   A holder that may hold an entry of the pool while the evidence to decide on is missing (no pool can be made, no list of shared subscriptions) is kept without an order: neither replaced by the owner's record nor withdrawn (`pool_unknown_kept`).
   This holds on a running daemon that keeps its pool as well: an unknown holder that is bound, has only its origin on the pool or waits on an order without an access is kept while the list is absent and while a complete list still releases what it may hold, and only a verified end in a complete list withdraws it (Review 2 of #2371 at aadebc80, finding 1, and the owner's decision on #2371).
   A live session provisioned before its holder was kept gets it from the runner migration `20261224013500_session_held_holder_backfill`, which runs before the first renewal.
-  It writes `entry:<file name>` for a session bound to an entry of the pool, and `owner:<owner ID>` on its stored kind for every other session of the first program with an owner, the evidence the renewal decided them on before.
+  It writes `entry:<file name>` for a session bound to an entry of the pool, and `owner:<owner ID>` on its stored kind for every other session of Claude Code with an owner, the evidence the renewal decided them on before.
   A session of a further program keeps no known holder and is kept as above (`model.gateways.owner_target`), so no running session is stopped by the upgrade.
   A filled holder is a guess, because a NULL row may also be one whose change of the holder was cut off by the write-ahead of a delivery (`model.access.before_delivery`), so the migration marks it (`runner.session.held_backfilled`, `model.access.backfilled`).
   A delivery or a withdrawal the guest took clears the mark, and a failed delivery of a holder still marked withdraws the access (`credential_undelivered`, `model.gateways._same_holder_kept`), as before the holder was kept (Review 1 of #2371 at 4315424a, finding 1).
@@ -3801,6 +3831,11 @@ Otherwise the runner provisions the direct form:
   A shared token is checked for its expiry again where it is handed out (`model.operator.Pool.current`, used by `bound_target` and `ordered.entry`), so a token that lapsed while the refresh read other records is never delivered, while the verified sealed use of its record stays for the release decision (finding 3).
   A token a renewal of this device hands over carries its end (`expires_at` of the renewal) into the pool under the same rule, so a renewed token that expires within the margin is published to nobody and the verified use of its record stays (`model.operator.renewed`, `model.gateways.hand_over`, Review 2 of #2371 at 016dd173, finding 1).
   The pool remembers for each record the highest version a hand-over brought (`model.operator.Pool.handed_over`), and no refresh publishes a lower version of that record, whether the handed-over token is usable or not; the verified use stays, and the mark goes once a record of at least that version was verified or a complete list no longer releases the record (Review 2 of #2371 at 3ef3e7ad).
+  The mark also goes when the record was signed later than the login the renewal replaced (`Pool.handed_at`): it was removed and stored again, which begins at version 1.
+  Another login of a record at the same version, which its signature tells, is opened and delivered to the running sessions as well, for both programs (`model.operator._turned`, `model.access.unchanged`).
+  That holds for the owner's own record too: the stamp keeps the signature of the record it was opened from (`Stamp.signature`), and the renewal compares it with the cached one (`model.gateways.owner_target`).
+  A hand-over is bound to the login its renewal was made of, by its time and signature: once another login took its place on this device, neither the pool nor a session changes (`model.gateways.hand_over`).
+  A copy of a shared record this device knows a newer login of is read anew, and is no entry while the hub answers the former login (`model.operator._shared_entry`).
   The renewal of a bound session and the release test of a waiting subagent read the session's organizations before their refresh and decide on the refreshed pool without an await in between, so they never combine the list of one refresh with the entries of another (`model.gateways.bound_target`, `_release_ended`, Review 2 of #2371 at 3ddfc199, finding 1).
   A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
@@ -3811,7 +3846,7 @@ Otherwise the runner provisions the direct form:
   Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
   this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
-  A provisioning of the owner's own record that names no record ID (the first program's own subscription and API key) is checked there on the record it opened from (`Stamp.opened`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
+  Every provisioning of an owner's own record names the record it opened from, for both programs and also for an API key (`Stamp.record`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
   So a resume onto it from a pool entry, an empty holder or another access kind, whose purge the listener skips, never delivers a record purged while the guest created its session, also when another record of that kind was cached after the purge at any version (Review 2 of #2349, finding 1, and of #2365).
   An order of `platform` or of a shared API key is `order_invalid` as well, and so is one of a token file, which only a hub from before 2026-12-27 gives.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
@@ -3821,8 +3856,8 @@ Otherwise the runner provisions the direct form:
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
   (`runner.session.agent_program`, migration `20261214074500_session_agent_program`, `model.access.remember`,
   `model.gateways.taken`); kept once, never replaced.
-  The migration gives every session provisioned before it (`model_access` set) the first program: no device offered
-  the second program before this release (its attack-suite gate is not passed).
+  The migration gives every session provisioned before it (`model_access` set) Claude Code: no device offered
+  Codex before this release (its attack-suite gate is not passed).
   The read of production logs counts a
   session as inside only while that column names a program of a permitted provider family, the first or the second
   (`provision.LOG_PROGRAMS`, ADR-775 §3 as amended on 2026-12-23), whatever its access kind (`loki.reads.
@@ -3842,27 +3877,27 @@ Otherwise the runner provisions the direct form:
   and 468-482, `codex-rs/codex-api/src/endpoint/responses.rs` line 67).
 - **Gateway.**
   The guest takes a plaintext body of the family only with that `wire` (`agent_guest.relay`), keeps it in
-  the API process's memory like the first program's credential and injects it only on the program's route
+  the API process's memory like the Claude credential and injects it only on the program's route
   `/model/openai/v1/responses` (`agent_guest.relay_gateway`): the program's `/v1/responses` goes to
   `<upstream>/v1/responses` (API key) or `<upstream>/responses` (login).
   The program authenticates with its session
   token alone (`codex_runtime.config_text`): the key and the login's token never enter its sandbox (the security
-  exception of the first program's OAuth token, kept).
-  Each direct request holds one of the VM's model-request slots of the first program's gateway until its answer
+  exception of Claude Code's OAuth token, kept).
+  Each direct request holds one of the VM's model-request slots of Claude Code's gateway until its answer
   ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
   turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
-  The relay form of the second program passes the same checks in the gateway: the slot, the turn gate and the budget (`relay_gateway._gated`), as the first program's gateway keeps every check in both of its forms (ADR-538 §3a step 5).
-  The relay checks the grant and the order on top (§10.2a), and a start in the relay form on an access of the second program's family
+  The relay form of Codex passes the same checks in the gateway: the slot, the turn gate and the budget (`relay_gateway._gated`), as Claude Code's gateway keeps every check in both of its forms (ADR-538 §3a step 5).
+  The relay checks the grant and the order on top (§10.2a), and a start in the relay form on an access of the family
   makes the check of production logs as on the direct path (`model.ordered._relay`).
 - **Usage.**
-  As the first program's gateway journals one `usage` record per forwarded request (§10.4,
+  As Claude Code's gateway journals one `usage` record per forwarded request (§10.4,
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
   Both programs' meters read the form and the events of an answer by one rule (`agent_guest.answers`).
   Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
   A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
-  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`, for the first program `gateway.MAX_USAGE_JSON` and `gateway.MAX_SSE_EVENT`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
+  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`, for Claude Code `gateway.MAX_USAGE_JSON` and `gateway.MAX_SSE_EVENT`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
   White space before the first other byte counts the same way: in a stream each of its lines by the bound of an event, in JSON only with all bytes.
   Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
   A failure while such a request is charged or journaled, or while its connection is closed, does not end the answer either (`gateway.attempted`, `gateway.append_record`), and its model-request slot always comes back.
@@ -3871,7 +3906,7 @@ Otherwise the runner provisions the direct form:
   The last event of a stream counts for both programs also when the answer ends without the empty line after it, as long as its data arrived whole.
   An answer in the compaction window whose reading fails, or that is JSON behind a byte order mark, is refused as one that cannot be read (§10.2).
   A stream without any event reaches either program empty, also in the compaction window: it holds nothing that could make the agent act.
-  Checked with the pinned first program 2.1.355: it asks again at once without streaming when it gets such a stream, and the compaction succeeds; after a `502` it only repeats the streaming request, so a compaction would be lost where the provider's streams stay empty.
+  Checked with the pinned Claude Code 2.1.355: it asks again at once without streaming when it gets such a stream, and the compaction succeeds; after a `502` it only repeats the streaming request, so a compaction would be lost where the provider's streams stay empty.
   An answer without any byte counts as what the request asked for: empty in the window it is passed on for a stream and refused for JSON.
   The same holds in the window for a text that is neither JSON nor holds an event, such as an error page: it is refused for JSON, and for a stream the program gets an empty one and nothing of the text.
   A text whose last line has no end and holds more than white space, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
@@ -3880,27 +3915,27 @@ Otherwise the runner provisions the direct form:
   An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
   The first answered request that came without a `Content-Type` since the API process started leaves a line of its own, also when its usage was read.
   Requests that end together leave one, and one that could not be written comes with the next such request.
-  Decided difference to the first program: an answer broken off before its last event, by the program or by the provider's connection, counts with zero tokens, because the Responses wire names the usage only in that event.
-  The first program's record keeps the input tokens, which its wire names in the first event.
+  Decided difference to Claude Code: an answer broken off before its last event, by the program or by the provider's connection, counts with zero tokens, because the Responses wire names the usage only in that event.
+  Claude Code's record keeps the input tokens, which its wire names in the first event.
   The missing tokens are never estimated.
   Neither the record nor the hub's `usage` item has a field for a usage that is not known, so the figures do not tell such a request from one that used nothing (a refused one).
   The session's context fill keeps its last figures (`model.usage`).
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
   `502 unavailable` for a provider it could not reach, `503 combination_unavailable` without a credential this route can use - is journaled with `gateway_refusal: true`
-  (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
+  (`relay_gateway._own_refusal`), as Claude Code's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).
-  The relay form of the second program journals the same `usage` record per request, its own answers with `gateway_refusal` (ADR-538 §3a step 7: the usage of a request for billing stays the guest's usage record).
+  The relay form of Codex journals the same `usage` record per request, its own answers with `gateway_refusal` (ADR-538 §3a step 7: the usage of a request for billing stays the guest's usage record).
   The relay reports only what the provider answered about the access (`access_observation`, `quota`) and never tokens, and the runner sends no `access_observation` of a relayed session (`model.usage.handle`, `model.relay.relayed`), so nothing counts twice.
   Known gap, issue #1398: the relay form of the relay-only program journals no usage, and the relay reports none either, so its requests are not counted; it also skips the slot, the turn gate and the budget.
   This breaks ADR-538 §3a steps 5 and 7 and is no rule: the fix needs a usage meter for that wire in the guest, then the same `relay_gateway._gated` path.
 - **Renewal and withdrawal.**
-  As for the first program (§2.6): a new record version is provisioned, a deleted record is
+  As for Claude Code (§2.6): a new record version is provisioned, a deleted record is
   withdrawn (the withdrawn body names the family's wire).
 - **Login.**
   `program.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
-  (`login.program_login`), on the devices where the first program's login runs, a central executor too (decision A
-  of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
+  (`login.program_login`), on the devices where Claude Code's login runs, a central executor too (decision A
+  of the ADR-1027 amendment: the login takes Claude Code's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
   `program login --org`, ADR-1882 as amended on 2026-12-21 and 2026-12-23), which the hub sends to a device that holds
@@ -3911,13 +3946,14 @@ Otherwise the runner provisions the direct form:
   The body takes the options of `claude.login` (§11.2, §11.3; ADR-1882 as amended on 2026-12-27): `mode` (`manual` without it), `email`, `account`, `extended`, `vnc`, `mailbox` (only `automatic` with `subscription_id`; kept in the record) and the follow-ups `{click}` and `{relay: true}`.
   With `mode: "automatic"` the automation of §11.3 confirms at the address in the person's place, enters the one-time code and consents until the program ends; where it cannot, the answer is `authorize {url, user_code, automation: "failed", reason?}` and the person confirms.
   A login the automation finished is stored only for the address it signed in with (`token_invalid` otherwise) and ends with `done {email}`.
-  Every automatic login, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Every login whose automation ran, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Where the automation could not run at all (`automation: "failed"`, `disabled`), the person alone confirms, and the login is stored for the account that person chose, as a manual one.
   Every runner of the release announces `login.program_options`; the hub offers `program_parallel` and `program_screen` only for a device that announced it and `login.program`.
 - **Check.**
-  `credential.check {kind: "openai_subscription"}` checks the owner's primary record with one `GET` of the usage endpoint (§10.6) and answers as for the first program's subscription (ADR-1882 as amended on 2026-12-27): 2xx `done {valid: true}`, a refusal of the login `done {valid: false}`, anything else `failed`.
+  `credential.check {kind: "openai_subscription"}` checks the owner's primary record with one `GET` of the usage endpoint (§10.6) and answers as for the Claude subscription (ADR-1882 as amended on 2026-12-27): 2xx `done {valid: true}`, a refusal of the login `done {valid: false}`, anything else `failed`.
   It reports no quota and renews and writes no login; clients send it only to a device of `program_parallel`.
   `model.login` stays only the central executor's (`central_models.handlers.model_login`).
-  The program's command runs like the first program's login command, as a process of the device in a
+  The program's command runs like Claude Code's login command, as a process of the device in a
   directory of its own; a login sandbox (§11.3) holds only the browser of the automation, for both programs.
   The program is never one of the device's own `PATH`: the installation downloads the build of the golden's pin
   (`images/versions.json` `codex`, tag `rust-v0.166.0`) for the device's system and architecture from the signed
@@ -3932,8 +3968,9 @@ Otherwise the runner provisions the direct form:
   package carries that entry in its manifest, but a Mac only ever installs its own build.
   `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`, but ok `stripped` when it is missing on a device without the login browser; its `--version` against the pin, as `login_cli`), and `hardware_only` names it (`program:codex`) while it is there,
   its link `host/bin/codex` or a build folder `host/codex-*` (the strip removes both, runner-installation.md §7 step 4).
-  The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
+  The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the Claude logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
+  Every runner that knows this login announces `login.program_options`; without `login.program` beside it a login program is missing there, and the clients name that cause as for the Claude login (`login_cli_missing`, §11.2).
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login, a person's as
   an organization's (once a central executor is eligible for the owner only central executors are candidates, ADR-1892
@@ -3944,9 +3981,9 @@ Otherwise the runner provisions the direct form:
   The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
   is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
-  token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
+  token or is the mark `relogin: "renewal_refused"` that directly replaced the renewed version, else a newer login or a logout won and the row goes
   (`quota.program_renewal`, the steps of `quota.renewal`).
-  A stored version of an owner the device no longer measures is still written, as the first program's (§10.6): the
+  A stored version of an owner the device no longer measures is still written, as a Claude one (§10.6): the
   hub takes it from the device that wrote the stored version (03-api.md §4.16, `renewal.may_renew`).
 - **An owner's records by ID (ADR-1882 as amended on 2026-12-24 for an organization and on 2026-12-27 for a person).**
   The owner's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
@@ -3956,8 +3993,8 @@ Otherwise the runner provisions the direct form:
   The elected device also logs a record in again by itself (§11.7), an organization's and a person's, the primary one too.
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
-  A login that creates an organization's record of the first program seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
-  A runner that does this for the second program announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
+  A login that creates an organization's Claude record seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
+  A runner that does this for ChatGPT records announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
   Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records on its change notice.
   The elected device renews each further one with `PUT /v1/device/subscriptions/{id}`, its pending renewal in `runner.program_renewal`, one row per record.
   It reports per record ID what each needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
@@ -3968,7 +4005,7 @@ Otherwise the runner provisions the direct form:
   A change can still be missed: another read of the primary record cleared the notice first, or the runner restarted before it repeated a failed read.
   So every device that holds the organization's key and does not renew its records reads the list every 900 s as well, and at once after a start (task `quota`, `quota.program_renewal`); the elected device reads both for the renewal.
   That regular read asks for the primary record only when the list names another ID or version of it than the device caches, or when only one of the two has it.
-  A pending renewal of a deleted record, a further one or a primary one of an organization or a person, goes as one of the first program does (§10.6, `quota/renewal.py`): only when the owner's list does not name the record.
+  A pending renewal of a deleted record, a further one or a primary one of an organization or a person, goes as a Claude one does (§10.6, `quota/renewal.py`): only when the owner's list does not name the record.
   A hub below `subscriptions.api` 9 has no such list, so towards it the pending renewal of a primary record stays, logged with the reason.
   While its feature `multi_agent` is off the hub answers that list empty, so an empty one ends a pending renewal or purges a cached record only when `GET /v1/device/state`, read after it, announces `subscriptions.api >= 9`; otherwise it counts as no list.
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
@@ -4019,7 +4056,7 @@ For `platform`: `ANTHROPIC_MODEL`,
 Per request (journal `usage` → outbox `usage` delta): tokens from the stream; cost: OpenRouter `usage.cost`
 (`cost_basis:provider`); API key: catalog list price × tokens (`list_price`); subscription: list price as
 equivalent (`subscription_equivalent`).
-This holds alike for the first and the second agent program; a model the catalog names no price for costs 0.
+This holds alike for Claude Code and Codex; a model the catalog names no price for costs 0.
 A model with `long_context_price` is priced by it as a whole for each request whose input (`input + cache_read + cache_write`) is above its `above_input_tokens`.
 Claude Code's own cost fields are never used (Spike C).
 Context:
@@ -4043,7 +4080,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
 A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
-An entry under `models` opens no access: the second program's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
+An entry under `models` opens no access: Codex's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
 
@@ -4079,17 +4116,21 @@ An entry under `models` opens no access: the second program's models are listed 
   CLAUDE_TOKEN_URL` (JSON `{grant_type: "refresh_token", refresh_token, client_id: CLAUDE_OAUTH_CLIENT_ID, scope}`,
   30 s, no redirects).
   The answer is sealed as the next record version and stored in `runner.subscription_renewal`
-  (with the sealed record it replaces) before anything else happens - the key is read before the request, and a stop of the daemon cancels neither the request nor the storing while the stop lasts (at most 7 s) and lets no request begin, since the row is the only copy of the new login (`cache.sealer`, `renewal.to_end`) -
+  (with the sealed record it replaces) before anything else happens - the key is read before the request (`cache.sealer`), since the row is the only copy of the new login -
   and **before** it is written with `PUT /v1/device/subscriptions/{id}` without a
   request; the row is written again on every tick (the token endpoint is not asked again for the record meanwhile)
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
-  current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
+  current record decides: still the replaced refresh token, or the mark `relogin` that directly replaced the renewed version → merged into it; else dropped, `renewal.follows`).
+  The row is dropped as well when the provider kept the refresh token and the record was renewed again since: it holds the row's refresh token, an access token that is not the replaced one, and a later `expires_at` (`renewal.outdated`, both programs).
+  An equal, missing or unreadable expiry proves nothing, so the row is then written.
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
-  Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the second program's renewer does the same, for primary and further records alike.
+  Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the OpenAI renewer does the same, for primary and further records alike.
   It asks the provider only within 60 s of a granted claim; without one it reports nothing of the login and tries again after 60 s (log `runner.renewal renewal_not_claimed`).
-  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner.
+  A request that ended without a new login, or was not made, gives the claim back by the `claim_id` the hub granted it with (`claims.give_back`; a failure of that only logs `claim_not_returned`); a renewal that is stored and waits for its write keeps it.
+  The write of a renewal the provider gave says `renewed: true` (`cache.send_expecting`), so the hub ends the older claims of other devices; the mark of a refused one does not say it, and a hub from before the word is asked once more without it.
+  Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner; when that answer announces the claims, it claims.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
@@ -4097,27 +4138,30 @@ An entry under `models` opens no access: the second program's models are listed 
   of writing it (§10.6b).
   Setup-token
   records are never renewed.
-  A person's own login of the first program (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
-  Only a central executor (`central.role.acting`) renews it; an ordinary runner reports it at its first `401`, and only writes a renewal it stored before.
-  A stored renewal is also written after the hub named another device for the owner, as the second program's; the provider is not asked again for it.
+  A person's own Claude login (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
+  The device the hub names renews it, as every other login of either program: only central executors once one is eligible for the owner, an ordinary runner until then (ADR-1882 as amended on 2026-12-28).
+  A stored renewal is also written after the hub named another device for the owner, as a ChatGPT one; the provider is not asked again for it.
   Towards an older hub it is not renewed.
+  When its owner chooses its use while a renewal waits or is under way, the record is no primary one any more: the row moves to the table of the records by ID and is written there, for both programs, only over the login it was made of (`quota.renewal`, step 8).
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
-  Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
+  The marks of the owner's list decide which record is the primary one, for both programs alike: a marked record takes the place of the cached one also while that is still listed, as a further one, and whether or not a renewal of it waits.
+  Without a waiting renewal the new record takes the old one's place as soon as the device reads it, after a change notice, for a renewal or with the next list of its owner, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
+  Where the device holds a primary record twice, under its owner and by its ID, the list of its owner brings both copies to the login the hub holds, whichever was behind and also at the same version (`_outdated`, `_later`).
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the owner's polling device - the one that polls the first program's subscriptions - reads the quota of the owner's logins, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+- The ChatGPT subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the owner's polling device - the one that polls the Claude subscriptions - reads the quota of the owner's logins, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
   every record of the owner is measured alike and by its ID (amendment of 2026-12-27 of ADR-1882); towards a hub with `subscriptions.api` 8 or 9, which takes no record ID with `family`, only the record of `/v1/device/credentials` is read, as before;
   an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the device the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
   A device that is no central executor reads it only towards a hub that says `subscriptions.family_elected` (`program_quota.here`): an older hub refuses the reading from any device but a central executor, so towards it such a device opens no login for it, fetches no record for it and never asks the endpoint.
-  The hub elects the newest runner of the owner's online devices, so it comes before a runner that reads the first program alone (ADR-1027 §2).
+  The hub elects the newest runner of the owner's online devices, so it comes before a runner that reads the Claude subscriptions alone (ADR-1027 §2).
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.
   The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
-  the rules of the schedule are the first program's, per record (900 s, also after a refusal of the login, `429`, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
+  the rules of the schedule are those of the Claude subscriptions, per record (900 s, also after a refusal of the login, `429`, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
   The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at, account_ref?}` without `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
   `account_ref` names the account of the read login towards a hub with `subscriptions.api >= 11`, from the login's own account ID and address and without a request (`quota.program_account`);
@@ -4125,25 +4169,106 @@ An entry under `models` opens no access: the second program's models are listed 
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
 - A record of either program the elected device cannot open is tried again with its rounds (`quota/unopened.py`).
-  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while an older version is cached (`credentials/cache.py`, `refused`).
+  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while a former login is cached (`credentials/cache.py`, `refused`), whatever the versions of the two.
   When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
-  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
+  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens, has a new version or was stored again, which the signature tells.
+  The signature of a refused record is not proven; it is only compared, so it says whether two answers of the hub are the same record.
+  While the hub's last answer for a record stands refused, the login cached under its ID neither ends those failures by opening nor counts its own.
+  A refused answer stands until the record is fetched again, under its owner or by its ID, or until the owner's list no longer names it as one that is read by its ID (`credentials/subscriptions.py`, `_drop_refused`).
+  The order in which the fetches began decides, not the order in which they ended: a refusal of an earlier fetch says nothing after a later one found another login (`credentials/cache.py`, `answered`).
+  A refused fetch counts, and is reported, with the time it began (`fetched_at`), so the hub never holds it against a login stored after it.
+  Right before the report is stored the device checks that the refusal still stands, and for a login that did not open that it is still the cached one; else nothing is sent.
   The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
-  The hub refuses an item of either program from a device it did not elect with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
+  The hub refuses a reading of either program from a device it did not elect with `403 forbidden` and keeps nothing of it; a report with `unopened` it takes from every eligible device, so all failures of a round count although the first one moves the duty (03-api.md §6.1).
+- A stop of the daemon cancels no renewal under way, of either agent program, for as long as its supervisor waits (7 s from the signal, §1.1): the request to the provider and the storing of its answer go on (`renewal.to_end`), and no request begins while the daemon stops (`claims.allowed`).
+  This holds for every round: the regular one, the one after a `429` and the one after a login.
+  The last two run in tasks of their own, which the supervisor does not know: the task `quota` ends them and waits for them before it ends itself (`after_limit.end`).
+  After these 7 s the request is cancelled, and an answer that comes later is lost.
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
+- `fetched_at` is the time the read of that record began, not the start of the round, which reads many records one after the other (`quota/reading.py`, ADR-1892 §6d); the schedules count from the round.
+  Towards a hub whose state carries `subscriptions.read_copies` every item but one with `unopened` names the record that was read: `read_copy {id, sig}`, for both programs, a person's record and an organization's.
+  So do the readings the model relay takes from the headers of an answer (`relay/loop.py`, `quota_body`): they name the record whose token was sent, and the readings of another login that took its place are counted on their own.
+- A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
+  Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
+  No item judged of the former login is sent once the next one is cached, also in only one of the two places a primary record is kept in (`credentials/subscriptions.py`, `stands`).
+  This holds as well once the next one has left that place again (`cache.superseded`).
+  One rule tells the newer of two logins of a record in every place (`cache.later`): the higher version, unless the lower one was signed later; at the same version the one signed later.
+  A login is no longer the present one (`cache.superseded`) when a generation began after it was signed, or when a login of its version or a higher one, in either place or gone from one, is the later one.
+  A lower version alone does not say so, because the clocks of two authors may differ.
+  The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
+  A device that missed the removal holds the former login at a higher version.
+  It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
+  The time that login was signed is the start of the record's present generation (`cache.former`, `runner.subscription_generation`): any version signed before it is refused as a rollback, also a higher one, for example version 4 of the former login after a reset from version 5 to 1.
+  A login signed later at the very version the device holds, or held last, begins a generation as well: every write signs a higher version, so it was stored again, for example from version 1 to 1.
+  When the device saw the later one of two logins of the same version first, the earlier one is refused as a rollback in both places, although no start is known (`cache.former`).
+  That refusal begins no generation, so the next write of the record has a higher version and passes: a valid login whose author's clock is behind is never refused for good.
+  A generation that began holds without a copy too: while both places are empty, a login signed before its start is refused.
+  A login the hub serves once the device held none of the record any more is the present one, also when its author's clock is behind the one that signed the login before it, or names the same millisecond: its readings, failures and needs are sent.
+  It begins a generation only when it was signed after the login that left and has the same version or a lower one (`Known.left`).
+  Limit: else it begins none, so the device takes a former version with a higher number when the hub serves that one again.
+  While one of the two places still holds the former login, the device cannot tell such a login from a rollback, and it counts only from its next version on.
+  A refusal and the time it was served are stored in one transaction under the record's lock, before the refusal is raised, so the retention never ends the start in between (`cache.note_served`).
+  A refused login moves no start: what was written while it was judged is undone in that transaction (`cache.taken`).
+  The start is kept by the record ID for both caches, through a restart, a purge and this device's own writes, and only the next reset moves it on.
+  It ends when the record is really gone: neither cache has held it, and the hub has served no former version of it, for 90 days (`cache.prune_generations`, task `retention`).
+  A record that was never stored again has none, so different clocks refuse nothing there.
+  This device signs no version of a record earlier than a login of it that it knows or the start of its generation (`cache.sealer`, `Known.signed_at`), so none it replaced looks like one stored again.
+  Version 1 of a record whose login it knows stores a deleted record again: it signs at least one millisecond after the latest login it knows, because an equal time begins no generation at any reader.
+  A version it writes over a former one the hub serves takes the place of a login with the same or a higher number, so it is signed at least one millisecond after that one as well (`Known.binding`).
+  Every version between the two that the hub serves again is then told as a former one, for example one from before a release was withdrawn.
+  Once the login written over was itself signed after a login that left both places, that one binds no later write (`Known.replaced`).
+  No version this device signs releases more than the newest login it knows at that version or above, in either place or gone from one (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
+  Without a copy of that login only the permission for the owner's own sessions stays.
+  Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.
+  Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it at a version above the write.
+  Only logins the device knew right before the write give way (`cache.before_write`): one that arrived while the write ran may be another device's later one and stays, whatever its clock says; the owner is read again.
+  The last login that gave way stays in mind (`cache.note_gone`).
+  Where the hub was back by exactly one version, the newer login has the version of the write and was signed before it, so it stays refused until its next version.
+  Other devices that hold the newer login take the write when it was signed later than that one, else once its version is higher.
+  A login a person asks for over a former version of a primary record keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
+  A version is a former one when this device refused it as a rollback, or took it although the other place or a login gone from one knows a newer login (`cache.replaceable`, `cache.superseded`).
+  Below the version of the login the device holds it keeps no release at all, only the permission for the owner's own sessions that both name (`cache.own_use`).
+  The login it holds is the newer one of the copy under the owner and the copy by the ID, never one this device knows a newer login of, also when that one has left its cache (`_present`).
+  A use that is null or out of form on either side allows nothing, and one that is missing on one side allows what the rule above says (`cache.allowed`): the own sessions of a primary record that serves its owner without one, else nothing.
+  The write names the signature of the refused version, so the hub refuses it when another login was stored since, and the next attempt reads that login and keeps its words.
+  That holds also when the request names the ID of the primary record (`credentials/subscriptions.py`, `store_login`).
+  A login over a refused version of a further record fails instead, and so does every login no person asked for.
+  Over a former version of a further record that was not refused, because only the owner's copy knows the newer login, a login a person asks for keeps words by the same rule (`credentials/subscriptions.py`, `_kept`).
+  Whether a record serves anybody but its owner is judged on no login this device knows a newer one of (`subscriptions.present`, `model.operator._shared_entry`): the copy is read anew, and a former one releases nothing.
+  No session of an organization opens such a login either (`credentials/program_records.py`, `_open`).
+  The owner's own sessions stay on the copy under the owner, so a valid login whose author's clock is behind never stops them.
+  When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
+  A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
+  The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
+  Only a read that may succeed later is repeated, with the next reconcile.
+  A list without a notice reads changed versions, and at the same version only a record whose last answer was refused or whose copy under the owner has another signature than the one by ID (`subscriptions._outdated`).
+  The address round and the pollers take the same one of two copies of a record (`subscriptions.one_copy_each`).
+  Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
+  The mark `relogin` at the next version proves nothing for such a renewal once the device knows of the reset; the same refresh token still does, since the waiting row is the only copy of the token that replaced it (`quota/renewal.py`, `follows`).
+  A waiting renewal is never written over a login from before the reset that the hub serves once more (`renewal.ended`): it waits until the hub serves the present one.
+  When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
+  When an author's clock was ahead as it signed a former version, a hub that serves this version, set back or on purpose, can put it in the place of a newer login of the record; nothing else on the device tells the two apart.
+  A hub can also show a device that holds nothing of the record a former version first, hide a reset from it, or answer `404` and then a former version of a record this device never saw reset.
+  Once 90 days have passed without the record and without a former version of it, the device knows of no reset any more and holds nothing: a hub can show it a former version then, too.
+  Before, it never makes a device take a version signed before a reset the device knows, and it never makes it take a record no permitted author signed.
+  The copy by ID of a primary record gives way to the owner's copy at a lower version by the same comparison only.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
-  The address is the one the record names, for the second program the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
-  a record of the first program without either is asked for at the provider's profile endpoint, once per version: another login is asked about anew.
+  The address is the one the record names, for ChatGPT the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
+  a Claude record without either is asked for at the provider's profile endpoint, once per login: another one is asked about anew.
   An address the record names is stored whatever became of its login.
   When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
   The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
-  A record version is measured only after the round that judged it, so a new version of a record nobody names sends no reading without its need.
-  While the hub or the provider gives no answer about such a version it stays unread and is asked about with the next round; every other record is read.
+  A login of either program is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need (`need.waits`).
+  That costs a new login no time: the round that runs at once after it (`quota/after_login.py`) judges it first and then measures it.
+  Where the device holds a primary record twice, at whatever versions, the round judges the login the readings use.
+  That is the copy by ID when it is newer and no longer marked as the primary one, because its owner chose its use meanwhile.
+  One that is stored again under the same ID and version between that round and the readings waits for the next round, and nothing said of the login before it is reported of it.
+  While the hub or the provider gives no answer about such a login it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.
   An epoch the device does not hold is left for the next round; the address, the token and the keys are never logged.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
@@ -4166,7 +4291,7 @@ pool VMs are deleted), so no session is placed on it; the work VMs of scope `log
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
-`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+`central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
@@ -4179,25 +4304,29 @@ or before the certificate's `seq` (04-crypto.md §4.15a).
 The executor's keys come from that log.
 
 **A runner device hands its pending renewals over** (`central.renewals.hand`): while `functions` names `measurement`
-and no valid certificate names this installation, the `quota` task does not write a row of
-`runner.subscription_renewal` itself.
+and no valid certificate names this installation, the `quota` task does not write the pending renewal of a further subscription itself, a row of
+`runner.subscription_renewal` (Claude) or `runner.program_renewal` (ChatGPT).
+Both kinds go the same way; a renewal of a primary record is not handed over.
 On every tick (30 s) it seals each row for every central executor it confirmed
 (at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`.
 The hub's
 answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
 stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
-… reason=handed_over_<outcome>`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
+… reason=handed_over_<outcome>`, for a ChatGPT login `program_pending_dropped`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
 newest copy of every executor is `refused`; while one copy is refused and another - of another executor or of the same
 executor's newer certification - is still open it is `confirmed: false` and the row stays.
 No confirmed executor, a refusal or a transport error: the row stays, the log says
 so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again.
 The device never writes a
 renewal the hub did not hand back to it.
+To a hub whose `central.api` is 4 or more it names the generation of the row, the digest of the signature of the record the renewal replaces (04-crypto.md §4.15c).
+An older hub cannot tell a login from the one stored before it under the same ID, so its `confirmed: true` deletes nothing: the row stays and the log says so once (`runner.central handover_unproven … reason=hub_api`).
+A renewal of a ChatGPT login goes only to an executor that announced `central.program_renewal`: the hub stores no copy for an older one, which would keep the row as a Claude one, and answers `handed: false` while no other executor takes it.
 
 **A central executor takes them** (`central.renewals.take`, only while a valid certificate names the installation):
 for each entry of `central.renewals` it checks the sender's signature with the sender's key from its own verified
-platform log, opens the seal with its device key and checks that the two records name the record, the owner and the
-versions `base_version` and `base_version + 1`; then the row is kept as its own pending renewal and written by
+platform log, opens the seal with its device key and checks that the two records name the record, the owner, the
+versions `base_version` and `base_version + 1` and one subscription kind this release knows; then the row is kept as its own pending renewal, in the table of that kind, and written by
 §10.6 (which also settles a record that changed meanwhile).
 When the row is gone it confirms with how it ended -
 `written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`).
@@ -4208,7 +4337,10 @@ refused only once its verified copy reached the hub's head (`central.platform_he
 know yet waits for the log (`reason=sender_unknown`); a record it is itself writing a renewal for, or of which it took
 another entry not yet confirmed, is taken after that one ended.
 A refusal closes only this executor's copy at the hub.
-Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+An entry with a generation is taken only when its second signature verifies and the opened base record yields that generation; one without comes from an older runner and is taken as before.
+A kind that is no text of a known subscription kind is refused, and an entry that fails in any other way is logged by the name of its error, stays at the hub and never stops the entries after it (`take_failed`).
+A hand-over it confirmed that a later state still lists is confirmed again with the same outcome and never taken again: the hub skips a confirmation that does not name the generation, as a hub release of before sends it to the store.
+Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `take_failed`, `confirm_failed`.
 
 **A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step
 `central_minted`, order 72): while `functions` names `revocation` and no valid certificate names this installation,
@@ -4255,7 +4387,12 @@ from the usage endpoint's answer (`quota/need.py`):
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
   Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
   `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record holds no login and nothing a login left.
-  The device says only that, in the round it opened the record; **the hub decides** when no login can fill it any more, and removes it.
+  The device says only that, in the round it opened the record and then every 900 s (`quota/need.py` `REPEAT_S`); **the hub decides** when no login can fill it any more, and removes it.
+  The hub needs a report more than 120 s later than the last write of the record, which the first one seldom is.
+  Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
+  The report carries the time before that read.
+  A login found that way is read like a new version, as soon as the address round has judged it (§10.6), and no `no_login` is reported for it.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s; the round of the owner's own record comes earlier for it.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.
@@ -4263,13 +4400,14 @@ from the usage endpoint's answer (`quota/need.py`):
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record
-  of the first program, `address_unknown` and `login_incomplete`: its owner logs it in).
-  A record of the second program is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
+  `login_incomplete`: its owner logs it in).
+  Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
+  Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
-record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
-record whose own login just ended is measured again at once.
+record without token that must log in again is reported `unavailable` with its need whenever the need changes
+(`login_incomplete` also every 900 s while it lasts), and a record whose own login just ended is measured again at once.
 Every reading the usage endpoint refuses with `401` carries the need, judged from the very body whose token was sent, so the need and its `since` last from the first refusal until a reading ends them.
 A further subscription whose record version changed (a
 login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
@@ -4280,32 +4418,31 @@ When that early reading of a new version fails for a passing reason (a transport
 error or timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried
 again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`403` or a `429` settles it; after the
 last try the record waits for its round.
-A failed reading reports nothing, so it never reports the withdrawn need
+A failed reading reports only its cause (`failure`, §10.6) and never a need, so it never reports the withdrawn need
 again.
-The needs `address_unknown` and `login_incomplete` go only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a record of the first program until an address is stored, for a record without a token as `unavailable`.
-For a record of the second program the renewing device reports them by the record's ID, when it changes and for each new version (`quota/program_renewal.py`), as its readings with `family` carry no need.
+The needs `address_unknown` and `login_incomplete` go only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a Claude record until an address is stored, for a record without a token as `unavailable`.
+For a ChatGPT record the renewing device reports them by the record's ID, when it changes, for each new version and `login_incomplete` every 900 s (`quota/program_renewal.py`), as its readings with `family` carry no need.
 The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`).
 The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
-The records of the second agent program are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
+The ChatGPT records are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
 The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
 Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
-Every record of the first program is handled the same way, a person's own one and the further ones.
-Only a central executor renews a person's own login of the first program; an ordinary runner reports it at its first `401`.
-Every other login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
+Every Claude record is handled the same way, a person's own one and the further ones.
+Every login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
 Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused.
-It is read on in every round of 900 s, and a further `401` renews it again only once the endpoint took its token, or 24 h after the refusal settled (`renewal.REFUSED_AGAIN_S`), so repeated refusals never use up one refresh token after the other.
+It is read on in every round of 900 s, and a further `401` renews it again only once the endpoint took its token (windows, or a `403` of a version no `401` refused), or 24 h after the refusal settled (`renewal.REFUSED_AGAIN_S`), so repeated refusals never use up one refresh token after the other.
 A login whose access token ends earlier is still renewed 1800 s before that end.
 All of this belongs to one version of the record and stays through a restart (`runner.login_refusal`, `quota/refusals.py`): another login that takes its place gets its own renewal, also within the wait after a refused one, and a renewal the hub takes late stays the one renewal of its `401`, also when the login it replaces is read once more meanwhile.
 A renewal that was given up, or that a central executor ended other than `written`, leaves no such mark.
 The mark of a renewal holds for 24 h, as the one of a refusal: a login first read again later, because another device measured it meanwhile, gets a renewal of its own after a `401`.
 A `401` renews only the version it was for: a login that replaced it, and that the device meets only when it fetches the record for the renewal, is read first.
 An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick.
-The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with; only the wait after a `429` holds on for the owner's login of the first program.
+The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with, also under the same record ID and version and by a login without a refresh token (`renewal.Outcome.REPLACED`); only the wait after a `429` holds on for the owner's Claude login.
 An item names no version, and towards some hubs no record ID, so the hub counts it for the login it holds: the record and its version are compared once more when a reading or a need is stored for sending, for every login of both programs.
 Once the device has cached a new login under the same record ID, it therefore stores no need of the one before it any more; the marks of a reading go to the record and version that were read.
 The comparison knows only what the device has cached: until it has cached the new login, a need for the old login can still reach the hub, and so can one that was stored before and still waits in the outbox of an offline device.
@@ -4317,14 +4454,14 @@ A failed own login is kept when it ends, not only with the next round; a write t
 Its next try counts from the end of the failed one and is set once, so neither the next round nor a restart moves it.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
-A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports no need, and what was reported before stays (`renewal.Outcome`); the hub is told only that the reading failed (`failure: "provider_error"`, §10.6).
+A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached) reports no need, and what was reported before stays (`renewal.Outcome`); the hub is told only that the reading failed (`failure: "provider_error"`, §10.6).
 The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
 Those early tries come once until a reading settles, so a longer outage starts no second sequence.
 A `403` alone starts no login of the platform itself (§11.7), also where a mailbox exists.
 The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
 A record that does not open in a read (its key is missing) withdraws nothing.
 Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
-Towards a hub with `subscriptions.api` 8 or 9 that is the primary record of the second program alone.
+Towards a hub with `subscriptions.api` 8 or 9 that is the primary ChatGPT record alone.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
@@ -4363,8 +4500,9 @@ what the runner does: it carries the order out and reports facts.
   and names it
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
-  before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
-  runs on, as a preference.
+  before that (`prompts.resume.desired_of`) take it; an answer that names no model starts the child on its program's
+  default, also when its request named one (rule E-76, ADR-1027 amendment of 2026-12-29).
+  Once the device state lists the subagent, its resume runs the model of its entry, also when its request named another one: whether a model still runs is the hub's decision (`prompts.resume.child_model`, rule E-76).
   The hub may name the model of such a subagent as the one of its task owner's setting for
   subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
   task's, which the runner starts the child on in the same way.
@@ -4680,13 +4818,13 @@ Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `
 side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
 
-`github.release_review` (`agent_runner.github.release_review`, ADR-1821 section 7) gives the GitHub approval of a release of DFXswiss/agent for the person who approved it.
+`github.release_review` (`agent_runner.github.release_review`, ADR-1821 section 7) gives the GitHub approval of a release of DFXswiss/agent with the platform's GitHub App, in the name of the person who approved it with their passkey.
 Only a central executor carries it out (E-62): a device no valid central certificate names (`central.role.current`) answers `failed` `forbidden` without an outcome, before it reads anything.
 The central executor refuses a request that an agent or a session signed, parses the release text strictly (`github.release_text`), verifies the passkey SSHSIG over exactly this text for the RP ID and origin of its own `hub_url` (`crypto.deploysig.sshsig`, a checked copy of the hub's module) and checks the expiry.
-It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
-It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the account of the record.
+It opens the App record `dfx-agent` of an organization the person is an active member of, by the verified log (`credentials.acting.opened_for_release`); no personal record is used, neither the person's nor the operator's.
+It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the App's bot account.
 Every answer before a write must name the SHA-256 of the text in the body as `release`; another, a missing or a malformed value ends the request `review_invalid` without a write, so the pull request and the commit written are those of the release whose passkey approval the hub verified.
-Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record included.
+Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub about the pull request; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record and the App's token included.
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
 Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
@@ -4694,14 +4832,24 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
 `github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
 Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
 It refuses a request an agent or a session signed (`act_invalid`) and a body that is not exactly the form of its act.
+An act an agent asked for reaches it signed by the person like every other one, because the person's browser signs it with the confirmation.
+A `rerun` with `failed_only` runs only the failed jobs again.
 The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
-It then asks the hub once whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+It then asks the hub whether it may write and names the account and the signature of the record it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+When GitHub named no account for exactly this record yet (`account_unconfirmed`), it asks GitHub once with this token (`GET /user`), hands the answer to the hub as `credential.check` below does, and asks for the permission again.
+While the hub reads a pull request outside the kept repositories anew (`read_awaited`), it asks again every 2 seconds for up to 30 seconds, and then ends the act `act_stale` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
 GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
 Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
 A lost answer is never followed by a second write.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
+
+`credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.
+Only a central executor carries it out; any other device answers `failed` `forbidden`.
+It opens the person's `github` record, never a GitHub App's record or the operator's account, sends one `GET /user` with that token and hands the number GitHub names and the signature of that record to the hub (`POST /v1/device/requests/{id}/github-account`).
+The number the record itself names plays no part.
+It answers `done {valid: true}`, `done {valid: false}` when GitHub refuses the token, and else `failed`; no token, number or login is logged or answered.
 
 ### 11.2 `claude.login` – setup-token relay (default)
 
@@ -4739,8 +4887,8 @@ fill; a new ID creates it), `name`, `note` and, for `automatic`, `email` (the ad
 mailbox's).
 With `subscription_id` step 5 reads the current record (`GET /v1/device/subscriptions/{id}`), keeps its
 `name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
-/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the primary record is never written this way
-(`upstream_error`).
+/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the ID of the owner's primary record logs that one
+in too, stored with `PUT /v1/device/credentials/{owner}/{kind}` (ADR-1882 as amended on 2026-12-29).
 A malformed field ends `upstream_error` before the program starts.
 The runner announces the
 feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
@@ -4750,6 +4898,7 @@ it (`sync.ws.login_ready`, the program and lookup of the doctor check `login_cli
 also takes no `mailbox.check {subscription_id}`, which clients send by `subscription_parallel`), and the
 agent tool answers `no_device` with `login_cli_missing` when no other device can take the login (2026-12-07: a device
 without Claude Code took every login and failed each with `login_cli_failed`).
+The login of Codex has the same cause: a device that announces `login.program_options` without `login.program` lacks its login program (§10.2b), and one that announces neither needs a newer release.
 
 **Screen, not raw text (ADR-051, KOR-21).**
 `claude setup-token` draws a terminal UI: it places words with cursor
@@ -4795,7 +4944,7 @@ KOR-73, ADR-100.
 It serves `program.login` as well (§10.2b, ADR-1882 as amended on 2026-12-27); "Second program" below names what its pages need besides.
 Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 
-- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the further subscription's record, else the owner's single
+- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the subscription's record (the primary one's too, also for a login without `subscription_id`), else the owner's single
   `mailbox` credential (`credential_missing` without any).
   Address: the request's `email`, else the record's,
   else the mailbox's own.
@@ -4822,7 +4971,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
-  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a `program.login` without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28).
+  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28 and 2026-12-29).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
@@ -4909,7 +5058,7 @@ that is not there).
 Every session of a task can be attached, a subagent's as well as the main session (KONZEPT E-56,
 change of 2026-12-04).
 The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
-`working`, `idle`) in a VM whose golden has the guest change `ADR-544`, for a session of the second agent program also `SECOND-PROGRAM-TERMINAL` (its own terminal client in the pane, ADR-544 "Both agent programs"; `terminal.requests._has_pane`), else `failed no_terminal`; a suspended session is woken first without a
+`working`, `idle`) in a VM whose golden has the guest change `ADR-544`, for a session of Codex also `SECOND-PROGRAM-TERMINAL` (its own terminal client in the pane, ADR-544 "Both agent programs"; `terminal.requests._has_pane`), else `failed no_terminal`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
 `prompts.resume.Resumer.wake` (a wake to be tried again puts the session back to `suspended`, but only when the runner
@@ -5039,9 +5188,13 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`).
+The primary record it read when it decided this is the only one it replaces: when another connection stored another record there meanwhile, the first write is refused already (`upstream_error`) and that record stays (`credentials.cache.ReadFirst`).
+Without `identity_id` the device reads the account again before every write as well: another account stored meanwhile under the same record ID is refused in the same way and stays, while a changed release of the same account is kept (`connect_store._Chosen`).
 `release_wg` (ADR-636: a connection made in the waiting card of a
 task or with `agent-platform github connect --release-wg`) adds that workgroup to the stored record's release `use.wgs`, next to the release a
 reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups).
+A reconnect over a version this device refuses, for example one older than the version it holds, carries over neither the release nor the signing key: the owner may have withdrawn that release since (`cache.replaceable`, the same read as a login of a subscription).
+From then on the device uses the new connection, also when it held a version far above the refused one (`cache._written`).
 With `org_id` (only accepted by the hub from an admin of that
 organization; the device checks the admin role in the verified log again) only the operator's organization is
 served (`OPERATOR_GITHUB_ORG`, below): for any other organization the device ends the request
@@ -5248,7 +5401,7 @@ device state no longer lists them, and the reconcile step `monitor` no longer ha
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
 `LOGIN_ARGV`, with `--email <address>` appended when an address is known (the automatic login's, else the one the
-record holds); the primary record keeps the setup-token relay of §11.2.
+record holds), the primary record's ID included; only a login without `subscription_id` keeps the setup-token relay of §11.2.
 Same temporary directory, allow-list
 environment, `BROWSER` capture helper (so the device never opens a browser), PTY and cleanup as §11.2, and:
 
@@ -5281,9 +5434,9 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `use` (no `relogin`).
   The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
-### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+### 11.7 The platform's own login of a subscription (SUB-NEED, 2026-12-01)
 
-The device that measures the owner logs a further subscription in again by itself - without a request and without a
+The device that measures the owner logs a subscription in again by itself - without a request and without a
 person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`).
 It runs the full login of §11.6 with
@@ -5298,7 +5451,9 @@ Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mai
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
 The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
 The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
-A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
+A ChatGPT record is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
+The primary record of either provider is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for a Claude record only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
+`quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
@@ -5313,7 +5468,7 @@ The writers of a login (`credentials/subscriptions.py` `store_login`, `credentia
   A new record exists only once its login completed: the request brings what it is to hold (`name`, `note`, `mailbox`), and the device stores it with the login in one write.
   A login that fails leaves nothing behind; a record a client from before wrote first and no login filled is reported `login_incomplete` (§10.6a).
 - **Which address.**
-  For the second program the one its access token names, else the login's own `email`; for the first program the login's own `email`, else the provider's profile asked with the new token.
+  For ChatGPT the one its access token names, else the login's own `email`; for Claude the login's own `email`, else the provider's profile asked with the new token.
   It is stored as the record's `email`, never as null.
 - **With the record.**
   The same request carries `address`, sealed for the owner under the `CK` epoch of the record, and `addresses`, sealed per organization under the newest `OK` this device holds.
@@ -5569,6 +5724,7 @@ Pipeline for every `request_operation`:
    (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set
    `executing`, under the drain's shared advisory lock, and a held operation stays `accepted` (`drain_held` in the log,
    once) until the drain ends.
+   A `test.run` is never held by a drain (`drain.UNHELD`): a restart does not end it.
    An operation found `executing` after a restart ends `timeout`, but one of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) is taken up again on the attempt it was in ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
    `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
@@ -5748,6 +5904,7 @@ Pipeline for every `request_operation`:
     What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
+    registration: these facts as `rerun_target` (towards a hub with `limits.api` 20), on which the hub decides (H4d, rule E-76, ADR-3800): `rights_denied` with its reason, whose sentence the pipeline names; towards an older hub a run that is not the task's own is `rights_denied` on the device ·
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·
@@ -5977,7 +6134,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
   (`runner.session.model_access`) is one of the owner's own accesses (`api_key`, `subscription`;
   `loki.access.PERMITTED_ACCESS`) of a program of a permitted provider family (`provision.LOG_PROVIDERS`: the first and
-  the second program's, ADR-775 §3 as amended on 2026-12-23); the platform access or an unknown one is `rights_denied`
+  Codex's, ADR-775 §3 as amended on 2026-12-23); the platform access or an unknown one is `rights_denied`
   ("Production logs may only be read by sessions that run on an own model access of the first or the second agent
   program ..."); and only while every session of the task that has not
   ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
@@ -6430,8 +6587,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   starts the child on the model the answer names (`child_model`) as a required model: its own check refuses an
   ordered access whose catalog does not serve it (`access_refused` `model_not_served`) and never replaces the model.
   The answer's model wins over the request's: the hub may decide another one in its place (the base's model of
-  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one; only
-  an answer that names no model (an older hub, a forgotten answer) leaves the requested model to count.
+  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one.
+  An answer whose `child_model` names no model (`model_id` null) counts as well: the child starts on its program's default, in place of a requested model its provider retired (rule E-76, ADR-1027 amendment of 2026-12-29), and the start keeps that, so no later start goes back to the requested one.
+  Only an answer without `child_model` (an older hub) leaves the requested model to count; when the answer of a hub that decides the model is forgotten, the model of the child's own entry counts before it.
   A child that names no model runs the model
   of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
   a required model (ADR-641 §2), else the model of the binding it takes over from its
@@ -6449,8 +6607,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   A resumed child that requested a model keeps the model its start took as a required model (HOT-31): the start
   keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
   set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
-  here for a parent on another device takes the required model its entry lists, the hub's decision, over its
-  request's (`remote.decided_model`).
+  here takes the model its entry lists, the hub's decision, over its request's (`remote.decided_model`), also one that
+  is not required or none, the program's default, in place of a model its provider retired meanwhile.
   One without a requested model takes the model of its entry (the task's as a required model, or the model of its
   binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
@@ -6562,12 +6720,14 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none).
   The child's device starts a child listed with `parent_elsewhere` from its listed
-  request: for a request that named a `model_id`, the model the hub decided for it, required - towards a hub that
-  decides the model access (`subscriptions.api` 6) the required model its entry lists (`session.requested_model`:
-  the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23), else the request's own
-  (`subagents.remote.decided_model`); a listed `binding`, also one to that model, is dropped, as a
-  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to that
-  model's family with its first order, ADR-818 §11 -, else the task's model
+  request: for a request that named a `model_id`, the model the hub decided for it (`subagents.remote.decided_model`) -
+  towards a hub that decides the model access (`subscriptions.api` 6) what its entry lists: a required model
+  (`session.requested_model`: the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23),
+  for which a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none, `prompts.resume.requested`, and the hub binds the child to that
+  model's family with its first order, ADR-818 §11; or a model that is not required, or none (the program's default),
+  in place of one its provider retired while the child waited for a device; only towards an older hub the request's
+  own, required -, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
   its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
   reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - the hub binds a local child
@@ -6699,7 +6859,7 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
   - What it does: From one commit and the lock (`lock.json`, `requirements.lock`, every input pinned by SHA-256): relocatable CPython 3.12 with the runner's dependencies (`pip --require-hashes`) and `agent_runner`/`agent_cli`, Lima (without its agents for macOS guests), PostgreSQL, the golden's sources, the launchers;
     modes and times normalised, byte code with unchecked hashes, each file compiled by a fresh interpreter that reads no byte code (so it does not depend on what a compiling process compiled before);
     optional code signing (hardened runtime, entitlements) **before** the manifest, refused with `build_failed` `sign_missing` (each `sign_missing path=…` on standard error) when a Mach-O file lies inside an archive;
-    `release.json` + signature (with the `fetch` entries the installation downloads itself: `claude-code` and the second agent program's builds `codex-<system>-<arch>` of the lock's `codex`,
+    `release.json` + signature (with the `fetch` entries the installation downloads itself: `claude-code` and Codex's builds `codex-<system>-<arch>` of the lock's `codex`,
     whose version must be the golden's pin, else `build_failed` `codex_pin`); `pkgbuild`; `latest.json` + signature with an expiry (≤ 120 days).
     Two unsigned builds of one commit give the same `release.json` (a signed build is compared on its unsigned stage).
 - Part: Release
@@ -6715,7 +6875,7 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
 - Part: Root helper
   - Module: `install/root.py`
   - What it does: `postinstall` (check the payload against its manifest, `current`, keep one previous version,
-    Claude Code and the second agent program's pinned build of the Mac's architecture for the host (`install/hosttools.py`, §10.2b), maintenance daemon, runner home created by the owner, enrollment from the spool with the code on `enroll --code-file -`'s standard input, runner daemon, `state.json`), `uninstall` (runner's `uninstall` as the owner,
+    Claude Code and Codex's pinned build of the Mac's architecture for the host (`install/hosttools.py`, §10.2b), maintenance daemon, runner home created by the owner, enrollment from the spool with the code on `enroll --code-file -`'s standard input, runner daemon, `state.json`), `uninstall` (runner's `uninstall` as the owner,
     its home and the parents the installation created, plists, receipt, payload; prints `leftovers`), `leftovers`, `maintain`.
 - Part: Daemons
   - Module: `install/daemons.py`
@@ -6866,8 +7026,8 @@ of any other session is answered `refused` and logged (`relay_refused`).
     After every import the guest types no prompt until the relaunched agent asked `/mcp-orchestrator` for `tools/list`, at most the time the guest gives the tools (`tools_unavailable` is then reported as `guest.error`).
     This wait has an end from the import on, and only the worker of the reload moves it while a turn runs, so a worker that fails keeps no prompt.
     A worker that cannot start answers the import `unavailable` and takes the claim back, so the hub orders the restore again; a reload that fails is tried again.
-    The worker of the second program holds a prompt the same way before its turn; the session stays `idle` meanwhile, so the reload, an interrupt and a stop act as in every idle session.
-    The reload runs the second program again on its thread; a thread that has had no turn has no rollout, which the program refuses to resume, so the reload then starts a new thread, whose ID replaces the old one.
+    The worker of Codex holds a prompt the same way before its turn; the session stays `idle` meanwhile, so the reload, an interrupt and a stop act as in every idle session.
+    The reload runs Codex again on its thread; a thread that has had no turn has no rollout, which the program refuses to resume, so the reload then starts a new thread, whose ID replaces the old one.
     It does so only when the search for the rollout says for certain that there is none; after any read error the thread is resumed as before.
     Every prompt handed over before or during the reload goes to the new run in its order, the first with the reload's sentence.
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/telegram`

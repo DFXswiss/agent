@@ -7,7 +7,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
-import { type Program, PROGRAMS } from '../../src/core/credentials/subscriptions';
+import { MAX_BATCH, type Program, PROGRAMS } from '../../src/core/credentials/subscriptions';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { providerName } from '../../src/core/subscriptions/subscriptions';
@@ -463,12 +463,26 @@ describe("the note on a release for an admin's private organization (ADR-1907)",
 });
 
 describe('adding several subscriptions', () => {
-  it('takes more than ten rows: a batch is a form, no preview of a list', async () => {
+  it('takes more than ten rows, and at the most of a batch says so and adds none', async () => {
     await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     const add = screen.getByTestId('subbatch.add-row');
-    for (let rows = 2; rows < 12; rows += 1) fireEvent.click(add);
-    expect(screen.getByTestId('subbatch.entry.11')).toBeVisible();
+    const entries = () => screen.getAllByTestId(/^subbatch\.entry\.[0-9]+$/);
+    const several = (rows: number) =>
+      act(() => {
+        for (let more = rows - entries().length; more > 0; more -= 1) add.click();
+      });
+    several(12);
+    expect(entries()).toHaveLength(12);
+    expect(add).toBeEnabled();
+    expect(screen.queryByTestId('subbatch.most')).toBeNull();
+    several(MAX_BATCH);
+    expect(entries()).toHaveLength(MAX_BATCH);
+    expect(add).toBeDisabled();
+    expect(screen.getByTestId('subbatch.most')).toHaveTextContent(String(MAX_BATCH));
+    expect(add).toHaveAccessibleDescription(screen.getByTestId('subbatch.most').textContent!);
+    // one row less, and there is room again
+    fireEvent.click(screen.getByTestId(`subbatch.entry.${MAX_BATCH - 1}.remove`));
     expect(add).toBeEnabled();
     expect(screen.queryByTestId('subbatch.most')).toBeNull();
   }, 120_000);

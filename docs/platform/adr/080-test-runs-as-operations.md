@@ -59,6 +59,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
 - The operation succeeds whenever the command started (also when tests are red); it fails only when nothing ran
   (`workvm_unavailable`, `credit_exhausted`, `limit_exceeded`, `timeout` of the capacity queue, `upstream_error` when
   the workspace cannot be read or the VM does not start – retryable).
+  A workspace above the export limit (512 MiB, 100000 entries) is `limit_exceeded` and not tried again, because the same files stay too large (2026-12-28).
   A failed transfer or a VM that stops answering
   after the VM started ends the run `error` (`transfer_failed`, `start_failed`, `vm_lost`).
 - Dedupe (§11): the hub does not dedupe (`dedupe: false`, like `workvm.request`), because only the runner knows the

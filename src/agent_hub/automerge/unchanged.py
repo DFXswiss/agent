@@ -20,6 +20,9 @@ example - and the next due time builds again:
 
 - a list of the pull request, or the checks of its head or merge commit, that the mirror answered (`mirrored`): the same
   while the digests of the mirror's rows are (`Seen.digest`, `Seen.merged`);
+- the list of the head's statuses with their creators and descriptions that the aggregate of the light checks reads at
+  GitHub (`hubfacts._aggregate`, `hubfacts._stamped`): the same while the mirror proves every status of the head with
+  its creator and its digest of them is (`Seen.digest`), since GitHub never changes a status but adds a new one;
 - the pull request itself: the same while the mirror's row, the base's tip and the reader's word of a conflict are;
 - a read whose SHAs fix its answer, and the files of the comparison of two SHAs;
 - a file or directory of a branch: the same while the branch's proven tip is (`standing.tips`), which had settled when

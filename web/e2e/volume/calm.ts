@@ -10,15 +10,14 @@
 //   than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list markup); the
 //   same for a list in an open dialog, on every page;
 // - no "more" control, on every page and in every open dialog: no button brings further entries of a list ("Load
-//   more", "50 more entries – show"; `more-controls.ts`). The texts and the lists in dialogs still open
-//   (`tests/scripts/ten-entries/`) are let through until their areas are converted;
+//   more", "50 more entries – show"; `more-controls.ts`);
 // - nothing below a list that brings further rows by itself, on every page and in every open dialog: the rows would
 //   push it away while the reader scrolls or tabs to it. Such a list is the last thing of its page, its dialog or its
-//   own scroll box; elsewhere it has at most ten entries, or still the form `byHand` (an open place). What stands
+//   own scroll box; elsewhere it has at most ten entries. What stands
 //   beside the list or is fixed to the window is not below it;
 // - no more than ten entries asked for: a landing page asks no endpoint of the hub for more than it may show
 //   (`limit=` of every request it made under its path, `instrumentation` of `budget.ts`), whatever module or variable
-//   the number comes from. What is still open stands in the same files (kind `asked`). The signed log of a
+//   the number comes from. The signed log of a
 //   scope is no list: the client reads it whole to verify it (`WHOLE`);
 // - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
@@ -51,16 +50,7 @@ import {
   calmFailures,
   calmFile,
 } from './calm-allow.ts';
-import {
-  AREAS,
-  openAsked,
-  openDialogLists,
-  openPlaces,
-  type OpenPlace,
-  openTexts,
-  plain,
-  saysMore,
-} from './more-controls.ts';
+import { saysMore } from './more-controls.ts';
 
 /** The viewport of each size and its largest document height (C2). */
 export const CALM: Readonly<
@@ -397,33 +387,21 @@ function uuidProblems(texts: readonly IdText[]): string[] {
   return [...found.slice(0, SAMPLES), ...(more > 0 ? [`… ${more} more`] : [])].map((item) => `C9 UUID ${item}`);
 }
 
-/** The texts of the "more" controls and the lists in dialogs that may still be shown (see the head of this file). */
-const OPEN_TEXTS = openTexts(WEB_DIR);
-const OPEN_PLACES = AREAS.flatMap((area) => openPlaces(WEB_DIR, area));
-const OPEN_LISTS = openDialogLists(OPEN_PLACES);
-
 /** The findings about lists in dialogs, "more" controls and what stands below a list that reads on by itself, of every
  *  page whatever it is. */
-export function moreProblems(
-  raw: Pick<Raw, 'dialogLong' | 'buttons' | 'pushes'>,
-  open: ReadonlySet<string> = OPEN_TEXTS,
-  lists: ReadonlySet<string> = OPEN_LISTS,
-): string[] {
-  const more = raw.buttons.filter(({ text }) => saysMore(text) && !open.has(plain(text)));
-  const long = raw.dialogLong.filter((item) => !lists.has(item.replace(/ shows \d+ rows$/, '')));
+export function moreProblems(raw: Pick<Raw, 'dialogLong' | 'buttons' | 'pushes'>): string[] {
+  const more = raw.buttons.filter(({ text }) => saysMore(text));
   return [
-    ...long.map((item) => `C3 list in a dialog ${item} > ${MAX_ROWS}`),
+    ...raw.dialogLong.map((item) => `C3 list in a dialog ${item} > ${MAX_ROWS}`),
     ...[...new Set(more.map(({ text, where }) => `"more" control "${text}" (${where})`))].slice(0, SAMPLES),
     ...(raw.pushes ?? []).map((item) => `a list brings rows by itself with something below it: ${item}`),
   ];
 }
 
-/** The findings about what the view `id` asked the hub for: every endpoint it asked for more entries than a landing
- *  page shows, but the places still open. */
-export function askedProblems(raw: Pick<Raw, 'asked'>, id: string, open: readonly OpenPlace[] = OPEN_PLACES): string[] {
-  const allowed = openAsked(open, id);
+/** The findings about what a view asked the hub for: every endpoint it asked for more entries than a landing page shows. */
+export function askedProblems(raw: Pick<Raw, 'asked'>): string[] {
   return Object.entries(raw.asked ?? {})
-    .filter(([endpoint, limit]) => !WHOLE.has(endpoint) && limit > (allowed.get(endpoint) ?? MAX_ROWS))
+    .filter(([endpoint, limit]) => !WHOLE.has(endpoint) && limit > MAX_ROWS)
     .map(([endpoint, limit]) => `C3 asks ${endpoint} for ${limit} entries > ${MAX_ROWS}`);
 }
 
@@ -437,7 +415,7 @@ export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[]
       ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
       : []),
     ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
-    ...(raw.fullList ? [] : askedProblems(raw, id)),
+    ...(raw.fullList ? [] : askedProblems(raw)),
     ...moreProblems(raw),
     ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),

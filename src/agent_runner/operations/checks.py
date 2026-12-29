@@ -393,6 +393,7 @@ _TIME_RE = re.compile(
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
 _ENTRY_RE = re.compile(r"[!-~]([ -~]{0,198}[!-~])?")
+_CHECK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 # ADR-904 stage S2a (`contracts/ops/objects.json` `mail_address`, `mail_subject`, `mail_flag`)
 # an address of at most 254 characters (the contract's `maxLength`, RFC 5321); a subject without a character that ends
@@ -1045,6 +1046,11 @@ TYPES: Mapping[str, TypeRules] = {
         ("repo", "number", "class", "text"),
     ),
     "pull.note_list": TypeRules({"repo": REPO, "number": _number, "before": UUID}, ("repo", "number")),
+    # ADR-889: ended CI checks of the platform run again on the same head; the hub decides
+    "ci.rerun": TypeRules(
+        {"repo": REPO, "number": _number, "head_sha": SHA, "checks": _distinct(1, 20, _CHECK_NAME_RE)},
+        ("repo", "number", "head_sha", "checks"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 

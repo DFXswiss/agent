@@ -29,7 +29,7 @@ from agent_hub.agents import combinations, defaults, review2_fallback, review_ch
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
+from agent_hub.device.features import ADMIN_PRIVATE, AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health
@@ -50,6 +50,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
+    _account,
     _candidates,
     _child,
     _current,
@@ -75,12 +76,15 @@ from tests.platform.hub.models.test_access_urgency import (
     _placed,
     _used,
 )
+from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.urgency.support import kept_as_computed
+from tests.platform.kind_cases import each_kind
 
+OPENAI_KIND = "openai_subscription"
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 """The test hub's switches with `admin_private_accesses` off."""
 without_the_switch = pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])
@@ -168,6 +172,35 @@ def _scene(keys: Keys) -> tuple[str, str, str]:
     session = _session(keys, keys.device, org_id=private)
     _task(keys, session, org_id=private)
     return private, record, session
+
+
+@each_kind()
+def test_an_own_login_gives_way_to_an_admins_organizations_record_only_where_the_device_admits_it(
+    keys: Keys, bound: None, subscription_kind: str
+) -> None:
+    """The border between organizations: the scene's organization holds a record of the account of the writer's own
+    login. A session of the writer's private organization runs on it while its device admits such an order
+    (`model.admin_private`) and the writer is an admin there; else that record serves no session here and
+    the own login stays."""
+    _private, _record_of_the_reader, session = _scene(keys)
+    writer, second = keys.bill.scene.writer.id, subscription_kind == OPENAI_KIND
+    if second:
+        _pin(keys, session)
+    _record(keys, writer, subscription_kind)
+    [(own,)] = keys.rows(
+        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, subscription_kind
+    )
+    held = org_further(keys, keys.bill.scene.admin, 20, subscription_kind, primary=second)
+    _account(keys, own, held)
+    owns = Order("subscription", "own")
+    given = _decide(keys, session, T0)
+    assert given is not None
+    assert given.source == SHARED
+    _admits(keys, keys.device, admits=False)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == owns
+    _admits(keys, keys.device)
+    _role(keys, keys.org, writer, "member")
+    assert _decide(keys, session, T0 + timedelta(seconds=2)) == owns
 
 
 def _served(order: Order | None, record: str) -> bool:
@@ -504,7 +537,7 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     assert subscriptions.pop("family_elected") is True  # whatever the switch
     assert "admin_private" not in subscriptions
     named = {"api", "shared", "duplicates", "usage_unknown", "primary_renewal", "outcomes", "addresses"}
-    assert set(subscriptions) == {*named, "renewal_claims"}
+    assert set(subscriptions) == {*named, "renewal_claims", "read_copies"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
@@ -1461,6 +1494,7 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
     subscription while an organization it is served for holds its record (the reading of the views); with the switch
     off, or for a member who is no admin, it gets none (no own record either: `credential`)."""
     private, _claude, _session_id = _scene(keys)
+    _runs_the_program(keys)
     writer = UUID(keys.bill.scene.writer.id)
     _program_record(keys, keys.org)
     held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
@@ -1484,10 +1518,22 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
     assert reviewer(admin_on=True) == (None, review2_fallback.CREDENTIAL)
 
 
+def _runs_the_program(keys: Keys, device: Actor | None = None) -> None:
+    """The device (without one the scene's) announced the second program's runtime: a reviewer needs a device of the
+    organization that runs it, whatever subscription is free (`opening.of_org`)."""
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s AND NOT (%s = ANY(features))",
+        AGENT_CODEX,
+        (device or keys.device).id,
+        AGENT_CODEX,
+    )
+
+
 def _reviewer_decision(keys: Keys, private: str, session: str, switches: Switches) -> Any:
     """`review_child.decide` of a Review 2 `subagent.request` for the preferred model (`ASTRA`) of the private
-    organization's task of `session`, with the switches `switches`, at `T0`: the reviewer's combination, or the
-    fallback to the base model with its reason."""
+    organization's task of `session`, whose device runs the program, with the switches `switches`, at `T0`: the
+    reviewer's combination, or the fallback to the base model with its reason."""
+    _runs_the_program(keys)
     [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
     with keys.hub.pool.connection() as connection:
         return review_child.decide(
@@ -1528,6 +1574,33 @@ def test_the_reviewer_takes_an_admins_organizations_record_after_the_private_org
     found = _reviewer_decision(keys, private, session, ON)
     assert isinstance(found, review2_fallback.Fallback), found
     assert (found.reason, found.preferred) == (review2_fallback.QUOTA, ASTRA)
+
+
+def test_the_reviewer_goes_only_to_a_device_that_admits_the_admins_organization(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two devices act in both organizations, run the program and hold the key of the scene's organization, whose record
+    alone serves the private organization's reviewer. One of them did not announce `model.admin_private`: its access
+    decision would refuse the record, so the reviewer goes to the other one only."""
+    _accepted(monkeypatch, accepted=True)
+    private, _claude, session = _scene(keys)
+    _program_record(keys, keys.org)
+    other = keys.issuer
+    for org in (private, keys.org):
+        _joins(keys, org, other)
+        keys.execute(
+            "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT w.id, %s, 0 FROM hub.wg w"
+            " WHERE w.org_id = %s AND w.is_default ON CONFLICT DO NOTHING",
+            other.id,
+            org,
+        )
+    for device in (keys.device, other):
+        _holds_key(keys, keys.org, device)
+    _runs_the_program(keys, other)
+    _admits(keys, other, admits=False)
+    assert _reviewer_decision(keys, private, session, ON).devices == {keys.device.id}
+    _admits(keys, other)
+    assert _reviewer_decision(keys, private, session, ON).devices == {keys.device.id, other.id}
 
 
 def test_with_the_switch_off_the_reviewer_falls_back_as_before(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2138,8 +2211,8 @@ def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list
         reads.append((sorted(orgs), found))
         return found
 
-    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any) -> Any:
-        found = prepared(connection, org, platform, now, key, admin=admin)
+    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any, **kwargs: Any) -> Any:
+        found = prepared(connection, org, platform, now, key, admin=admin, **kwargs)
         reads.append((sorted({str(org), *(str(other) for other in admin)}), list(found.releases)))
         return found
 
@@ -2485,6 +2558,7 @@ def test_a_candidate_of_the_other_family_committed_after_the_guard_never_lets_th
     (`shared.admin_records` fails closed) and, holding none of its own, has `credential`. One candidate fewer and it
     takes X's record."""
     scene = _mixed(keys, direction)
+    _runs_the_program(keys)
     writer = UUID(keys.bill.scene.writer.id)
     held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
 

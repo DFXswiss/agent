@@ -19,6 +19,7 @@ from agent_hub.analysis.reads import FAILED_STATES, OPERATION_STATES
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.test_usage_timing import _FIGURES, _HOLD, _WAITING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
@@ -426,3 +427,39 @@ def test_a_pass_folds_in_bounded_steps_and_gives_way_to_another(
 def test_the_job_is_registered() -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert found["analysis.session_figures"].interval_seconds == figures.FOLD_SECONDS == 10
+
+
+_HELD, _FREE = 30, 200
+_OTHERS = (_HELD + 1, _FREE)
+"""The sessions no other transaction holds: the first one's number and how many."""
+
+
+@pytest.mark.parametrize(
+    ("parts", "taken"),
+    [
+        pytest.param([(9, *_OTHERS), (3, 1, _HELD), (180, 1, _HELD), (200, *_OTHERS)], 209, id="held-between"),
+        pytest.param([(199, 1, _HELD), (200, *_OTHERS)], 1, id="one-less-held-than-a-step-looks-at"),
+        pytest.param([(200, 1, _HELD), (200, *_OTHERS)], 0, id="as-many-held-as-a-step-looks-at"),
+        pytest.param([(1_500, _HELD + 1, 50)], 1_000, id="none-held"),
+    ],
+)
+def test_a_step_looks_at_a_bounded_number_of_changes_and_takes_the_free_ones(
+    reads: Reads, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, parts: list[Any], taken: int
+) -> None:
+    """Steps of at most 10 changes, at most 100 of them, beside a transaction that holds 30 sessions: a step looks at
+    the first 200 waiting changes and takes only those of the sessions that are free. `parts`: the waiting changes in
+    their order, each with its number of changes, first session and number of sessions."""
+    monkeypatch.setattr(figures, "FOLD_ROWS", 10)
+    with migrated_db.admin() as admin:
+        admin.execute(_FIGURES, {"wg": reads.wg, "now": reads.now(), "held": _HELD, "free": _FREE})
+        for changes, first, sessions in parts:
+            admin.execute(_WAITING, {"changes": changes, "first": first, "sessions": sessions})
+    steps = [figures.FOLD_ROWS]
+    with migrated_db.admin() as holder, holder.transaction():
+        holder.execute(_HOLD, {"held": _HELD})
+        with reads.hub.pool.connection() as connection:
+            while steps[-1] == figures.FOLD_ROWS and len(steps) <= 100:
+                steps.append(figures.fold(connection))
+    assert sum(steps[1:]) == taken
+    assert _rows(reads, _DELTAS) == [(sum(part[0] for part in parts) - taken,)]
+    assert _rows(reads, "SELECT coalesce(sum(requests), 0) FROM hub.session_figure") == [(taken,)]

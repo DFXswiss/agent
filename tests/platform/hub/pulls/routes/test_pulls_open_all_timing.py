@@ -14,8 +14,8 @@ statement of the route the hub records (`agent_hub.http.timing`) must hold the b
 pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the
 feature list is read once more while each page of that pass is written and not committed (`beside_the_job`) - no
 percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request names: the requests,
-the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+the slowest request at the client and at the hub, and the slowest statement with its text. Marked `timing`: it runs
+only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

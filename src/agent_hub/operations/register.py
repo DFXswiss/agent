@@ -164,7 +164,8 @@ registration runs in one transaction:
    task it captured (`request_task_id`). An accepted `task.capture` answers the open
    target of its ignored entry (`capture`), else assigns the one it names or a task it captures
    (`agent_hub.tasks.repairs`, ADR-2778). An accepted `pull.note` stores its note and tells the task responsible for
-   the pull request, a `pull.note_list` answers a page of the notes (`note`, `agent_hub.records.notes`, ADR-2925). A
+   the pull request, a `pull.note_list` answers a page of the notes (`note`, `agent_hub.records.notes`, ADR-2925). An
+   accepted `ci.rerun` stores the start of the named checks (`ci_start`, `agent_hub.cistart.operations`, ADR-889). A
    `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
@@ -178,7 +179,11 @@ registration runs in one transaction:
    or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
-   repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
+   repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191).
+   H4d (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a `github.rerun` whose facts (`rerun_target`) name a run
+   that is not of a pull request of the task is `rejected` `rights_denied` with its reason (`rerun_target:
+   {refused}`) when it is a fork's, a release's, of a repository the hub coordinates, or not known to the hub as a
+   branch's, else it passes. An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -265,6 +270,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
+from agent_hub.cistart import operations as ci_operations
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.db import kept as kept_reads
@@ -309,6 +315,7 @@ from agent_hub.operations import (
     release_records,
     releases,
     remote,
+    rerun,
     review_records,
     reviews,
 )
@@ -496,6 +503,9 @@ class RegistrationRequest(Strict):
     pull_note: notes.PullNote | None = None
     """For a `pull.note` or `pull.note_list` that passed the local checks: the pull request, and for a note its class
     and head (ADR-2925, `agent_hub.records.notes`)."""
+    ci_rerun: ci_operations.CiRerun | None = None
+    """For a `ci.rerun` that passed the local checks: the pull request, its head and the checks that run again (ADR-889,
+    `agent_hub.cistart.operations`)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -504,6 +514,9 @@ class RegistrationRequest(Strict):
     """For a GitHub operation the hub's mirror may answer (`MIRROR_TYPES`) and that passed the local checks, only from a
     runner toward a hub of `limits.api` 17: the digest of what it reads (`agent_hub.ghmirror.sessionread.target`), kept
     with the operation; the mirror's routes answer the operation for that alone."""
+    rerun_target: rerun.RerunFacts | None = None
+    """For a `github.rerun` that passed the local checks, only from a runner toward a hub of `limits.api` 20: the facts
+    of the run it re-runs (ADR-3800, check H4d, `agent_hub.operations.rerun`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -518,8 +531,9 @@ class RegistrationRequest(Strict):
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
         `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
         `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `task_capture`
-        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `handover`,
-        `boot_key` and `boot_sig` together, and only with `local_check: "passed"`."""
+        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `ci_rerun` only
+        with a `ci.rerun` that passed; `handover`, `boot_key` and `boot_sig` together, and only with
+        `local_check: "passed"`."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
@@ -542,8 +556,10 @@ class RegistrationRequest(Strict):
             ("merge_release", self.merge_release, frozenset({releases.MERGE_TYPE})),
             ("merge_target", self.merge_target, frozenset({releases.MERGE_TYPE})),
             ("mirror_target", self.mirror_target, MIRROR_TYPES),
+            ("rerun_target", self.rerun_target, frozenset({rerun.TYPE})),
             ("task_capture", self.task_capture, frozenset({TASK_CAPTURE})),
             ("pull_note", self.pull_note, notes.TYPES),
+            ("ci_rerun", self.ci_rerun, frozenset({ci_operations.TYPE})),
             ("pull_page", self.pull_page, pullpage.TYPES),
         ):
             if given is not None and (self.local_check != "passed" or self.type not in types):
@@ -787,12 +803,17 @@ def _executor(connection: Connection, operation: UUID) -> UUID | None:
 
 
 def _captured_again(
-    connection: Connection, request: RegistrationRequest, session: _Session, *, accepted: bool, switches: Switches
+    connection: Connection,
+    request: RegistrationRequest,
+    session: _Session,
+    *,
+    accepted: bool,
+    switches: Switches,
 ) -> dict[str, Any]:
     """`_replay`: the task a repeated `person.request` captured (`request_task_id`), the target of a repeated
     `task.capture` (`capture`, `agent_hub.tasks.repairs.replayed`), or the note of a repeated `pull.note` and the notes
-    as of now of a repeated `pull.note_list` (`note`, `agent_hub.records.notes`); nothing for every other
-    registration."""
+    as of now of a repeated `pull.note_list` (`note`, `agent_hub.records.notes`), nothing for every
+    other registration."""
     operation = UUID(request.operation_id)
     if request.type in notes.TYPES:
         if not accepted or request.pull_note is None:
@@ -901,7 +922,10 @@ def _replay(
         request=request,
     )
     body.update(compat.refusal_field(decision[1], request, knows=knows))
-    body.update(_captured_again(connection, request, session, accepted=decision[0] == "accepted", switches=switches))
+    accepted = decision[0] == "accepted"
+    body.update(_captured_again(connection, request, session, accepted=accepted, switches=switches))
+    # ADR-889: the start of a repeated `ci.rerun` as it stands now; nothing is ordered again
+    body.update(ci_operations.again(connection, request.type, session.wg_id, operation, now, accepted=accepted))
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
@@ -930,6 +954,8 @@ def _replay(
         lambda facts: dispatch.matched(connection, facts, wg_id=session.wg_id, task_id=session.task_id) is not None,
     )
     body.update(dispatch.refused_field(refused))
+    outcome = (str(decision[0]), decision[1])
+    body.update(rerun.replayed(connection, request.type, request.rerun_target, outcome, org=session.org_id))
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
         # PR-2279: the page address as the facts give it now
@@ -1117,7 +1143,8 @@ def _person_refusal(
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
     `agent_hub.tasks.repairs.refusal`, which judges the `entry` the registration read once, and a `pull.note` or
-    `pull.note_list` without its pull request or for one the hub keeps no row of by `agent_hub.records.notes.refusal`.
+    `pull.note_list` without its pull request or for one the hub keeps no row of by `agent_hub.records.notes.refusal`;
+    a `ci.rerun` without its field is `rejected` `params_invalid` (`agent_hub.cistart.operations.refusal`).
     """
     if request.type in HUMAN_TYPES:
         return "rejected", QUESTION_REFUSED
@@ -1131,7 +1158,7 @@ def _person_refusal(
         return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type in notes.TYPES:
         return notes.refusal(connection, request.type, request.pull_note, task, switches)
-    return None
+    return ci_operations.refusal(request.type, request.ci_rerun)
 
 
 def _answer_capture(
@@ -1436,6 +1463,7 @@ def _review_decision(
         model=None if request.child_model is None else str(request.child_model),
         features=features,
         org=task.org_id,
+        wg=task.wg_id,
         now=now,
     )
     if kept is not None:
@@ -1443,7 +1471,7 @@ def _review_decision(
     return found
 
 
-Reviewed = combinations.Combination | review_child.Refused | review2_fallback.Fallback | None
+Reviewed = combinations.Combination | review_child.Kept | review_child.Refused | review2_fallback.Fallback | None
 """The review-child decision of a registration (`_review_decision`)."""
 
 
@@ -1472,8 +1500,9 @@ def _review_fallback(
 ) -> RegistrationRequest:
     """The request as the hub decides it (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): a
     review subagent whose preferred model cannot be used for the task - one of the reasons of `review_child.decide`,
-    or no device that could ever start the reviewer of its program (`no_device`, `placement.startable` of the placement
-    of `_place`, kept for `_child_placement`) - asks for the base's `review2_model` instead, so every check of
+    or no device that could ever start the reviewer on its access (`no_device`, `placement.startable` of the placement
+    of `_place`, kept for `_child_placement`; the same for one that runs its task's program, `review_child.Kept`) -
+    asks for the base's `review2_model` instead, so every check of
     `_decide`, the placement and the child take that model under the task's own pin; every other request unchanged. A
     reviewer whose devices are closed for new sessions, offline or full now keeps the preferred model and waits as any
     child. A parent's device that has not
@@ -1485,26 +1514,49 @@ def _review_fallback(
         return request
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     found = _review_decision(connection, request, task, held, known.features, now=now)
-    if isinstance(found, combinations.Combination) and found.further:
-        device = _place(connection, task, parent, request, now=now, reviewer=found)
+    kept = found.access if isinstance(found, review_child.Kept) and found.access.devices is not None else None
+    if kept is not None or (isinstance(found, combinations.Combination) and found.further):
+        device = _place(connection, task, parent, request, now=now, reviewer=_own_combination(found), kept=kept)
         # a state of the moment (closed for new sessions, offline, full) never decides the model: the reviewer keeps
         # its own and waits, or is denied at a bound on waiting children, as any child (`_child_placement`)
         if device is not None and placement.startable(device):
             _placed()[request.operation_id] = device
             return request
-        found = _no_device(request)
+        found = _no_device(connection, request, task, kept, known.features, now=now)
     if not isinstance(found, review2_fallback.Fallback):
         return request
     return _fall_back(request, found, announced)
 
 
-def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
+def _no_device(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    kept: combinations.Combination | None,
+    features: Switches,
+    *,
+    now: datetime,
+) -> review2_fallback.Fallback:
     """The fallback of a reviewer of the preferred model that no device could ever start (reason `no_device`); only for
-    a request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
+    a request `review_child.decide` found an access for, whose model is a preferred Review 2 model. `kept`: the
+    reviewer ran its task's own combination, whose pin does not allow the base's model (`review_child.on_first`)."""
     model = str(request.child_model)
     program, base_model = cast(tuple[str, str], review_child.preferred_of(model))
+    own = None
+    if kept is not None:
+        own = review_child.on_first(
+            connection,
+            kept,
+            task=task.id,
+            owner=task.owner_id,
+            org=task.org_id,
+            wg=task.wg_id,
+            model=base_model,
+            now=now,
+            admin_on=features.enabled(ADMIN_PRIVATE_ACCESSES),
+        )
     return review2_fallback.Fallback(
-        model=base_model, preferred=model, program=program, reason=review2_fallback.NO_DEVICE
+        model=base_model, preferred=model, program=program, reason=review2_fallback.NO_DEVICE, combination=own
     )
 
 
@@ -1690,16 +1742,19 @@ def _review_child(
 ) -> combinations.Combination | None:
     """The own combination of the child of an accepted `subagent.request` (`_review_decision`), None for an ordinary
     child; read again where the child is placed and created, in the registration's transaction."""
+    return _own_combination(_reviewed(connection, request, task))
+
+
+def _reviewed(connection: Connection, request: RegistrationRequest, task: TaskRow) -> Reviewed:
+    """The review-child decision of an accepted `subagent.request` (`_review_decision`)."""
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
     kept = _REVIEWED.get()
     if kept is not None and request.operation_id in kept:
-        found = kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
-    else:
-        held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
-        found = _review_decision(connection, request, task, held, known.features)
-    return _own_combination(found)
+        return kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    return _review_decision(connection, request, task, held, known.features)
 
 
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
@@ -1726,11 +1781,13 @@ def _decide(
     subagent_limits: SubagentLimits,
     features: Switches,
     dispatched: dispatch.Decision | None = None,
+    rerun_refused: str | None = None,
     readied: readying.Decision | None = None,
     recorded: review_records.Decision | None = None,
     entry: repairs.Entry | None = None,
 ) -> tuple[str, str | None, dedupe.Held | None, bool]:
-    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `readied` the
+    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `rerun_refused`
+    the reason of H4d's refusal (`agent_hub.operations.rerun`), `readied` the
     one of H3e (Ready, `agent_hub.operations.readying`), `recorded` the one of H3f (a review record,
     `agent_hub.operations.review_records`), `entry` the entry of a `task.capture` (H4a). The last element
     says whether H3f itself refused (an earlier check that refuses with the same code names no reason of H3f)."""
@@ -1750,6 +1807,8 @@ def _decide(
         refused = _combination_refusal(connection, request, task)
     if refused is None:
         refused = _dispatch_refusal(dispatched)
+    if refused is None and rerun_refused is not None:
+        refused = ("rejected", rerun.CODE)
     if refused is None:
         refused = readying.refusal(readied)
     if refused is not None:
@@ -1803,18 +1862,17 @@ def _child_placement(
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
-    reviewer = _review_child(connection, request, task)
-    # a reviewer of the second program was placed by `_review_fallback` (else it fell back there); one of the first
-    # program, for a task of the second, is placed here like a subagent the hub chose the program for
-    device: UUID | placement.Waits | None
-    if reviewer is not None:
-        device = _placed().get(request.operation_id)
-        if device is None:
-            device = _place(connection, task, parent, request, now=now, reviewer=reviewer)
-    else:
+    reviewed = _reviewed(connection, request, task)
+    reviewer = _own_combination(reviewed)
+    # a reviewer of the second program was placed by `_review_fallback` (else it fell back there), whether it has its
+    # own combination or runs its task's; one of the first program, for a task of the second, is placed here like a
+    # subagent the hub chose the program for
+    device: UUID | placement.Waits | None = _placed().get(request.operation_id)
+    if device is None and reviewer is None:
         device = _place_chosen(connection, task, parent, request, now=now)
-        if device is None:
-            device = _place(connection, task, parent, request, now=now, reviewer=None)
+    if device is None:
+        kept = reviewed.access if isinstance(reviewed, review_child.Kept) else None
+        device = _place(connection, task, parent, request, now=now, reviewer=reviewer, kept=kept)
     if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
@@ -1839,9 +1897,13 @@ def _place(
     *,
     now: datetime,
     reviewer: combinations.Combination | None,
+    kept: combinations.Combination | None = None,
 ) -> UUID | placement.Waits | None:
-    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program; one of the
-    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`)."""
+    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program: a reviewer
+    of either program may stay beside its parent while that runner starts it (`placement.parent_starts`, ADR-1882 as
+    amended on 2026-12-29). `kept`: the access of a reviewer that runs its task's program (`review_child.Kept`), which
+    names the devices that open it and no program of its own."""
+    access = reviewer if kept is None else kept
     return children.child_device(
         connection,
         task,
@@ -1849,8 +1911,9 @@ def _place(
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
-        needs=None if reviewer is None else reviewer.needs,
-        own=reviewer is not None and not reviewer.further,
+        needs=None if access is None else access.needs,
+        own=reviewer is not None,
+        devices=None if access is None else access.devices,
     )
 
 
@@ -1861,7 +1924,8 @@ def _place_chosen(
     `agent_hub.agents.choice.for_child`): one that nobody named a model for - neither its request, the orchestrator's
     executor model, its owner's setting for subagents nor its task -, of a task whose program the hub chose as well. It
     runs the other program only while that one's access wins the same choice as for a new task - the better free
-    subscription, or for a task on API keys the key with fewer live sessions - and a device takes the child on it now;
+    subscription, or for a task on API keys the key with fewer live sessions - and a device that can use that access
+    (`Combination.devices`) takes the child on it now;
     its combination is then this registration's decision (`_REVIEWED`), which the child is created with. None: it runs
     its task's program and is placed as any child."""
     known = settings.access()
@@ -1888,7 +1952,14 @@ def _place_chosen(
     if chosen is None:
         return None
     device = children.child_device(
-        connection, task, parent, now, runtime=chosen.runtime_feature, needs=chosen.needs, own=True
+        connection,
+        task,
+        parent,
+        now,
+        runtime=chosen.runtime_feature,
+        needs=chosen.needs,
+        own=True,
+        devices=chosen.devices,
     )
     if not isinstance(device, UUID):
         return None  # no room on a device of that program now: never a wait for it while the task's own could run it
@@ -2065,6 +2136,11 @@ def _answer_work(
     if decided.accepted:
         _answer_todo(connection, outcome, request, task, decided.todo, switches=switches)
         _answer_note(connection, outcome, request, task, parent=decided.parent, now=now, switches=switches)
+        if request.ci_rerun is not None:
+            # ADR-889: the start of the named checks is stored, or refused with its reason
+            outcome.body[ci_operations.ANSWER] = ci_operations.order(
+                connection, task, request.ci_rerun, operation=decided.operation, session=decided.parent.id, now=now
+            )
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
@@ -2504,6 +2580,7 @@ def _register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
+    rerun_refused = rerun.decide(connection, request.type, request.rerun_target, org=task.org_id)
     # ADR-2778: one read of the entry, reused for the refusal and the assignment - its target may close in between
     entry = repairs.read(connection, request.task_capture, task)
     # one statement for every feature flag and the runner version (H3e and the answer)
@@ -2522,6 +2599,7 @@ def _register(
         subagent_limits=subagent_limits,
         features=switches,
         dispatched=dispatched,
+        rerun_refused=rerun_refused,
         readied=readied,
         recorded=recorded,
         entry=entry,
@@ -2616,6 +2694,7 @@ def _register(
         refused=(dispatched, readied, record_outcome),
         ended=ended,
     )
+    outcome.body.update(rerun.answered(rerun_refused, (state, error_code)))
     # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
     outcome.body.update(
         mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)

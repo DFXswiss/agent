@@ -23,6 +23,7 @@
 //   and the first VMs of each group alone (`deviceTarget`), and the search over the VMs is on their list page. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
 //   its sessions or, for a work VM, its session. A group shows its first `VM_FIRST` VMs with "Show all {n}";
+// - `/platform/fleet/:device/orgs` (`PlatformFleetOrgsScreen`), the organizations one device serves (`?part=orgs`);
 // - `/platform/fleet/:device/vms` (`PlatformFleetVmsScreen`), the VMs of one device, read from the hub page by page
 //   (`?part=vms`) under the group and the state chosen, with the same search and the same row.
 //
@@ -85,6 +86,8 @@ import {
   type FirstFilter,
   type FleetVmFilter,
   type FleetVmRow,
+  type FleetOrg,
+  readFleetOrgs,
   GROUPS,
   groupsOf,
   type KnownNames,
@@ -128,11 +131,12 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
-import { Overview, OverviewList } from '../../calm/Overview';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Card } from '../../calm/Card';
 import { type Column, ResponsiveTable, ROW_HIT, type TableSort } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type Tone, TONE_TEXT } from '../../calm/tone';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
@@ -164,7 +168,7 @@ import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
 import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
-import { FreeCapacity } from './FreeCapacity';
+import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useFleet } from './useFleet';
 
@@ -857,10 +861,11 @@ function Landing(props: {
       <Truncated fleet={fleet} />
       {/* from `lg` every tile in one row: the four states of the hub, adding up to its devices, then the work and the
           inventory (six figures, C14) */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
+      <Card title={t('platform-fleet.devices')} info={<FreeInfo fleet={fleet} />} testId="platform-fleet.tiles">
         {/* the first thing of the page: how much of the platform is still free, the hub's figure */}
         <FreeCapacity fleet={fleet} />
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
+        {/* on a phone the tiles stand 8 px apart, which makes up for the height of the figure above them (C2) */}
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:gap-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           {STATES.map((shown) => (
             <Tile
               key={shown}
@@ -868,13 +873,16 @@ function Landing(props: {
               label={t(`platform-fleet.status.${shown}`)}
               value={states?.[shown] ?? null}
               tone={stateTileTone(shown, states?.[shown] ?? null)}
-              // the hub's number of devices once, below the first state: the four counts add up to it
-              {...(shown === STATES[0] && {
-                hint:
-                  counts.devices === 1
-                    ? t('platform-fleet.figure.of-devices.one')
-                    : t('platform-fleet.figure.of-devices.many', { count: units.number(counts.devices) }),
-              })}
+              // the hub's number of devices, to which the four counts add up, once on the card: the line of the free
+              // capacity names it ("10 of 14 devices usable"), and without that count it stands below the first state
+              // (named twice it made a phone's page higher than ADR-796 C2 allows)
+              {...(shown === STATES[0] &&
+                counts.usable === null && {
+                  hint:
+                    counts.devices === 1
+                      ? t('platform-fleet.figure.of-devices.one')
+                      : t('platform-fleet.figure.of-devices.many', { count: units.number(counts.devices) }),
+                })}
               // FLEET-SUMMARY-TOTALS: the hub's devices low on capacity below "Restricted", the figure the page had
               // before the one state - whatever their state, so no part of the restricted ones; an older hub sends none
               {...(shown === 'restricted' &&
@@ -1751,6 +1759,9 @@ function Group(props: {
 
 const vmsPath = (device: string): string => `${FLEET}/${encodeURIComponent(device)}/vms`;
 
+/** The list page of the organizations a device serves. */
+const orgsPath = (device: string): string => `${FLEET}/${encodeURIComponent(device)}/orgs`;
+
 const DEVICE_KEYS = ['state'];
 
 /** The host values beside CPU, memory and disk (`hostValues`, 08-monitoring.md section 1.2): the free disk of the VM
@@ -2023,16 +2034,18 @@ function DeviceDetail(
               ) : device.org_ids.length === 0 ? (
                 t('platform-fleet.orgs.none')
               ) : (
-                <span className="flex min-w-0 flex-col">
-                  {device.org_ids.map((org) => (
-                    <OrgLabel key={org} fleet={fleet} names={names} org={org} />
-                  ))}
-                  {device.org_ids_truncated === true && (
-                    <span className="text-gray-700" data-testid="platform-fleet.device.orgs-truncated">
-                      {t('platform-fleet.orgs.truncated')}
-                    </span>
-                  )}
-                </span>
+                <Overview
+                  total={device.orgs_total ?? null}
+                  more={device.org_ids_truncated === true || device.org_ids.length > OVERVIEW_LIMIT}
+                  allTo={orgsPath(device.device_id)}
+                  testId="platform-fleet.device.orgs-list"
+                >
+                  <span className="flex min-w-0 flex-col">
+                    {device.org_ids.slice(0, OVERVIEW_LIMIT).map((org) => (
+                      <OrgLabel key={org} fleet={fleet} names={names} org={org} />
+                    ))}
+                  </span>
+                </Overview>
               )}
             </Metric>
           </dl>
@@ -2043,15 +2056,24 @@ function DeviceDetail(
       <DeviceWorkStarts device={device} />
 
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
-      <FilterBar filters={filters} values={values} onChange={set} onReset={reset} testId="platform-fleet.vms.filter" />
-      {/* the page reads the first VMs of each group alone, so the search over all of them is on their list page */}
-      <Link
-        className={`${LINK} self-start`}
-        to={addressWith(vmsPath(device.device_id), { state: values.state! })}
-        data-testid="platform-fleet.vms.search-all"
-      >
-        {t('platform-fleet.vms.search')}
-      </Link>
+      {/* the page reads the first VMs of each group alone, so the search over all of them is on their list page: its link
+          stands beside the filter, since a line of its own made the page higher than ADR-796 C2 allows */}
+      <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2" data-testid="platform-fleet.vms.tools">
+        <FilterBar
+          filters={filters}
+          values={values}
+          onChange={set}
+          onReset={reset}
+          testId="platform-fleet.vms.filter"
+        />
+        <Link
+          className={LINK}
+          to={addressWith(vmsPath(device.device_id), { state: values.state! })}
+          data-testid="platform-fleet.vms.search-all"
+        >
+          {t('platform-fleet.vms.search')}
+        </Link>
+      </div>
       {/* from `lg` the closed groups stand two by two and an opened one takes the whole width below its row, in the order
           of the hub (no dense packing: the order on screen is the order of reading); one below the other the closed
           groups made the page higher than ADR-796 C2 allows */}
@@ -2285,6 +2307,7 @@ export function PlatformFleetVmsScreen() {
     [rows, names],
   );
   const text = useCallback((item: VmItem) => vmText(item, t), [t]);
+  const failure = { answer: rows, error: code, reload: () => setTurn((value) => value + 1) };
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -2314,7 +2337,12 @@ export function PlatformFleetVmsScreen() {
           {orgs.map((org) => (
             <NameSource key={org} org={org} label={false} />
           ))}
-          {code !== null && <Failed code={code} />}
+          <StaleFailure
+            read={failure}
+            failed="platform-fleet.vms.failed"
+            loading="platform-fleet.loading"
+            testId="platform-fleet.vms"
+          />
         </>
       }
       searchLabel={t('platform-fleet.vms.search')}
@@ -2329,11 +2357,12 @@ export function PlatformFleetVmsScreen() {
       ready={rows !== null}
       empty={
         rows === null ? (
-          code === null && (
-            <p className="text-gray-600" role="status" data-testid="platform-fleet.vms.loading">
-              {t('platform-fleet.loading')}
-            </p>
-          )
+          <ReadState
+            read={failure}
+            failed="platform-fleet.vms.failed"
+            loading="platform-fleet.loading"
+            testId="platform-fleet.vms"
+          />
         ) : (
           <p className="text-gray-600" data-testid="platform-fleet.vms.none">
             {t('platform-fleet.group.empty')}
@@ -2345,6 +2374,99 @@ export function PlatformFleetVmsScreen() {
       failed={list.paging.failed}
       onLoadMore={list.paging.loadMore}
       testId="platform-fleet.vms.all"
+    />
+  );
+}
+
+// --- the organizations of one device ---
+
+interface OrgItem {
+  readonly org: FleetOrg;
+  readonly names: KnownNames;
+}
+
+const orgItemKey = (item: OrgItem): string => item.org.org_id;
+const sameOrgItem = (one: OrgItem, two: OrgItem): boolean =>
+  one.org.org_id === two.org.org_id && one.names === two.names;
+const fleetOrgKey = (org: FleetOrg): string => org.org_id;
+
+function OrgRow({ item }: { readonly item: OrgItem }) {
+  return (
+    <span className="block min-w-0 p-3 [overflow-wrap:anywhere]" data-testid="platform-fleet.org-row">
+      <OrgLabel fleet={{ orgs: [item.org] }} names={item.names} org={item.org.org_id} />
+    </span>
+  );
+}
+
+/** Every organization one device serves, read from the hub page by page; the search matches the names this admin reads
+ *  and the IDs, which the hub does not compare. */
+export function PlatformFleetOrgsScreen() {
+  const { device } = useParams() as { device: string };
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { admin, orgs, names } = useFleetAccess();
+  const read = useCallback((before: string | null) => readFleetOrgs(app.client, device, before), [app, device]);
+  const [turn, setTurn] = useState(0);
+  const list = usePagedList(read, fleetOrgKey, turn, admin === true);
+  const { rows, code } = list;
+  const items = useMemo(() => (rows ?? []).map((org): OrgItem => ({ org, names })), [rows, names]);
+  const text = useCallback(
+    (item: OrgItem) => {
+      const name = orgName({ orgs: [item.org] }, names, item.org.org_id);
+      const words = name.kind === 'named' ? name.name : name.kind === 'private-of' ? name.member : '';
+      return `${words} ${item.org.org_id}`;
+    },
+    [names],
+  );
+  const failure = { answer: rows, error: code, reload: () => setTurn((value) => value + 1) };
+  if (admin !== true) return <Gate admin={admin} />;
+  return (
+    <FullListPage<OrgItem>
+      title={t('platform-fleet.orgs')}
+      back={{
+        to: `${FLEET}/${encodeURIComponent(device)}`,
+        label: names.devices.get(device) ?? t('platform-fleet.device.title'),
+      }}
+      listId="platform.fleet.orgs"
+      intro={
+        <>
+          {orgs.map((org) => (
+            <NameSource key={org} org={org} label={false} />
+          ))}
+          <StaleFailure
+            read={failure}
+            failed="platform-fleet.orgs.failed"
+            loading="platform-fleet.loading"
+            testId="platform-fleet.orgs"
+          />
+        </>
+      }
+      searchLabel={t('platform-fleet.orgs.search')}
+      text={text}
+      items={items}
+      getKey={orgItemKey}
+      Row={OrgRow}
+      same={sameOrgItem}
+      ready={rows !== null}
+      empty={
+        rows === null ? (
+          <ReadState
+            read={failure}
+            failed="platform-fleet.orgs.failed"
+            loading="platform-fleet.loading"
+            testId="platform-fleet.orgs"
+          />
+        ) : (
+          <p className="text-gray-600" data-testid="platform-fleet.orgs.none">
+            {t('platform-fleet.orgs.none')}
+          </p>
+        )
+      }
+      hasMore={list.paging.hasMore}
+      loading={list.paging.loading}
+      failed={list.paging.failed}
+      onLoadMore={list.paging.loadMore}
+      testId="platform-fleet.orgs.all"
     />
   );
 }

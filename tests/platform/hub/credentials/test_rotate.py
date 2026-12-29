@@ -17,6 +17,7 @@ from agent_hub.models import candidate_rows
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.kind_cases import each_kind
 
 NO_CONTRACT = {"contract": False}
 ROOT = Path(__file__).resolve().parents[4]
@@ -130,6 +131,32 @@ def test_rotation_replaces_epoch_wraps_and_records(desk: Desk, published: Memory
     assert desk.put(writer, later, 1).json() == {"error": "epoch_stale"}
 
 
+@each_kind()
+@pytest.mark.parametrize("same_id", [True, False], ids=["same-id", "another-id"])
+def test_a_login_stored_again_is_not_replaced(desk: Desk, subscription_kind: str, same_id: bool) -> None:
+    """A login deleted and stored again has the same version, and may have the same ID: a rotation that names the
+    signature it opened is refused as a whole, one that names the stored signature passes."""
+    writer = desk.scene.writer
+    opened = desk.record(writer, subscription_kind)
+    assert desk.put(writer, opened, 0).status_code == 200
+    assert writer.browser.delete(f"/v1/me/credentials/{subscription_kind}").status_code == 200
+    again = desk.record(writer, subscription_kind, record_id=opened["header"]["id"] if same_id else None)
+    assert desk.put(writer, again, 0).status_code == 200
+    assert (again["header"]["id"] == opened["header"]["id"], again["header"]["version"]) == (same_id, 1)
+    assert again["sig"] != opened["sig"]
+    path, before = "/v1/me/credentials/rotate", _snapshot(desk, writer)
+
+    def named(record: Json) -> Json:
+        rotated = _rotated(desk, writer, {subscription_kind: record})
+        replaced = [{"id": record["header"]["id"], "sig": record["sig"]}]
+        return {"epoch": 2, "wraps": _wraps(desk, writer), "records": rotated, "replaced": replaced}
+
+    refused = writer.browser.post(path, json=named(opened))
+    assert (refused.status_code, refused.json()) == (409, {"error": "version_conflict"})
+    assert _snapshot(desk, writer) == before
+    assert writer.browser.post(path, json=named(again)).status_code == 200
+
+
 def test_a_rotation_without_records(desk: Desk) -> None:
     reader = desk.scene.reader
     response = _rotate(reader, 2, [desk.wrap(reader, reader, 2, reader)], [])
@@ -185,6 +212,7 @@ def test_the_contract_bounds_the_records_like_the_hub() -> None:
     rotate = json.loads((api / "me-credentials-rotate.request.json").read_text(encoding="utf-8"))
     listed = json.loads((api / "me-credentials-list.response.json").read_text(encoding="utf-8"))
     assert rotate["properties"]["records"]["maxItems"] == routes.ROTATION_RECORDS == len(records.KINDS)
+    assert rotate["properties"]["replaced"]["maxItems"] == routes.ROTATION_RECORDS
     assert listed["properties"]["credentials"]["maxItems"] == routes.ROTATION_RECORDS
 
 

@@ -680,8 +680,7 @@ export function WorkgroupList(props: {
     const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
     const by = (text: (row: WorkgroupRow) => string) => (a: WorkgroupEntry, b: WorkgroupEntry) =>
       collator.compare(text(a.row), text(b.row));
-    return [
-      { id: 'default', label: t('workgroups.sort.default'), compare: () => 0 },
+    const orders: readonly SortDef<WorkgroupEntry>[] = [
       { id: 'name', label: t('workgroups.column.name'), compare: by((row) => nameOf(t, row)) },
       { id: 'access', label: t('workgroups.column.access'), compare: by((row) => accessOf(t, row)) },
       {
@@ -689,6 +688,18 @@ export function WorkgroupList(props: {
         label: t('workgroups.column.devices'),
         compare: (a, b) => b.row.devices.length - a.row.devices.length,
       },
+    ];
+    return [
+      { id: 'default', label: t('workgroups.sort.default'), compare: () => 0 },
+      // each order in both directions; workgroups of one value keep the order of the list in either
+      ...orders.flatMap(({ id, label, compare }) => [
+        { id, label, compare },
+        {
+          id: `${id}-reverse`,
+          label: t('workgroups.sort.reverse', { order: label }),
+          compare: (a: WorkgroupEntry, b: WorkgroupEntry) => compare(b, a),
+        },
+      ]),
     ];
   }, [t, locale]);
   const text = useCallback((entry: WorkgroupEntry) => nameOf(t, entry.row), [t]);

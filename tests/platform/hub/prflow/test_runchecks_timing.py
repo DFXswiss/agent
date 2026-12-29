@@ -2,11 +2,12 @@
 each single call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes: `PULLS` open pull requests and
 `CLOSED` closed ones with `RUNS` dispatched runs on every head. Beside it `hub.core_run_check` holds the check run of
 one run of every head, of which `FOLLOWED` still say that their run goes, and the mirror two check runs of the App on
-each.
+each with their stored deliveries, of which those of the newest twice `FOLLOWED` heads have not ended.
 
 Measured, each call and never an average: a page of the open pull requests (`_PAGE`), the runs without a check run of a
 page (`_NEW`), the check runs to follow (`_OPEN`, by `core_run_check_open`), the check run of an unclear creation
-(`checkrun.ORPHAN`), and the store of what GitHub shows (`_KEEP`)."""
+(`checkrun.ORPHAN`), the entries of the App that no row names (`_STRAY`), and the store of what GitHub shows
+(`_KEEP`)."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import pytest
 
 from agent_hub.dfx_app import display
 from agent_hub.mergepolicy import inputs
-from agent_hub.prflow import checkrun, runchecks, store
+from agent_hub.prflow import checkrun, cistatus, runchecks, store
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.prflow.test_cistatus_timing import CLOSED, ORG, PULLS, RUNS, SEEDED, SHA, _each_call, _seed
 from tests.platform.hub.quiet import quiet
@@ -43,6 +44,20 @@ def _shown(owner: psycopg.Connection[Any], repo: Any, clock: FixedClock) -> None
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, 2) AS k",
         (display.app()[0], now, now, PULLS + CLOSED),
     )
+    owner.execute(
+        "UPDATE hub.gh_check_run SET seq = 10000000 + id,"
+        " status = CASE WHEN id > %s THEN 'in_progress' ELSE 'completed' END,"
+        " conclusion = CASE WHEN id > %s THEN NULL ELSE 'success' END",
+        ((PULLS + CLOSED - 2 * FOLLOWED) * 10,) * 2,
+    )
+    owner.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+        " received_at) SELECT c.seq, 'invented-' || c.seq, gen_random_uuid(), 'check_run', '{}', b.body,"
+        " octet_length(b.body), sha256(b.body), %s FROM hub.gh_check_run c CROSS JOIN LATERAL (SELECT"
+        """ convert_to('{"check_run": {"output": "' || repeat(md5(c.id::text), 300) || '", "external_id": "' ||"""
+        """ (c.id / 10 * 10 + 1) || ':1"}}', 'UTF8') AS body) b""",
+        (now,),
+    )
 
 
 @pytest.mark.timing
@@ -51,7 +66,7 @@ def test_every_statement_of_the_job_stays_within_100_ms(
 ) -> None:
     repo = _seed(owner, clock)
     _shown(owner, repo, clock)
-    quiet(migrated_db, *SEEDED, "hub.core_run_check", "hub.gh_check_run")
+    quiet(migrated_db, *SEEDED, "hub.core_run_check", "hub.gh_check_run", "hub.github_delivery_raw")
     now, timed = clock(), set()
 
     def fetched(statement: str, params: dict[str, Any]) -> list[Any]:
@@ -79,9 +94,14 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     _each_call("check runs to follow", lambda: fetched(runchecks._OPEN, due))
 
     orphan = {"repository": 70, "owner": "invented-org", "sha": f"{7:040x}", "name": "ci", "repo": repo}
-    orphan |= {"app": display.app()[0], "ended": False}
-    assert fetched(checkrun.ORPHAN, orphan) == [(72,)]
+    orphan |= {"app": display.app()[0], "ended": True, "run": 71, "attempt": 1, "conclusion": "success"}
+    assert fetched(checkrun.ORPHAN, orphan) == [(72, True)]
     _each_call("the check run of an unclear creation", lambda: fetched(checkrun.ORPHAN, orphan))
+
+    stray = {"app": display.app()[0], "light": cistatus.CONTEXT, "own": display.OWN_PREFIX, "limit": runchecks.PAGE}
+    stray |= {"settled": now, "tried": []}
+    assert len(fetched(runchecks._STRAY, stray)) == runchecks.PAGE
+    _each_call("the entries no row names", lambda: fetched(runchecks._STRAY, stray))
 
     counter = iter(range(1, 10_000))
 

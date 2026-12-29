@@ -22,6 +22,27 @@ A malformed value is `400 request_invalid` at the name of the parameter.
 - The rows of the targets ask with `people=10`; the page of the people and the change of them read the one target whole (`GET /v1/deploy-targets/{id}`), as before.
 - Fixtures: `api/deploy-targets-list.request/valid/people.json`, `invalid/people-above-the-bound.json`; `api/deploy-targets-list.response/valid/people.json`, `invalid/people-above-the-bound.json`.
 
+## The organizations of a device of the platform
+
+- Contract: `api/platform-fleet.request.json` and `api/platform-fleet.response.json` (`GET /v1/platform/fleet`)
+  - Added: `part=orgs` with `device`, `before` and `limit`: one page of the organizations the device serves, by ID, with `next_before` and `total`.
+  - Added: `orgs_total` of a device: how many organizations it serves, counted while the hub builds the answer, never while a page asks.
+  - With `limit` or `part`, `org_ids` holds at most ten organizations; `org_ids_truncated` says that there are more.
+- Fixtures: `api/platform-fleet.request/valid/orgs-of-device.json`; `api/platform-fleet.response/valid/page-orgs.json`, `invalid/page-orgs-with-devices.json`.
+
+## The core limit on the page of the VMs
+
+- Contract: `api/platform-fleet.response.json`
+  - Added: `assignment_cap` in a page of `part=vms`, as in the whole answer: the list page showed no core limit without it.
+- Fixture: `api/platform-fleet.response/valid/page-vms.json`.
+
+## The devices of an organization by kind, and one device
+
+- Contract: `api/org-devices.request.json` (`GET /v1/orgs/{org}/devices`)
+  - Added: `kind` (`org`, `platform`): the hub leaves the other kind out before it counts and cuts, so the retired devices an admin still has to remove are counted without the platform's own.
+  - Added: `device`: the one device of that ID, which its page read page by page before.
+- Fixtures: `api/org-devices.request/valid/retired-org.json`, `valid/one-device.json`, `invalid/kind-unknown.json`.
+
 ## Order of the releases
 
 Hub and web client ship in one hub image and one release, so there is no separate deployment and no fallback.

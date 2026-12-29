@@ -111,12 +111,18 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/release-reviews": "capped:10",
     # ADR-3726: the five acts on one pull request and the newest `personacts.store.SHOWN` (10) acts
     "/v1/orgs/{org}/person-acts": "capped:10",
+    "/v1/orgs/{org}/person-acts/{act}": ONE,
     "/v1/orgs/{org}/records/{record}/findings": "paged",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
-    # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.RULES_MAX` rules and `REPOS_MAX` repositories
-    "/v1/orgs/{org}/merge-rules": "capped:100",
+    # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.STORED_MAX` rules (`RULES_MAX` an admin saves and
+    # `SEEDED_MAX` the migrations seeded, ADR-3826) and `REPOS_MAX` repositories
+    "/v1/orgs/{org}/merge-rules": "capped:110",
+    # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
+    "/v1/orgs/{org}/merge-owners": "capped:100",
+    # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names
+    "/v1/orgs/{org}/release-branches": "capped:10",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
@@ -458,6 +464,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-capacity/breakdown": "capped:1800",
     # ADR-1914: a page of at most 16 identities (quota.PAGE) with one value in each of at most 360 steps
     "/v1/platform/github-quota": "structural: a page of at most 16 GitHub identities with 360 steps each",
+    # ADR-1914: 100 kept rows a page (quota.ROWS), the next one after `after`
+    "/v1/platform/github-quota/identities": "structural: a page of at most 100 GitHub identities",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

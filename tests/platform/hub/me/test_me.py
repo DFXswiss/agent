@@ -16,11 +16,13 @@ import psycopg.errors
 import pytest
 
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import retirement
 from agent_hub.crypto.bundle import RECOVERY_SLOT, open_bundle, passkey_slot, seal_bundle
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.keys import ed25519_seed, x25519_private_raw
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
+from agent_hub.events import tally
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient, switched_off, uuid7
 from tests.platform.hub.walking import refused, walk
@@ -708,6 +710,40 @@ def test_a_stored_subagent_model_stays_when_only_the_access_changes(browser: Fak
     ]
 
 
+@pytest.mark.parametrize("name", ["model_id", "subagent_model_id"])
+def test_a_save_that_repeats_the_stored_model_is_taken_after_its_end_day(
+    browser: FakeBrowser, client: SignedClient, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """ADR-1027 amendment of 2026-12-29: a client sends the stored model with every save, so from the model's end day
+    on the language, the theme and the access can still be saved; the model itself can no longer be chosen."""
+    catalog = browser.hub.config.model_catalog
+    models = catalog.models()
+    ended = next(model for model in catalog.allowed["subscription"] if "retires" in models[model])
+    day = str(models[ended]["retires"])
+    monkeypatch.setattr(retirement, "today", lambda: "2026-01-01")
+    body = {**PLAIN, "model_access": "subscription", name: ended}
+    assert client.put("/v1/me/settings", json=body).status_code == 200
+    monkeypatch.setattr(retirement, "today", lambda: day)
+    for change in ({"locale": "de"}, {"theme": "dark"}, {"model_access": "auto"}):
+        body |= change
+        response = client.put("/v1/me/settings", json=body)
+        assert (response.status_code, response.json()[name]) == (200, ended), change
+    # another model takes its place, and then it is no choice any more
+    assert client.put("/v1/me/settings", json={**body, name: "claude-opus-5-5"}).status_code == 200
+    response = client.put("/v1/me/settings", json=body)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "params_invalid", "detail": {"pointers": [f"/{name}"]}},
+    )
+
+
+def test_a_repeated_model_the_new_access_does_not_allow_is_refused(client: SignedClient) -> None:
+    body = {"model_access": "subscription", "model_id": "claude-opus-5-5", "locale": "en"}
+    assert client.put("/v1/me/settings", json=body).status_code == 200
+    response = client.put("/v1/me/settings", json={**body, "model_access": "platform"})
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/model_id"]})
+
+
 def test_the_column_of_the_subagent_model_takes_a_model_id_only(browser: FakeBrowser, client: SignedClient) -> None:
     assert client.put("/v1/me/settings", json=PLAIN).status_code == 200
     with pytest.raises(psycopg.errors.CheckViolation), browser.hub.pool.connection() as connection:
@@ -745,6 +781,23 @@ def test_no_secret_reaches_the_database(browser: FakeBrowser, account: Account, 
     for name, secret in secrets_of_the_user.items():
         assert secret not in dump, name
         assert b64url_encode(secret).encode("ascii") not in dump, name
+
+
+def test_the_number_of_the_passkeys_is_exact_above_the_bound_of_the_lists(
+    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client numbers the passkeys by it (Review 2 of #3272)."""
+    monkeypatch.setattr(tally, "TOTAL_MAX", 2)
+    now = browser.hub.clock()
+    with browser.hub.pool.connection() as connection:
+        for _ in range(4):
+            connection.execute(
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (secrets.token_bytes(32), uuid.UUID(account.user_id), b"\x04" + bytes(64), now, now),
+            )
+    assert client.get("/v1/me/passkeys", params={"limit": "1"}).json()["total"] == 5
+    assert client.get("/v1/me", params={"passkeys": "1"}).json()["passkeys_total"] == 5
 
 
 def test_the_passkeys_are_read_by_pages(browser: FakeBrowser, account: Account, client: SignedClient) -> None:

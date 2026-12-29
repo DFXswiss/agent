@@ -1,4 +1,4 @@
-"""U-HUB-github-events-feed (timing, rule E-87, ADR-1191 sections 2 and 6): `GET /v1/device/github-events` answers in
+"""U-HUB-github-events-feed (rule E-87, ADR-1191 sections 2 and 6): `GET /v1/device/github-events` answers in
 one statement of its own.
 
 Production on 2026-12-24 08:52 to 08:58 UTC: 1,874 reads of the feed in six minutes (about five a second, every
@@ -18,7 +18,11 @@ develop's five statements (`develop_feed`, their text as on develop at a01838b1)
 the statements per request by shape, the route's statement time per request (the time its transaction holds the device
 lane's connection) and max / p99 / median per request. Asserted: the same answers, the route's own statements five
 before (four at the start) and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement
-and every statement under the route."""
+and every statement under the route. It is marked `timing` (ADR-3753).
+
+`test_the_feed_answers_in_one_statement` of `test_github_feed_writer.py` asserts the same answers and the same
+statements in every test run, on two pages of the feed and one read per position. It does not stand here, because
+`scripts/measure_response_time.py` measures a route by any test of this file that calls it."""
 
 from __future__ import annotations
 
@@ -63,7 +67,7 @@ INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, epoch
 SELECT i, 'feed-' || i, h.id, CASE WHEN i %% 3 = 0 THEN 'pull_request' ELSE 'check_run' END,
   CASE WHEN i %% 3 = 0 THEN 'synchronize' ELSE 'completed' END, 1, '{SEALED}', %(now)s - interval '1 day',
   %(now)s - interval '1 day' + i * interval '1 ms'
-  FROM generate_series(1, {FEED_ROWS}) i
+  FROM generate_series(1, %(rows)s) i
   JOIN (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.github_hook) h ON h.n = i %% 400;
 ANALYZE hub.github_delivery
 """
@@ -120,21 +124,27 @@ def route_seconds(found: timing.Timings) -> float:
     return sum(entry.seconds for entry in found.snapshot().statements if ROUTE in entry.owner)
 
 
-@pytest.mark.timing
-def test_the_feed_answers_in_one_statement_at_production_volume(
-    watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def feed_scene(watch: Watch, owner: psycopg.Connection[Any], rows: int) -> list[int]:
+    """390 hooks, 8 of them active `owner` hooks, and about `rows` rows of the feed: the newest `seq`s, one more than a
+    page."""
     operator = admin(watch)
     create(operator, "owner-1", watch)
     create_app(operator)
-    now = watch.hub.clock()
-    values = {"now": now, "admin": UUID(operator.id), "app": APP_ID}
+    values = {"now": watch.hub.clock(), "admin": UUID(operator.id), "app": APP_ID, "rows": rows}
     seed(owner, HOOKS.replace(f"generate_series(1, {OTHER_ACTIVE})", "generate_series(1, 8)"), values)
     seed(owner, FEED, values)
-    quiet(migrated_db, "hub.github_hook", "hub.github_delivery")
+    found = owner.execute("SELECT seq FROM hub.github_delivery ORDER BY seq DESC LIMIT %s", (store.FEED_LIMIT + 1,))
+    return [int(row[0]) for row in found]
+
+
+def reads(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, newest: list[int], *, rounds: int, warm: int, calls: int
+) -> tuple[timing.Timings, dict[str, list[float]]]:
+    """`calls` reads at each position after `warm` ones, in `rounds` alternating rounds of develop's statements and the
+    one statement: the answers and the route's own statements are asserted, the duration of each request is returned
+    with the hub's figures."""
     device = watch.world.device("platform")
     platform = watch.fleet.client(device)
-    newest = [int(row[0]) for row in owner.execute("SELECT seq FROM hub.github_delivery ORDER BY seq DESC LIMIT 501")]
     top = newest[0]
     positions: dict[str, dict[str, str]] = {
         "steady": {"after": str(newest[2])},  # the two newest deliveries are new
@@ -145,36 +155,29 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
     found, timer = measured(monkeypatch, watch)
     answers: dict[tuple[str, str], Any] = {}
     durations: dict[str, list[float]] = {}
-    per_request: dict[str, float] = {}
     feed_statements: dict[str, float] = {}
-    held: dict[str, float] = {}
-    for round_ in range(ROUNDS):
+    for round_ in range(rounds):
         for variant, read in variants.items():
             monkeypatch.setattr(store, "feed", read)
             for name, params in positions.items():
-                for _ in range(WARM):
+                for _ in range(warm):
                     assert platform.get("/v1/device/github-events", params=params).status_code == 200
                 gc.collect()
                 label = f"{variant} {name}"
                 start, seconds = shapes(found, ROUTE), route_seconds(found)
-                for _ in range(CALLS):
+                for _ in range(calls):
                     before = len(timer.seen)
                     answer = platform.get("/v1/device/github-events", params=params)
                     assert answer.status_code == 200, answer.text
                     durations.setdefault(f"{label} round {round_ + 1}", []).append(timer.seen[before])
                 answers[(variant, name)] = answer.json()
                 made = shapes(found, ROUTE) - start
-                per_request[label] = sum(made.values()) / CALLS
-                feed_statements[label] = sum(n for t, n in made.items() if feed_shape(t)) / CALLS
-                held[label] = (route_seconds(found) - seconds) / CALLS * 1000
-                print("statements per request", label, per_request[label], {t: n / CALLS for t, n in made.items()})
-                print("statement ms per request", label, round(held[label], 2))
+                feed_statements[label] = sum(n for t, n in made.items() if feed_shape(t)) / calls
+                held = (route_seconds(found) - seconds) / calls * 1000
+                per_request = {text: n / calls for text, n in made.items()}
+                print("statements per request", label, sum(per_request.values()), per_request)
+                print("statement ms per request", label, round(held, 2))
     monkeypatch.undo()
-    for label, taken in durations.items():
-        print("ms max/p99/median", label, [round(value, 1) for value in figures(taken)])
-    where, params = store._active(now)
-    page = {**params, "after": newest[2], "limit": store.FEED_LIMIT}
-    print("plan FEED steady", plan(owner, store.FEED.format(where=where), page))
     for name in positions:
         assert answers[("one", name)] == answers[("develop", name)], name
     assert len(answers[("one", "page")]["events"]) == store.FEED_LIMIT
@@ -194,5 +197,20 @@ def test_the_feed_answers_in_one_statement_at_production_volume(
         "one start": 1,
     }
     assert {label: feed_statements[label] for label in sorted(feed_statements)} == expected, feed_statements
+    return found, durations
+
+
+@pytest.mark.timing
+def test_the_feed_answers_in_one_statement_at_production_volume(
+    watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    newest = feed_scene(watch, owner, FEED_ROWS)
+    quiet(migrated_db, "hub.github_hook", "hub.github_delivery")
+    found, durations = reads(watch, monkeypatch, newest, rounds=ROUNDS, warm=WARM, calls=CALLS)
+    for label, taken in durations.items():
+        print("ms max/p99/median", label, [round(value, 1) for value in figures(taken)])
+    where, params = store._active(watch.hub.clock())
+    page = {**params, "after": newest[2], "limit": store.FEED_LIMIT}
+    print("plan FEED steady", plan(owner, store.FEED.format(where=where), page))
     # the bound for every request of the one statement and for every statement under the route (both variants)
     within(found, ROUTE, {label: values for label, values in durations.items() if label.startswith("one ")})

@@ -126,8 +126,8 @@ LISTED = {
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
         "tests/platform/test_ci_budget.py",
+        "tests/platform/test_ci_pins.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
-        "tests/platform/test_ci_plan.py::test_the_timing_table_names_only_files_with_a_test_marked_timing",
         "tests/platform/test_ci_small_writeback.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
@@ -163,6 +163,7 @@ LISTED = {
         "tests/platform/test_prerequisites.py",
         "tests/platform/test_pytest_shard.py::test_the_committed_table",
         "tests/platform/test_release_ancestry.py",
+        "tests/platform/test_repeated_run.py",
         "tests/platform/test_response_times.py",
         "tests/platform/test_response_times_check.py",
         "tests/platform/test_response_times_touched.py",
@@ -237,6 +238,7 @@ STAY = {
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_key_model.py",
         "tests/platform/test_skeleton.py",
+        "tests/platform/test_ci_pins.py",
     ),
     "web": (
         "tests/scripts/list-markup.test.ts",
@@ -778,7 +780,9 @@ def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> Non
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert set(step) == {"name", "id", "env", "run"}
     assert "${{" not in step["run"]
-    later = pr_job("web")["steps"][2:]
+    # the two that take an earlier result off a repeated run ask for the repeat besides (ADR-3794)
+    replaced, later = pr_job("web")["steps"][2:4], pr_job("web")["steps"][4:]
+    assert [str(item["if"]).startswith(f"{NEED_CONDITION} && ") for item in replaced] == [True, True]
     assert later
     assert [item.get("if") for item in later] == [NEED_CONDITION] * len(later)
 

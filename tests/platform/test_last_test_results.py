@@ -17,6 +17,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.platform import timing_guard
 
@@ -669,6 +670,115 @@ def test_a_run_that_executes_no_test_never_passes(root: Path, capsys: pytest.Cap
     assert enter(root, LISTED, case("test_c[1]", skipped), case("test_c[2]")) == 0
     assert capsys.readouterr().out == f"{OLD}: pass\n"
     assert held(root) == {OLD: Run(AT, "2.000", "4", "pass")}
+
+
+SKIPPING_CONFTEST = f"""import sys
+sys.path.insert(0, {str(ROOT)!r})
+from tests.platform import timing_guard
+
+
+def pytest_collection_modifyitems(config, items):
+    timing_guard.skip_time_bounds(config, items)
+
+
+def pytest_ignore_collect(collection_path, config):
+    return "platform" in collection_path.parts and config.inipath.parent.name != "platform" or None
+"""
+"""The conftest of a throwaway repository: the skip of the tests marked `timing`, and no platform test in a legacy run,
+as the conftests of this repository have them."""
+MARKED = """import pytest
+
+
+@pytest.fixture
+def server():
+    raise AssertionError("a fixture ran")
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("n", [1, 2])
+def test_bound(server, n):
+    raise AssertionError("a body ran")
+"""
+ORDINARY = "\n\ndef test_c():\n    pass\n"
+
+
+def listed_by_the_workflow(root: Path) -> list[Path]:
+    """The lists and the reports the step "The lists of the tests" of heavy-results.yml writes for the repository
+    `root`, without those of the web client."""
+    workflow = yaml.safe_load((ROOT / ".github/workflows/heavy-results.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["enter"]["steps"]
+    [script] = [step["run"] for step in steps if step.get("name") == "The lists of the tests"]
+    programs, out = root / "programs", root / "out"
+    programs.mkdir(exist_ok=True)
+    for name, text in (("python", f'exec "{sys.executable}" "$@"'), ("npx", "exit 0")):
+        (programs / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
+        (programs / name).chmod(0o755)
+    env = {
+        "PATH": f"{programs}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "HOME": str(root),
+        "TZ": "UTC",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "LISTS": str(out / "lists"),
+        "REPORTS": str(out / "reports"),
+    }
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return sorted(path for path in out.rglob("*") if path.suffix in (".txt", ".xml"))
+
+
+def test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No job of the suites starts the tests marked `timing` (ADR-3753), so heavy-results.yml reports their skips
+    itself, beside the lists: a run with other tests passes by those, a missing other test still leaves it without a
+    result, and a run of marked tests alone never passes. A report of a suite that holds such a skip changes nothing."""
+    volume = "hub/volume"
+    data = definition()
+    data["runs"].append({"name": volume, "kind": "legacy", "paths": ["tests/platform/hub/volume/"]})
+    markers = "markers =\n    timing: a time bound\n    volume: a large scene\n"
+    files = {
+        DEFINITION: json.dumps(data),
+        "pytest.ini": f"[pytest]\ntestpaths = tests\n{markers}",
+        "tests/platform/pytest.ini": f"[pytest]\n{markers}",
+        "tests/conftest.py": SKIPPING_CONFTEST,
+        "tests/platform/conftest.py": SKIPPING_CONFTEST,
+        "tests/test_old.py": MARKED,
+        "tests/platform/hub/test_a.py": MARKED + ORDINARY,
+        "tests/platform/hub/volume/test_v.py": f"import pytest\n\n\n@pytest.mark.volume{ORDINARY[1:]}",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    table = root / "results.csv"
+
+    def entered(*texts: str) -> tuple[str, dict[str, str]]:
+        """What the script says of these reports of the suites with the files of the step, and the results it holds."""
+        table.unlink(missing_ok=True)
+        given = [root / f"given-{number}" for number in range(len(texts))]
+        for file, text in zip(given, texts, strict=True):
+            file.write_text(text, encoding="utf-8")
+        capsys.readouterr()
+        call = ["--cores", "4", "--leave-out", "--file", str(table), *map(str, [*given, *listed_by_the_workflow(root)])]
+        assert results.main(call, root, datetime.now(UTC)) == 0
+        rows = results.table(table.read_text(encoding="utf-8"))
+        return capsys.readouterr().out, {name: run.result for name, run in rows.items() if run != EMPTY}
+
+    ordinary, scene = case(file="hub.test_a"), case(file="hub.volume.test_v")
+    said, held_now = entered(ordinary, scene)
+    assert held_now == {HUB: "pass", volume: "pass"}
+    # the legacy run holds marked tests alone
+    assert f"{OLD}: no result, tests/test_old.py::test_bound is missing or skipped\n" in said
+    # the other test is in no report
+    said, held_now = entered(scene)
+    assert held_now == {volume: "pass"}
+    assert f"{HUB}: no result, tests/platform/hub/test_a.py::test_c is missing or skipped\n" in said
+    # a report of a suite holds a skip as well
+    skip = f'<skipped type="pytest.skip" message="{results.TIME_BOUND_SKIP}"/>'
+    assert entered(ordinary, scene, case("test_bound[1]", skip, file="hub.test_a"))[1] == {HUB: "pass", volume: "pass"}
+    # no marked test is left: the step ends well, and the run passes as every other
+    for name in ("tests/test_old.py", "tests/platform/hub/test_a.py"):
+        (root / name).write_text(ORDINARY.lstrip(), encoding="utf-8")
+    assert entered(case(), ordinary, scene)[1] == {OLD: "pass", HUB: "pass", volume: "pass"}
 
 
 def test_the_reason_of_a_skipped_timing_test_is_the_one_of_the_guard() -> None:

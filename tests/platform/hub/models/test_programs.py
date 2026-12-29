@@ -23,7 +23,7 @@ import pytest
 
 from agent_guest.gateway_credentials import parse_credential
 from agent_guest.relay_grant import Grant, credential_body
-from agent_hub.agents import combinations, programs, relay
+from agent_hub.agents import combinations, programs, relay, retirement
 from agent_hub.agents.combinations import ALLOWED, CLAUDE_CODE, PROGRAM_FAMILIES, PROGRAMS, Combination
 from agent_hub.config import CatalogInvalid, parse_model_catalog
 from agent_hub.errors import HubError
@@ -52,6 +52,13 @@ FIRST_MODEL = CATALOG["access"]["api_key"]["allowed"][0]
 PARSED = parse_model_catalog(CATALOG)
 RELEASED_CATALOG = Path(__file__).resolve().parents[4] / "contracts" / "model-catalog.example.json"
 """The catalog the release ships as the hub's (`docs/platform/runbooks/model-removal.md`)."""
+
+
+@pytest.fixture(autouse=True)
+def day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A day on which one access of the second program refused `gpt-5.2-codex` and the other still ran it: the rule per
+    access kind; what holds once a model ended for both is `test_retired.py`."""
+    monkeypatch.setattr(retirement, "today", lambda: "2026-06-01")
 
 
 def test_one_table_per_family_and_per_program() -> None:
@@ -287,9 +294,10 @@ def test_a_re_placement_that_restores_a_checkpoint_is_refused_with_restore(
 
 
 def _task_row(keys: Keys, task: str) -> Any:
-    """The task row fields `_combination_refusal` reads for the ADR-1882 review decision: id, owner, organization."""
-    ((owner, org),) = keys.rows("SELECT owner_id, org_id FROM hub.task WHERE id = %s", task)
-    return SimpleNamespace(id=task, owner_id=owner, org_id=org)
+    """The task's fields `_combination_refusal` reads for the review decision of ADR-1882: ID, owner, organization and
+    workgroup."""
+    ((owner, org, wg),) = keys.rows("SELECT owner_id, org_id, wg_id FROM hub.task WHERE id = %s", task)
+    return SimpleNamespace(id=task, owner_id=owner, org_id=org, wg_id=wg)
 
 
 def _subagent_request(model: str | None) -> Any:

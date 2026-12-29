@@ -153,8 +153,8 @@ def test_the_counts_of_the_states_add_up_to_the_devices() -> None:
 
 
 def test_the_usable_devices_are_the_online_ones_and_those_only_short_of_room() -> None:
-    """FLEET-FREE-CAPACITY: `summary.usable` counts the devices that take new work: online without a reason, or with
-    `capacity_low` as the only one. Any other reason, alone or beside it, takes a device out of the count."""
+    """FLEET-FREE-CAPACITY: `summary.usable` counts the devices usable by their state alone: online without a reason, or
+    with `capacity_low` as the only one. Any other reason, alone or beside it, takes a device out of the count."""
     devices = []
     for flags in COMBINATIONS:
         codes = {code for code, on in zip(REASONS, flags, strict=True) if on}
@@ -165,6 +165,18 @@ def test_the_usable_devices_are_the_online_ones_and_those_only_short_of_room() -
         device["status"] = fleet_state.status_of(device)
     assert fleet_state.usable_of(devices) == 2
     assert fleet_state.usable_of([]) == 0
+
+
+def test_a_device_whose_starts_keep_failing_stays_usable() -> None:
+    """Review 1 of #3811, point 1: usable follows from the state alone, and failed starts are no reason of a state. So a
+    device the scheduler passes over for its failed starts counts, online or low on capacity, and one that is paused
+    does not count for that reason, whatever its starts."""
+    calm = {"online": True, "state": "active", "start_failures": {**FAILING, "count": 0, "failing": False}}
+    failing = {**calm, "start_failures": FAILING}
+    for device in (calm, failing, {**failing, "capacity_low": True}):
+        assert fleet_state.usable(fleet_state.status_of(device)) is True
+        assert fleet_state.usable_of([device]) == 1
+    assert fleet_state.usable_of([{**failing, "pause": {"at": "2026-12-26T09:00:00.000Z"}}]) == 0
 
 
 def test_the_devices_low_on_capacity_are_counted_whatever_their_state() -> None:

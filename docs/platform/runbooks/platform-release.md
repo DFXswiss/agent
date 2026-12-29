@@ -532,6 +532,7 @@ The drain lasts across a restart: `agent-runner operations resume` ends it once 
 release does that itself); a drain older than 20 minutes holds nothing.
 While it lasts, accepted operations wait (log
 `runner.operations drain_held`); the hub keeps them 30 minutes.
+Only a new `test.run` starts all the same, because the restart does not end it.
 A device whose running release is from before the
 drain (its first release after the switch-over) switches without one (`drain=unsupported`): what still executes ends
 with `timeout`, and an operation the new runner executes before a way back stays final in the store the old one starts

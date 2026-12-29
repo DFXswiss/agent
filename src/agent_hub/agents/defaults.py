@@ -47,9 +47,10 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in, serving, startable, walk_kinds
+from agent_hub.subscriptions.shared import released_in, serving, startable, taking_further, walk_kinds
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -78,18 +79,28 @@ def _pooled(
     verdict verifies, as the access decision asks (`agent_hub.subscriptions.verdict.of_records`), the operator's pool
     included while the verified platform log grants it (ADR-818 section 3, the candidates of
     `agent_hub.models.access`) and a platform device, with `wg` one of that workgroup, is there to run the session
-    (`shared.startable`) - for an admin's private organization also through the organizations its owner `user` is
-    an active admin of (ADR-1907, `shared.serving`), as the decision places its sessions; `admin_on`: the switch
-    `admin_private_accesses` of the caller's configuration."""
+    (`shared.startable`). A platform device judges the record with the platform state and every other one without it, so
+    it counts only with a device of the kind it verifies for, as `verdict.where` tells them apart, and without any
+    device by name. For an admin's private organization the subscriptions count also through the organizations its owner
+    `user` is an active admin of (ADR-1907, `shared.serving`), as the decision places its sessions; `admin_on`: the
+    switch `admin_private_accesses` of the caller's configuration."""
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - the records it reads import this module
 
     platform = platform_state(connection, root_key)
     served = serving(connection, org, user, on=admin_on)
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if len(served) > 1 else None
-    releases = released_in(connection, served, platform, kinds=walk_kinds(), private=private)
-    records = [(release.id, release.owner) for release in startable(connection, org, releases, wg=wg)]
-    return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, platform).values()
+
+    def serves(state: PlatformState | None, there: bool | None) -> bool:
+        releases = released_in(connection, served, state, kinds=walk_kinds(), private=private)
+        records = [(item.id, item.owner) for item in startable(connection, org, releases, wg=wg, platform=there)]
+        return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, state).values()
+
+    if platform is None:
+        return serves(None, None)
+    if serves(platform, True) or serves(None, False):
+        return True
+    return not taking_further(connection, [org], None, wg=wg) and serves(None, None)
 
 
 def for_creator(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:

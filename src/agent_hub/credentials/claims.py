@@ -5,15 +5,39 @@ or ends the login. The device the hub elects for an owner (`agent_hub.usage.poll
 while its request is under way, or between its reading and its renewal. So the device claims the renewal right before it
 asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscription of either agent program:
 
-- only the elected device gets a claim, and only on the stored version it is about to renew;
-- while a claim is younger than `CLAIM_S`, no other device gets one on the record, also not on a later version: a record
-  that is only sealed again keeps the refresh token the first device is replacing. The same device may claim again;
-- nobody returns a claim. The device that holds one may write its renewal after the election moved, until `FINISH`
-  (`may_finish`, read by `renewal.may_renew`), and after `CLAIM_S` the elected device takes over a renewal that never
-  arrived. A device asks the provider only within a minute of its claim (`agent_runner.quota.claims`).
+- only the elected device gets a claim, and only on the stored version it is about to renew. A device asks the provider
+  only within a minute of its claim (`agent_runner.quota.claims`), and the same device may claim again: after a crash or
+  a lost answer nobody else can hold the new login;
+- **the version of a claim is the login it is for.** A write that keeps the login takes the claims along (`carry`): the
+  rotation of a credential key, an edit whose client says that the login stayed (`same_login`), and what a device wrote
+  without a request (a re-seal, a renewal, the mark of a refused one) for the claims of the other devices. Every other
+  write leaves the claims behind, so they end by themselves: a login or a logout of a person, a login on a device -
+  also one the platform made itself, which has no request and names the account's address -, a new owner, and an edit of
+  an older client, of which the hub cannot tell whether the login stayed. The first
+  write of the claiming device leaves its own claim behind as well. **A stored renewal ends the older claims of other
+  devices**: the device says that the provider gave it the new login (`renewed`), for the refresh token those devices
+  sent before it - within a minute of their claims -, so none of them got one. The hub cannot tell it from the write
+  alone: the mark of a refused renewal looks the same, and there an older claimant may hold the only valid login;
+- the device of a claim that did not end may write its renewal after the election moved, until `FINISH` (`may_finish`,
+  read by `renewal.may_renew`). The routes ask for the device's right on the owner before, at every write;
+- no other device gets a claim on the record while one is younger than `CLAIM_S`, whatever became of it, nor while one
+  that did not end is younger than `UNANSWERED`: its device may hold a renewal it could not write yet, and the refresh
+  token is not sent a second time meanwhile. A device whose request ended without a new login says so (`give_back`), and
+  the next one may ask at once. **A return ends exactly the claim it names**: every claim has an identifier of its own
+  (`take`), which `carry` leaves as it is and the device's next claim replaces, so a delayed return never ends a newer
+  claim of the same device, whose request may be under way. The identifier carries the time of its claim, and a return
+  counts only while the row still has that time: a hub set back to a release from before the identifiers grants the
+  next claim with a new time and leaves the former identifier in the row, which names no claim from then on. A runner
+  from before names none, and its return ends the claim it holds. After `UNANSWERED` the elected device takes over, so
+  a device that never comes back leaves no login dead; a person can log in at any time.
 
-`running` tells the one write that would leave such a renewal without a record: a person's primary record that loses its
-mark (`agent_hub.subscriptions.routes`).
+A claim holds back devices, and of a person only the move of the record to another owner: a renewal its device could
+still write would be lost with the move, and with it the one refresh token the provider still takes (`outstanding`,
+`agent_hub.subscriptions.orgowned.put_item`). The claim of a device that may not write for the owner any more -
+removed, or without the owner's credential key - holds nothing up: the hub would refuse its renewal in any case. A
+login, a logout and every edit are stored at once, also the use that takes the mark of a primary record
+(`agent_hub.subscriptions.routes._released`). A renewal that waited on the device follows that record by its ID
+(`agent_runner.quota.renewal`, step 8).
 
 The caller holds the owner's lock (`records.lock_owner`), which every write of a record takes as well: of two claims,
 or of a claim and a write, one is decided after the other.
@@ -21,40 +45,90 @@ or of a claim and a write, one is decided after the other.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto.ids import uuid7
+
 CLAIM_S = 900
-"""How long a claim keeps the other devices from the renewal: longer than a request to the provider and the first tries
-of its write, shorter than the time a login is renewed before it expires."""
+"""How long a claim keeps the other devices from the renewal whatever became of it: longer than a request to the
+provider and the first tries of its write, shorter than the time a login is renewed before it expires."""
+UNANSWERED = timedelta(days=1)
+"""How long a claim that did not end keeps the other devices from the renewal: its device may hold the new login."""
 FINISH = timedelta(days=7)
 """How long the device of a claim may write the renewal it made with it."""
 
-_OTHER = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id <> %s AND claimed_at > %s LIMIT 1"
-_CLAIM = (
-    "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, %s, %s)"
-    " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
-    " claimed_at = EXCLUDED.claimed_at"
+_OTHER = (
+    "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id <> %s"
+    " AND (claimed_at > %s OR (version = %s AND claimed_at > %s)) LIMIT 1"
 )
-_RUNNING = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND version = %s AND claimed_at > %s LIMIT 1"
-_FINISH = "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND claimed_at > %s"
+_CLAIM = (
+    "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at, claim_id)"
+    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+    " claimed_at = EXCLUDED.claimed_at, claim_id = EXCLUDED.claim_id"
+)
+_GIVE_BACK = (
+    "UPDATE hub.renewal_claim r SET claimed_at = 'epoch' FROM hub.credential c WHERE c.id = r.credential_id"
+    " AND c.owner_id = %(owner)s AND r.credential_id = %(record)s AND r.device_id = %(device)s"
+    " AND (%(claim)s::uuid IS NULL OR (r.claim_id = %(claim)s::uuid"
+    " AND floor(extract(epoch FROM r.claimed_at) * 1000) = %(at)s::bigint))"
+)
+_CARRY = (
+    "UPDATE hub.renewal_claim r SET version = c.version FROM hub.credential c WHERE c.id = r.credential_id"
+    " AND c.id = ANY(%(records)s::uuid[]) AND r.version = c.version - 1"
+    " AND r.device_id IS DISTINCT FROM %(writer)s::uuid"
+    " AND NOT (%(renewed)s AND EXISTS (SELECT 1 FROM hub.renewal_claim w WHERE w.credential_id = r.credential_id"
+    " AND w.device_id = %(writer)s::uuid AND w.version = r.version AND w.claimed_at > r.claimed_at))"
+)
+_FINISH = (
+    "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND version = %s AND claimed_at > %s"
+)
+_OUTSTANDING = "SELECT device_id FROM hub.renewal_claim WHERE credential_id = %s AND version = %s AND claimed_at > %s"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_BELOW_THE_TIME = 80
+"""The bits of a UUIDv7 below its 48 bits of milliseconds."""
 
 
-def take(connection: Any, *, record: UUID, device: UUID, version: int, now: datetime) -> bool:
-    """The device claims the renewal of the record at `version`; False while another device holds a claim on it."""
-    if connection.execute(_OTHER, (record, device, now - timedelta(seconds=CLAIM_S))).fetchone() is not None:
-        return False
-    connection.execute(_CLAIM, (record, device, version, now))
-    return True
+def take(connection: Any, *, record: UUID, device: UUID, version: int, now: datetime) -> UUID | None:
+    """The device claims the renewal of the record at `version`, the stored one: the identifier of this claim, None
+    while another device holds a claim on it (module docstring)."""
+    held = (record, device, now - timedelta(seconds=CLAIM_S), version, now - UNANSWERED)
+    if connection.execute(_OTHER, held).fetchone() is not None:
+        return None
+    claim = UUID(uuid7((now - _EPOCH) // timedelta(milliseconds=1)))  # exact, as `_GIVE_BACK` compares it
+    connection.execute(_CLAIM, (record, device, version, now, claim))
+    return claim
 
 
-def may_finish(connection: Any, record: UUID, device: UUID, now: datetime) -> bool:
-    """The device claimed a renewal of the record that it may still write."""
-    return connection.execute(_FINISH, (record, device, now - FINISH)).fetchone() is not None
+def give_back(connection: Any, *, owner: UUID, record: UUID, device: UUID, claim: UUID | None) -> None:
+    """The device's request ended without a new login: its claim `claim` on the record of `owner` keeps nobody from the
+    renewal and allows no write. One that is no longer the device's newest changes nothing; None: a runner that names
+    none returns the one it holds."""
+    at = None if claim is None else claim.int >> _BELOW_THE_TIME
+    connection.execute(_GIVE_BACK, {"owner": owner, "record": record, "device": device, "claim": claim, "at": at})
 
 
-def running(connection: Any, record: UUID, version: int, now: datetime) -> bool:
-    """A device claimed the renewal of `version` of the record less than `CLAIM_S` ago. A renewal that arrived made the
-    next version, so its claim names an older one and holds nothing back."""
-    return connection.execute(_RUNNING, (record, version, now - timedelta(seconds=CLAIM_S))).fetchone() is not None
+def carry(connection: Any, records: Sequence[UUID], *, writer: UUID | None = None, renewed: bool = False) -> None:
+    """The records were just written as their next version with the login they had: the claims on the replaced version
+    are claims on the stored one now, but not the one of the device `writer`, which wrote it. With `renewed` it wrote
+    the login its own claim brought, so the older claims of the other devices stay behind as well (module docstring)."""
+    if records:
+        connection.execute(_CARRY, {"records": list(records), "writer": writer, "renewed": renewed})
+
+
+def may_finish(connection: Any, record: UUID, device: UUID, *, version: int, now: datetime) -> bool:
+    """The device claimed a renewal of the login the record holds at `version`, the stored one, and may still write
+    it."""
+    return connection.execute(_FINISH, (record, device, version, now - FINISH)).fetchone() is not None
+
+
+def outstanding(
+    connection: Any, record: UUID, *, version: int, now: datetime, may_write: Callable[[UUID], bool]
+) -> bool:
+    """A device may still write a renewal of the login the record holds at `version`, the stored one (`may_finish` of
+    any device): it asks the provider now, or holds new tokens it could not write yet. `may_write`: the device may write
+    the owner's records now, which the routes ask for before `may_finish` as well."""
+    held = connection.execute(_OUTSTANDING, (record, version, now - FINISH)).fetchall()
+    return any(may_write(UUID(str(device))) for (device,) in held)

@@ -26,6 +26,7 @@ from tests.platform.hub.sessions.test_device_state import org_desk, state
 from tests.platform.hub.tasks.support import Desk
 
 PLATFORM_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+PLATFORM_NAMED = {"model_id": PLATFORM_MODEL, "model_label": "DeepSeek V4.1 Flash"}
 OPUS = "claude-opus-5-5"
 ROLE_MODEL = DEFAULTS["session_model"]
 """The role model a task created without a model stores while its organization has no setting (ADR-1012 section 4)."""
@@ -51,12 +52,12 @@ def test_the_first_reported_access_binds_the_session_for_good(desk: Desk) -> Non
     assert desk.session(session)["binding"] is None
     desk.transition(session, "sandbox_ready", model_access="platform", model_id=PLATFORM_MODEL)
     assert bound(desk, session) == ("openrouter", PLATFORM_MODEL)
-    assert desk.session(session)["binding"] == {"family": "openrouter", "model_id": PLATFORM_MODEL}
+    assert desk.session(session)["binding"] == {"family": "openrouter", **PLATFORM_NAMED}
     # a later report of another access and model (the incident: a subscription) changes the access, never the binding
     desk.transition(session, "agent_starting", model_access="subscription", model_id=OPUS)
     row = desk.session(session)
     assert (row["model_access"], row["model_id"]) == ("subscription", OPUS)
-    assert row["binding"] == {"family": "openrouter", "model_id": PLATFORM_MODEL}
+    assert row["binding"] == {"family": "openrouter", **PLATFORM_NAMED}
     assert desk.task(task)["state"] == "starting"
 
 
@@ -107,7 +108,8 @@ def test_the_row_names_the_family_of_the_sessions_combination(
         )
     assert desk.session(session)["binding"] is None  # not bound yet
     desk.transition(session, "vm_assigning", model_access="subscription", model_id="gpt-6.3-astra")
-    assert desk.session(session)["binding"] == {"family": family, "model_id": "gpt-6.3-astra"}
+    named = {"model_id": "gpt-6.3-astra", "model_label": "GPT-6.3 Astra"}
+    assert desk.session(session)["binding"] == {"family": family, **named}
     assert bound(desk, session) == ("claude", "gpt-6.3-astra")  # the column tells the access kinds apart, as before
 
 

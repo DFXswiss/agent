@@ -1,5 +1,6 @@
-"""U-HUB-tasks (timing, ADR-1191 sections 2 and 4): the reads of a task's rare audit actions stay below 100 ms in every
-execution on one connection, also once PostgreSQL has switched them to a generic plan, on a task with a long history.
+"""U-HUB-tasks (ADR-1191 sections 2 and 4): the reads of a task's rare audit actions answer rightly and read their
+index, also once PostgreSQL has switched them to a generic plan; the test marked `timing` holds every execution on one
+connection below 100 ms on a task with a long history.
 
 Production 2026-12-19 (live commit 0ebd5e0): the newest model switch of `GET /v1/tasks/{task}`
 (`agent_hub.tasks.read.model_switch`, statement 283a68a9c3df) took up to 1,961.9 ms, 89 executions over 100 ms in four
@@ -8,15 +9,17 @@ walked `audit_task` (task, seq) and filtered the action row by row: the model sw
 which a generic plan cannot match to a partial index, and no index held `task.close` by task. A task without the
 action - the common case - read its whole history.
 
-The scene: one task with `HISTORY` audit rows of other actions, a second task of the same size whose only model switch
-and closing are its oldest rows (the rare event at the far end of the walk), and a third without any history. Every
+The scene: one task with `HISTORY` audit rows of other actions (`PLAN_HISTORY` in the test of every run, which judges
+the answers and the plans and no time, ADR-3753), a second task of the same size whose only model switch and closing
+are its oldest rows (the rare event at the far end of the walk), and a third without any history. Every
 audit row names one of `SESSIONS` sessions, some of them a `session.control`, and the other tables the plans read hold
 `ROWS` tasks with a session each, their transitions, their owners' credentials and a watch row per link: over an empty
 table the planner takes a sequential scan or an index as its statistics happen to be - autovacuum wrote them during the
-seed or did not -, and of two indexes without a row any. Every seeded table is analyzed before the plans are read. The
-test runs each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with `plan_cache_mode
-= force_generic_plan`; every execution is timed from the call to the last row and must stay below `BOUND_MS` - no
-average, percentile or repetition excuses one. The generic plans must read `audit_task_rare`."""
+seed or did not -, and of two indexes without a row any. Every seeded table is analyzed before the plans are read. Both
+tests run each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with `plan_cache_mode
+= force_generic_plan` (`_reads`), and the generic plans must read `audit_task_rare`. In the test marked `timing` every
+execution, timed from the call to the last row, must stay below `BOUND_MS` - no average, percentile or repetition
+excuses one."""
 
 from __future__ import annotations
 
@@ -34,9 +37,10 @@ from agent_hub.tasks import read as task_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 
-pytestmark = [pytest.mark.timing]
 HISTORY = 400_000
 """Audit rows of other actions per large task (production's longest task histories are of this order)."""
+PLAN_HISTORY = 20_000
+"""The same in the test of every run: enough rows that the planner's choice is that of the long history."""
 SESSIONS = 1_000
 """The sessions the audit rows of a large task name."""
 ROWS = 5_000
@@ -87,13 +91,14 @@ SET session_replication_role = origin
 SEEDED = ("hub.audit", "hub.task", "hub.session", "hub.session_transition", "hub.credential", "hub.pr_link_watch")
 
 
-def _seed(database: HubDatabase) -> tuple[str, str, str]:
-    """The three tasks of the scene (module docstring): without the actions, with them at the oldest end, empty."""
+def _seed(database: HubDatabase, history: int) -> tuple[str, str, str]:
+    """The three tasks of the scene (module docstring), the first two with `history` audit rows: without the actions,
+    with them at the oldest end, empty."""
     org = str(uuid7())
     missing, rare, empty = (str(uuid7()) for _ in range(3))
     with database.admin() as admin:
         for task, holds in ((missing, False), (rare, True)):
-            admin.execute(_SEED, {"org": org, "task": task, "n": HISTORY, "rare": holds, "sessions": SESSIONS})
+            admin.execute(_SEED, {"org": org, "task": task, "n": history, "rare": holds, "sessions": SESSIONS})
         for statement in _SCENE.split(";"):
             admin.execute(statement, {"org": org, "rows": ROWS} if "%" in statement else None)
     quiet(database, *SEEDED)
@@ -130,12 +135,14 @@ def _generic_plan(connection: psycopg.Connection[Any], sql: str, casts: dict[str
     return "\n".join(row[0] for row in explained)
 
 
-def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migrated_db: HubDatabase) -> None:
-    missing, rare, empty = _seed(migrated_db)
+def _reads(database: HubDatabase, history: int) -> list[tuple[str, str, float]]:
+    """Every read on the scene with `history` audit rows per large task, its answers and its generic plans checked;
+    returns the executions at or over `BOUND_MS`, which only the measurement judges (ADR-3753)."""
+    missing, rare, empty = _seed(database, history)
     start = "2000-01-01T00:00:00Z"
     over: list[tuple[str, str, float]] = []
     for mode in ("auto", "force_generic_plan"):
-        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        with database.connect(database.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
             for name, task in (("missing", missing), ("rare", rare), ("empty", empty)):
                 took, rows = _timed(connection, task_read.MODEL_SWITCH_SQL, (task,))
@@ -172,6 +179,18 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
     # task's main sessions by the task, newest first and stopped at the first that ends the walk
     assert "Index Cond: (task_id = t.id)" in start_plan, start_plan
     assert "Limit" in start_plan, start_plan
+    return over
+
+
+def test_the_rare_audit_reads_answer_rightly_and_use_their_index_in_their_generic_plans(
+    migrated_db: HubDatabase,
+) -> None:
+    _reads(migrated_db, PLAN_HISTORY)
+
+
+@pytest.mark.timing
+def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migrated_db: HubDatabase) -> None:
+    over = _reads(migrated_db, HISTORY)
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 

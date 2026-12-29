@@ -11,12 +11,24 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.cistart import jobs, store
 from agent_hub.db.pool import transaction
 from agent_hub.features import CI_START_ACTION
-from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, reviewed
+from tests.platform.hub.cistart.support import (
+    CURRENT,
+    EXPIRED,
+    SUPERSEDED,
+    ask,
+    device_end,
+    device_open,
+    estate,
+    listed,
+    plan,
+    reviewed,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
 from tests.platform.hub.merging.support import HEAD, repo_id, set_pull
@@ -141,3 +153,21 @@ def test_a_start_the_hub_ended_holds_back_no_new_one(checkpoints: Checkpoints) -
     assert jobs.end_outdated(context_of(checkpoints)) == 1
     set_pull(checkpoints, NUMBER, head_sha=HEAD)
     assert ask(checkpoints, checkpoints.scene.writer, NUMBER)[0] == 200
+
+
+def test_many_outdated_starts_end_pass_by_pass(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> None:
+    """More outdated starts wait than a pass takes: it ends `PASS_LIMIT` of them, the next one the rest, and at rest it
+    finds none beside the open starts of the current heads. The search reads neither the starts nor the pull requests
+    whole."""
+    estate(checkpoints, owner)
+    since = checkpoints.outbox.hub.clock() - timedelta(seconds=store.OPEN_FOR_S)
+    read = plan(owner, store.OUTDATED, (since, jobs.PASS_LIMIT))
+    for table in ("ci_start", "core_pull"):
+        assert f"seq scan on {table}" not in read, read
+    outdated = EXPIRED + SUPERSEDED
+    passes = [jobs.end_outdated(context_of(checkpoints)) for _index in range(3)]
+    assert passes == [jobs.PASS_LIMIT, outdated - jobs.PASS_LIMIT, 0]
+    states = owner.execute(
+        "SELECT state, count(*) FROM hub.ci_start WHERE state <> 'taken' AND state <> 'refused' GROUP BY state"
+    ).fetchall()
+    assert dict(states) == {"not_open": EXPIRED, "not_the_head": SUPERSEDED, "open": CURRENT}

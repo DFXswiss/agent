@@ -85,7 +85,7 @@ def test_a_notice_accepted_is_the_record_the_hub_writes(
     facts = notice_records.NoticeFacts.model_validate(
         notice_record.field(op_type, given, enabled=True)["notice_record"]
     )
-    answers, connection = connected({review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True)})
+    answers, connection = connected({review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True, False)})
     decision = notice_records.decide_for(
         connection, op_type, facts, switches=IN_ADDITION, org=ORG, task=TASK, session=SESSION, now=NOW
     )
@@ -219,7 +219,7 @@ def test_a_visual_review_accepted_is_the_complete_record_the_store_takes(switche
     """The record is built complete, with its visual facts, before its one check: a valid visual review is accepted
     (it was refused with `visual_facts` while the facts came after the check)."""
     facts = visual_facts()
-    answers, connection = connected({review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True)})
+    answers, connection = connected({review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True, False)})
     decision = review_records.decide_visual(
         connection, "review.verdict", facts, switches=switches, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
     )

@@ -15,7 +15,7 @@ worst steady state: the reader reads every one of them by index and each one's l
 transaction is timed from its begin to the end of its commit. Before the settling passes and before the worst steady
 state the plan of the exact statement is asserted (`plan`): the index `pr_link_watch_reader`, `hub.pr_link` by its
 primary key, no sequential scan of either table - the bound alone would not notice a lost index on this seed. Marked
-`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

@@ -7,39 +7,73 @@ finished pull request waited for the next tick of a device of its task (two minu
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
 import time
-from collections.abc import Iterator
-from datetime import timedelta
+from collections.abc import Collection, Iterator
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, jobs, store
+from agent_hub.automerge import hubdecide, hubfacts, jobs, selfmerge, store
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
 from agent_hub.operations import readying
-from tests.platform.hub.automerge.support import NUMBER, kept_facts
+from tests.platform.hub.automerge.support import NUMBER, by_admin, kept_facts
 from tests.platform.hub.automerge.test_decision import facts, full, merge_item, ready, setting, switch
 from tests.platform.hub.automerge.test_executor_handover import core_repo, kept, request_of
+from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, Scene, built
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
 from tests.platform.hub.automerge.test_opt_out_per_pull import other_link
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import item, report
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.tasks.support import audit_rows
 
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     yield
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()
+
+
+def waits(checkpoints: Checkpoints) -> set[tuple[Any, int]]:
+    """The pull requests of the waiting list a pass decided and that wait now (`hubdecide.TRIED_SECONDS`)."""
+    return waiting_at(checkpoints.outbox.desk.hub.clock())
+
+
+def waiting_at(now: datetime) -> set[tuple[Any, int]]:
+    return {
+        pull
+        for pull, entry in hubdecide.WAITING.items()
+        if not entry.live and entry.until is not None and entry.until > now
+    }
+
+
+def due(checkpoints: Checkpoints) -> set[tuple[Any, int]]:
+    """The pull requests of the waiting list due now."""
+    now = checkpoints.outbox.desk.hub.clock()
+    return {pull for pull, entry in hubdecide.WAITING.items() if hubdecide._due(entry, now)}
+
+
+def put_to_wait(
+    pull: tuple[Any, int], now: datetime, wgs: Collection[str] = ("wg",), built: datetime | None = None
+) -> None:
+    """The pull request `pull` decided at `now` and waiting, with links of the workgroups `wgs`."""
+    until = now + timedelta(seconds=hubdecide.TRIED_SECONDS)
+    entry = hubdecide.Waiting(built or now, next(hubdecide._TURNS), again=True, until=until, wgs=frozenset(wgs))
+    hubdecide.WAITING[pull] = entry
 
 
 def finished(checkpoints: Checkpoints, found: dict[str, Any]) -> None:
@@ -176,7 +210,7 @@ def test_a_build_decides_its_pull_request_also_on_the_facts_decided_before(
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         assert hub_pass(checkpoints, pulls=[(repo, NUMBER)]) == 0
-    assert hubdecide.TRIED == {}  # the lock kept it from the build's decision: the next sweep decides it
+    assert (repo, NUMBER) in due(checkpoints)  # the lock kept it from the build's decision: the next sweep decides it
 
 
 def test_no_merge_is_decided_while_github_computes_the_merge_state(checkpoints: Checkpoints) -> None:
@@ -188,7 +222,7 @@ def test_no_merge_is_decided_while_github_computes_the_merge_state(checkpoints: 
     checkpoints.outbox.desk.execute(flag, hubfacts.MERGEABLE_UNREAD)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts - %s", hubfacts.MERGEABLE_UNREAD)
     assert hub_pass(checkpoints) == 1
 
@@ -365,7 +399,7 @@ def test_a_report_and_the_hub_at_the_same_moment_order_one_merge(checkpoints: Ch
         started = time.monotonic()
         assert hub_pass(checkpoints) == 0  # the lock is held: the hub's pass ends, it does not wait
         assert time.monotonic() - started < 1
-        assert hubdecide.TRIED == {}  # nothing remembered: the next pass decides the link
+        assert waits(checkpoints) == set()  # nothing waits: the next pass decides the link
     device.join(30)
     status, body = results["device"]
     assert status == 200, body
@@ -386,7 +420,7 @@ def test_a_held_audit_lock_leaves_the_link_to_the_next_pass(checkpoints: Checkpo
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         assert hub_pass(checkpoints) == 0
-    assert hubdecide.TRIED == {}
+    assert waits(checkpoints) == set()
     assert requests(checkpoints) == 0
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
@@ -406,7 +440,7 @@ def test_a_held_link_row_leaves_the_link_to_the_next_pass(checkpoints: Checkpoin
         started = time.monotonic()
         assert hub_pass(checkpoints) == 0
         assert time.monotonic() - started < 1
-    assert hubdecide.TRIED == {}
+    assert waits(checkpoints) == set()
     assert requests(checkpoints) == 0
     assert hub_pass(checkpoints) == 1
 
@@ -415,7 +449,7 @@ def test_a_link_removed_after_the_candidates_were_read_is_passed_over(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #2083 at 89229700: a person's `pr unlink` deletes the link between the read of the candidates and
-    its decision; the pass decides nothing for it, remembers nothing and goes on."""
+    its decision; the pass decides nothing for it and goes on."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts())
@@ -423,14 +457,13 @@ def test_a_link_removed_after_the_candidates_were_read_is_passed_over(
     real = hubdecide._candidates
 
     def then_unlinked(*args: Any, **kwargs: Any) -> Any:
-        found = real(*args, **kwargs)
-        assert found
+        read = real(*args, **kwargs)
+        assert read.found
         desk.execute("DELETE FROM hub.pr_link WHERE tag = %s", TAG)
-        return found
+        return read
 
     monkeypatch.setattr(hubdecide, "_candidates", then_unlinked)
     assert hub_pass(checkpoints) == 0
-    assert hubdecide.TRIED == {}
     assert requests(checkpoints) == 0
 
 
@@ -456,26 +489,31 @@ def test_a_link_left_alone_is_decided_again_after_its_time(
     assert len(calls) == 2
 
 
-def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once() -> None:
-    """Review 2 of #2083 at aa7aca36: the job `automerge.hub_decide` and the reader's pass decide in two threads of the
-    hub; one reads `TRIED` (`_left_alone`) while the other remembers and forgets links. Red without `_TRIED_LOCK`:
-    `RuntimeError('dictionary changed size during iteration')`."""
+def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2083 at aa7aca36: the job `automerge.hub_decide`, the reader's pass and the writers that call
+    `again` run in several threads of the hub; one takes the due pull requests of the waiting list (`_taken`) while the
+    others put pull requests into it, leave them and wake them. Red without `_WAITING_LOCK`: `RuntimeError('dictionary
+    changed size during iteration')`."""
+    monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
     stamp = parse_time("2026-12-22T10:00:00.000Z")
+    repo = UUID(int=1)
     errors: list[BaseException] = []
     stop = threading.Event()
 
     def writer() -> None:
         index = 0
         while not stop.is_set():
-            key = ("wg", 1, f"t{index % 500}")
-            hubdecide._remember(key, stamp, stamp + timedelta(seconds=index % 3 - 1))
-            hubdecide._forget(("wg", 1, f"t{(index + 250) % 500}"))
+            hubdecide._enter({(repo, index % 500): stamp + timedelta(seconds=index)}, stamp)
+            with hubdecide._WAITING_LOCK:  # as `_settle` leaves a pull request no longer finished
+                hubdecide.WAITING.pop((repo, (index + 250) % 500), None)
+            if index % 50 == 0:
+                hubdecide.again(every=True)
             index += 1
 
     def reader() -> None:
         try:
             while not stop.is_set():
-                hubdecide._left_alone(stamp)
+                hubdecide._taken(stamp)
         except BaseException as error:  # the test collects what the other thread raised
             errors.append(error)
 
@@ -489,16 +527,151 @@ def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once() -> None:
     assert errors == []
 
 
-def test_the_memory_of_decisions_without_an_order_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hubdecide, "TRIED_MAX", 2)
-    first, second, third = (("wg", 1, "a"), ("wg", 1, "b"), ("wg", 1, "c"))
+def test_the_waiting_list_is_bounded_and_drops_what_it_would_take_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4209 at 75dffb98, finding 4: past `WAITING_MAX` (here two, with three pull requests) the list drops
+    first one with a live attempt, then one that waits, then the due one of the latest turn; what it drops is still
+    finished, so the windows find it again (`test_hubdecide_progress.py` decides every one past the bound)."""
+    monkeypatch.setattr(hubdecide, "WAITING_MAX", 2)
     stamp = parse_time("2026-12-22T10:00:00.000Z")
-    hubdecide._remember(first, stamp, stamp)
-    hubdecide._remember(second, stamp, stamp)
-    hubdecide._remember(second, stamp, stamp)  # a key it holds never empties it
-    assert set(hubdecide.TRIED) == {first, second}
-    hubdecide._remember(third, stamp, stamp)
-    assert set(hubdecide.TRIED) == {third}
-    # an entry ends with its time: `_left_alone` drops it
-    assert hubdecide._left_alone(stamp + timedelta(seconds=hubdecide.TRIED_SECONDS)) == []
-    assert hubdecide.TRIED == {}
+    first, second, third = ((UUID(int=1), number) for number in (1, 2, 3))
+    hubdecide._enter({first: stamp, second: stamp + timedelta(seconds=1)}, stamp)
+    hubdecide._enter({third: stamp + timedelta(seconds=2)}, stamp)
+    assert set(hubdecide.WAITING) == {first, second}  # all due: the latest turn goes
+    hubdecide.WAITING[first] = hubdecide.WAITING[first]._replace(live=True)
+    hubdecide._enter({third: stamp}, stamp)
+    assert set(hubdecide.WAITING) == {second, third}  # the live one goes first
+    put_to_wait(second, stamp)
+    hubdecide._enter({first: stamp}, stamp)
+    assert set(hubdecide.WAITING) == {third, first}  # then the one that waits
+    assert hubdecide._taken(stamp) == [third, first]  # due in the order they became due
+
+
+REPOS, PULLS = 50, 50
+"""The open pull requests of `many_pulls`: few enough to seed in a moment, enough that the planner prefers an index."""
+MANY = f"""
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues, reader, reconcile_seconds)
+SELECT {V7}, %(org)s, 'dfxswiss/repo-' || r, %(now)s, %(now)s, 0, 'ok', 60 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
+  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author', false, ARRAY['label'], 'open', 'develop', 'feature-' || n,
+  repeat('b', 40), %(now)s, %(now)s, 'clean', repeat('b', 40), 'success', 'waiting', true, false, false, %(now)s,
+  'reconcile'
+FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, repo_id, number, %(task)s, {V7}, 'created', 'operation', %(now)s
+FROM hub.core_pull WHERE org_id = %(org)s;
+{FINISHED};
+INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)
+SELECT org_id, full_name, 'develop', 'review1', 'all', %(now)s FROM hub.core_repo WHERE org_id = %(org)s
+"""
+"""`REPOS` repositories with `PULLS` open pull requests each, all of the task's, every fourth finished, with kept facts,
+a link and the rule that Review 2 follows the merge."""
+
+
+def many_pulls(admin: psycopg.Connection[Any], values: dict[str, Any]) -> None:
+    for statement in MANY.split(";"):
+        admin.execute(statement, values if "%(" in statement else None)
+    analyzed(admin)
+
+
+def analyzed(admin: psycopg.Connection[Any]) -> None:
+    admin.execute("VACUUM (ANALYZE) hub.core_repo, hub.core_pull, hub.core_pull_facts, hub.core_merge_rule")
+
+
+def plan(admin: psycopg.Connection[Any], statement: str, now: datetime) -> list[str]:
+    """The lines of the plan of one statement of the pull requests to decide, as a sweep that leaves none alone asks
+    it for its first window."""
+    values = {
+        "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
+        "after_repo": hubdecide.FINISHED_START[0],
+        "after_number": hubdecide.FINISHED_START[1],
+    }
+    text = statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW_LIMIT))
+    return [line for (line,) in admin.execute("EXPLAIN " + text, values).fetchall()]
+
+
+def reads_facts_by_key(lines: list[str]) -> None:
+    """The facts are read by the key of each pull request, never all fresh ones from the newest build on (#3304)."""
+    text = "\n".join(lines)
+    [(read, key)] = [(line, after) for line, after in itertools.pairwise(lines) if " on core_pull_facts" in line]
+    assert "Index Scan using core_pull_facts_pkey" in read, text
+    assert "Index Cond" in key, text
+    assert "repo_id = " in key, text
+    assert "number = " in key, text
+
+
+def reads_by_partial_indexes(admin: psycopg.Connection[Any], now: datetime) -> None:
+    """Each statement finds its pull requests by its own partial index, whether none, one of each repository or
+    every 25th of the open ones is finished."""
+    for finished_ones in ("false", f"number = {PULLS}", "number % 25 = 0"):
+        for draft, statement, index in (
+            (False, hubdecide._FINISHED_PULLS, "core_pull_finished"),
+            (True, hubdecide._FINISHED_DRAFTS, "core_pull_finished_draft"),
+            (False, hubdecide._REVIEWED_ONCE, "core_pull_review1_clean"),
+        ):
+            admin.execute(
+                "UPDATE hub.core_pull SET review1_on_head = f.done, review1_result = 'no_defect',"
+                " review2_on_head = f.done, review2_result = 'no_defect', draft = f.done AND %s"
+                f" FROM (SELECT id, {finished_ones.replace('%', '%%')} AS done FROM hub.core_pull) f"
+                " WHERE f.id = core_pull.id",
+                (draft,),
+            )
+            analyzed(admin)
+            lines = plan(admin, statement, now)
+            text = "\n".join(lines)
+            assert f" {index} " in text, (finished_ones, text)
+            assert "Seq Scan on core_pull " not in text, (finished_ones, text)
+            reads_facts_by_key(lines)
+
+
+def reads_facts_by_key_under_old_statistics(admin: psycopg.Connection[Any], now: datetime) -> None:
+    """The statistics say that no fact is fresh, and all are: the index on `built_at` looks cheapest then, and it would
+    read all fresh facts for each pull request (#3323)."""
+    admin.execute(
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = false,"
+        " review2_result = NULL, draft = false"
+    )
+    admin.execute("ALTER TABLE hub.core_pull_facts SET (autovacuum_enabled = false)")
+    admin.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+    admin.execute("VACUUM (FULL, ANALYZE) hub.core_pull_facts")
+    admin.execute("VACUUM (ANALYZE) hub.core_pull")
+    admin.execute("UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 day'")
+    lines = plan(admin, hubdecide._REVIEWED_ONCE, now)
+    reads_facts_by_key(lines)
+    assert not [line for line in lines if "core_pull_facts_built" in line], lines
+
+
+def found(connection: psycopg.Connection[Any], now: datetime) -> None:
+    """A sweep's windows from the start into an empty waiting list (`hubdecide._scan`), as after a restart."""
+    hubdecide.WAITING.clear()
+    hubdecide._FINISHED_AFTER.clear()
+    hubdecide._scan(connection, now)
+
+
+def test_the_pull_requests_to_decide_are_found_by_their_indexes(
+    checkpoints: Checkpoints, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Among many open pull requests a pass finds the finished ones by the partial indexes, takes at most
+    `DECIDE_PER_PASS` links of them, none of a member's, and after a build only links of the pull requests it names."""
+    hub, scene = checkpoints.outbox.hub, checkpoints.scene
+    task, _session = checkpoints.outbox.session()
+    now = hub.clock()
+    with migrated_db.admin() as admin:
+        many_pulls(
+            admin, {"org": str(scene.org), "wg": str(scene.wg), "user": scene.reader.id, "now": now, "task": task}
+        )
+        named = admin.execute("SELECT repo_id, number FROM hub.core_pull WHERE number = 4 LIMIT 5").fetchall()
+        for self_merge in (False, True):
+            monkeypatch.setattr(selfmerge, "_BOUND", [self_merge])
+            by_admin(checkpoints, task)
+            with hub.pool.connection() as connection:
+                found(connection, now)
+                assert len(hubdecide._candidates(connection, now, None).found) == hubdecide.DECIDE_PER_PASS
+                by_name = hubdecide._candidates(connection, now, [(repo, number) for repo, number in named])
+                assert len(by_name.found) == 5
+            by_admin(checkpoints, task, admin=False)
+            with hub.pool.connection() as connection:
+                found(connection, now)
+                assert hubdecide._candidates(connection, now, None).found == []
+        reads_by_partial_indexes(admin, now)
+        reads_facts_by_key_under_old_statistics(admin, now)

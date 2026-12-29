@@ -1,8 +1,10 @@
-"""U-HUB-operations (timing, ADR-1191 sections 2 and 3): the expiry job `operations.expire` beside `ROWS` operations.
+"""U-HUB-operations (ADR-1191 sections 2 and 3): the expiry job `operations.expire` beside `ROWS` operations.
 
 Every audited write of the hub waits for the global audit lock, so each single search of the job and each single
 transaction that holds the lock stays within 100 ms; the statement budget (`tests/platform/hub/statement_budget.py`)
 holds every statement to it as well. The search reads the partial index `operation_unstarted`, never the table.
+The test marked `timing` holds the bound; the test of every run (ADR-3753) proves the search, the transactions and
+their number beside `PLANNED_ROWS` operations and judges no time.
 
 The seed is written by the database's superuser with `session_replication_role = replica`, so no trigger runs for it."""
 
@@ -26,6 +28,8 @@ from tests.platform.hub.quiet import quiet
 BOUND = 0.1
 """ADR-1191 section 1: every single one within 100 ms."""
 ROWS = 1_000_000
+PLANNED_ROWS = 20_000
+"""Ended operations in the test of every run: enough that the planner takes the index as beside `ROWS`."""
 PASSES = 50
 DUE = 95
 """Overdue operations of the last pass: more than one batch, the last one not full."""
@@ -57,13 +61,12 @@ def _operations(database: HubDatabase, ids: dict[str, UUID], *groups: tuple[str,
             admin.execute(_OPERATIONS, {**ids, "state": state, "rows": rows, "at": FIXED_NOW - age})
 
 
-@pytest.fixture
-def ids(migrated_db: HubDatabase) -> dict[str, UUID]:
-    """A task with `ROWS` ended operations and `WAITING` accepted ones that are not overdue."""
+def _scene(database: HubDatabase, rows: int) -> dict[str, UUID]:
+    """A task with `rows` ended operations and `WAITING` accepted ones that are not overdue."""
     found = {name: uuid7() for name in ("org", "wg", "owner", "task", "session")}
     org, wg, owner, task, session = found.values()
     with statement_budget.fixture_setup("ids"):
-        with migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        with database.admin(autocommit=False) as admin, admin.transaction():
             admin.execute("SET LOCAL session_replication_role = replica")
             admin.execute(
                 "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
@@ -75,18 +78,32 @@ def ids(migrated_db: HubDatabase) -> dict[str, UUID]:
             )
             admin.execute(_TASK, (task, org, wg, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, FIXED_NOW))
             admin.execute(_SESSION, (session, task, org, wg, owner, FIXED_NOW, FIXED_NOW))
-        _operations(migrated_db, found, ("succeeded", ROWS, timedelta(0)), ("accepted", WAITING, timedelta(0)))
-    quiet(migrated_db, "hub.operation", "hub.task", "hub.session")
+        _operations(database, found, ("succeeded", rows, timedelta(0)), ("accepted", WAITING, timedelta(0)))
+    quiet(database, "hub.operation", "hub.task", "hub.session")
     return found
 
 
-@pytest.mark.timing
-def test_the_expiry_job_holds_no_one_up(
-    migrated_db: HubDatabase,
-    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+@pytest.fixture
+def ids(migrated_db: HubDatabase) -> dict[str, UUID]:
+    """The scene the bound is measured on."""
+    return _scene(migrated_db, ROWS)
+
+
+@pytest.fixture
+def planned_ids(migrated_db: HubDatabase) -> dict[str, UUID]:
+    """The scene of the test of every run."""
+    return _scene(migrated_db, PLANNED_ROWS)
+
+
+def _expired(
+    database: HubDatabase,
+    pool: ConnectionPool[psycopg.Connection[Any]],
     ids: dict[str, UUID],
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    passes: int,
+) -> dict[str, list[float]]:
+    """The search by its index, `passes` passes that find nothing and one that ends `DUE` operations in as many
+    transactions as they fill; the seconds of each search and of each transaction."""
     figures: dict[str, list[float]] = {"_due": [], "_expire": []}
 
     def timed(name: str) -> None:
@@ -102,20 +119,40 @@ def test_the_expiry_job_holds_no_one_up(
 
     timed("_due")
     timed("_expire")
-    context = SimpleNamespace(clock=lambda: FIXED_NOW, pool=hub_pool)
+    context = SimpleNamespace(clock=lambda: FIXED_NOW, pool=pool)
     values = {**jobs._limits(FIXED_NOW), "skipped": [], "batch": jobs.BATCH}
-    with hub_pool.connection() as connection:
+    with pool.connection() as connection:
         plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {jobs.DUE_SQL}", values).fetchall())
     assert "operation_unstarted" in plan, plan
     assert "Seq Scan" not in plan, plan
 
-    for _ in range(PASSES):
+    for _ in range(passes):
         assert jobs.expire(context) == 0
-    assert (len(figures["_due"]), len(figures["_expire"])) == (PASSES, 0)  # nothing due: no transaction with the lock
+    assert (len(figures["_due"]), len(figures["_expire"])) == (passes, 0)  # nothing due: no transaction with the lock
 
-    _operations(migrated_db, ids, ("accepted", DUE, timedelta(hours=1)))
+    _operations(database, ids, ("accepted", DUE, timedelta(hours=1)))
     assert jobs.expire(context) == DUE
     assert len(figures["_expire"]) == -(-DUE // jobs.BATCH)
+    return figures
+
+
+def test_the_expiry_job_searches_by_its_index_and_takes_the_lock_once_per_batch(
+    migrated_db: HubDatabase,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    planned_ids: dict[str, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _expired(migrated_db, hub_pool, planned_ids, monkeypatch, passes=1)
+
+
+@pytest.mark.timing
+def test_the_expiry_job_holds_no_one_up(
+    migrated_db: HubDatabase,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    ids: dict[str, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    figures = _expired(migrated_db, hub_pool, ids, monkeypatch, PASSES)
     for name, seconds in figures.items():
         print(f"ADR-1191 {name}: {len(seconds)} calls, slowest {max(seconds) * 1000:.2f} ms")
     assert all(max(seconds) < BOUND for seconds in figures.values()), figures

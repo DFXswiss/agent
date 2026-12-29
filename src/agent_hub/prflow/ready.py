@@ -149,10 +149,14 @@ def _by_itself(row: Sequence[Any]) -> bool:
 
 def _by_admin(connection: Any, row: Sequence[Any]) -> bool:
     """Whether the hub may still take the pull request out of draft by itself (`conditions.NOT_ADMIN`): it comes from
-    an admin (`agent_hub.automerge.admins.CORE`) or an open merge order covers it (`orders.COVERS_PULL`)."""
-    from agent_hub.automerge import admins, orders  # noqa: PLC0415 - `automerge` imports this package
+    an admin or from a person whose pull requests the hub merges at once (`agent_hub.automerge.owners.ADMIN_OR_OWNER`),
+    or an open merge order covers it (`orders.COVERS_PULL`)."""
+    from agent_hub.automerge import orders, owners  # noqa: PLC0415 - `automerge` imports this package
 
-    asked = f"SELECT {admins.CORE} OR {orders.COVERS_PULL} FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    asked = (
+        f"SELECT {owners.ADMIN_OR_OWNER} OR {orders.COVERS_PULL} FROM hub.core_pull p"
+        " WHERE p.repo_id = %s AND p.number = %s"
+    )
     found = connection.execute(asked, (row[1], int(row[2]))).fetchone()
     return found is not None and found[0] is True
 

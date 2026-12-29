@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["generation", "bigint"],
+    ["digest", "bytea"],
+    ["kept_at", "timestamp with time zone"],
+    ["confirmed_at", "timestamp with time zone"],
+    ["replaced_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["resource", "generation"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the generations of the order of the GitHub identities, a replaced one kept for the reads that began with it (ADR-1914, 20261228173500_github_quota_rows)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ]
+  }
+}

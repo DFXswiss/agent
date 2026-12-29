@@ -18,7 +18,9 @@ continues no task that already waits.
 Amended (2026-12-27, #3392), section 4 (g): the attempt after a stored credential, the card and the platform's own attempt hold for both agent programs alike.
 A session that finds no access fails `model_access_unavailable`, or `combination_unavailable` with the detail `credential` when its task is pinned to a combination ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
 A stored credential continues exactly the tasks it serves: a pinned task the kind of its pin, any other task a kind its owner's preference walks (`agent_hub.sessions.model_kinds`).
+For a hosted orchestrator that an organization serves, only the subscriptions of that organization count, and a login of one of them continues the waiting ones of its members ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), section 1).
 A credential that arrived while the start ran counts only when the task's sessions may run on it: the owner's own access, or a further subscription released to the task's organization ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md)).
+An attempt created after the answer asks this again, so a login its owner removed meanwhile starts nothing.
 
 - [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

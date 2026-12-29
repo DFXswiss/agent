@@ -7,6 +7,7 @@
   "list.sort.newest": "Newest first",
   "list.sort.oldest": "Oldest first",
   "list.sort.name": "By name",
+  "list.failed": "The list could not be read: {reason}",
   "list.retry": "Try again",
   "list.over": "more than {count}",
   "list.count": "{count} entries",

@@ -247,7 +247,9 @@ def admit(
     connection: Connection, scope: Scope, judged: Judged, given: Given, *, merged: str | None, wg: UUID
 ) -> Admitted:
     """The act of an approval, refused with the page's own reason: `403 forbidden` for the person's right, `409
-    conflict` for the rest; a present condition the person did not name is `conditions_changed`."""
+    conflict` for the rest; a present condition the person did not name is `conditions_changed`. The person's record
+    and account stay as they are until the approval is stored (`store.hold`)."""
+    store.hold(connection, scope.person, scope.now)
     right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
     store.same_account(right, given.account)
     if judged.refusal is not None:

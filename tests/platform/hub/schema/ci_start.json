@@ -12,7 +12,8 @@
     ["reason", "text"],
     ["created_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"],
-    ["device_id", "uuid"]
+    ["device_id", "uuid"],
+    ["rerun", "boolean"]
   ],
   "plaintext_allowed": [
     "repo"
@@ -21,7 +22,8 @@
   "notes": {
     "columns": [
       "hub migration 20261223180000_ci_start: a start of heavy checks as a platform action (ADR-889 comment command beside it)",
-      "hub migration 20261227174500_ci_start_by_hub: actor_id null for a start the hub ordered itself (ADR-3419)"
+      "hub migration 20261227174500_ci_start_by_hub: actor_id null for a start the hub ordered itself (ADR-3419)",
+      "hub migration 20261228231658_ci_start_rerun: rerun, a start that runs ended checks again (ADR-889, addendum of 2026-12-29)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261223180000_ci_start)"

@@ -1,11 +1,11 @@
-// Device presence outside the device screen (KOR-40, ADR-086 section 2): the paged device list is read until every
-// device a view shows was found, the list ends or the hub's cap of pages was read; nothing is read without a device.
+// Device presence outside the device screen (KOR-40): each device a view shows is read by its ID, no other one; nothing
+// is read without a device.
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HubDevice } from '../../src/core/org/devices';
 import { devicePresence } from '../../src/ui/screens/devices/DeviceCard';
-import { PRESENCE_MAX_PAGES, readPresence, useDevicePresence } from '../../src/ui/screens/devices/presence';
+import { AT_ONCE, readPresence, useDevicePresence } from '../../src/ui/screens/devices/presence';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient, SMALL_FIGURES } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
@@ -28,36 +28,45 @@ const device = (id: string, online: boolean) => ({
   assigned_wgs: [],
 });
 
-/** Page `n` holds device `d<n>` (online for even n); `pages` pages in all (Infinity: no end). */
-function pagedDevices(client: FakeClient, pages: number) {
+const asked = (target: unknown) => new URLSearchParams(String(target).split('?')[1]).get('device') ?? '';
+
+/** The hub knows the devices `d0` to `d<count - 1>` (online for an even number) and answers the one it is asked for. */
+function devicesOf(client: FakeClient, count: number) {
   client.on(ROUTE, (_body, target) => {
-    const before = new URLSearchParams(String(target).split('?')[1]).get('before');
-    const n = before === null ? 0 : Number(before);
-    return { devices: [device(`d${n}`, n % 2 === 0)], next_before: n + 1 < pages ? String(n + 1) : null };
+    const n = Number(asked(target).slice(1));
+    return { devices: n < count ? [device(`d${n}`, n % 2 === 0)] : [], next_before: null };
   });
 }
 
 describe('readPresence', () => {
-  it('reads pages until every asked device was found', async () => {
+  it('asks for the devices it is given alone, each once, and leaves out one the hub does not name', async () => {
     const client = new FakeClient();
-    pagedDevices(client, 10);
-    const found = await readPresence({ client } as never, ORG_ID, ['d0', 'd3']);
+    devicesOf(client, 10);
+    const found = await readPresence({ client } as never, ORG_ID, ['d0', 'd3', 'd0', 'd99']);
     expect([...found]).toEqual([
       ['d0', true],
       ['d3', false],
     ]);
-    expect(client.of(ROUTE)).toHaveLength(4);
+    expect(client.of(ROUTE).map((call) => call.target)).toEqual(
+      ['d0', 'd3', 'd99'].map((id) => `/v1/orgs/${ORG_ID}/devices?device=${id}&limit=1`),
+    );
   });
 
-  it('stops at the end of the list and at the hub cap', async () => {
+  it('reads many devices ten at a time', async () => {
     const client = new FakeClient();
-    pagedDevices(client, 2);
-    expect([...(await readPresence({ client } as never, ORG_ID, ['d1', 'gone']))]).toEqual([['d1', false]]);
-    expect(client.of(ROUTE)).toHaveLength(2);
-    const endless = new FakeClient();
-    pagedDevices(endless, Infinity);
-    expect((await readPresence({ client: endless } as never, ORG_ID, ['gone'])).size).toBe(0);
-    expect(endless.of(ROUTE)).toHaveLength(PRESENCE_MAX_PAGES);
+    let open = 0;
+    let most = 0;
+    client.on(ROUTE, async (_body, target) => {
+      open += 1;
+      most = Math.max(most, open);
+      await Promise.resolve();
+      open -= 1;
+      return { devices: [device(asked(target), true)], next_before: null };
+    });
+    const many = Array.from({ length: 25 }, (_, index) => `d${index}`);
+    expect((await readPresence({ client } as never, ORG_ID, many)).size).toBe(25);
+    expect(client.of(ROUTE)).toHaveLength(25);
+    expect(most).toBe(AT_ONCE);
   });
 });
 
@@ -89,7 +98,7 @@ describe('useDevicePresence', () => {
   it('reads nothing without a device and polls the asked ones', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = new FakeClient();
-    pagedDevices(client, 3);
+    devicesOf(client, 3);
     const { result, rerender } = renderHook(({ devices }) => useDevicePresence(ORG_ID, devices, 60_000), {
       wrapper: wrapper(client),
       initialProps: { devices: [] as string[] },
@@ -119,17 +128,17 @@ describe('useDevicePresence', () => {
     expect(result.current).toBeNull();
     // a slow answer for d0 arrives after the view asks for d1: only d1's answer is kept
     let release: (value: unknown) => void = () => undefined;
-    client.on(ROUTE, (_body, target) =>
-      String(target).includes('before=')
-        ? { devices: [], next_before: null }
-        : new Promise((resolve) => {
-            release = resolve;
-          }),
+    client.on(
+      ROUTE,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
     );
     rerender({ devices: ['d1'] });
     await waitFor(() => expect(client.of(ROUTE)).toHaveLength(2));
     const slow = release;
-    pagedDevices(client, 2);
+    devicesOf(client, 2);
     rerender({ devices: ['d1', 'd0'] });
     await waitFor(() => expect(result.current?.get('d1')).toBe(false));
     await act(async () => slow({ devices: [device('d1', true)], next_before: null }));

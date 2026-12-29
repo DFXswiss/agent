@@ -601,6 +601,21 @@ describe('chat timeline and items', () => {
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
   });
 
+  it.each([
+    ['en', 'the subscriptions of one of your organizations', 'Show the subscriptions'],
+    ['de', 'auf den Abos einer deiner Organisationen', 'Abos ansehen'],
+  ] as const)(
+    'leads the owner of a task an organization serves to its subscriptions (%s)',
+    async (locale, text, link) => {
+      const failed = { state: 'failed', state_reason: 'model_access_unavailable' };
+      await taskPage({ session: failed, task: { state: 'failed', serving_org_id: 'org' }, locale });
+      const card = screen.getByTestId('chat.model-access');
+      expect(card).toHaveTextContent(text);
+      expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(link);
+      expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions');
+    },
+  );
+
   it('shows no card for a pinned access no login of the owner gives, and says it in German', async () => {
     const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
     const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
@@ -774,6 +789,9 @@ describe('sessions tab', () => {
     expect(nodes[1]).toHaveTextContent('Subagent 1');
     let sheet = sessionSheet(nodes[0]!);
     expect(within(sheet).getByTestId('session.model')).toHaveTextContent('Modell claude-x');
+    // the column shows the hub's name of the model, where it sends one
+    act(() => putSession(t.store, sessionRow(t, { model_id: 'claude-x', model_label: 'Model X' }) as never, [], 0));
+    expect(within(nodes[0]!).getByTestId('sessions.model').textContent).toBe('Model X');
     // the device by its label (until one is read: the neutral name), the usage of each session (KOR-05, B-23)
     const device = within(sheet).getByTestId('session.device');
     expect(device).toHaveTextContent('Auf Gerät ohne Namen');

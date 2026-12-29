@@ -302,7 +302,7 @@ describe('conflictsFixed', () => {
 
   it("needs the row's type to match the parameters when the row is known", () => {
     const entries = [...commit('c1', MERGE), ...push('p1', MERGE)];
-    const row = { operation_id: 'p1', type: 'github.comment', device_id: DEVICE } as OperationRow;
+    const row = { operation_id: 'p1', type: 'github.comment', task_id: TASK, device_id: DEVICE } as OperationRow;
     expect(conflictsFixed(entries, { p1: row }, TASK, REF, 'feature')).toBeNull();
     expect(conflictsFixed(entries, { p1: { ...row, type: 'github.push' } }, TASK, REF, 'feature')).not.toBeNull();
   });

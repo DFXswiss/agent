@@ -78,7 +78,12 @@ switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pu
 COORDINATOR = "coordinator"
 """The origin of a merge the hub's pull request orchestration hands over (ADR-1661 step 4, `agent_hub.prflow.handoff`):
 its assessor reads no link, so the executor checks what a link asks for (`coordinator_hold`)."""
-AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE})
+OWNER = "owner"
+"""The origin of the hub's merge of a finished pull request of a person whose pull requests it merges at once and that
+no task links (`agent_hub.automerge.unlinked`, the owner's decision of 2026-12-28): pinned to the organization's default
+workgroup, which stands for the link (`OWNER_PULL`); a head is asked again only after a refusal whose reason passes, at
+most three times (`agent_hub.automerge.unlinked.head_asked`, `merge_request_owner_head`)."""
+AUTOMATIC = frozenset({"auto_merge", "merge_order", COORDINATOR, OUTSIDE, OWNER})
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
@@ -114,9 +119,9 @@ REASON_TEXTS: dict[str, str] = {
     "checks_not_green": "Not every check of exactly this head is green.",
     "approvals_missing": "Fewer approving GitHub reviews of this head than the workgroup asks for.",
     "github_approval_pending": "The release waits for the GitHub approval of its commit.",
-    "review_not_connected": "The approving person has no own GitHub account connected; connect it, then approve again.",
-    "review_no_access": "The approving person's GitHub account has no write access; grant it, then approve again.",
-    "review_refused": "GitHub refused the approving review; another person with write access approves again.",
+    "review_not_connected": "The central executor cannot use the platform's GitHub App; an operator releases it once.",
+    "review_no_access": "The platform's GitHub App may not write reviews in this repository.",
+    "review_refused": "GitHub refused the approving review of the platform's GitHub App.",
     "review_stale": "The release pull request moved before its GitHub approval; approve the new release.",
     "review_invalid": "The device could not verify the release approval; approve this release again.",
     "review_unreachable": "GitHub did not answer the approving review; approve this release again.",
@@ -131,6 +136,9 @@ REASON_TEXTS: dict[str, str] = {
     "github_behind": "GitHub wants the head brought up to date with its base first.",
     "review_missing": "The approving GitHub review of this head is missing.",
     "github_refused": "GitHub refused the merge.",
+    "workflows_permission_missing": (
+        "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
+    ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
@@ -206,6 +214,14 @@ PULL = (
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137): state, base, head and whether
 a task of the workgroup is linked to it; no row for a repository of another organization, one the hub reads only for
 the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
+OWNER_PULL = (
+    "SELECT p.state, p.base, p.head_sha,"
+    " EXISTS (SELECT 1 FROM hub.org o WHERE o.id = r.org_id AND o.default_wg = %(wg)s)"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""`PULL` of a request of origin `OWNER`: the organization's default workgroup is the request's, by the primary key of
+`hub.org`, in place of a linked task."""
 OUTSIDE_PULL = (
     "SELECT p.state, CASE WHEN p.facts ->> 'base_ref' = p.merge_base THEN p.merge_base ELSE '' END, p.head_sha,"
     " p.wg_id = %(wg)s FROM hub.pull_record_pull p"
@@ -231,16 +247,25 @@ class Pull:
     linked: bool
 
 
-def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, outside: bool = False) -> Pull | None:
-    """The facts of `repo#number` as the hub's reader keeps them (`OUTSIDE_PULL` for a request of origin `OUTSIDE`);
-    None when the organization has no such pull request. A request of origin `OUTSIDE` has none once the organization
-    lists the repository, coordinated or for the overview (`OUTSIDE_PULL`), so `PULL` and `OUTSIDE_PULL` never both
-    answer for one repository."""
+def pull(
+    connection: Connection,
+    *,
+    org: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    outside: bool = False,
+    owner: bool = False,
+) -> Pull | None:
+    """The facts of `repo#number` as the hub's reader keeps them (`OUTSIDE_PULL` for a request of origin `OUTSIDE`,
+    `OWNER_PULL` for one of origin `OWNER`); None when the organization has no such pull request. A request of origin
+    `OUTSIDE` has none once the organization lists the repository, coordinated or for the overview (`OUTSIDE_PULL`), so
+    `PULL` and `OUTSIDE_PULL` never both answer for one repository."""
     from agent_hub.records import outside as records_outside  # noqa: PLC0415 - the records area imports this module
 
     if outside and records_outside.listed(connection, org, repo) is not None:
         return None
-    statement = OUTSIDE_PULL if outside else PULL
+    statement = OUTSIDE_PULL if outside else OWNER_PULL if owner else PULL
     row = connection.execute(statement, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     return None if row is None else Pull(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
 
@@ -363,10 +388,19 @@ def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) ->
 
 
 def _checked_pull(
-    connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, base: str, head: str, outside: bool = False
+    connection: Connection,
+    *,
+    org: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    base: str,
+    head: str,
+    outside: bool = False,
+    owner: bool = False,
 ) -> None:
     """The pull request's facts admit the request (module docstring), else the refusal."""
-    found = pull(connection, org=org, wg=wg, repo=repo, number=number, outside=outside)
+    found = pull(connection, org=org, wg=wg, repo=repo, number=number, outside=outside, owner=owner)
     if found is None or not found.linked:
         raise HubError("not_found")
     if found.state != "open":
@@ -874,8 +908,10 @@ def enqueue_automatic(
         if not _same(again, name, number, base, head_sha):
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         return view(again)
-    outside = origin == OUTSIDE
-    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha, outside=outside)
+    outside, owner = origin == OUTSIDE, origin == OWNER
+    _checked_pull(
+        connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha, outside=outside, owner=owner
+    )
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
     row = _insert(

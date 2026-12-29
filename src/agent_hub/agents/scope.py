@@ -71,10 +71,6 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
         "/v1/workgroups/{wg}/release-approvals",
     ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
     "get() of the person's own passkey in the browser; no agent, local or hosted, signs or approves",
-    ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3726): "
-    "the person's own explicit act in the browser; an agent keeps the platform's own ways",
-    ("PUT", "/v1/me/github-account"): "names the GitHub account of the person's sealed record (ADR-3726), which only "
-    "the person's browser opens",
     ("POST", "/v1/vnc/{request}/passes"): "gives a pass to the screen of a sandbox to the helper of the web's "
     "button (ADR-106 section 3a): only the signed-in browser asks for it; an agent asks for the screen itself "
     "(section 3b)",
@@ -114,6 +110,8 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "mail: switching the person's approval off is the person's",
     ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
     "approval (ADR-082 section 6.4)",
+    ("POST", "/v1/orgs/{org}/person-acts"): "acts on GitHub as the person past the platform's conditions (ADR-3819): "
+    "the person confirms exactly this act, and their browser signs it; no agent signs one",
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
     "identity: the person's passkey approval (ADR-082 section 6.4)",
 }

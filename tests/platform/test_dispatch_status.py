@@ -3,8 +3,9 @@
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so every light job posts its
 result last, and every heavy suite posts one status per suite (`platform-web`: one per job) in its existing jobs; a
 suite with an aggregator has the one job `cancelled`, which posts the end of a run cancelled before the aggregator
-started (ADR-2111, amendment of 2026-12-23). No step posts `pending`, which GitHub draws as waiting: that a run goes
-shows the check run the hub makes for it (ADR-3794). These tests read the workflow files and
+started (ADR-2111, amendment of 2026-12-23). That a run goes shows the check run the hub makes for it, since GitHub
+draws every `pending` as waiting (ADR-3794); only an earlier result of the same context is replaced by `pending`, which
+tests/platform/test_repeated_run.py follows into every reader. These tests read the workflow files and
 run the status script under bash with a fake `gh`; tests/platform/dispatch_status.py pins every step, and
 tests/platform/test_ci_start_rule.py pins the gate's script and lets the light jobs' last step run after a failure only
 in exactly its pinned form.
@@ -36,8 +37,8 @@ COMMIT = "c" * 40
 JOBS = {
     "platform-pr-check.yml": ["platform", "web", "check"],
     "platform-static.yml": ["static"],
-    "test.yml": ["shard", "timing", "pytest", "cancelled"],
-    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
+    "test.yml": ["shard", "pytest", "cancelled"],
+    "platform-runner.yml": ["plan", "runner", "realhub", "guest-linux", "combine", "cancelled"],
     "platform-guest-linux.yml": ["guest-linux", "linux-root"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
     "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],
@@ -55,9 +56,10 @@ def load(name: str) -> dict[Any, Any]:
 
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
-    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py), and the light result of
-    a head of develop has two steps of its own (`DEVELOP_STEPS`)."""
-    others = {ds.LISTS_STEP, *ds.DEVELOP_STEPS}
+    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py), the light result of a
+    head of develop has steps of its own (`DEVELOP_STEPS`), and the release source check shows a replaced head as
+    not judged (`RELEASE_SOURCE_OUTDATED_STEP`)."""
+    others = {ds.LISTS_STEP, *ds.DEVELOP_STEPS, ds.RELEASE_SOURCE_OUTDATED_STEP}
     return [
         step
         for step in job.get("steps") or []
@@ -65,20 +67,23 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def test_the_light_result_of_a_head_of_develop_has_exactly_its_two_steps() -> None:
+def test_the_light_result_of_a_head_of_develop_has_exactly_these_steps() -> None:
     """ADR-957, addendum: the release automation posts `pending` last, "no finished run yet", and the job `check` the
-    result, also after a failed or cancelled part; no other step posts the
-    context, and it is no check run's name, no required check and no context of a dispatched run, so it never holds a
-    merge through a ruleset."""
+    result, also after a failed or cancelled part. The parts take an earlier result off when a run repeats it
+    (ADR-3794). No other step posts the context, and it is no check run's name, no required check and no context of a
+    dispatched run, so it never holds a merge through a ruleset."""
     found = [
         (path.name, job_name, step["name"])
         for path in sorted(WORKFLOWS.glob("*.y*ml"))
         for job_name, job in (load(path.name).get("jobs") or {}).items()
         for step in job.get("steps") or []
-        if (step.get("env") or {}).get("CONTEXT") == ds.DEVELOP_CONTEXT or step.get("name") in ds.DEVELOP_STEPS
+        if ds.DEVELOP_CONTEXT in ((step.get("env") or {}).get("CONTEXT"), (step.get("env") or {}).get("CONTEXTS"))
+        or step.get("name") in ds.DEVELOP_STEPS
     ]
     assert found == [
         (*ds.DEVELOP_OPEN, ds.DEVELOP_OPEN_STEP),
+        ("platform-pr-check.yml", "platform", ds.DEVELOP_REPLACE_STEP),
+        ("platform-pr-check.yml", "web", ds.DEVELOP_REPLACE_STEP),
         (*ds.DEVELOP_RESULT, ds.DEVELOP_RESULT_STEP),
     ]
     name, job_name = ds.DEVELOP_RESULT
@@ -110,19 +115,22 @@ def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
 
 
 @pytest.mark.parametrize("name", LIGHT_FILES)
-def test_a_light_job_posts_its_result_last_and_nothing_before(name: str) -> None:
-    """The job of each context posts its result last, and no step posts anything before (ADR-3794): in
+def test_a_light_job_posts_its_result_last_and_only_takes_an_earlier_one_off_before(name: str) -> None:
+    """The job of each context posts its result last, and before it the parts take an earlier one off (ADR-3794): in
     platform-pr-check the job `check` the run's, the part `platform` the one of its static checks (ADR-2775). Every
-    other job of the workflow, a part of platform-pr-check, starts with the same head check and posts nothing."""
+    job of the workflow starts with the same head check."""
     jobs = load(name)["jobs"]
     owners = [job_name for file, job_name in ds.LIGHT_CONTEXTS if file == name]
     finals = [ds.light_final(name, job_name) for job_name in owners]
     assert [jobs[job_name]["steps"][-1] for job_name in owners] == finals
+    replaced = {job_id: ds.light_replace(job_id) for job_id in jobs}
     posted = [step for job in jobs.values() for step in status_steps(job)]
-    assert sorted(posted, key=str) == sorted(finals, key=str)
+    assert sorted(posted, key=str) == sorted([*finals, *(replaced["platform"][:1]), *(replaced["web"][:1])], key=str)
     for job_id, job in jobs.items():
         assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id
-        assert job["permissions"] == (ds.LIGHT_PERMISSIONS if job_id in owners else ds.PART_PERMISSIONS), job_id
+        first = 2 if job_id == "web" else 1
+        assert job["steps"][first : first + len(replaced[job_id])] == replaced[job_id], job_id
+        assert job["permissions"] == (ds.LIGHT_PERMISSIONS if job_id in owners else ds.WEB_PERMISSIONS), job_id
     assert load(name)["permissions"] == {"contents": "read"}
 
 
@@ -161,15 +169,17 @@ HEAVY = [(name, job_name) for name, jobs in sorted(ds.HEAVY_STEPS.items()) for j
 
 
 @pytest.mark.parametrize(("name", "job_name"), HEAVY)
-def test_a_heavy_job_posts_its_suite_s_status_as_its_last_step_only(name: str, job_name: str) -> None:
+def test_a_heavy_job_takes_an_earlier_result_off_first_and_posts_its_own_last(name: str, job_name: str) -> None:
     job = load(name)["jobs"][job_name]
     _context, kinds = ds.HEAVY_STEPS[name][job_name]
     workdir = ds.needs_workdir(job)
     (kind,) = kinds
     expected = ds.heavy_step(name, job_name, kind, workdir=workdir)
     assert job["steps"][-1] == expected
-    assert status_steps(job) == [expected]
+    replaced = ds.heavy_replace(name, job_name, workdir=workdir)
+    assert status_steps(job) == [*replaced, expected]
     asks = job_name in ds.BRANCH_JOBS[name]
+    assert job["steps"][int(asks) :][: len(replaced)] == replaced
     assert job["permissions"] == (ds.BRANCH_PERMISSIONS if asks else ds.PERMISSIONS)
     assert load(name)["permissions"] == {"contents": "read"}
 
@@ -230,12 +240,24 @@ def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
     """It runs a few named files and always ends red: its status would stand on the commit as the suite's result. Every
     status step of the workflow asks for a run without the input, and no other workflow has the input."""
     steps = [step for job in load("platform-runner.yml")["jobs"].values() for step in status_steps(job)]
-    assert len(steps) == 6
+    assert len(steps) == 9
     for step in steps:
         assert step["if"].endswith("inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'")
     assert ds.suite_condition("test.yml", ds.DISPATCH) == ds.DISPATCH
     for path in WORKFLOWS.glob("*.y*ml"):
         assert ("storage_comparison" in path.read_text(encoding="utf-8")) is (path.name == "platform-runner.yml")
+
+
+def test_a_suite_that_calls_another_names_its_own_status_to_it() -> None:
+    """A repeat of the failed jobs alone may start in the called suite, whose jobs then take the result off."""
+    for (name, job_name), uses in ds.CALLERS.items():
+        said = load(name)["jobs"][job_name]["with"]["suite"]
+        assert said == ds.HEAVY_STEPS[name][ds.AGGREGATORS[name]][0]
+        called = load(Path(uses).name)
+        inputs = (called[True] if True in called else called["on"])["workflow_call"]["inputs"]
+        assert inputs["suite"]["default"] == ""
+    texts = {path.name: path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.y*ml")}
+    assert [name for name, text in sorted(texts.items()) if "inputs.suite" in text] == ["platform-guest-linux.yml"]
 
 
 def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
@@ -262,12 +284,17 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
     assert list(check[True] if True in check else check["on"]) == ["workflow_dispatch"]
     assert list(check["jobs"]) == [only]
     assert status_steps(check["jobs"][only]) == check["jobs"][only]["steps"][-2:]
-    found = 0
+    found = replaced = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         if path.name in (GATE, RELEASE_GATE, file):
             continue
         for job in (load(path.name).get("jobs") or {}).values():
             for step in status_steps(job):
+                if step["name"] == ds.REPLACE_STEP:
+                    replaced += 1
+                    assert step["run"] == ds.REPLACE_RUN, path.name
+                    assert step["if"].endswith(ds.DISPATCH), path.name
+                    continue
                 found += 1
                 light = path.name in LIGHT_FILES
                 assert step["run"] == (ds.LIGHT_RUN if light else ds.STATUS_RUN), path.name
@@ -275,6 +302,8 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
                 conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS if name == path.name}
                 if path.name in ds.HEAVY_STEPS:
                     conditions.add(ds.final_condition(path.name))
+                if path.name == ds.RELEASE_SOURCE[0]:
+                    conditions = {ds.RELEASE_SOURCE_FINAL}
                 assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = len(ds.LIGHT_CONTEXTS) + sum(
@@ -282,20 +311,26 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
     )
     # and the one last step of the release source check
     assert found == expected + 1
+    # one in each job of a heavy suite but the last, `cancelled`, and one in each part of platform-pr-check
+    jobs = sum(len(jobs) for jobs in ds.HEAVY_STEPS.values()) - len(ds.AGGREGATORS)
+    assert replaced == jobs + 2
 
 
 def test_the_dispatched_release_source_check_posts_its_result_as_the_required_status() -> None:
     """GitHub does not evaluate the check run of a `workflow_dispatch` run for a required check, so the release source
     check, which the release automation dispatches, posts its result last as the status of the required check itself; a
-    `pull_request` run posts nothing and reports through its check run."""
+    `pull_request` run posts nothing for a head it judges and reports through its check run. A run for a replaced head
+    posts `pending` in the second step and no result."""
     name, job_name = ds.RELEASE_SOURCE
     data = load(name)
     job = data["jobs"][job_name]
     assert job["name"] == ds.RELEASE_SOURCE_CONTEXT
     assert job["steps"][-1] == ds.release_source_final()
     assert status_steps(job) == [job["steps"][-1]]
-    assert job["steps"][-1]["if"] == ds.STEPS["final"][1]
+    assert job["steps"][-1]["if"] == ds.RELEASE_SOURCE_FINAL
     assert job["steps"][-1]["env"]["RESULT"] == "${{ job.status }}"
+    assert [step for step in job["steps"] if step.get("name") == ds.RELEASE_SOURCE_OUTDATED_STEP] == [job["steps"][1]]
+    assert job["steps"][1] == ds.release_source_outdated()
     assert job["permissions"] == ds.RELEASE_SOURCE_PERMISSIONS
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
     # YAML 1.1 reads the key `on` as True
@@ -310,6 +345,7 @@ def test_the_dispatched_release_source_check_posts_its_result_as_the_required_st
 def test_the_status_script_takes_every_value_from_env() -> None:
     assert "${{" not in ds.STATUS_RUN
     assert "${{" not in ds.LIGHT_RUN
+    assert "${{" not in ds.REPLACE_RUN
     for name, _condition, result in ds.STEPS.values():
         assert "${{" not in name
         assert result in ("pending", "cancelled", "${{ job.status }}")

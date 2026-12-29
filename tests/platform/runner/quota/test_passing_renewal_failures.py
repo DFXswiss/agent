@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import io
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
@@ -29,9 +30,22 @@ import httpx
 import pytest
 
 from agent_cli.pg import create_database, drop_database
+from agent_runner import lifecycle
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
-from agent_runner.quota import claims, need, program_quota, program_renewal, refusals, renewal, unopened
+from agent_runner.login.program_login import PROGRAM_REFRESH_AGE
+from agent_runner.quota import (
+    after_limit,
+    after_login,
+    claims,
+    need,
+    program_quota,
+    program_renewal,
+    refusals,
+    renewal,
+    tasks,
+    unopened,
+)
 from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
@@ -39,11 +53,12 @@ from agent_runner.reconcile import state
 from agent_runner.sessions.records import time_text
 from agent_runner.store.migrate import migrate
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
+from agent_runner.supervisor import Supervisor, SupervisorPolicy
 from agent_runner.sync.http import HubTransportError
 from tests.platform.contracts.harness import Contracts
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, kit_env, make_record
+from ..credentials.kit import ALICE, WALL, Env, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub
 from .test_program_quota import USAGE, quota_items
 
@@ -141,6 +156,8 @@ class Scene:
     """The hub names this device for the owner in `quota_poll_owners`."""
     claims: bool = False
     """The hub gives the claims of the renewals and takes the records a device could not open."""
+    addresses: bool = False
+    """The hub takes the need `address_unknown`, so a login waits for the address round (`need.waits`)."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -159,7 +176,7 @@ class Scene:
         self.further = FurtherPoller(context=context, url=USAGE_URL, client=client)
         self.renewing = program_renewal.ProgramRenewer(context=context, client=client)
         self.program = program_quota.ProgramQuotaPoller(context=context, client=client)
-        self.first.central = self.renewing.central = self.program.central = lambda *_args: self.central
+        self.renewing.central = self.program.central = lambda *_args: self.central
         self.program.settle = self.renewing.usage_settled
 
     @property
@@ -193,6 +210,8 @@ class Scene:
         section: dict[str, object] = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
         if self.claims:
             section["renewal_claims"] = True
+        if self.addresses:
+            section["addresses"] = True
         desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
@@ -539,6 +558,12 @@ class Election:
     asked: list[tuple[str, int, bool]] = field(default_factory=list)
     """`(device, version, claimed)` of every claim, in order."""
     failure: tuple[int, dict[str, Any]] | None = None
+    claim_id: str = ""
+    """The identifier of the newest claim it gave: every return names it."""
+    returned: list[tuple[str, int]] = field(default_factory=list)
+    """`(device, version)` of every claim given back."""
+    replaced: bool = False
+    """The state this hub answers announces the claims, whatever a round began with."""
     states: int = 0
 
     def install(self, env: Env, hub: SubscriptionHub, device: str, owner: str) -> None:
@@ -550,18 +575,26 @@ class Election:
                 env.hub.check("api/device-renewal-claims-post.request.json", body)
                 if self.failure is not None:
                     return self.failure
+                if body.get("returned"):
+                    assert body["claim_id"] == self.claim_id
+                    self.returned.append((device, body["version"]))
+                    self.held = None if self.held == device else self.held
+                    return 200, {"claimed": False}
                 version = hub.served[body["subscription_id"]].record["header"]["version"]
                 claimed = self.elected == device and body["version"] == version and self.held in (None, device)
                 self.asked.append((device, body["version"], claimed))
+                answer: dict[str, Any] = {"claimed": claimed}
                 if claimed:
-                    self.held = device
-                answer = {"claimed": claimed}
+                    self.held, self.claim_id = device, uuid7()
+                    answer["claim_id"] = self.claim_id
                 env.hub.check("api/device-renewal-claims-post.response.json", answer)
                 return 200, answer
             status, found = original(method, target, body)
             if (method, path) == ("GET", "/v1/device/state") and status == 200:
                 self.states += 1
                 found = {**found, "quota_poll_owners": [owner] if self.elected == device else []}
+                if self.replaced:
+                    found["subscriptions"] = {**found["subscriptions"], claims.FLAG: True}
             return status, found
 
         env.hub.route = route  # type: ignore[method-assign]
@@ -706,6 +739,78 @@ def test_an_older_hub_is_asked_for_its_election_right_before_the_renewal(
 
 
 @EVERY_LOGIN
+def test_a_round_begun_before_the_hub_was_replaced_claims_the_renewal(
+    two_stores: tuple[str, str], monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """The state of the round named no claims, the one read right before the request does: the first device claims, so
+    the other one, elected during the request, does not send the same refresh token."""
+    monkeypatch.setattr(claims, "named_now", ASKS_THE_STATE)
+
+    async def body(pair: Pair) -> None:
+        pair.election.replaced = True
+        pair.b.claims = True
+        pair.provider.meanwhile = pair.moved
+        await pair.a.tick(NOW)
+        assert pair.election.asked == [("a", 1, True), ("b", 1, False)]
+        assert (pair.provider.asked, pair.provider.twice) == (1, [])
+        assert pair.a.hub.served[pair.a.id].record["header"]["version"] == 2
+
+    duo(two_stores, kind, owner, body, announced=False)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.Response(503, text="unavailable")], ids=["lost", "503"])
+def test_a_request_without_a_new_login_gives_its_claim_back(
+    two_stores: tuple[str, str], kind: str, owner: str, failure: Answer
+) -> None:
+    """Nobody holds a new login then, so the next elected device renews at once."""
+
+    async def body(pair: Pair) -> None:
+        pair.provider.renewals.append(failure)
+        await pair.a.tick(NOW)
+        assert (pair.election.asked, pair.election.returned) == ([("a", 1, True)], [("a", 1)])
+        pair.provider.seen.clear()  # the provider replaced nothing
+        await pair.moved()
+        assert pair.election.asked[-1] == ("b", 1, True)
+        assert (pair.provider.asked, pair.provider.twice, pair.election.returned) == (2, [], [("a", 1)])
+        assert pair.a.hub.served[pair.a.id].record["header"]["version"] == 2
+
+    duo(two_stores, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.Response(503, text="unavailable")], ids=["lost", "503"])
+def test_a_claim_of_a_round_begun_before_the_hub_was_replaced_is_given_back(
+    two_stores: tuple[str, str], monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, failure: Answer
+) -> None:
+    """The state of the round named no claims, but the device claimed on the one it read right before the request, so it
+    gives that claim back as every other one."""
+    monkeypatch.setattr(claims, "named_now", ASKS_THE_STATE)
+
+    async def body(pair: Pair) -> None:
+        pair.election.replaced = True
+        pair.provider.renewals.append(failure)
+        await pair.a.tick(NOW)
+        assert (pair.election.asked, pair.election.returned) == ([("a", 1, True)], [("a", 1)])
+        assert pair.election.held is None
+
+    duo(two_stores, kind, owner, body, announced=False)
+
+
+@EVERY_LOGIN
+def test_a_renewal_that_waits_for_its_write_keeps_its_claim(two_stores: tuple[str, str], kind: str, owner: str) -> None:
+    async def body(pair: Pair) -> None:
+        scene = pair.a
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        await scene.tick(NOW)
+        await pair.moved()
+        assert (pair.election.asked, pair.election.returned) == ([("a", 1, True), ("b", 1, False)], [])
+        assert (pair.provider.asked, pair.provider.twice) == (1, [])
+
+    duo(two_stores, kind, owner, body)
+
+
+@EVERY_LOGIN
 def test_a_state_an_older_hub_does_not_answer_renews_nothing(
     two_stores: tuple[str, str], monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
 ) -> None:
@@ -729,6 +834,8 @@ def test_a_state_an_older_hub_does_not_answer_renews_nothing(
         ({"claimed": True}, 0.0, True),
         ({"claimed": True}, claims.USE_S - 1, True),
         ({"claimed": True}, claims.USE_S, False),  # the device slept: another one may have taken the claim over
+        ({"claimed": True, "claim_id": "c"}, 0.0, True),
+        ({"claimed": True, "claim_id": "c"}, claims.USE_S, False),
         ({"claimed": True}, -1.0, False),  # its clock was set back
         ({"claimed": False}, 0.0, False),
         ({}, 0.0, False),
@@ -750,8 +857,13 @@ def test_a_claim_is_used_at_once_or_not_at_all(
     context = SimpleNamespace(log=SimpleNamespace(write=lambda _text: None, flush=lambda: None))
     monkeypatch.setattr(claims, "runtime", lambda _context: sync)
     desired = {"subscriptions": {claims.FLAG: True}}
-    assert asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3)) is expected
-    assert sent == [("POST", claims.TARGET, {"owner_id": "o", "subscription_id": "r", "version": 3})]
+    grant = asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3))
+    named = {name: value for name, value in answer.items() if name == "claim_id"}  # an older hub names no claim
+    assert grant == (claims.Grant(claimed=True, **named) if expected else None)
+    claim = {"owner_id": "o", "subscription_id": "r", "version": 3}
+    unused = answer.get("claimed") is True and not expected  # given back, so nobody waits for it
+    back = [("POST", claims.TARGET, {**claim, "returned": True, **named})]
+    assert sent == [("POST", claims.TARGET, claim), *back * unused]
     # a device that is not enrolled has no hub to ask
     monkeypatch.setattr(claims, "runtime", lambda _context: None)
     assert not asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3))
@@ -854,10 +966,374 @@ def test_a_key_that_is_missing_is_found_before_the_provider_is_asked(
     run(store_dsn, kind, owner, body)
 
 
+def without_tokens(kind: str, relogin: str) -> dict[str, object]:
+    """A login that was refused (`renewal_refused`) or that its owner ended (`logged_out`)."""
+    kept = {name: value for name, value in login_of(kind, "0").items() if name not in renewal.LOGIN_FIELDS}
+    return {**kept, "relogin": relogin}
+
+
+def version_of(scene: Scene) -> int:
+    return int(scene.hub.served[scene.id].record["header"]["version"])
+
+
 @EVERY_LOGIN
-def test_a_stop_during_the_request_keeps_the_new_login(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+def test_a_waiting_renewal_never_replaces_a_newer_login_that_was_refused(store_dsn: str, kind: str, owner: str) -> None:
+    """While the renewal waits the owner logs in again, and the provider refuses that login later: its mark is no word
+    about the renewed one, so the old tokens never come back."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        def meanwhile() -> None:
+            scene.store_login(login_of(kind, "new"), 2)
+            scene.store_login(without_tokens(kind, renewal.RELOGIN), 3)
+
+        provider.during = meanwhile
+        await scene.tick(NOW)
+        await passed(scene, 30, SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # `store_login` wrote it, no device since
+        assert (version_of(scene), stored["relogin"], "token" in stored) == (3, renewal.RELOGIN, False)
+        assert "reason=newer_login" in scene.env.log()
+        assert provider.asked == 1
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_waiting_renewal_is_dropped_once_its_record_was_stored_again(store_dsn: str, kind: str, owner: str) -> None:
+    """The renewal of version 1 waits for its write. The owner removes the record and stores another login under its ID,
+    which this device reads, and the provider refuses that one: its mark has the very version that follows the renewed
+    one, but it is the mark of the new login."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (1, 1)
+
+        def store(body: dict[str, object], version: int, ts: float) -> None:
+            of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+            scene.hub.add(body, version=version, record_id=scene.id, ts=ts, **of)
+
+        store(login_of(kind, "new"), 1, WALL + 10)
+        await scene.notice()
+        store(without_tokens(kind, renewal.RELOGIN), 2, WALL + 20)
+        await passed(scene, 30, SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # no device wrote it since
+        assert (version_of(scene), stored["relogin"], "token" in stored) == (2, renewal.RELOGIN, False)
+        assert "reason=newer_login" in scene.env.log()
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_waiting_renewal_never_writes_over_a_login_from_before_the_reset(
+    store_dsn: str, kind: str, owner: str
 ) -> None:
+    """The renewal waits for its write, and the record is removed and stored again. Then the hub serves the former
+    login once more, by mistake: the renewal would sign it anew, with every release its owner withdrew. It waits until
+    the hub serves the present login, and ends there."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        former = scene.hub.served[scene.id].record
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (1, 1)
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        scene.hub.served[scene.id].record = former
+        if scene.primary:
+            scene.env.hub.records[(owner, scene.record_kind)] = former
+        await passed(scene, 30, SOON)
+        assert scene.hub.served[scene.id].record == former
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 1)
+        scene.hub.add(login_of(kind, "new"), version=2, record_id=scene.id, ts=WALL + 20, **of)
+        await passed(scene, SOON, 2 * SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # no device wrote it since
+        assert (version_of(scene), stored["token"]) == (2, "access-new")
+        assert "reason=newer_login" in scene.env.log()
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("reset", [True, False])
+def test_after_a_reset_only_the_refresh_token_proves_the_renewed_login(reset: bool) -> None:
+    """The mark counts its versions from anew then. The replaced refresh token is the login itself, whose renewal holds
+    the only copy of the next one."""
+    base, mark = login_of(KIND, "0"), without_tokens(KIND, renewal.RELOGIN)
+    assert renewal.follows(base, 1, mark, 2, reset=reset) is not reset
+    assert renewal.follows(base, 1, {**base, "name": "Seat"}, 7, reset=reset)
+    assert not renewal.follows(base, 1, login_of(KIND, "new"), 2, reset=reset)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize(
+    ("present", "rotated", "wins"),
+    [
+        ({"token": "access-later", "expires_at": time_text(NOW + 90 * DAY)}, False, "record"),
+        # no proof of a later renewal: the row is written
+        ({"token": "access-later"}, False, "row"),  # the very expiry of the row, set in the test
+        ({"token": "access-later", "expires_at": time_text(NOW + DAY)}, False, "row"),
+        ({"token": "access-later", "expires_at": None}, False, "row"),
+        # the token the renewal replaced, under a later expiry: an edit of the record, not a renewal
+        ({"token": "access-0", "expires_at": time_text(NOW + 90 * DAY)}, False, "row"),
+        # the row holds the only copy of the next refresh token
+        ({"token": "access-later", "expires_at": time_text(NOW + 90 * DAY)}, True, "row"),
+    ],
+    ids=["later", "equal", "earlier", "no-expiry", "replaced-token", "rotated"],
+)
+def test_a_waiting_renewal_never_replaces_a_later_one_that_kept_the_refresh_token(  # noqa: PLR0917 - the cases
+    store_dsn: str, kind: str, owner: str, present: dict[str, Any], rotated: bool, wins: str
+) -> None:
+    """The provider kept the refresh token, so the record still looks like the login the renewal was made of although
+    it was renewed again since. Only a proof of that drops the row."""
+    answer = {"access_token": "access-1", "token_type": "Bearer", "expires_in": 30 * DAY}
+    if rotated:
+        answer["refresh_token"] = "refresh-1"
+    lasts = 30 * DAY if record_kind(kind) == KIND else float(PROGRAM_REFRESH_AGE)
+    body_now = {**login_of(kind, "0"), "expires_at": time_text(NOW + lasts), **present}
+    if body_now["expires_at"] is None:
+        del body_now["expires_at"]
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(200, json=answer))
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        await scene.tick(NOW)
+        assert (version_of(scene), sum(await rows_waiting(scene))) == (1, 1)
+        scene.store_login(body_now, 2)
+        await passed(scene, 30, SOON)
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+        if wins == "record":
+            assert version_of(scene) == 2
+            assert scene.hub.opened(scene.id, author="alice") == body_now  # no device wrote it since
+            assert "reason=newer_login" in scene.env.log()  # what an executor confirms as `superseded`
+        else:
+            stored = scene.hub.opened(scene.id)
+            refresh = "refresh-1" if rotated else "refresh-0"
+            assert (version_of(scene), stored["token"], stored["refresh_token"]) == (3, "access-1", refresh)
+            assert stored["expires_at"] == time_text(NOW + lasts)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("then", ["logout", "edit"])
+def test_a_second_conflict_is_decided_as_the_first(store_dsn: str, kind: str, owner: str, then: str) -> None:
+    """The renewal was merged into the mark of a device that lost the race, and its write failed. Then the owner logs
+    out: neither record holds a refresh token, which proves nothing, and the logout stands. An edit of the mark is still
+    the mark of the renewed login, which gets its tokens."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        marked = without_tokens(kind, renewal.RELOGIN)
+        provider.during = lambda: scene.store_login(marked, 2)
+        conflict = (409, {"error": "version_conflict", "detail": {"expected": 2}})
+        failing: list[tuple[int, dict[str, Any]]] = [conflict, (503, {"error": "unavailable"})]
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.extend(failing)
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (2, 1)
+        edited = without_tokens(kind, "logged_out") if then == "logout" else {**marked, "email": "seat@example.com"}
+        scene.store_login(edited, 3)
+        await passed(scene, 30, SOON)
+        stored = scene.hub.opened(scene.id, author="alice" if then == "logout" else None)
+        if then == "logout":
+            assert (version_of(scene), stored["relogin"], "token" in stored) == (3, "logged_out", False)
+        else:
+            assert (version_of(scene), stored["token"], "relogin" in stored) == (4, "access-1", False)
+        assert provider.asked == 1
+
+    run(store_dsn, kind, owner, body)
+
+
+FIRST_RECORD = pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND], ids=["first", "second"])
+
+
+def use_chosen(scene: Scene, body: dict[str, object], version: int) -> None:
+    """The owner chooses the use of the primary record: `body` is stored under its ID, and the mark goes (ADR-1882)."""
+    del scene.env.hub.records[(ALICE, scene.record_kind)]
+    scene.hub.add(body, owner=ALICE, kind=scene.record_kind, version=version, record_id=scene.id)
+
+
+async def round_of(scene: Scene, at: float) -> None:
+    """One round of every poller, in the order of `quota.tasks.tick`."""
+    section: dict[str, object] = {"api": program_records.PERSONAL_API, "primary_renewal": True}
+    desired = {"quota_poll_owners": [ALICE], "subscriptions": section}
+    await scene.first.tick(desired, at)
+    await scene.further.tick(desired, at)
+    await scene.renewing.tick(desired, at)
+    await scene.program.tick(desired, at)
+
+
+async def rows_waiting(scene: Scene) -> list[int]:
+    found = []
+    async with scene.env.pool.connection() as conn:
+        for table in ("credential_renewal", "subscription_renewal", "program_renewal"):
+            row = await (await conn.execute(f"SELECT count(*) FROM runner.{table}")).fetchone()
+            assert row is not None
+            found.append(int(row[0]))
+    return found
+
+
+@FIRST_RECORD
+@pytest.mark.parametrize("when", ["under-way", "unwritten"])
+def test_a_renewal_follows_the_primary_record_whose_use_was_chosen(store_dsn: str, kind: str, when: str) -> None:
+    """The write without an ID finds no record any more: the row goes on by the ID, the renewed login lands in the
+    record with its use, and the replaced refresh token is not sent a second time."""
+    used = {**login_of(kind, "0"), "use": {"pool": False, "orgs": []}}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        if when == "under-way":
+            provider.during = lambda: use_chosen(scene, used, 2)
+        else:
+            scene.env.hub.put_refusals.append((503, {"error": "unavailable"}))
+        await round_of(scene, NOW)
+        assert provider.asked == 1
+        if when == "unwritten":
+            assert await rows_waiting(scene) == [1, 0, 0]
+            use_chosen(scene, used, 2)
+        for at in range(30, SOON, 30):
+            await round_of(scene, NOW + at)
+        assert (provider.asked, await rows_waiting(scene)) == (1, [0, 0, 0])
+        stored = scene.hub.opened(scene.id)
+        assert (version_of(scene), stored["token"], stored["refresh_token"]) == (3, "access-1", "refresh-1")
+        assert stored["use"] == used["use"]
+        assert scene.hub.served[scene.id].primary is False
+        assert "pending_moved" in scene.env.log()
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@FIRST_RECORD
+def test_a_login_stored_with_the_chosen_use_is_never_replaced(store_dsn: str, kind: str) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        provider.during = lambda: use_chosen(scene, {**login_of(kind, "new"), "use": {"pool": False, "orgs": []}}, 2)
+        await round_of(scene, NOW)
+        for at in range(30, SOON, 30):
+            await round_of(scene, NOW + at)
+        stored = scene.hub.opened(scene.id, author="alice")
+        assert (version_of(scene), stored["token"], provider.asked) == (2, "access-new", 1)
+        assert await rows_waiting(scene) == [0, 0, 0]
+        assert "reason=newer_login" in scene.env.log()
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@FIRST_RECORD
+def test_a_waiting_renewal_of_the_primary_record_counts_for_its_id(store_dsn: str, kind: str) -> None:
+    """The list named the record as a further one before the row moved: its refresh token was sent already."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        scene.env.hub.put_refusals.append((503, {"error": "unavailable"}))
+        await round_of(scene, NOW)
+        use_chosen(scene, login_of(kind, "0"), 2)
+        found = await subscriptions.fetch(scene.env.context, scene.id, scene.record_kind)
+        assert found is not None
+        assert not found.primary
+        asked = scene.further.renewals().pending_of if kind == PRIMARY else scene.renewing._pending
+        waiting = await asked(found)
+        assert waiting is not None
+        assert (waiting.id, waiting.base_version, provider.asked) == (scene.id, 1, 1)
+
+    run(store_dsn, kind, ALICE, body)
+
+
+async def slot(scene: Scene) -> list[tuple[str, int]]:
+    """`(record ID, version)` of the primary record this device holds of the owner's kind."""
+    found = await scene.env.rows(
+        "SELECT record->'header'->>'id', version FROM runner.credential_cache WHERE kind = %s", scene.record_kind
+    )
+    return [(record_id, version) for record_id, version in found]
+
+
+def another_primary(scene: Scene, name: str) -> str:
+    """The owner stores another primary record of the kind, as its first version."""
+    return scene.hub.add(login_of(scene.kind, name), owner=ALICE, kind=scene.record_kind, primary=True)
+
+
+@FIRST_RECORD
+def test_the_marks_of_the_list_decide_the_primary_record(store_dsn: str, kind: str) -> None:
+    """The primary record becomes a further one and another record takes its place at a lower version, before this
+    device saw the `404` between them: the list still names the former one, without the mark, and no renewal waits."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        scene.store_login(login_of(kind, "0"), 5)
+        await scene.notice()
+        former = scene.id
+        assert await slot(scene) == [(former, 5)]
+        use_chosen(scene, {**login_of(kind, "0"), "use": {"pool": False, "orgs": []}}, 6)
+        placed = another_primary(scene, "new")
+        assert await subscriptions.sync_owner(scene.env.context, ALICE, scene.record_kind) is True
+        assert await slot(scene) == [(placed, 1)]
+        async with cache.opened(scene.env.context, ALICE, scene.record_kind) as opened:
+            assert opened["token"] == "access-new"
+        listed = await subscriptions.fetch(scene.env.context, former, scene.record_kind)
+        assert listed is not None
+        assert (listed.version, listed.primary, provider.asked) == (6, False, 0)
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@FIRST_RECORD
+def test_the_new_primary_record_is_read_whether_the_renewal_of_the_former_one_is_written(
+    store_dsn: str, kind: str
+) -> None:
+    """A renewal of the former primary record waits: it goes on by the ID, and the primary record in its place is read
+    at once, also while the write of the renewal still fails."""
+    used = {**login_of(kind, "0"), "use": {"pool": False, "orgs": []}}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.hub.state_api = program_records.PERSONAL_API
+        scene.store_login(login_of(kind, "0"), 5)
+        await scene.notice()
+        scene.env.hub.put_refusals.append((503, {"error": "unavailable"}))
+        await scene.tick(NOW)
+        assert (sum(await rows_waiting(scene)), provider.asked) == (1, 1)
+        use_chosen(scene, used, 6)
+        placed = another_primary(scene, "new")
+        scene.hub.put_refusals = [(503, {"error": "unavailable"})]
+        await scene.tick(NOW + RETRY_S)
+        assert (await slot(scene), sum(await rows_waiting(scene))) == ([(placed, 1)], 1)
+        for at in range(1, 5):
+            await round_of(scene, NOW + RETRY_S * (1 + at))
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["use"], await rows_waiting(scene)) == ("access-1", used["use"], [0, 0, 0])
+        assert (await slot(scene), provider.asked) == ([(placed, 1)], 1)
+
+    run(store_dsn, kind, ALICE, body)
+
+
+HELD = {"refresh_token": "r"}
+MARK = {"relogin": renewal.RELOGIN}
+
+
+@pytest.mark.parametrize(
+    ("base", "current", "version", "expected"),
+    [
+        (HELD, HELD, 9, True),  # an edit or a rotation, any number of them
+        (HELD, {"refresh_token": "other"}, 4, False),
+        (HELD, MARK, 4, True),  # the mark that took the place of exactly the renewed version
+        (HELD, MARK, 5, False),  # something stood in between
+        (HELD, {**MARK, **HELD}, 5, True),
+        (HELD, {**MARK, "refresh_token": "other"}, 4, False),
+        (HELD, {"relogin": "logged_out"}, 4, False),
+        (HELD, {}, 4, False),
+        (MARK, MARK, 4, True),
+        (MARK, {"relogin": "logged_out"}, 4, False),
+        (MARK, {}, 4, False),
+        (MARK, HELD, 4, False),
+    ],
+)
+def test_a_conflict_is_decided_by_the_line_of_the_login(
+    base: dict[str, str], current: dict[str, str], version: int, expected: bool
+) -> None:
+    assert renewal.follows(base, 3, current, version) is expected
+
+
+def held_requests(monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """`(asked, answers)`: a renewal arrived at the provider, which answers once `answers` is set."""
     asked, answers = asyncio.Event(), asyncio.Event()
 
     def waiting(provider: Provider) -> httpx.AsyncClient:
@@ -870,6 +1346,25 @@ def test_a_stop_during_the_request_keeps_the_new_login(
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(Provider, "client", waiting)
+    return asked, answers
+
+
+async def kept_after_the_stop(scene: Scene, provider: Provider) -> None:
+    """The next daemon writes the login of the one renewal and never asks the provider again."""
+    assert provider.asked == 1
+    scene.start()
+    await passed(scene, 30, SOON)
+    assert provider.asked == 1
+    stored = scene.hub.opened(scene.id)
+    assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+    assert provider.reads[-1] == "access-1"
+
+
+@EVERY_LOGIN
+def test_a_stop_during_the_request_keeps_the_new_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    asked, answers = held_requests(monkeypatch)
 
     async def body(scene: Scene, provider: Provider) -> None:
         task = asyncio.create_task(scene.tick(NOW))
@@ -880,13 +1375,85 @@ def test_a_stop_during_the_request_keeps_the_new_login(
         answers.set()
         with pytest.raises(asyncio.CancelledError):
             await task
+        await kept_after_the_stop(scene, provider)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refusal_marks_no_login_from_before_a_reset_during_the_request(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """While the provider is asked the record is removed and stored again, and then the hub serves the former login once
+    more. A mark over that one would keep every release its owner withdrew."""
+    asked, answers = held_requests(monkeypatch)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        task = asyncio.create_task(scene.tick(NOW))
+        await asked.wait()
+        former = scene.hub.served[scene.id].record
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        scene.hub.served[scene.id].record = former
+        if scene.primary:
+            scene.env.hub.records[(owner, scene.record_kind)] = former
+        answers.set()
+        await task
         assert provider.asked == 1
-        scene.start()
-        await passed(scene, 30, SOON)
-        assert provider.asked == 1
-        stored = scene.hub.opened(scene.id)
-        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
-        assert provider.reads[-1] == "access-1"
+        assert scene.hub.served[scene.id].record == former
+        assert "relogin_failed" in scene.env.log()
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("begun_by", ["limit", "login"])
+def test_the_stop_waits_for_a_renewal_of_a_round_begun_at_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, begun_by: str
+) -> None:
+    """The round after a `429` and the one after a login run outside the supervisor. Its stop waits for a renewal under
+    way in one of them as for one of a regular round, and leaves the daemon no task to cancel."""
+    asked, answers = held_requests(monkeypatch)
+    monkeypatch.setattr(after_limit, "ask", lambda *_args: True)
+    monkeypatch.setattr(after_login, "_named", lambda _context: {owner})
+
+    async def for_ever(_seconds: float) -> None:
+        await asyncio.Event().wait()
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context = scene.env.context
+        context.host = SimpleNamespace(sleep=for_ever)
+        context.config.anthropic_usage_url = USAGE_URL
+        regular = asyncio.Event()
+
+        async def tick(*_args: Any) -> None:
+            if regular.is_set():
+                await scene.tick(NOW)
+            regular.set()  # the regular round finds nothing due
+
+        monkeypatch.setattr(tasks, "tick", tick)
+        policy = SupervisorPolicy(stop_timeout=5.0)
+        supervisor = Supervisor(
+            tasks.TASKS, clock=time.monotonic, sleep=for_ever, policy=policy, log=io.StringIO(), install_signals=False
+        )
+        before = asyncio.all_tasks()
+        daemon = asyncio.create_task(supervisor.run(context))
+        await asyncio.wait_for(regular.wait(), 5)
+        if begun_by == "limit":
+            after_limit.schedule(context, after_limit.measure(context, f"operator:sub-{scene.id}"))
+        else:
+            after_login.soon(context, owner)
+        await asyncio.wait_for(asked.wait(), 5)
+        supervisor.request_stop()
+        await asyncio.wait([daemon], timeout=0.05)
+        assert not daemon.done()
+        answers.set()
+        assert await daemon == 0
+        assert await lifecycle._finish_stray_tasks(0.5, before) == 0
+        context.stopping.clear()
+        await kept_after_the_stop(scene, provider)
 
     run(store_dsn, kind, owner, body)
 
@@ -994,27 +1561,49 @@ def test_an_older_hub_gets_no_report(store_dsn: str, kind: str, owner: str) -> N
     run(store_dsn, kind, owner, body)
 
 
-@pytest.mark.parametrize("version", [2, 3])
-def test_the_first_failure_counts_per_version(version: int) -> None:
-    """A device the duty comes back to says at its first try that the same version still does not open; another version
-    gets its time again."""
+@pytest.mark.parametrize(("version", "sig"), [(2, "sig"), (3, "newer"), (2, "stored-again")])
+def test_the_first_failure_counts_per_login(version: int, sig: str) -> None:
+    """A device the duty comes back to says at its first try that the same login still does not open; another version,
+    or another record stored under the same ID and version, gets its time again."""
 
     class Context:
-        pass
+        identity = None
 
     context = Context()
-    unopened._failing(context)["r"] = unopened.Failing(2, NOW)
+    unopened._failing(context)["r"] = unopened.Failing((2, "sig"), NOW)
 
     async def failed() -> float:
-        await unopened.failed(context, None, owner="o", record_id="r", version=version, now=NOW + 5000)
+        login = ("r", version, sig)
+        await unopened.failed(context, None, owner="o", login=login, primary=True, now=NOW + 5000)
         return unopened._failing(context)["r"].since
 
-    assert asyncio.run(failed()) == (NOW if version == 2 else NOW + 5000)
-    asyncio.run(unopened.failed(context, None, owner="o", record_id="r", version=1, now=NOW + 6000))
-    unopened.opened(context, "r", 1)  # the older version this device still caches says nothing about the newer one
-    assert unopened._failing(context)["r"].version == version
-    unopened.opened(context, "r", version)
+    assert asyncio.run(failed()) == (NOW if (version, sig) == (2, "sig") else NOW + 5000)
+    lower = ("r", 1, "stored-again-later")  # the record was removed and stored again: its versions begin at 1
+    asyncio.run(unopened.failed(context, None, owner="o", login=lower, primary=True, now=NOW + 6000))
+    assert unopened._failing(context) == {"r": unopened.Failing((1, "stored-again-later"), NOW + 6000)}
+    unopened._failing(context)["r"] = unopened.Failing((version, sig), NOW)
+    unopened.opened(context, lower)
     assert unopened._failing(context) == {}
+
+
+@pytest.mark.parametrize("version", [1, 2, 3], ids=["older", "same", "newer"])
+@pytest.mark.parametrize("sig", ["sig", None], ids=["signed", "unsigned"])
+def test_what_is_cached_says_nothing_about_another_login_the_hub_answered_and_this_device_refused(
+    version: int, sig: str | None
+) -> None:
+    """The record was removed and stored again, so the refused login may have any version, also none that is later. The
+    cached login neither ends its failures by opening nor takes their place by failing."""
+    context, cached = type("Context", (), {"identity": None})(), ("r", 2, "former")
+    refusal = cache.Refusal(ALICE, "r", version, sig=sig)
+    cache.refused(context)["r", KIND] = refusal
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, primary=True, now=NOW - 1))
+    assert unopened._failing(context) == {}
+    asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
+    unopened.opened(context, cached)
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, primary=True, now=NOW + 1))
+    refusal.counted = False
+    asyncio.run(unopened.refused(context, None, {ALICE}, NOW + 900))
+    assert unopened._failing(context) == {"r": unopened.Failing((version, sig), NOW)}
 
 
 def refuse(scene: Scene, reason: str) -> None:
@@ -1068,6 +1657,102 @@ def test_a_record_refused_while_it_is_fetched_is_named_as_one_that_stays_closed(
 
 
 @EVERY_LOGIN
+def test_a_refused_record_stored_again_under_the_same_version_is_named_although_the_former_one_opens(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Only the signature tells it from the login this device still caches and reads, and from the one stored after it,
+    which has not failed yet and is named after a time of its own."""
+
+    async def refreshed(_poller: SubscriptionPoller) -> bool:
+        return True
+
+    monkeypatch.setattr(SubscriptionPoller, "_refresh_logs", refreshed)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.claims = True
+        await scene.notice()
+        scene.store_login(login_of(kind, "new"), 1)
+        refuse(scene, "signature_invalid")
+        with pytest.raises(cache.RecordRefused):
+            await scene.notice()
+        await rounds(scene, NOW, NOW + 2 * POLL_S)
+        assert [(item["subscription_id"], item["unopened"]) for item in await reported(scene)] == [(scene.id, 1)]
+        scene.store_login(login_of(kind, "newest"), 1)
+        refuse(scene, "signature_invalid")
+        own = NOW + 2 * POLL_S + unopened.AFTER_S
+        await rounds(scene, NOW + 2 * POLL_S, own)
+        assert len(await reported(scene)) == 1
+        await rounds(scene, own, NOW + 4 * POLL_S)
+        assert len(await reported(scene)) == 2
+        assert set(provider.reads) == {"access-0"}
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refused_fetch_counts_and_is_reported_with_the_time_it_began(store_dsn: str, kind: str, owner: str) -> None:
+    """The hub holds a report against the login it stores when the report is not older: a login stored between the fetch
+    and the counting has not failed."""
+
+    async def body(scene: Scene, _provider: Provider) -> None:
+        context, wall = scene.env.context, [NOW]
+        scene.env.sync.wall = lambda: wall[0]
+        desired = {"subscriptions": {"api": scene.api, "renewal_claims": True}}
+        scene.store_login(login_of(kind, "0"), 2)
+        refuse(scene, "signature_invalid")
+        for began in (NOW, NOW + unopened.AFTER_S):
+            wall[0] = began
+            with pytest.raises(cache.RecordRefused):
+                await scene.notice()
+            wall[0] += 25
+            await unopened.refused(context, desired, {owner}, wall[0])
+        assert unopened._failing(context)[scene.id].since == NOW
+        assert [item["fetched_at"] for item in await reported(scene)] == [time_text(NOW + unopened.AFTER_S)]
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND])
+def test_a_refusal_under_the_owner_ends_with_a_later_answer_by_the_records_id(store_dsn: str, kind: str) -> None:
+    async def body(scene: Scene, _provider: Provider) -> None:
+        context, desired = scene.env.context, {"subscriptions": {"api": scene.api, "renewal_claims": True}}
+        scene.store_login(login_of(kind, "1"), 1)
+        refuse(scene, "signature_invalid")
+        with pytest.raises(cache.RecordRefused):
+            await scene.notice()
+        assert list(cache.refused(context)) == [(ALICE, scene.record_kind)]
+        scene.store_login(login_of(kind, "new"), 1)
+        assert await subscriptions.fetch(context, scene.id, scene.record_kind) is not None
+        assert cache.refused(context) == {}
+        assert cache.unread(context) == {ALICE}  # the login cached under the owner is still the one before it
+        await unopened.refused(context, desired, {ALICE}, NOW + POLL_S)
+        assert (await reported(scene), unopened._failing(context)) == ([], {})
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
+@pytest.mark.parametrize("later", ["verified", "refused"])
+def test_the_order_in_which_two_fetches_began_decides_not_the_one_in_which_they_ended(kind: str, later: str) -> None:
+    """The fetch under the owner began first and ends last, after the one by the record's ID found another login."""
+    context = type("Context", (), {})()
+    former = make_record({"token": "former"}, kind=kind)
+    record_id = former["header"]["id"]
+    present = make_record({"token": "present"}, kind=kind, record_id=record_id)
+    first, second, third = (cache.Asked(order, NOW + order) for order in (1, 2, 3))
+    if later == "verified":
+        cache.answered(context, record_id, record_id, kind, second)
+    else:
+        cache.note_refused(context, record_id, ALICE, kind, present, code="signature_invalid", asked=second)
+    kept = dict(cache.refused(context))
+    cache.note_refused(context, ALICE, ALICE, kind, former, code="signature_invalid", asked=first)
+    assert (cache.refused(context), cache.unread(context)) == (kept, {ALICE})
+    cache.note_refused(context, ALICE, ALICE, kind, present, code="signature_invalid", asked=third)
+    assert cache.refused(context)[ALICE, kind].at == third.at
+
+
+@EVERY_LOGIN
 def test_a_refused_record_of_an_owner_the_hub_names_another_device_for_is_not_counted(
     store_dsn: str, kind: str, owner: str
 ) -> None:
@@ -1111,7 +1796,7 @@ def test_a_cached_login_is_read_while_the_logs_are_not_reached(
 
 @pytest.mark.parametrize("kind", cache.KINDS)
 def test_only_a_refused_subscription_login_is_counted(kind: str) -> None:
-    context = type("Context", (), {})()
+    context = type("Context", (), {"identity": None})()
     cache.refused(context)[ALICE, kind] = cache.Refusal(ALICE, "r", 2)
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
     assert ("r" in unopened._failing(context)) is (kind in SUBSCRIPTION_KINDS)

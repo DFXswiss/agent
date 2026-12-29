@@ -276,8 +276,9 @@ def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch:
         child = await pk.add_session(3, state="suspended", depth=1)
         woken: list[str] = []
 
-        async def resume(session: Any, amend: Any = None, reason: Any = None) -> str:
+        async def resume(session: Any, amend: Any = None, reason: Any = None, *, waits_for_room: bool = False) -> str:
             assert reason == TERMINAL_WAKE  # the hub learns why it resumed
+            assert not waits_for_room
             woken.append(session.id)
             return RESUMED
 

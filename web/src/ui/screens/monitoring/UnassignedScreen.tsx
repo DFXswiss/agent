@@ -13,6 +13,7 @@ import { LIMIT } from '../../../core/org/pages';
 import { showEntities } from '../../../core/store/slices/monitoring';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
+import { ListFailed } from '../../calm/ReadState';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -60,11 +61,12 @@ export function UnassignedScreen() {
         {...((pages.code !== null || pages.truncated) && {
           intro: (
             <>
-              {pages.code !== null && (
-                <p className="text-red-800" role="alert" data-testid="monitoring.error">
-                  {t('monitoring.failed', { code: pages.code })}
-                </p>
-              )}
+              <ListFailed
+                code={pages.code}
+                reload={pages.reload}
+                testId="monitoring.error"
+                failed="monitoring.failed"
+              />
               <PagedNotes list={pages} note="monitoring.unassigned.truncated" testId="monitoring.unassigned" />
             </>
           ),

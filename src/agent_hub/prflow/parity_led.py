@@ -70,10 +70,12 @@ PAGES = 20
 """The most pages in which a proof of one process is looked for, from each end."""
 
 CHANGES = (
-    "SELECT a.at, (a.detail ->> 'enabled')::boolean FROM hub.audit a WHERE a.wg_id = %s"
-    f" AND a.action = '{hubleads.AUDIT}' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT %s"
+    "SELECT a.at, (a.detail ->> 'enabled')::boolean FROM hub.audit a"
+    f" WHERE a.org_id = %s AND a.wg_id = %s AND a.action = '{hubleads.AUDIT}' AND a.result = 'ok'"
+    " ORDER BY a.seq DESC LIMIT %s"
 )
-"""The changes of a workgroup's setting, the newest first, by the index `audit_wg_action`."""
+"""The changes of a workgroup's setting, the newest first, by the index `audit_wg_action`, whose key begins with the
+organization. The caller names it: a workgroup may have rows here and none in `hub.wg`."""
 PROCESSES = (
     "SELECT s.kind, s.at FROM hub.hub_start s WHERE s.at >= coalesce((SELECT b.at FROM hub.hub_start b"
     " WHERE b.kind = 'start' AND b.at <= %s ORDER BY b.at DESC LIMIT 1), %s) ORDER BY s.at LIMIT %s"
@@ -83,9 +85,10 @@ POSITION = "SELECT a.seq FROM hub.audit a WHERE a.org_id = %s AND a.at <= %s ORD
 """The position of the audit at a time, by the index `audit_org_at`."""
 _PROOF = (
     "SELECT count(*), {far}(p.seq), min(p.at), max(p.at), {near}(p.at) FILTER (WHERE p.proof AND p.at >= %s"
-    " AND p.at <= %s) FROM (SELECT a.seq, a.at, a.actor_kind = 'hub' AND a.detail ->> 'reason' = ANY(%s) AS proof"
-    " FROM hub.audit a WHERE a.wg_id = %s AND a.action = 'task.mode_driver' AND a.seq {beyond} %s"
-    " ORDER BY a.seq {order} LIMIT %s) p"
+    " AND p.at <= %s) FROM (SELECT r.seq, r.at, r.actor_kind = 'hub' AND r.reason = ANY(%s) AS proof"
+    " FROM (SELECT a.seq, a.at, a.actor_kind, a.detail ->> 'reason' AS reason FROM hub.audit a"
+    " WHERE a.org_id = %s AND a.wg_id = %s AND a.action = 'task.mode_driver' AND a.seq {beyond} %s"
+    " ORDER BY a.seq {order} LIMIT %s) r) p"
 )
 NEWEST_PROOF = _PROOF.format(far="min", near="max", beyond="<", order="DESC")
 OLDEST_PROOF = _PROOF.format(far="max", near="min", beyond=">", order="ASC")
@@ -106,7 +109,7 @@ def _proof(
     position = 0 if found is None else int(found[0]) + newest
     statement = NEWEST_PROOF if newest else OLDEST_PROOF
     for _ in range(PAGES):
-        params = (since, until, sorted(PROOFS), wg_id, position, ROWS)
+        params = (since, until, sorted(PROOFS), org_id, wg_id, position, ROWS)
         count, end, first, last, proof = connection.execute(statement, params).fetchone()
         if proof is not None:
             return cast(datetime, proof)
@@ -158,7 +161,7 @@ class Leading:
         return self._found[wg_id]
 
     def _led(self, connection: Any, org_id: UUID, wg_id: UUID) -> Led:
-        first, windows = _windows(connection, wg_id)
+        first, windows = _windows(connection, org_id, wg_id)
         found = _until(self._switch(connection), first)
         for window in windows:
             found += _joined(self._times(connection, (org_id, wg_id), window, setting=True))
@@ -167,7 +170,7 @@ class Leading:
     def _switch(self, connection: Any) -> list[Window]:
         """The times the switch was on, for every workgroup."""
         if self._switched is None:
-            first, _ = _windows(connection, self.default[1])
+            first, _ = _windows(connection, *self.default)
             times = self._times(connection, self.default, (EVER, first), setting=False)
             self._switched = _joined(times)
         return self._switched
@@ -200,10 +203,10 @@ class Leading:
         return found
 
 
-def _windows(connection: Any, wg_id: UUID) -> tuple[datetime | None, list[Window]]:
+def _windows(connection: Any, org_id: UUID, wg_id: UUID) -> tuple[datetime | None, list[Window]]:
     """The first kept change of the workgroup's setting (None without one; `EVER` where not every one was read), and the
     times it was on."""
-    rows = connection.execute(CHANGES, (wg_id, CHANGES_MOST + 1)).fetchall()
+    rows = connection.execute(CHANGES, (org_id, wg_id, CHANGES_MOST + 1)).fetchall()
     changes = [(row[0], bool(row[1])) for row in rows[:CHANGES_MOST]][::-1]
     ends = [*(at for at, _ in changes[1:]), None]
     on = [(at, end) for (at, enabled), end in zip(changes, ends, strict=False) if enabled]

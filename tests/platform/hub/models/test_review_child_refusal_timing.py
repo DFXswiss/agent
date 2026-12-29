@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the device's report that it refused a child for lack of
 capacity and the reschedule sweep answer within 100 ms each at the volume of `test_review_child_timing` (its fixture
-`estate`, an estimate of production's: no production row was read). Split from that file so each file stays within one
-part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`)."""
+`estate`, an estimate of production's: no production row was read). Split from that file so each file fits a
+run of its own."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production
             assert len(created) == 1, (kind, len(children), response.text)
             [(child, placed)] = created
             if kind == "review":
-                assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
+                assert placed == keys.issuer.id  # its parent's runner does not name its program (ADR-1882)
             keys.bill.scene.sessions[child] = (task, desk.wg)
             desk.walk(child, "vm_assigning", device=devices[placed])
             children.append((child, devices[placed]))

@@ -83,6 +83,8 @@ def _overview(context: HubContext, user: UUID, org: UUID, part: read.Part | None
             return read.unassigned(connection, org, user, context.clock(), part.page)
         if part is not None and part.name == read.VM_PART:
             return read.of_vm(connection, org, user, context.clock(), part)
+        if part is not None and part.name == read.SESSION_PART:
+            return read.of_session(connection, org, user, context.clock(), part)
         online = context.config.device_online_seconds
         if part is not None:
             return read.of_device(connection, org, user, context.clock(), part, online_seconds=online)
@@ -113,13 +115,14 @@ async def get_overview(
     part: str | None = None,
     device: str | None = None,
     vm: str | None = None,
+    session: str | None = None,
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
     if org is None:
         raise HubError("request_invalid", detail={"pointers": ["/org"]})
     user = cast(UUID, principal.principal_id)
-    wanted = read.parse_part(part, _before(before), _limit(limit), device=device, vm=vm)
+    wanted = read.parse_part(part, _before(before), _limit(limit), device=device, vm=vm, session=session)
     return await asyncio.to_thread(_overview, context, user, path_id(org), wanted)
 
 

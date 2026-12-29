@@ -14,10 +14,12 @@ revision stays) and the list's passes (`sync.write_list`): `coordinated` turned 
 new repository listed while the one before is unlisted. Each call that changes a column the stored decision reads moves
 the revision by one; the same facts again keep it.
 
-Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: only a measuring run runs it (ADR-3753). The test of every run makes the same writes `FEW` times each
+in a small seed and judges how far each moves the revision, no time."""
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -41,6 +43,8 @@ SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_decision")
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = 0.100
 CALLS = 20
+FEW = 2
+"""`CALLS` in the test of every run: each write once from either of the two states it turns between."""
 OPEN = 3_000
 CLOSED = 20_000
 FURTHER = 2_000
@@ -111,9 +115,10 @@ def _each_call(
     *,
     call: Callable[[int], object],
     moves: int,
+    times: list[tuple[str, float]],
 ) -> None:
-    """`call(i)` in a transaction of its own, a warm call first and then `CALLS` timed ones, each with its commit within
-    100 ms (ADR-1191); after each the revision of the row `repo()` names is `moves` above the one before."""
+    """`call(i)` in a transaction of its own, a warm call first and then `CALLS` timed ones, each with its commit, its
+    time in ms in `times`; after each the revision of the row `repo()` names is `moves` above the one before."""
     with writer.transaction():
         call(0)
     for index in range(1, CALLS + 1):
@@ -122,8 +127,7 @@ def _each_call(
         started = time.perf_counter()
         with writer.transaction():
             call(index)
-        took = time.perf_counter() - started
-        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        times.append((f"{label} call {index}", (time.perf_counter() - started) * 1000))
         after = owner.execute(REVISION, (row,)).fetchone()
         assert before is not None
         assert after is not None
@@ -131,7 +135,11 @@ def _each_call(
 
 
 def _reader_writes(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    repo: UUID,
+    clock: FixedClock,
+    times: list[tuple[str, float]],
 ) -> None:
     """The reader's writes of `agent_hub.pulls.store` that move the revision, and its re-read that does not."""
     now = clock()
@@ -168,16 +176,22 @@ def _reader_writes(
         """The one row of the reader's writes."""
         return repo
 
-    _each_call("set_reader", writer, owner, measured, call=reader, moves=1)
-    _each_call("set_read_error", writer, owner, measured, call=read_error, moves=1)
-    _each_call("set_read_failure", writer, owner, measured, call=read_failure, moves=1)
+    _each_call("set_reader", writer, owner, measured, call=reader, moves=1, times=times)
+    _each_call("set_read_error", writer, owner, measured, call=read_error, moves=1, times=times)
+    _each_call("set_read_failure", writer, owner, measured, call=read_failure, moves=1, times=times)
     # a changed default branch (the first call also clears the read error and the failed read above)
     changed = facts(lambda i: "main" if i % 2 == 0 else "develop")
-    _each_call("write_repo", writer, owner, measured, call=changed, moves=1)
-    _each_call("write_repo unchanged", writer, owner, measured, call=facts(lambda _i: "develop"), moves=0)
+    _each_call("write_repo", writer, owner, measured, call=changed, moves=1, times=times)
+    unchanged = facts(lambda _i: "develop")
+    _each_call("write_repo unchanged", writer, owner, measured, call=unchanged, moves=0, times=times)
 
 
-def _list_passes(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+def _list_passes(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    times: list[tuple[str, float]],
+) -> None:
     """The list's passes of `agent_hub.pulls.sync.write_list` that move the revision of a row: the measured repository
     as an entry of `core_repos.json` and as a name of the overview setting by turns (`coordinated` turns), two spare
     repositories by turns (one unlisted, the other listed again) and a new repository each pass (listed, the one
@@ -207,11 +221,11 @@ def _list_passes(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
     with writer.transaction():
         sync.write_list(writer, str(ORG), (entry,), {}, clock(), overview_names=SPARE)  # both spares listed once
     # the measured row: `coordinated` turns each pass (the claim locks and the title trigger over its pull requests)
-    _each_call("write_list coordinated", writer, owner, listed(NAME), call=turn, moves=1)
+    _each_call("write_list coordinated", writer, owner, listed(NAME), call=turn, moves=1, times=times)
     # the spare the pass lists again moves by one (its unlisting moved the other spare's row by one as well)
-    _each_call("write_list relisted", writer, owner, partial(_unlisted, owner), call=spare, moves=1)
+    _each_call("write_list relisted", writer, owner, partial(_unlisted, owner), call=spare, moves=1, times=times)
     # a new row per pass, inserted at revision 1; the measured row stays
-    _each_call("write_list listed", writer, owner, listed(NAME), call=new, moves=0)
+    _each_call("write_list listed", writer, owner, listed(NAME), call=new, moves=0, times=times)
     assert owner.execute(
         "SELECT count(*) FROM hub.core_repo WHERE org_id = %s AND full_name LIKE 'invented-org/new-%%'"
         " AND decision_revision = CASE WHEN unlisted_at IS NULL THEN 1 ELSE 2 END",
@@ -231,18 +245,51 @@ def _unlisted(owner: psycopg.Connection[Any]) -> UUID:
     return UUID(str(row[0]))
 
 
-@pytest.mark.timing
-def test_every_write_that_moves_the_repository_revision_stays_within_100_ms(
+def _writes(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
-) -> None:
+) -> list[tuple[str, float]]:
+    """Every write after the seed, judged by the revision it leaves; the time of each call in ms."""
+    times: list[tuple[str, float]] = []
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     assert owner.execute(REVISION, (repo,)).fetchone() == (1,)  # its insert
-    _reader_writes(writer, owner, repo, clock)
-    _list_passes(writer, owner, clock)
-    # the decision job reads the revision the writes left by the repository's key, within the bound as before
+    _reader_writes(writer, owner, repo, clock, times)
+    _list_passes(writer, owner, clock, times)
+    # the decision job reads the revision the writes left by the repository's key
     found = writer.execute(decide._ROW_RECORDED, (repo, CLOSED + 1)).fetchone()
     stored = owner.execute(REVISION, (repo,)).fetchone()
     assert found is not None
     assert stored is not None
     assert found[-1] == stored[0]
+    return times
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_each_write_of_the_reader_and_the_list_moves_the_repository_revision_once_or_not_at_all(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, small in {"CALLS": FEW, "OPEN": 3, "CLOSED": 3, "FURTHER": 3}.items():
+        monkeypatch.setattr(sys.modules[__name__], name, small)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    # five writes of the reader and three passes of the list, `FEW` calls each
+    assert len(_writes(writer, owner, clock, migrated_db)) == 8 * FEW
+
+
+@pytest.mark.timing
+def test_every_write_that_moves_the_repository_revision_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    times = _writes(writer, owner, clock, migrated_db)
+    over = [f"{call} took {took:.1f} ms" for call, took in times if took > BOUND * 1000]
+    assert not over, over  # ADR-1191

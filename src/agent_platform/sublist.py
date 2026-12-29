@@ -14,16 +14,17 @@ the second provider was first stored it names nowhere, so `created_at` is that t
 What that login needs, which such a hub names in its figures alone, is taken from there for the callers that show it
 (`mine` with `figures`).
 
-A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's own login of the second
-provider is the one exception, kept in this module: a hub before this form serves it under `/v1/me/credentials/{kind}`
-alone (`BY_KIND` marks such an answer), and every hub takes a write of the user's primary record there alone. That route
-removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so such a
-login is never removed at such a hub (`discard`).
+A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's primary record is the
+one exception, kept in this module: every hub takes a write of it under `/v1/me/credentials/{kind}` alone, whichever its
+provider. The one of the second provider a hub before this form also serves there alone (`BY_KIND` marks such an
+answer). That route removes whatever login is there at that moment - it takes no ID and no version and names nothing it
+removed -, so such a login is never removed at such a hub (`discard`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -32,6 +33,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
+from agent_runner.crypto.encoding import format_time
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 LIST = {"list": "one"}
 """The query that asks for the one list."""
@@ -127,6 +130,17 @@ def _own_second(account: Account) -> dict[str, Any] | None:
         if _hub_error(error) != "not_found":
             raise
         return None
+
+
+def holds_primary(account: Account, kind: str) -> bool:
+    """The user has a primary record of `kind`, also one no list names yet (before its first measurement)."""
+    try:
+        account.call("GET", f"{CREDENTIALS}/{kind}")
+    except PlatformError as error:
+        if _hub_error(error) != "not_found":
+            raise
+        return False
+    return True
 
 
 def _own_changed(account: Account) -> dict[str, Any]:
@@ -235,23 +249,70 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def store(
-    account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False, same_login: bool = False
+    account: Account,
+    record_id: str,
+    put: dict[str, Any],
+    *,
+    own_kind: str | None = None,
+    same_login: bool = False,
+    logout: bool = False,
 ) -> dict[str, Any]:
-    """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
-    There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
-    changed). A hub before that field, or before `expected_sig` of `put`, refuses it, points at the body and is asked
-    once more without it; `expected_version` still holds then."""
-    path = SECOND_PATH if own_second else f"/v1/subscriptions/{segment(record_id)}"
-    full = {**put, "same_login": True} if own_second and same_login else put
-    known = {name: value for name, value in put.items() if name != "expected_sig"}
-    if full == known:
-        return account.call("PUT", path, put)
-    try:
-        return account.call("PUT", path, full)
-    except PlatformError as error:
-        if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
-            raise
-    return account.call("PUT", path, known)
+    """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
+    cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
+    the use changed, and `logout` when the login ended; every other version is a new login to the hub. `put_over` leaves
+    out what an older hub does not know, never the signature."""
+    said = {**put, "same_login": True} if same_login and "address" not in put else put
+    if logout and not same_login:
+        said = {**put, "logout": True}
+    if own_kind is not None:
+        return put_over(account, f"{CREDENTIALS}/{segment(own_kind)}", said)
+    return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
+
+
+NEWER = ("logout", "compared", "same_login")
+"""The fields of a write by the record's kind an older hub may not know, the newest one first. `expected_sig` is none of
+them (`put_over`)."""
+NEWER_BY_ID = ("logout", "same_login", "compared")
+"""The same of a write by the record's ID, which took `same_login` after `compared` (PR-4098) and `logout` last
+(SUBSCRIPTION-LOGOUT-BY-ID-SAID): a hub that knows the others keeps comparing by them."""
+SIGNATURE_OUTDATED = "signature_hub_outdated"
+"""The reason of a refused write over a stored record at a hub that does not compare its signature (`put_over`)."""
+
+
+def unknown_field(error: PlatformError) -> bool:
+    """Whether a hub does not know a field of the request: it points at the object that holds the field, here the whole
+    body (`""`), and at nothing else."""
+    return _hub_error(error) == "request_invalid" and error.detail.get("pointers") == [""]
+
+
+def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str, ...] = NEWER) -> dict[str, Any]:
+    """`PUT` with every field of `newer` the hub knows: one that does not know a field refuses the write, points at the
+    body and is asked once more without it, the newest field first. A write over a stored record names the record's
+    signature (`expected_sig`) and never goes without it: a record deleted and created again under the same ID has the
+    same version, so the write could replace the login of another account. A hub that does not know that field stores
+    nothing and is refused with `SIGNATURE_OUTDATED`."""
+    left_out = [name for name in newer if name in put]
+    while True:
+        try:
+            return account.call("PUT", path, put)
+        except PlatformError as error:
+            if not unknown_field(error) or not (left_out or "expected_sig" in put):
+                raise
+        if not left_out:
+            raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
+        without = left_out.pop(0)
+        put = {field: value for field, value in put.items() if field != without}
+
+
+def signed_at(kind: str, replaced: object) -> str:
+    """The `ts` a version of a record of `kind` is signed with: the own time, and for a subscription never one before
+    `replaced`, the `ts` of the verified header it replaces (None for a new record). A device refuses every version
+    signed before the login that was stored again (05-runner.md section 10.6), so after a version of a clock that ran
+    ahead the own time alone would keep this one, for example a withdrawn release, from the devices."""
+    now = format_time(datetime.now(UTC))
+    if kind not in SUBSCRIPTION_KINDS or not isinstance(replaced, str):
+        return now
+    return max(now, replaced)  # one fixed form in UTC: the order of the texts is the order of the times
 
 
 Seen = tuple[int, str]
@@ -264,12 +325,34 @@ def seen(record: object) -> Seen | None:
     return (version, sig) if isinstance(version, int) and isinstance(sig, str) else None
 
 
-def discard(account: Account, record_id: str, *, by_kind: bool = False, only: Seen | None = None) -> object:
+Compared = tuple[str, Seen]
+"""The ID and the state of another record of the same owner a record was compared with (one account, one record)."""
+
+
+def discard(
+    account: Account,
+    record_id: str,
+    *,
+    by_kind: bool = False,
+    only: Seen | None = None,
+    compared: Compared | None = None,
+) -> object:
     """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure).
     `by_kind`: the record `fetch` marked `BY_KIND`; a hub that does not remove it by its ID either is refused with
     `REMOVAL_OUTDATED`, and nothing is removed (module docstring). `only`: the hub removes the record in this state
-    alone (`version_conflict` for any other); an older hub refuses that (`older`) and removes nothing."""
-    query = "" if only is None else "?" + urlencode({"version": only[0], "sig": only[1]})
+    alone (`version_conflict` for any other); an older hub refuses that (`older`) and removes nothing. `compared` (with
+    `only`): and only while that record is in the state compared as well; a hub that does not know it is asked once more
+    without it."""
+    state = {} if only is None else {"version": only[0], "sig": only[1]}
+    if compared is not None:
+        other, (version, sig) = compared
+        both = {**state, "compared_id": other, "compared_version": version, "compared_sig": sig}
+        try:
+            return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}?{urlencode(both)}").get("kind")
+        except PlatformError as error:
+            if not older(error):
+                raise
+    query = f"?{urlencode(state)}" if state else ""
     try:
         return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}{query}").get("kind")
     except PlatformError as error:
