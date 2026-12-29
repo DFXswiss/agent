@@ -19,6 +19,7 @@ import { isEmail } from '../../../../core/credentials/records';
 import {
   primaryLoginDevices,
   type Program,
+  startLogin,
   startPrimaryProgramLogin,
 } from '../../../../core/credentials/subscriptions';
 import {
@@ -28,7 +29,6 @@ import {
   sendClick,
   sendCode,
   sendRelay,
-  startLogin,
 } from '../../../../core/credentials/login';
 import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';

@@ -131,7 +131,7 @@ import { refusalOf } from '../subscriptions/refusals';
 import { checkContinues, type Held, heldOf, loginOf, OWNERS_WORDS, signedAt } from '../subscriptions/replaced';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
-import { type LoginMode, OWN_WORDS, startProgramLogin } from './login';
+import { type LoginMode, startProgramLogin } from './login';
 
 export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
@@ -228,8 +228,13 @@ export const PURPOSES: Readonly<Record<Program, Purposes>> = {
   openai: { login: PROGRAM_LOGIN, parallel: PROGRAM_PARALLEL, screen: PROGRAM_SCREEN },
 };
 
+/** The runner takes a named primary record of the first program for the login of the own sessions, and keeps its name,
+ *  note, use and mailbox at a login (`agent_runner.sync.ws.FEATURES`). */
+const OWN_WORDS = 'subscriptions.own_words';
+
 /** The feature of a runner that keeps the name, note, use and mailbox of the user's primary record of each program at a
- *  login that names no ID; an older one stores that login without them. The purpose `parallel` says so for the second
+ *  login that names no ID; an older one stores that login without them. The one source of that rule for the choice of a
+ *  device (`primaryLoginDevices`) and for the start (`primaryDevice`). The purpose `parallel` says so for the second
  *  program alone: a runner from before `OWN_WORDS` serves the one of the first too (the agent tool's `claude login` and
  *  `program login`, ADR-1882 as amended on 2026-12-29). */
 const KEEPS_RECORD: Readonly<Record<Program, string>> = {
@@ -757,21 +762,43 @@ export async function loginDevices(
 export const primaryLoginDevices = (context: TasksContext, program: Program): ReturnType<typeof loginDevices> =>
   loginDevices(context, program, true, KEEPS_RECORD[program]);
 
-/** `startProgramLogin` of the user's primary subscription of the second program, only on a device that keeps what its
- *  record holds, by the rule of `primaryLoginDevices` (`no_device_available` for another one, before anything is sent),
- *  as `startLogin` does it for the first one. A check for humans of the automatic one waits for the person, with the
+/** The device `device` for the login of the user's primary subscription of `program`, by the rule of
+ *  `primaryLoginDevices` at the start as well: `no_device_available` for one that does not keep what the record holds,
+ *  before anything is sent. The options of an automatic login there: a check for humans waits for the person, with the
  *  login's screen where the device can offer it. */
+async function primaryDevice(context: RequestsContext, program: Program, device: string) {
+  const { parallel, screen } = PURPOSES[program];
+  const found = (await eligibleDevices(context)).find(
+    (item) => item.device_id === device && serves(item, parallel, KEEPS_RECORD[program]),
+  );
+  if (found === undefined) return refuse('no_device_available');
+  const vnc = found.can.includes(screen);
+  return { mode: 'automatic', extended: true, ...(vnc && { vnc }) } as const;
+}
+
+/** Seals and posts the login of the user's primary subscription of the first program to `device` (`primaryDevice`);
+ *  `email`: the account's address, sent in the relay alone. */
+export async function startLogin(
+  context: RequestsContext,
+  device: string,
+  mode: LoginMode,
+  email: string,
+): Promise<PreparedRequest> {
+  const automatic = await primaryDevice(context, 'claude', device);
+  const body = mode === 'manual' ? { mode, email } : automatic;
+  const prepared = await prepareRequest(context, { device, kind: 'claude.login', body });
+  await submitRequest(context, prepared);
+  return prepared;
+}
+
+/** The same of the second program (`startProgramLogin`), whose login names its account itself. */
 export async function startPrimaryProgramLogin(
   context: RequestsContext,
   device: string,
   mode: LoginMode,
 ): Promise<PreparedRequest> {
-  const found = (await eligibleDevices(context)).find((item) => item.device_id === device);
-  if (found === undefined || !serves(found, PROGRAM_PARALLEL, KEEPS_RECORD.openai))
-    return refuse('no_device_available');
-  if (mode === 'manual') return startProgramLogin(context, device);
-  const vnc = found.can.includes(PURPOSES.openai.screen);
-  return startProgramLogin(context, device, { mode, extended: true, ...(vnc && { vnc }) });
+  const automatic = await primaryDevice(context, 'openai', device);
+  return startProgramLogin(context, device, mode === 'manual' ? {} : automatic);
 }
 
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
