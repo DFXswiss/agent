@@ -23,7 +23,9 @@ import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/Subscrip
 import { needsUnlock } from '../../src/ui/shell/guard';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { receive } from '../../src/core/store/slices/notifications';
-import { device, features, PARALLEL } from './device-requests';
+import { BOTH, device, features, PARALLEL } from './device-requests';
+import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
+import { FORMS_SECRETS, MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import {
   account as sub,
@@ -2017,6 +2019,34 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(router.state.location.search).toBe(''));
     fireEvent.click(within(login).getByTestId('sublogin.close'));
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
+  });
+
+  it.each(
+    SUBSCRIPTIONS.flatMap(({ kind, family }) =>
+      MAILBOX_FORMS.flatMap((held) => [true, false].map((listed) => ({ kind, provider: family, listed, ...held }))),
+    ),
+  )('a link logs a $kind in from its own mailbox with $form only when a device can (listed: $listed)', async (one) => {
+    const { kind, provider, listed, mailbox, signsIn } = one;
+    const t = await world();
+    const need = { cause: 'token_expired', blocker: 'human_check', since: iso(NOW - H) };
+    const rows = listed ? [item(1, { provider, need })] : [];
+    t.client.on(LIST, () => ({ subscriptions: rows }));
+    const login = { token: 'login-token-not-real', kind: 'oauth_login', email: 'seat@example.com', name: 'Seat' };
+    const record = await storedRecord(t, kind, { ...login, mailbox, use: POOL }, { id: id(1) });
+    t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+    const subs = listed ? [sub(id(1), { provider })] : [];
+    summary(t, asked(NOW, listed ? [id(1)] : [], variant(NOW, subs)));
+    features(t, BOTH);
+    const d = device(t);
+    mount(t, ALL, attention(id(1)));
+    const mode = signsIn ? 'automatic' : 'manual';
+    const flow = await screen.findByTestId('subscriptions.login');
+    expect([flow.dataset.key, flow.dataset.mode]).toEqual([id(1), mode]);
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    // by hand it names the subscription too, so its record keeps the mailbox
+    const base = kind === 'openai_subscription' ? { kind } : {};
+    expect(await d.opened(0)).toEqual({ ...base, mode, subscription_id: id(1), extended: true });
+    expect(document.body.innerHTML).not.toMatch(FORMS_SECRETS);
   });
 
   it('a link to the own subscription no list names opens its login in the settings', async () => {

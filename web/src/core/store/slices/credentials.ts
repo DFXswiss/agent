@@ -28,6 +28,16 @@ export interface CredentialsState {
   readonly entries: readonly CredentialEntry[] | null;
   readonly notices: readonly CredentialRotationNotice[];
   readonly next: number;
+  /** The number of the read begun last, and of the one that found `entries` (0 before the first). */
+  readonly begun: number;
+  readonly shown: number;
+}
+
+/** A read of the records, taken as it begins (`beginCredentials`): its number, the sign-in and the person it reads for. */
+export interface CredentialsRead {
+  readonly number: number;
+  readonly generation: number;
+  readonly userId: string | null;
 }
 
 declare module '../store' {
@@ -40,11 +50,29 @@ export const MAX_NOTICES = 3;
 
 export const slice: Slice<'credentials'> = {
   name: 'credentials',
-  initial: () => ({ entries: null, notices: [], next: 1 }),
+  initial: () => ({ entries: null, notices: [], next: 1, begun: 0, shown: 0 }),
 };
 
-export function setCredentials(store: Store, entries: readonly CredentialEntry[]): void {
-  store.update('credentials', (state) => ({ ...state, entries }));
+/** Begins a read of the records; `setCredentials` takes what it found. */
+export function beginCredentials(store: Store): CredentialsRead {
+  const number = store.getState().credentials.begun + 1;
+  store.update('credentials', (state) => ({ ...state, begun: number }));
+  return { number, generation: store.generation, userId: store.getState().me.userId };
+}
+
+/** Stores the records `read` found, unless a read begun after it stored its own already (one that failed stores none
+ *  and holds back none) or somebody else is signed in now. Returns the records that hold for this read: the stored
+ *  ones, also when a later read found them. */
+export function setCredentials(
+  store: Store,
+  read: CredentialsRead,
+  entries: readonly CredentialEntry[],
+): readonly CredentialEntry[] {
+  const { credentials, me } = store.getState();
+  if (store.generation !== read.generation || me.userId !== read.userId) return entries;
+  if (credentials.entries !== null && read.number < credentials.shown) return credentials.entries;
+  store.update('credentials', (state) => ({ ...state, entries, shown: read.number }));
+  return entries;
 }
 
 export function noteCredentialRotation(store: Store, notice: Omit<CredentialRotationNotice, 'id'>): void {

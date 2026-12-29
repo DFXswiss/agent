@@ -1425,7 +1425,7 @@ The owner ordered that no difference between the kinds remains.
    No device writes a logout, so the runner sends no such word.
    A hub from before does not know the word and is asked again without it, so the logout still brings the account's address.
 7. **"Model access" logs in only where the record keeps its own.**
-   Its login names no record, so for either program it is offered on, and sent to, only a device that keeps the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`, `keepsPrimary`: for the first program `subscription_parallel` with `subscriptions.own_words`, as `claude login` of the agent tool).
+   Its login names no record, so for either program it is offered on, and sent to, only a device that keeps the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`, `primaryDevice`, both by `KEEPS_RECORD`: for the first program `subscription_parallel` with `subscriptions.own_words`, as `claude login` of the agent tool).
    When the hub prefers an older device, the first online one in the hub's order that qualifies is preselected.
    The automatic login of the first program waits for the person at a check for humans, as the second one's.
    A login keeps the record's sealed use, and no runner gives the own sessions a login whose use leaves them out.

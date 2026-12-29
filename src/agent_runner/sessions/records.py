@@ -275,6 +275,13 @@ async def transition_body(
     version of the program, or the session runs its program's default model. Null goes only to a hub that takes it
     (`sync.runtime.SyncRuntime.transition_resets`); an older one refuses the whole transition."""
     resets = bool(getattr(outbox, "transition_resets", False))
+    return await state_body(conn, session, state, reason, at=at, resets=resets)
+
+
+async def state_body(
+    conn: AsyncConnection[Any], session: LocalSession, state: str, reason: str | None, *, at: str, resets: bool
+) -> dict[str, object]:
+    """`transition_body` with `resets`: whether null is named (also `sync.resync`, which knows more of the hub)."""
     known, version = await program_version(conn, session.id)
     body: dict[str, object] = {"session_id": session.id, "state": state, "reason": reason, "at": at}
     if version is not None or (known and resets):

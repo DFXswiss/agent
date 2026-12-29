@@ -21,9 +21,8 @@ from agent_hub.models import limits
 from agent_hub.models.own_quotas import own_quotas
 from agent_hub.requests.store import expire_due
 from agent_hub.sessions import model_retry
-from agent_hub.subscriptions import store
+from agent_hub.subscriptions import order, store
 from agent_hub.subscriptions.reported import by_owner
-from agent_hub.usage import outbox
 from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -368,9 +367,11 @@ def _read(studio: Studio, kind: str, record_id: str, owner: str, at: datetime, *
     device, own = UUID(studio.scene.device.id), owner == studio.scene.admin.id
     if by_owner(kind, own):
         if worked:
-            studio.execute(outbox.CLEAR_UNREADABLE, owner, at)
+            with storing(studio.hub.pool) as connection:
+                order.worked(connection, owner, at, device, [])
         else:
-            studio.execute(outbox.MARK_UNREADABLE, owner, at, device, owner, at)
+            with storing(studio.hub.pool) as connection:
+                order.refused(connection, owner, at, device)
         return
     kept: Json = {"owner": UUID(owner), "windows": [] if worked else None, "fetched_at": at, "device": device}
     with storing(studio.hub.pool) as connection:
@@ -416,6 +417,61 @@ def test_a_refusal_keeps_its_start_when_its_record_moves(desk: Any, subscription
     _read(studio, subscription_kind, record_id, admin.id, again)
     assert to_org(4) == again
     assert to_user(5) == format_time(again)
+
+
+@each_kind()
+@pytest.mark.parametrize("late", ["person", "organization", "back"])
+def test_a_late_reading_counts_the_same_after_its_record_moved(desk: Any, subscription_kind: str, late: str) -> None:
+    """Refusals at two times, then a reading that worked between them arrives late: before the record moves, with the
+    organization, or after its way back. The newest refusal is the start each time, since the move carries both times
+    of the refusal; a reading that worked after the newest one ends it."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, record_id, now = studio.scene.admin, str(uuid7()), studio.hub.clock()
+    kind = subscription_kind
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+    first, between, newest, worked = (now - timedelta(minutes=minutes) for minutes in (50, 40, 30, 20))
+
+    def reading() -> Any:
+        with storing(studio.hub.pool) as connection:
+            primary = store.owner_records(connection, UUID(admin.id), kind)
+            owner = admin.id if primary else studio.org
+            found = store.reading_of(connection, UUID(record_id), UUID(owner), by_owner(kind, bool(primary)))
+            since = None
+            if primary:
+                entries, _older = own_quotas(connection, UUID(admin.id), now)
+                entry = next(row for row in entries if row["provider"] == BY_KIND[kind].family)
+                since = entry["unreadable"] and entry["unreadable"]["since"]
+            else:
+                [(kept,)] = studio.rows(
+                    "SELECT unreadable_since FROM hub.subscription_quota WHERE credential_id = %s", record_id
+                )
+                since = None if kept is None else format_time(kept)
+        assert found is not None
+        return found["unreadable"], found["fetched_at"], since
+
+    before, after = ((True, format_time(newest), format_time(start)) for start in (first, newest))
+    _read(studio, kind, record_id, admin.id, first)
+    _read(studio, kind, record_id, admin.id, newest)
+    assert reading() == before
+    if late == "person":
+        _read(studio, kind, record_id, admin.id, between, worked=True)
+        assert reading() == after
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, {"pool": False, "orgs": [studio.org]})
+    assert reading() == (after if late == "person" else before)
+    if late == "organization":
+        _read(studio, kind, record_id, studio.org, between, worked=True)
+        assert reading() == after
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3, {"pool": False, "orgs": []})
+    assert reading() == (before if late == "back" else after)
+    if late == "back":
+        _read(studio, kind, record_id, admin.id, between, worked=True)
+        assert reading() == after
+    _read(studio, kind, record_id, admin.id, worked, worked=True)
+    with storing(studio.hub.pool) as connection:
+        entries, _older = own_quotas(connection, UUID(admin.id), now)
+    assert all(entry["unreadable"] is None for entry in entries)
 
 
 _REPORTED = (
