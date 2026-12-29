@@ -202,7 +202,8 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
 - A person sets it with `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` `{setting}` (`auth=browser`, `wg:write` on the pull request's workgroup, I-1; `agent_hub.autofix.routes`), from the agent tool (`pr auto-fix <owner/name#n> on|off`) or the web.
   A pull request the central state holds and no task is linked to yet has no workgroup: an admin of the organization (`org:admin`) sets it, so the opt-out is stored before the first order exists.
   Once a task is linked, `wg:write` on the workgroup of its newest task link applies; since 2026-12-29 an admin also sets it by the role while that workgroup is not archived ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of that day).
-  A person without the right is `403 forbidden`, and a pull request the central state does not hold in the organization is `404 not_found`.
+  A member without the right is `403 forbidden`, and a pull request the central state does not hold in the organization is `404 not_found`.
+  A person who is no active member of the organization gets `404 not_found` for every pull request, so the answer never tells them whether one exists.
   A session's request is refused (`forbidden`): a session neither switches it on nor off.
 - `off` takes effect at once: no new order, an open order not handed yet becomes `outdated` (and, never sent, cleared: section 4), and a handed one runs to its end.
 - `on` again takes effect with the next decision (the sweep of section 11): a conflict that is still open is ordered again, also on the same head and base, unless an order of that head and base was handed before (section 4).

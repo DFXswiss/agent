@@ -602,7 +602,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   It is a history to which rows are only added, with many tasks of any workgroup.
   The one task is derived from it without looking at the workgroup (`H/pulls/tasks.py:29-38`) and stored in `responsible_task`.
 - **What hangs on it.**
-  The workgroup of the responsible task decides who may switch auto-fix (`H/autofix/setting.py:45-58`), whose hub-leads setting holds (item 27) and for whom the hub starts checks (item 14).
+  The workgroup of the responsible task decides who may switch auto-fix (`H/autofix/setting.py:53-63`), whose hub-leads setting holds (item 27) and for whom the hub starts checks (item 14).
 - **Target.**
   Still one responsible task per pull request, chosen only among tasks of workgroups the repository is assigned to.
   When the assignment of its workgroup ends, the next linked task becomes responsible, or none.

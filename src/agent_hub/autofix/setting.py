@@ -47,8 +47,10 @@ def set_setting(
     (`agent_hub.merging.grants.may_ask`, as for auto-merge); a pull request of the central state no task is linked to
     yet (no workgroup) is set by an admin of the organization (`org:admin`), so the opt-out is stored before the first
     order exists (ADR-1088 section 7). A pull request the central state does not hold in the organization, or no state
-    bound, is `404`; a person without the right `403 forbidden`; a session's request `403 forbidden`, audited by the
-    pipeline as refused."""
+    bound, is `404`; a member without the right `403 forbidden`; a session's request `403 forbidden`, audited by the
+    pipeline as refused. Whoever is no active member of the organization is answered `404` before the lookup, so the
+    answer never tells them whether the pull request exists."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     state = port.bound()
     pull = None if state is None else state.find(connection, org, [ref]).get(ref)
     if pull is None:
