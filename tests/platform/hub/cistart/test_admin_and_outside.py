@@ -236,9 +236,11 @@ def test_a_start_of_a_head_that_is_not_the_head_ends(checkpoints: Checkpoints, w
     assert rows == [(state,)]
 
 
-def outside(checkpoints: Checkpoints, number: int, *, reviewed: bool = False, blockers: int = 0) -> str:
+def outside(
+    checkpoints: Checkpoints, number: int, *, reviewed: bool = False, blockers: int = 0, recorded: str = HEAD
+) -> str:
     """Pull request `number` of `OUTSIDE`, which the organization does not list, kept for a task of the scene; with
-    `reviewed` a Review 1 record of its head; its row."""
+    `reviewed` a Review 1 record of the head `recorded`; its row."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     task, session = checkpoints.outbox.session()
     row, now = new_id(), checkpoints.outbox.hub.clock()
@@ -252,7 +254,7 @@ def outside(checkpoints: Checkpoints, number: int, *, reviewed: bool = False, bl
             "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at,"
             " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, 1, 1,"
             " ARRAY['model-one'], %s, 0, 0)",
-            *(new_id(), str(scene.org), str(scene.wg), row, number, HEAD, session, task, now, blockers),
+            *(new_id(), str(scene.org), str(scene.wg), row, number, recorded, session, task, now, blockers),
         )
     return row
 
@@ -282,8 +284,7 @@ def test_a_start_outside_waits_for_the_hubs_own_read_of_the_row(checkpoints: Che
     """The record of the head came before the hub kept it (`agent_hub.operations.review_records`): the start counts it
     and waits, and the next read of the row lets the device take it or ends it."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
-    row = outside(checkpoints, 547, reviewed=True)
-    desk.execute("UPDATE hub.pull_record SET head_sha = %s WHERE pull_id = %s", NEWER, row)
+    row = outside(checkpoints, 547, reviewed=True, recorded=NEWER)
     status, made = ask(checkpoints, writer, 547, repo=OUTSIDE, head_sha=NEWER)
     assert (status, made["awaits_head"]) == (200, True), made
     assert device_open(checkpoints)[1]["starts"] == []

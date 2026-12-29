@@ -290,6 +290,14 @@ def test_nothing_compares_the_record_with_the_comment(ops: Ops, result: str, def
     assert not hasattr(store, "count_agreement")
 
 
+def reconciled_after(ops: Ops, body: dict[str, Any]) -> None:
+    """`body`, a verdict of another head than the kept one, came and waits (`503`, ADR-4405); a reconciliation of the
+    core repository that began after it left the row at its head, so the next registration of it is decided."""
+    waiting = ops.register(body)
+    assert waiting.status_code == 503, waiting.text
+    ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", ops.hub.clock() + timedelta(seconds=1))
+
+
 @in_addition
 @pytest.mark.parametrize(
     ("change", "reason"),
@@ -309,6 +317,8 @@ def test_a_record_out_of_the_rules_is_refused_with_its_reason(ops: Ops, change: 
     task, session = ops.session()
     seed(ops, task)
     body = verdict(ops, session, **change)
+    if reason == "stale_head":
+        reconciled_after(ops, body)
     assert told(ops.register(body).json()) == refused(reason)
     assert records(ops) == []
     assert findings(ops) == []
@@ -472,6 +482,7 @@ def test_a_repetition_answers_the_refusal_it_was_given_never_an_acceptance(ops: 
     task, session = ops.session()
     repo = seed(ops, task, head="b" * 40)
     body = verdict(ops, session)
+    reconciled_after(ops, body)
     assert told(ops.register(body).json()) == refused("stale_head")
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
     assert told(ops.register(body).json()) == (*refused("stale_head")[:3], True)
