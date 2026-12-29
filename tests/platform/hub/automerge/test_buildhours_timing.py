@@ -3,7 +3,7 @@ statement, on a real PostgreSQL with years of hours of the builds of merge facts
 
 `HOURS` hours of `LABELS` combinations each are seeded, more than the four years an hour table is planned for, and
 every measured pass writes `ROWS_PER_PASS` rows: into an hour that has them already (an update each) and into one that
-does not. Marked `timing`: CI runs it without coverage tracing."""
+does not. Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

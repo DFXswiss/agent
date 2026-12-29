@@ -75,7 +75,8 @@ A CSV file is no change, so the hub carries both records as well over to a head 
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
-A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head` or `not_reviewer`.
+A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head`, `not_reviewer` or `no_change_yet`.
+A head that changes no file against its base is refused with `no_change_yet`: push the change first, then review it.
 Members of the organization read the records on the page of the pull request; a visitor without an account reads none.
 
 The review stays a comment, with the shape of [docs/a38.md](docs/a38.md#review-completion), in two cases.

@@ -686,6 +686,12 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
+    A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync` and `setup-token` then write into the own record of the same token, else of the same address, by its ID.
+    Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` replaces the login of the record it finds without `--replace`.
+    A record of the same token that names no address gets the login's, and the same write brings it sealed (`address`, `addresses`; ADR-1892 §6e); `sync` writes an unchanged token for that by the rule above.
+    Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
+    A record that names no address is known by the one the hub keeps beside it; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
+    When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`
 - Command: `claude setup-token --email`
@@ -824,6 +830,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a job takes 200 subscriptions of both providers together, so more matches of `transfer --domain` move in several jobs one after another: the answer names every job in `transfers` (`transfer` is the first), `moved` and `items` hold those of all, and a failure names its job in `transfer_id` and the IDs of the ones before it in `transfers`; the same command moves the rest;
     `transfer --id` compares it in the same way for either program: one of an account the organization already holds is refused before any job (`same_account` with the other's `subscription_id`; the dry run names it in `same_account_as`);
     `transfer --id` moves exactly one own subscription, of either program, with its sealed use and its mirror, and `--back --id` one of the organization's that the caller moved there with any client; another one is `hub_refused` with `not_moved_by_you` (ADR-1882, amendment of 2026-12-25);
+    an entry of `moved` says `use_not_taken` when a hub from before 2026-12-27 did not take whom the record serves;
     `transfer --program` moves the caller's own subscription login of the second program (its one primary `openai_subscription` record) to the organization by the same job, the same record sealed again, never two copies (ADR-1882 as amended on 2026-12-23);
     it becomes the organization's primary one, or a further one beside it, and `--back --job` brings exactly that one back; a login of an account the organization already holds is refused before any job (`same_account` with the other's `subscription_id`; the dry run names it);
     a login whose access token is renewed within 45 minutes is refused `invalid_argument` `renewal_due` with `retry_after` before any job, and a renewal stored meanwhile is sealed again after the hub's `version_conflict`;

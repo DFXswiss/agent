@@ -15,7 +15,10 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.operations import placement
+from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.operations.support import FULL
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
@@ -223,6 +226,32 @@ def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None
     assert placed(STUDIO, parent, roomy, runs=(STUDIO,)) is None
     assert placed(STUDIO, parent, roomy, runs=(STUDIO, ULTRA)) == UUID(ULTRA)
     assert placed(STUDIO, parent, roomy, runs=(ULTRA,)) == UUID(ULTRA)
+
+
+@pytest.mark.parametrize("anywhere", [True, False], ids=["one-order", "beside-parent"])
+@pytest.mark.parametrize("own", [False, True], ids=["reviewer", "chosen"])
+def test_a_child_goes_only_to_a_device_that_opens_its_access(
+    placed: Any, monkeypatch: pytest.MonkeyPatch, own: bool, anywhere: bool
+) -> None:
+    """Review 2 of #3707: every device runs the child's program, but the one free subscription is of the operator's
+    pool, which only a platform device opens (`Combination.devices`). The order prefers another device, whose access
+    decision would refuse that record: the child goes to the one that opens it, and never to the parent's device
+    instead."""
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    parent = replace(device(STUDIO, studio(), 40), occupancy=3)
+    preferred = replace(device(MINI, studio(), 5), occupancy=0)
+    platform = replace(device(ULTRA, studio(), 90), occupancy=6)
+    everyone = (STUDIO, MINI, ULTRA)
+    scene: dict[str, Any] = {"runs": everyone, "own": own}
+    assert placed(STUDIO, parent, preferred, platform, **scene) == UUID(MINI)
+    assert placed(STUDIO, parent, preferred, platform, opens=(ULTRA,), **scene) == UUID(ULTRA)
+    # none of the workgroup's devices opens it: no device could ever start the child
+    assert not placement.startable(placed(STUDIO, parent, preferred, opens=(ULTRA,), **scene))
+    if anywhere:
+        full = device(ULTRA, studio(**FULL), 90)
+        assert placed(STUDIO, parent, preferred, full, opens=(ULTRA,), **scene) == placement.Waits(
+            "capacity_exhausted", routable=True
+        )
 
 
 def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(placed: Any) -> None:

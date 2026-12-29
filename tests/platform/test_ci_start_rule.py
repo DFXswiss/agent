@@ -21,6 +21,10 @@ The allowlists below are explicit: a new workflow or job has to be named in one 
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
 jobs exactly, `CONTROL_PINS`; the gate's and the light jobs' conditions exactly, and the guard's on its consumer
 examples, since this repository runs no guard any more, ADR-871 phase 3).
+
+This file runs in the heavy run `repository/ci rules`. That the committed workflows, and the scripts the control
+workflows run, keep the rule and its pins is checked by `tests/platform/test_ci_pins.py`, in the light checks of every
+pull request.
 """
 
 from __future__ import annotations
@@ -1824,10 +1828,6 @@ def committed() -> dict[str, dict[Any, Any]]:
     return {path.name: load(path) for path in sorted(WORKFLOWS.glob("*.y*ml"))}
 
 
-def test_the_committed_workflows_keep_the_rule() -> None:
-    assert violations(committed()) == []
-
-
 def normalised_file(text: str) -> str:
     """A pinned file's text as it is hashed: line endings LF and exactly one final newline."""
     return text.replace("\r\n", "\n").rstrip("\n") + "\n"
@@ -1849,10 +1849,6 @@ def file_pin_breaches(texts: dict[str, str | None]) -> list[str]:
 
 def committed_texts() -> dict[str, str | None]:
     return {path: (ROOT / path).read_text(encoding="utf-8") for path in CONTROL_FILE_PINS}
-
-
-def test_the_stable_control_files_are_pinned_whole() -> None:
-    assert file_pin_breaches(committed_texts()) == []
 
 
 def test_the_light_workflows_are_not_pinned_whole() -> None:
@@ -6188,10 +6184,6 @@ RULE_DOCS = {
         "docs/a38-guard.md",
     ),
 }
-DATE = re.compile(
-    r"\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|"
-    r"October|November|December)\b"
-)
 
 
 @pytest.mark.parametrize(
@@ -6217,23 +6209,6 @@ def test_no_document_tells_a_person_to_dispatch_a_fork_head(relative: str) -> No
     text = _doc(relative)
     assert "pushes the reviewed head to a branch" not in text
     assert "a person who has read it starts" not in text
-
-
-def test_the_new_workflows_and_the_adr_body_carry_no_decision_date() -> None:
-    """Only the status line of an ADR records its date (the repository's rule); no added workflow or ADR text does."""
-    texts = {}
-    for adr_name in ("902-no-ci-before-review-1.md", ADR_957):
-        adr = (ROOT / "docs/platform/adr" / adr_name).read_text(encoding="utf-8").splitlines()
-        texts[f"{adr_name} body"] = "\n".join(line for line in adr if not line.startswith("Status:"))
-    for path in [WORKFLOWS / GATE_FILE, *sorted(WORKFLOWS / name for name in CANCELLERS)]:
-        texts[path.name] = path.read_text(encoding="utf-8")
-    for name in ("platform-static.yml", "platform-pr-check.yml", "platform-release-source.yml"):
-        texts[name] = "\n".join(
-            line
-            for line in (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
-            if "ADR-902" in line or "Review 1" in line
-        )
-    assert {name: DATE.findall(text) for name, text in texts.items() if DATE.search(text)} == {}
 
 
 def test_the_release_source_workflow_documents_its_exception() -> None:

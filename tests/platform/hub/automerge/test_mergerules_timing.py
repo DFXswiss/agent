@@ -1,6 +1,6 @@
 """U-HUB-automerge (timing, ADR-1153, amendment of 2026-12-26; ADR-1191 sections 1 and 2, rule E-87): `GET` and `PUT
 /v1/orgs/{org}/merge-rules` answer every single call within 100 ms in the hub's process, and every database statement of
-them stays within 100 ms, for an organization at both bounds - `RULES_MAX` rules and `REPOS_MAX` listed repositories -
+them stays within 100 ms, for an organization at both bounds - `STORED_MAX` rules and `REPOS_MAX` listed repositories -
 beside 50,000 rules of other organizations; the saves also while another transaction holds the global audit lock again
 and again.
 
@@ -39,8 +39,9 @@ SELECT {V7}, %(org)s, 'example-org/repo-' || i, %(now)s FROM generate_series(1, 
 RULES = f"""
 INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)
 SELECT %(org)s, 'example-org/repo-' || i, 'develop', 'review1', 'all', %(admin)s, %(now)s
-  FROM generate_series(1, {mergerules.RULES_MAX}) i
+  FROM generate_series(1, {mergerules.STORED_MAX}) i
 """
+"""The most rules an organization can hold: `RULES_MAX` an admin saves and `SEEDED_MAX` the migrations seeded."""
 OTHER_RULES = f"""
 INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)
 SELECT gen_random_uuid(), 'example-org/repo-' || i, 'develop', 'review1', 'admins', %(admin)s, %(now)s
@@ -69,7 +70,7 @@ def test_the_routes_of_the_merge_rules_stay_below_100_ms(
     def read(_index: int) -> None:
         response = scene.reader.browser.get(path)
         assert response.status_code == 200, response.text
-        assert len(response.json()["rules"]) == mergerules.RULES_MAX
+        assert len(response.json()["rules"]) == mergerules.STORED_MAX  # every stored rule (finding 5 of #3884)
 
     def save(pulls: str) -> None:
         body = {"repo": "example-org/repo-50", "base": "develop", "merge_after": "review1", "pulls": pulls}

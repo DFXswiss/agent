@@ -252,6 +252,12 @@ NEWER_BY_ID = ("same_login", "compared", "expected_sig")
 comparing by them."""
 
 
+def unknown_field(error: PlatformError) -> bool:
+    """Whether a hub does not know a field of the request: it points at the object that holds the field, here the whole
+    body (`""`), and at nothing else."""
+    return _hub_error(error) == "request_invalid" and error.detail.get("pointers") == [""]
+
+
 def put_known(account: Account, path: str, put: dict[str, Any], newer: tuple[str, ...] = NEWER) -> dict[str, Any]:
     """`PUT` with every field of `newer` the hub knows: one that does not know a field refuses the write, points at the
     body and is asked once more without it, the newest field first. `expected_version` holds in every case."""
@@ -261,7 +267,7 @@ def put_known(account: Account, path: str, put: dict[str, Any], newer: tuple[str
         try:
             return account.call("PUT", path, put)
         except PlatformError as error:
-            if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
+            if not unknown_field(error):
                 raise
         put = {field: value for field, value in put.items() if field != name}
     return account.call("PUT", path, put)

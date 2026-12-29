@@ -1,8 +1,8 @@
 """U-HUB-notices (timing, ADR-1191, ADR-1495): `POST /v1/me/telegram/test` in its branch that places the owner's ended
 hosted orchestrator session again, and `GET /v1/device/notices` and `POST /v1/device/notices/{id}` with the open
 restart prompts of ADR-1495 section 1 (channel `session`), answer each call within 100 ms in the hub's process, on a
-real PostgreSQL, at the volume of `test_notices_timing.py` (its `_seed`). Split from that file so each file stays within
-one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`).
+real PostgreSQL, at the volume of `test_notices_timing.py` (its `_seed`). Split from that file so each file fits
+a run of its own.
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack
 (`test_notices_timing._measure`).

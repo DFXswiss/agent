@@ -414,3 +414,21 @@ Decision point 4 no longer holds for the newest head of `staging` in `DFXswiss/a
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): point 4 holds for every head again, and no release needs a heavy run on its head; a whole suite starts only when a person orders it.
 Every other branch keeps point 4.
+
+## Addendum of 2026-12-29: a member runs ended checks of a head again
+
+The owner's rule [E-102](../KONZEPT.md#e-102) asks for what "Re-run jobs" does on github.com.
+Until now a check that failed or passed never ran again on its head: only an `error` did, by a new command, and a push was the only other way.
+
+1. A member with write rights in the workgroup names ended checks of the current head of an open pull request, and each runs again whatever its end was, light or heavy (`rerun` of `POST /v1/workgroups/{wg}/ci-starts`, `task ci-rerun`, `pr ci-start --rerun`).
+   GitHub asks for write access as well.
+2. It takes the way of a member's start: the hub stores it and answers at once, and the CI controller takes it once and queues the check under a new key in the same run.
+   A check that is still open goes on.
+3. The hub refuses no rerun for a missing Review 1, because a check that ended had started under the rule already.
+   The controller's own hold stays, so nothing runs on a head without its Review 1 ([ADR-902](902-no-ci-before-review-1.md)).
+4. A release pull request a task leads takes a rerun only from a workgroup of its tasks, like every other pull request.
+   One no task leads has no workgroup at the hub, so the hub takes its rerun from any workgroup of the organization, and the controller decides.
+   The controller takes a rerun only for the workgroup that bears the head's run, which is the repository's for a release rule and else that of the task the head is attributed to, and refuses every other one (`unknown_check`).
+   So a rerun of a pull request with tasks of two workgroups counts only from the one whose task bears the run.
+   An open rerun blocks a second one of the same check only within its workgroup, so no workgroup holds up another one's.
+5. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.

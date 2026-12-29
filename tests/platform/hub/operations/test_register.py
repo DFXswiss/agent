@@ -542,6 +542,7 @@ CORE_SETTINGS = {
         "set_at",
         "repair_ignores",
         "verified_rows",
+        "database_notice",
     ),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns

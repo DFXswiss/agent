@@ -43,12 +43,16 @@ class MergeHub(Hub):
     next answer only) and says nothing of auto-merge for an item without it. It awaits the attempts it ordered in an
     answer or in the assignment (`awaited`) until a report carries their outcomes, and names the others on
     `POST /v1/device/auto-merge-attempts` (`asked`: the IDs of each question). `lost`: the hub takes a report, but its
-    answer never arrives, and it cannot be asked about attempts."""
+    answer never arrives, and it cannot be asked about attempts. `untold`: tag -> the notice of an outcome the hub took
+    in its own pass (`automerge.store.State.untold`), handed over as the answer's `tell` and consumed only by a report
+    of a link the device opened - never by one with the reason `unopened` (Review 2 of #3843,
+    `store.Report.unopened`)."""
 
     orders: dict[str, Any] = field(default_factory=dict)
     awaited: set[str] = field(default_factory=set)
     asked: list[list[str]] = field(default_factory=list)
     lost: bool = False
+    untold: dict[str, Any] = field(default_factory=dict)
 
     async def request(self, method: str, path: str, body: Any = None) -> Any:
         if path == automerge.SETTLED_TARGET:
@@ -66,6 +70,7 @@ class MergeHub(Hub):
                     self.awaited.add(found["id"])
             return answer
         reported = {item["tag"] for item in body["items"] if "auto_merge" in item}
+        opened = {item["tag"] for item in body["items"] if "auto_merge" in item and item.get("reason") != "unopened"}
         for item in body["items"]:
             outcome = (item.get("auto_merge") or {}).get("attempt")
             if outcome is not None:
@@ -77,6 +82,8 @@ class MergeHub(Hub):
             if attempt is not None:
                 item["auto_merge"] = {"state": "merging", "reason": None, "attempt": attempt}
                 self.awaited.add(attempt["id"])
+            if item["tag"] in opened and item["tag"] in self.untold:
+                item["auto_merge"]["tell"] = self.untold.pop(item["tag"])  # handed over once, and gone
         if self.lost:
             raise HubTransportError("answer lost")
         return answer
@@ -615,6 +622,49 @@ def test_a_failure_of_an_unopened_links_auto_merge_reports_nothing_of_it(
         assert [line for line in lines if "auto_merge_failed" in line] == [
             f"runner.github watch auto_merge_failed session_id={other} error=RuntimeError"
         ]
+
+    run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
+
+
+def test_a_kept_notice_reaches_the_session_once_the_device_opens_the_link_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3843, finding 2: the hub keeps the notice of an outcome it took itself. While this device cannot
+    open the link it reports the reason `unopened` and hands no tell (`answered` takes tells of opened links only), so
+    the hub keeps the notice (`store.Report.unopened`); once the device opens the link again, the next report's answer
+    hands it over and the session is told once, through the round's real delivery path (`run_once`, `answered`,
+    `_told`)."""
+    github = start_github(world=world())
+    hub = MergeHub()
+    with_hub(monkeypatch, hub)
+    World().install(monkeypatch)
+    handed: list[tuple[str, str, str]] = []
+
+    async def hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: Any) -> bool:
+        handed.append((session_id, prompt_id, text))
+        return True
+
+    monkeypatch.setattr(watch, "_hand", hand)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        tag = await candidate(r, hub, sid)
+        refused = {"event": "refused", "reason": "refused", "code": "github_refused"}
+        hub.untold[tag] = {**refused, "head_key": HEAD_KEY, "head_sha": HEAD}
+        hub.items[0]["session_id"] = str(uuid7())  # no record of that session on this device: it cannot open the link
+        for _ in range(2):
+            assert await watch.run_once(deliverer) == 1
+            assert (hub.reports[-1]["state"], hub.reports[-1]["reason"]) == ("checking", "unopened")
+            assert handed == []
+            assert tag in hub.untold  # kept for a report that can hand it over
+        hub.items[0]["session_id"] = sid  # the device opens the link again
+        assert await watch.run_once(deliverer) == 1
+        [(session, _prompt, text)] = handed
+        assert session == sid
+        assert f"{REPO}#1" in text
+        assert hub.untold == {}
+        assert await watch.run_once(deliverer) == 1
+        assert len(handed) == 1  # told once
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

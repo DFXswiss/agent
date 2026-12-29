@@ -21,6 +21,8 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 - the head is not the head the hub keeps for it: `stale_head`;
 - the session's task has no link of the pull request (`hub.core_pull_task`, `core_pull_task_pull`, any role, as the
   hub ties every task that worked on, read or reviewed it): `not_reviewer`;
+- the head adds nothing to its base by the reader's count of its changed files (`agent_hub.pulls.unchanged`), so there
+  is nothing a review could pass: `no_change_yet`, for both runs, never while the count of the head is not known;
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
   `review_recorded`.
 
@@ -155,6 +157,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
 from agent_hub.pulls import signals as pull_signals
+from agent_hub.pulls.unchanged import NO_CHANGE_YET, unchanged
 from agent_hub.records import hub_records, kinds, lists, notes, outside, outside_light, review, store
 from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
@@ -182,6 +185,7 @@ REASONS = (
     "not_kept",
     "stale_head",
     "not_reviewer",
+    NO_CHANGE_YET,
     "review_recorded",
     "open_todos_limit",
     "visual_recorded",
@@ -216,16 +220,17 @@ only while `pull_records_all_repositories` is on, so one statement tells a coord
 for the overview and one the organization does not list at all apart; while the switch is off `REPO` is read."""
 PULL = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
-    " AND ct.number = p.number AND ct.task_id = %(task)s)"
-    " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
+    f" AND ct.number = p.number AND ct.task_id = %(task)s), {unchanged('p')} FROM hub.core_pull p"
+    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
 )
-"""The kept head of the pull request and whether the session's task has a link of it (key
-`core_pull_repo_id_number_key`, then the links of the pull request by `core_pull_task_pull`)."""
+"""The kept head of the pull request, whether the session's task has a link of it (key
+`core_pull_repo_id_number_key`, then the links of the pull request by `core_pull_task_pull`) and, last, whether the
+head adds nothing to its base (`agent_hub.pulls.unchanged`)."""
 PULL_HELD = PULL + " FOR NO KEY UPDATE OF p"
 """`PULL`, the row held to the end of the registration (module docstring)."""
 PULL_RESPONSIBLE_HELD = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
-    " AND ct.number = p.number AND ct.task_id = %(task)s), p.responsible_task"
+    f" AND ct.number = p.number AND ct.task_id = %(task)s), p.responsible_task, {unchanged('p')}"
     " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
     " FOR NO KEY UPDATE OF p"
 )
@@ -580,15 +585,18 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
     return None
 
 
-def _pull_refused(head: str | None, given: str, *, reviewer: bool) -> str | None:
-    """The reason the pull request's row refuses a review record, in the order of the reasons (module docstring): no
-    row (`head` None) is `not_kept`, another head than the `given` one `stale_head`, a session whose task does not
-    review it `not_reviewer`; None when the row takes it."""
-    if head is None:
+def _pull_refused(pull: tuple[Any, ...] | None, given: str) -> str | None:
+    """The reason the pull request's row (`PULL_HELD` or `PULL_RESPONSIBLE_HELD`) refuses a review record, in the order
+    of the reasons (module docstring): no row is `not_kept`, another head than the `given` one `stale_head`, a session
+    whose task does not review it `not_reviewer`, a head that adds nothing to its base `no_change_yet`; None when the
+    row takes it."""
+    if pull is None:
         return "not_kept"
-    if head != given:
+    if pull[0] != given:
         return "stale_head"
-    return None if reviewer else "not_reviewer"
+    if not pull[1]:
+        return "not_reviewer"
+    return NO_CHANGE_YET if pull[-1] else None
 
 
 def _decide(
@@ -620,8 +628,7 @@ def _decide(
         # the responsible task changed after it was read without a lock (`responsible`): the held row names another
         # one, so nothing is written on stale facts and the runner sends the registration again (`errors.busy`)
         raise busy()
-    head: str | None = None if pull is None else str(pull[0])
-    refused = _pull_refused(head, facts.head_sha, reviewer=pull is not None and bool(pull[1]))
+    refused = _pull_refused(pull, facts.head_sha)
     if refused is None and store.review_recorded(connection, repo, facts.number, facts.head_sha, facts.run) is not None:
         refused = "review_recorded"
     if refused is None:

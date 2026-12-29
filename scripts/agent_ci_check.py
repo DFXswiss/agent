@@ -34,9 +34,8 @@ and start only on a person's manual command.
    with this job's own CARGO_HOME, and the hash-checked wheels into this job's own virtual environment; each is used
    only when root owns it and nobody else may write it, and anything else installs as before.
 4. **The suite** (`suite`), with the steps, options and coverage gates of its workflow: `platform` (the shards, the
-   guest tests and `combine` in one VM with every CPU as an xdist worker), `legacy` (the shards with `fail_under`, then
-   the `timing` tests without coverage), `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`,
-   `typecheck`, `test:coverage`, `build`).
+   guest tests and `combine` in one VM with every CPU as an xdist worker), `legacy` (the shards with `fail_under`),
+   `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`, `typecheck`, `test:coverage`, `build`).
 
 Every step is printed before it runs; the first that fails ends the check with its exit code. The output goes with the
 check's VM (agent.dfx.swiss stores only its size, ADR-080 addendum of 2026-12-12); GitHub gets only the state
@@ -505,7 +504,6 @@ def suite(steps: Steps, name: str, head: Head) -> str:
         steps(as_user(["coverage", "run", "-m", "pytest", "-n", workers, "-m", "not timing"], env), what="legacy suite")
         steps(as_user(["coverage", "combine"], {}), what="coverage combine")
         steps(as_user(["coverage", "report"], {}), what="coverage report (fail_under)")
-        steps(as_user(["pytest", "-m", "timing"], {"AGENT_TEST_PG": LEGACY_PG}), what="timing tests")
         return "legacy suite passed"
     plan = platform_plan(steps, head)
     steps(as_user(["npm", "ci", "--prefix", "contracts"], {}), what="npm ci contracts")

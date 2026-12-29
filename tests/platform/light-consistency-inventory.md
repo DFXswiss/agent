@@ -27,7 +27,7 @@ A consistency test that needs the test PostgreSQL (for example `tests/platform/h
 - `tests/platform/contracts/test_audit_details.py` - slow, 52.3 s: the hub enforces exactly the audit detail schemas of `contracts/audit/`.
 - `tests/platform/contracts/test_schemas.py` - slow, 75.0 s: every contract schema is valid Draft 2020-12, closed and resolves its references.
 - `tests/platform/test_affected_tests.py` - slow, 28.7 s: the tests a merge touches, through `scripts/affected_tests.py` on temporary repositories.
-- `tests/platform/test_ci_start_rule.py` - slow, 36.1 s: the CI start rule in the workflows and the pinned gate script.
+- `tests/platform/test_ci_start_rule.py` - slow, 36.1 s: what the CI start rule refuses in changed workflows; that the committed ones keep it and its pins is the light `test_ci_pins.py`.
 - `tests/platform/test_feature_switch_pins.py` - slow, 26.5 s: no test reads the shipped value of a feature switch.
 - `tests/platform/test_release_gate.py` - slow, 106.0 s: the release gate workflow `platform-release-gate.yml`.
 - `tests/platform/guest/test_contract_version.py` - git-history, 1.6 s: the contracts of a guest version need `git merge-base origin/develop HEAD`.

@@ -34,8 +34,10 @@ The placement now asks the same facts the access decision reads, per candidate d
   The crossing rules of the decision hold (`agent_hub.models.access.walk`): while the owner has an own access of the
   walk, the organizations' records count only where the owner's setting `fallback_own_to_dfx` or the task's consent
   lets the session cross (`_crosses`), so a device that opens only those lacks one. An own subscription its provider
-  refused, or one that needs a login, serves no session and bars nothing (`_own_serves`); a used-up one bars, as the
-  session waits for it. The order in which the decision takes them plays no part otherwise.
+  refused, or one that needs a login, serves no session and bars nothing (`_own_yields`); a used-up one bars, as the
+  session waits for it. One whose account is an organization's subscription for the owner as well gives way on the
+  devices that open that record, and only there (`Subscriptions.given_up`, `agent_hub.subscriptions.opening`). The
+  order in which the decision takes them plays no part otherwise.
   For `auto` the owner's own API key is such an own access as well (the primary `anthropic_api_key` record; `auto`
   exists only without a pin of the second program), alone and beside an own subscription that serves no session: a
   device that opens it serves the session, and one whose runner refused it lacks one, whatever it opens of the
@@ -98,7 +100,7 @@ is never judged by it.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cache
@@ -355,6 +357,9 @@ class Subscriptions:
     unneeded: frozenset[str] = frozenset()
     """The devices on which the session needs no subscription: a hosted orchestrator whose owner prefers, or whose task
     is pinned to, another access, where no organization serves it."""
+    given_up: frozenset[str] = frozenset()
+    """The devices on which the owner's own subscription (`own`) gives way to an organization's of the same account
+    (`_own_yields`): it serves no session there."""
 
     def owners(self) -> set[str]:
         found = {owner for _record, owner in self.released}
@@ -381,45 +386,49 @@ class Subscriptions:
         return found
 
 
-def _own_serves(
+def _own_yields(
     connection: Connection, asked: _Session, walk: Walk, devices: Sequence[str] | None, now: datetime
-) -> bool:
-    """Whether the own subscription the session's owner holds may serve it, by the rules of the access decision
-    (`agent_hub.models.access`), the same for both agent programs: one its provider refused or that needs a login
-    serves no session (`own_refusal`), and one whose account already is a subscription of an organization of the owner
-    serves from there alone (`own_duplicate`). A record of the second program that needs a device feature makes it such
-    a duplicate only where a device opens those (`shared.OPENS`): here while one of `devices` does (None: one of the
-    organization), since on that device the decision skips the own one. A device that opens none then counts as one
-    without an access, which only puts it behind the others."""
+) -> frozenset[str] | None:
+    """Those of `devices` on which the own subscription the session's owner holds serves no session, though it serves
+    on the others; None when it serves on none. By the rules of the access decision (`agent_hub.models.access`), the
+    same for both agent programs: one its provider refused or that needs a login serves nowhere (`own_refusal`), and
+    one whose account already is a subscription of an organization of the owner gives way on the devices that open that
+    record (`agent_hub.subscriptions.opening`). Without `devices` (None) it serves nowhere when it gives way on every
+    device of the organization that opens it."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the models area imports the scheduler
-    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
-    from agent_hub.subscriptions.accounts import own_duplicate  # noqa: PLC0415 - its imports reach the scheduler
+    from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
 
     person = UUID(str(asked.owner))
     family = None if walk.program is None else walk.program.family
     key = limits.own_key(str(person), family)
     held = limits.active(connection, [key], now).get(key, [])
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
-        return False
-    if family is None:
-        return not own_duplicate(connection, person)
+        return None
     if devices is None:
-        opens = {feature for feature in shared.OPENS if shared.takes_further(connection, asked.org, feature)}
-    else:
-        opens = {feature for found in _taking(connection, devices, shared.OPENS).values() for feature in found}
-    return not own_duplicate(connection, person, family, opens=opens)
+        found = opening.yields_in(connection, person, family, asked.org, lambda: asked.platform)
+        return None if found.everywhere else frozenset()
+    yields = opening.yields_on(connection, person, family, devices, lambda: asked.platform)
+    return None if yields and yields.issuperset(devices) else yields
 
 
-def paid_barred(connection: Connection, owner: UUID | str, walk: Walk) -> bool:
+def paid_barred(
+    connection: Connection,
+    owner: UUID | str,
+    walk: Walk,
+    org: UUID | str,
+    platform: Callable[[], PlatformState | None],
+) -> bool:
     """Whether an own subscription bars the paid DFX access for a session of `owner` that is not stored yet, by the
     rule of the access walk (`agent_hub.models.access.barred`): without the owner's setting to cross, also one its
-    provider refused or that needs a login, which bars nothing else. One whose account is a subscription of an
-    organization of the owner is none the owner has."""
-    from agent_hub.subscriptions.accounts import own_duplicate  # noqa: PLC0415 - its imports reach the scheduler
+    provider refused or that needs a login, which bars nothing else. One that gives way to an organization's
+    subscription of its account wherever a session of `org` could run on it is none the owner has
+    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads)."""
+    from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
 
     if connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is None:
         return False
-    if own_duplicate(connection, UUID(str(owner)), None if walk.program is None else walk.program.family):
+    family = None if walk.program is None else walk.program.family
+    if opening.yields_in(connection, UUID(str(owner)), family, org, platform).everywhere:
         return False
     return not _crosses(connection, owner, task=None, session=None)
 
@@ -670,17 +679,18 @@ def subscriptions(
     verified platform state, by which the operator's pool counts for either program (None: it does not) and the
     released records are judged for the platform devices (`_judged`).
 
-    While `owner` has an own access of the walk - a subscription that may serve at `now` (`_own_serves`), for `auto`
+    While `owner` has an own access of the walk - a subscription that may serve at `now` (`_own_yields`), for `auto`
     also an API key - and the session may not cross (`_crosses`, by the setting of `owner`, the consent of `task` and
-    the order of `session`, each None before it is stored), the own accesses are all the session may run on. An own
+    the order of `session`, each None before it is stored), the own accesses are all the session may run on, except on
+    the devices where an own subscription gives way (`Subscriptions.given_up`) and no API key is held. An own
     subscription that serves no session counts only for a placement that has nothing else to judge a device by.
 
     A hosted orchestrator (`Walk.hosted`) is judged by the organization that serves it on each device (`_hosted`), and
     as every other session on the devices where none does.
 
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
-    device could open it: one that needs a feature while a device of an organization it is released for announced it,
-    one of the operator's pool alone while such an organization has a platform device (`_opened`). `private` is
+    device of `org` could open it: one that needs a feature while such a device announced it, one of the operator's
+    pool alone while one of them is a platform device (`_opened`). `private` is
     then the switch of the view's configuration alone: the rule itself reads whether `org` is private,
     and serves the organizations some device of it acts in (`shared.serving`)."""
     wanted = None if devices is None else [str(device) for device in devices]
@@ -726,23 +736,23 @@ def _fetched(records: Iterable[_Record]) -> dict[str, str]:
     return {record.id: record.fetched for record in records if record.fetched is not None}
 
 
-def _opened(connection: Connection, records: Sequence[_Record]) -> list[_Record]:
-    """Those of `records` some device could open for a view that knows no device (`subscriptions`): a device of an
-    organization the record is released for by name, or a platform device of one the operator's pool reaches it for,
-    that announced the feature it needs. One statement at most for each feature and each of the two ways, none for a
-    record every device opens."""
+def _opened(connection: Connection, org: str, records: Sequence[_Record]) -> list[_Record]:
+    """Those of `records` some device could open for a view that knows no device (`subscriptions`): a device of the
+    session's organization `org`, where its sessions run (as `shared.startable` judges them), that announced the
+    feature the record needs, and for one that only the operator's pool releases a platform device of it. One statement
+    at most for each feature and each of the two ways, none for a record every device opens."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     @cache
-    def opening(feature: str | None, platform: bool) -> set[str]:
-        asked = [record.pooled if platform else record.orgs for record in records if record.needs == feature]
-        return shared.taking_further(connection, {org for orgs in asked for org in orgs}, feature, platform=platform)
+    def opening(feature: str | None, platform: bool) -> bool:
+        if feature is None and not platform:
+            return True
+        return bool(shared.taking_further(connection, {org}, feature, platform=platform))
 
     return [
         record
         for record in records
-        if (record.orgs and (record.needs is None or not opening(record.needs, False).isdisjoint(record.orgs)))
-        or (record.pooled and not opening(record.needs, True).isdisjoint(record.pooled))
+        if (record.orgs and opening(record.needs, False)) or (record.pooled and opening(record.needs, True))
     ]
 
 
@@ -767,10 +777,14 @@ def _ordinary(
     family = None if walk.program is None else walk.program.family
     if SUBSCRIPTION not in walk.allowed:
         return Subscriptions((), None, api_key, family=family, own_kind=walk.own_kind)
-    serves = own is not None and _own_serves(connection, asked, walk, devices, now)
+    yields = None if own is None else _own_yields(connection, asked, walk, devices, now)
+    serves, given_up = yields is not None, yields or frozenset()
     # an own access bars the organizations' records whatever model it serves (`access.walk`)
-    if (serves or held) and not _crosses(connection, asked.owner, task=asked.task, session=asked.session):
-        return Subscriptions((), own if serves else None, api_key, family=family, own_kind=walk.own_kind)
+    barred = (serves or held) and not _crosses(connection, asked.owner, task=asked.task, session=asked.session)
+    if barred and (held or not given_up):
+        return Subscriptions(
+            (), own if serves else None, api_key, family=family, own_kind=walk.own_kind, given_up=given_up
+        )
     served: dict[str, tuple[str, ...]] = {}
     if devices is None:
         union = shared.serving(connection, asked.org, asked.owner, on=asked.private)[1:]
@@ -782,17 +796,24 @@ def _ordinary(
     judged = _judged(connection, offered, walk, asked.platform, devices)
     records = judged.records
     if devices is None:
-        records = _opened(connection, records)
+        records = _opened(connection, asked.org, records)
     if not serves and (not alone or devices is None or records or held):
         own = None
+    by_device = None if devices is None else _by_device(connection, asked.org, judged, devices, served)
+    if barred and devices is not None:
+        # the own subscription bars the organizations' where it serves, so they count only where it gives way
+        ids = frozenset(record.id for record in records)
+        on = dict.fromkeys(devices, ids) if by_device is None else by_device
+        by_device = {device: on[device] if device in given_up else frozenset() for device in devices}
     return Subscriptions(
         tuple((record.id, record.owner) for record in records),
         own,
         api_key,
-        served=None if devices is None else _by_device(connection, asked.org, judged, devices, served),
+        served=by_device,
         family=family,
         own_kind=walk.own_kind,
         fetched=_fetched(records),
+        given_up=given_up,
     )
 
 
@@ -850,6 +871,11 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
             return True
         if device in found.hosted:
             return False  # its owner's own accesses never serve a hosted orchestrator there
-        return any(opened(device, owner) and (device, key) not in refused for key, owner, _kind in own)
+        return any(
+            opened(device, owner)
+            and (device, key) not in refused
+            and not (kind == found.own_kind and device in found.given_up)
+            for key, owner, kind in own
+        )
 
     return {device for device in wanted if not reaches(device)}

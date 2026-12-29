@@ -2887,7 +2887,9 @@
   },
   "src/agent_hub/automerge/mergerules.py": {
    "REPOS_MAX": "answer",
-   "RULES_MAX": "setting"
+   "RULES_MAX": "setting",
+   "SEEDED_MAX": "setting",
+   "STORED_MAX": "setting"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "ASKED_LIMIT": "size",
@@ -3314,6 +3316,10 @@
   },
   "src/agent_hub/workflowruns/models.py": {
    "RUN_ID_MAX": "integer"
+  },
+  "src/agent_hub/workflowruns/releasebranches.py": {
+   "JOINED_MAX": "size",
+   "NAMES_MAX": "setting"
   },
   "src/agent_hub/workflowruns/slots.py": {
    "REQUESTS_MAX": "page"
@@ -6502,6 +6508,15 @@
   "contracts/api/org-merge-owners.response.json": {
    "/properties/owners/maxItems": "setting"
   },
+  "contracts/api/org-release-branches-put.request.json": {
+   "/properties/branches/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches-put.response.json": {
+   "/properties/branches/anyOf/0/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches.response.json": {
+   "/properties/branches/anyOf/0/maxItems": "setting"
+  },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"
   },
@@ -6859,6 +6874,8 @@
   },
   "contracts/api/device-ci-starts.response.json": {
    "/properties/automatic/maxItems": "page",
+   "/properties/reruns/maxItems": "page",
+   "/properties/reruns/items/properties/checks/maxItems": "answer",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },
