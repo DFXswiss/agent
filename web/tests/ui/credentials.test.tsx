@@ -954,11 +954,11 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     devices(['login.cli_missing']);
     credentialsPage(t);
     await open();
-    await refused('login_cli_missing', 'the login program is missing on the device');
+    await refused('login_cli_missing', 'The next release or maintenance run of the device installs it');
     // its own login program alone is missing
     devices(p.lacking);
     again();
-    await refused('login_cli_missing', 'the login program is missing on the device');
+    await refused('login_cli_missing', 'The next release or maintenance run of the device installs it');
     // an online device that runs no login at all, only another program's, or would store it without its address
     // (ADR-1892 section 6e): it is not called offline
     for (const features of [[], p.foreign, ['subscriptions', 'login.program']]) {

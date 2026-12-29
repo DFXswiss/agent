@@ -317,7 +317,9 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
     for argv in ((), ("--device", device)):
         refused = tool.run("program", "login", "--wait", "5", *argv)[1]
         assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing"), argv
-        assert "login program" in refused["next"]
+        assert "no login and no mailbox check of this subscription" in refused["next"]
+        assert "§1" in refused["next"]
+        assert "never Codex (§4, `program_login_cli`)" in refused["next"]
     state_of(hub).options.clear()
     state_of(hub).programs.add(device)
     # one without the options drops a mailbox of the stored login, also one this client never read

@@ -489,8 +489,9 @@ def serving_reason(
     """Why no device serves `purpose`: `device_not_assigned` (no device at all, or the verified logs do not confirm
     the chosen one), `device_offline` (a device can serve it but none is online: the web's "no device"),
     `login_cli_missing` (the login program of `purpose` is missing on the named device, or without a name on one of
-    the devices, `_lacks_program`: install it there as runner-installation.md §1 says) or `device_outdated` (no device
-    can serve it, or the named one cannot: an older one announces nothing of its login program)."""
+    the devices, `_lacks_program`; how it gets there: runner-installation.md §1 for Claude Code, §4 `program_login_cli`
+    for Codex, which nobody installs by hand) or `device_outdated` (no device can serve it, or the named one cannot: an
+    older one announces nothing of its login program)."""
     if serves or not rows:
         return "device_not_assigned"
     if device is None and any(purpose in row["can"] for row in rows):
