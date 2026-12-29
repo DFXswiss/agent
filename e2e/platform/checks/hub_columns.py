@@ -1147,7 +1147,7 @@ wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_
   published_kind:code published_by:uuid published_at:time disputed_at:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
-  started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
+  started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids held:json wg_id:uuid

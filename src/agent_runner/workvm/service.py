@@ -1496,6 +1496,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         log=shell_log,
         announced=functools.partial(_work_placed_announced, context),
         ask=HubLink(context).start_request,
+        names_scope=lambda: work_cap.names_scope(service.env.desired),
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
@@ -1624,6 +1625,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
         reports_job_disk=lambda: work_cap.reports_job_disk(service.env.desired),
+        names_scope=lambda: work_cap.names_scope(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
         run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,

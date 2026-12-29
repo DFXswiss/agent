@@ -8,11 +8,13 @@ state - for sessions of other devices and of this one, by the same path -, and t
 1. **Admission**: a VM of scope `placed` with the placement's cores, by the same physical check as every start the hub
    granted (`WorkVms.obtain` with `hub_placed`: one check, no second ticket). A VM that does not fit now is reported
    `refused` with its reason. From the start a report `alive` every `REPORT_SECONDS` keeps the lease, also while the VM
-   boots. The size is the hub's decision (rule E-76, ADR-820), so the device judges no one-core rule of its own: the
-   session's device holds an ordinary work VM to the hub's cap before it asks (`WorkVms.obtain`, `within_cap`), and the
-   hub's admission caps the start (`agent_hub.sessions.work_cap.start_cap`). The test VM of a `test.run` that the hub
-   places this way keeps the cores of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device
-   gives a test VM (`Settings.largest`).
+   boots. The order says what the VM is for (`scope`, `work_cap.placed_scope`; without it an ordinary work VM, while
+   the hub names scopes at all): the first start of an ordinary one is held to the hub's cap (`work_max_cpus`) and to
+   the bound of this device's work VMs, as on its session's device (`WorkVms.placed_within`); the test VM of a
+   `test.run` keeps the cores of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device
+   gives a test VM (`Settings.largest`). A VM that does not pass is reported `refused` with the reason. Its samples name
+   the purpose of that scope (`WorkVms.placed_scopes`), so a placed test VM counts as a test VM. The order of a hub
+   before the scopes names none: its VM keeps the bound of the test VMs alone (#4329).
 2. **Accepted, then started**: `accepted` once the VM runs, then the VM is handed to `Calls.add` (its calls and
    long-lived processes come over the stream `calls`, joined at the hint `work.call`), then `started`: the source opens
    the stream only after it.
@@ -149,7 +151,7 @@ from agent_runner.runplace import wiring
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import REPORT_SECONDS, REPORT_TRIES, UNTIL_ANSWERED, _reason, _stop
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, remote
+from agent_runner.workvm import jobs, records, remote, work_cap
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.calls import Calls, call_fields
 from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
@@ -475,6 +477,7 @@ class PlacedTarget:
         looked = again  # whether it is known what a former daemon left of a first start
         try:
             holder, cpus = self._holder(order), int(order["cpus"])
+            scope = work_cap.placed_scope(order, self.workvms.deps.names_scope())
             self.owned[placement] = holder.id
             if again:
                 await self._named(placement, str(order.get("state")), order[KEPT])
@@ -482,9 +485,12 @@ class PlacedTarget:
             else:
                 await self._anew(placement)
                 looked = True
+                self.workvms.placed_within(scope, cpus)
                 vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True)
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
                 await records.update(self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED)
+            if scope is not None:
+                self.workvms.placed_scopes[vm.id] = scope
             self.owned[placement] = vm.id
             await self._serve(placement, order, holder, vm)
         except OperationFailed as refused:

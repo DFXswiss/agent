@@ -264,6 +264,8 @@ GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
 PLACED = "placed"
 """The hub's answer to a work start whose VM it placed on a device it chose (`Deps.placed`, ML-18)."""
+PLACED_RUNNING = "running"
+"""The `placement_state` of an answer `PLACED` whose VM runs on its target (`placed_source.RUNNING`)."""
 NO_ANSWER = ""
 """The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
 PLACED_REFUSED = "placed_refused"
@@ -726,6 +728,10 @@ class Waiter:
     another device, and its polls name why (`WorkVms._elsewhere`, ML-18)."""
     silent_since: datetime | None = None
     """When the first of its polls was sent the hub has not answered since (`WorkVms._heard`); None: it answered."""
+    scope: str | None = None
+    """The scope of the VM it starts (`RUN_SCOPE` for the test VM of a `test.run`): its polls name it to the hub
+    (`work_cap.start_scope`), and each poll and each placement it takes is held to the hub's cap of that scope again
+    (`WorkVms._central_start`); None: a start without one (a login VM, a stopped VM that starts again)."""
 
 
 class NotPlaced(Exception):
@@ -1112,6 +1118,10 @@ class Deps:
     reports_job_disk: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the disk record of a job with its timeline (`report_job_disk` of the desired state,
     contracts/changes/JOB-DISK.md); default: no."""
+    names_scope: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
+    """The hub takes the scope of a work start and names it in the orders of a placement (`work_start_scope` of the
+    desired state, `work_cap.names_scope`); default: no. Read at every poll, so a hub that comes with it reaches the
+    next one."""
     run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
     """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
     and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
@@ -1693,6 +1703,11 @@ class WorkVms:
         self.placed_browsers: set[str] = set()
         """The placed VMs in which their source opened a browser (`placed_target`): like the VMs of `OWNED_SCOPES` they
         belong to that browser session, whose own idle time the source keeps, so `idle` and `idle_pass` leave them."""
+        self.placed_scopes: dict[str, str] = {}
+        """What each placed VM (`PLACED_SCOPE`) is for, by the scope its order names (`work_cap.placed_scope`), set by
+        `placed_target` when it obtains or starts the VM again: its samples name the purpose of that scope
+        (`agent_runner.metrics.workvm`), which takes an entry out once it reported the VM's end. Kept in memory as the
+        placements are: a restart stops every placed VM, and its next start sets the entry again."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -2234,11 +2249,27 @@ class WorkVms:
         """The checks of `check_new` that concern the request itself, the same whichever device takes its VM."""
         self._check_credit(session)
         _cores(cpus, self.deps.settings.vm_class)
+        self._within_largest(scope, cpus)
+
+    def _within_largest(self, scope: str, cpus: int) -> None:
+        """At most the largest VM the device gives a VM of `scope` (`Settings.largest`), else `limit_exceeded`."""
         largest = self.deps.settings.largest(scope)
         if cpus > largest:
             test_vm = scope in NO_WORK_SCOPES
             text = f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores." if test_vm else SIZE_LIMIT
             raise OperationFailed("limit_exceeded", message=text)
+
+    def placed_within(self, scope: str | None, cpus: int) -> None:
+        """The checks of the first start of a VM the hub placed here, by what its order says it is for (`scope`,
+        `work_cap.placed_scope`), before it is obtained: an ordinary work VM is held to the hub's cap of its scope
+        (`within_cap`, `vm_size_invalid`) and to the bound of this device's work VMs, a test VM of a `test.run`
+        (`RUN_SCOPE`) to the bound of its test VMs (`_within_largest`, `limit_exceeded`), as on the session's device.
+        `obtain` holds every placed VM to the bound of the test VMs besides (`HUB_SIZED_SCOPES`). None: the order of a
+        hub before the scopes, whose placed VM keeps that bound alone (#4329)."""
+        if scope is None:
+            return
+        self.within_cap(scope, cpus)
+        self._within_largest(scope, cpus)
 
     async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
         """The checks before a start whose `obtain` follows: those of `check_new`, but where the hub may place the VM
@@ -2522,6 +2553,7 @@ class WorkVms:
             org_id=session.org_id,
             build=build_placed if kind == WORK else None,
             elsewhere=not image,
+            scope=scope,
         )
 
         async def attempt() -> WorkVm | None:
@@ -2660,7 +2692,9 @@ class WorkVms:
         queue deadline counts from the last answer that says a rollout holds the device closed (`rollout`, PR 3021):
         the hub decides how long such a wait may last. A start this device cannot take now (`Waiter.elsewhere`) names in
         each poll what the device lacks then (`unready`), nothing once it lacks nothing any more, and does not wait for
-        a silent hub (`_heard`)."""
+        a silent hub (`_heard`). Each poll names the scope of the VM while the hub takes it (`work_cap.start_scope`), and
+        each poll and each placement whose VM does not run yet is held to the hub's cap of that scope again
+        (`_still_within_cap`)."""
         send = self.deps.start_request
         assert send is not None
         request = {
@@ -2676,10 +2710,12 @@ class WorkVms:
         deadline = self.deps.now() + limit
         try:
             while self.deps.now() < deadline:
+                self._still_within_cap(waiter)
                 lacks = await self._lacks(waiter)
                 self._withdrawn_meanwhile(waiter)
                 asked = self.deps.now()
-                answer = await self._ask_hub(waiter, {**request, "action": action, **lacks}, send)
+                named = work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
+                answer = await self._ask_hub(waiter, {**request, "action": action, **lacks, **named}, send)
                 state = _hub_held(waiter, answer)
                 if isinstance(answer, Mapping) and answer.get("rollout") is True:
                     deadline = self.deps.now() + limit
@@ -2687,6 +2723,8 @@ class WorkVms:
                 self._withdrawn_meanwhile(waiter)
                 self._heard(waiter, state, asked)
                 if state == PLACED and self.deps.placed and waiter.build and not isinstance(answer, str):
+                    if answer.get("placement_state") != PLACED_RUNNING:
+                        self._still_within_cap(waiter)  # a VM that runs already is held as on this device
                     found = await self.deps.placed.take(self, waiter, answer)
                     if found is not None:
                         return await self._granted(waiter, found)
@@ -2719,6 +2757,16 @@ class WorkVms:
             raise await self._without_vm(waiter, _timed_out(waiter))
         finally:
             await self._end_poll(waiter, request, send)
+
+    def _still_within_cap(self, waiter: Waiter) -> None:
+        """A start of a hub ticket is held to the hub's cap of its scope again before each poll and before it takes a
+        placement whose VM does not run yet (ADR-1836, ADR-2054): a cap that came while the ticket waited ends it with
+        `vm_size_invalid`, as a queued start on this device ends at its next try (`_obtain.attempt`). Its ticket closes
+        and an unstarted placement ends on the way out (`_end_poll`). A placed VM that runs already is held as one of
+        this device that booted when the cap came: it takes no new job above the cap (`drained`). The test VM of a
+        `test.run` (`RUN_SCOPE`) is under no cap."""
+        if waiter.scope is not None and waiter.cpus is not None:
+            self.within_cap(waiter.scope, waiter.cpus)
 
     def _tell_wait(self, waiter: Waiter, deadline: datetime) -> None:
         """The session of the operation the start is for reads why it waits, and until when (`Deps.wait_said`)."""

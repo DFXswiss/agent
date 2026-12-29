@@ -209,6 +209,8 @@ async def entries(
     assigned = workvms.deps.reports_assignment()
     ended = await _ended(workvms, at) if named else ()
     rows = await records.live(workvms.deps.db, *SAMPLED_STATES)
+    if not named:
+        _forget_gone(workvms, rows)
     if not rows:
         return ended
     inside: dict[str, VmMemory | None] = {}
@@ -267,7 +269,7 @@ async def entries(
                 probed=row.id in health,
                 disk=guest.get(row.id, guestdisk.Reading(guestdisk.NOT_RUNNING)),
                 disk_host_probe=host_disk_status(values, row.state in RUNNING_STATES),
-                purpose=work_cap.purpose(row.scope) if named else None,
+                purpose=purpose_of(workvms, row) if named else None,
                 assignment=assignment_of(workvms, row) if assigned else None,
             )
         )
@@ -313,10 +315,30 @@ async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
             net_rx_bytes=None,
             net_tx_bytes=None,
             cpus=row.cpus,
-            purpose=work_cap.purpose(row.scope),
+            purpose=purpose_of(workvms, row, ended=True),
         )
         for row in rows
     )
+
+
+def purpose_of(workvms: Any, row: records.WorkVm, *, ended: bool = False) -> str:
+    """The purpose of a work VM's sample (`work_cap.purpose`, ADR-1836 section 4): by its scope, and for a VM the hub
+    placed here (`PLACED_SCOPE`) by the scope its order named (`WorkVms.placed_scopes`), so a placed test VM is sampled
+    `test_run`; one whose order named none is `work`. `ended`: the sample of its end, after which its entry goes."""
+    if row.scope != PLACED_SCOPE:
+        return work_cap.purpose(row.scope)
+    scopes: dict[str, str] = getattr(workvms, "placed_scopes", {})
+    scope = scopes.pop(row.id, PLACED_SCOPE) if ended else scopes.get(row.id, PLACED_SCOPE)
+    return work_cap.purpose(scope)
+
+
+def _forget_gone(workvms: Any, rows: list[records.WorkVm]) -> None:
+    """While the hub takes no purpose no sample of an end takes an entry of `WorkVms.placed_scopes` out
+    (`purpose_of`): the entries of placed VMs that are no longer live go each round."""
+    scopes: dict[str, str] = getattr(workvms, "placed_scopes", {})
+    live = {row.id for row in rows}
+    for gone in [key for key in scopes if key not in live]:
+        del scopes[gone]
 
 
 PROBE_ARGV = guestdisk.probe_argv(cpu.WORKVM_ARGV)
