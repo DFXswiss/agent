@@ -153,7 +153,7 @@ What existed before this decision:
 - After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).
 - When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after one minute, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
-  Amended after Review 2 of #4187 at 515e2272 (KONZEPT E-93 points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
+  Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
   A refusal that cannot hide a merge - the first write's definite refusal, or one before any write - is recorded at once.
   One that may hide a merge - an earlier write of the request may still have merged, or the answer to a sent enqueue was unclear and GitHub's queue no longer held it (`queue_refused`) - is decided by the hub's own synced facts alone: the reader's row merged at exactly the pinned head and the mirror of GitHub's deliveries with its merge commit (`hub.core_pull`, `hub.gh_pull`) end it `merged`.
   Until they do it waits `queued` with `merge_unconfirmed` (`merge_unconfirmed_workflows` for a refusal for `workflows`), without an attempt and without a write.
