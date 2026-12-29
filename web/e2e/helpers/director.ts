@@ -25,9 +25,11 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
  *  double runs a current runner: it reports the hub's minimum runner version (`MINIMUM` of
  *  src/agent_hub/device/runner_version.py), because the hub gives no work to a device below it or with none (KONZEPT
  *  E-89). It also has the device class sold (`SOLD` of src/agent_hub/vm_size.py): a device without a class takes no
- *  work (ADR-1085 D15). */
+ *  work (ADR-1085 D15). `features`: what it announces besides the double's own (`FEATURES`), for example the second
+ *  program's login. */
 export async function newDevice(
   options: {
+    features?: readonly string[];
     online?: boolean;
     poolReady?: number;
     free?: number;
@@ -45,6 +47,7 @@ export async function newDevice(
     ...(options.cores !== undefined && { cores: options.cores }),
     ...(options.queued !== undefined && { queued: options.queued }),
     ...(options.promisedFull !== undefined && { promised_full: options.promisedFull }),
+    ...(options.features !== undefined && { features: options.features }),
   })) as { device_id: string };
   return answer.device_id;
 }

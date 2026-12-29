@@ -10,7 +10,8 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   A step with `"store": {"login", "source"?, "scopes"?}` first writes the `github` credential as this device
   (`PUT /v1/device/credentials/{owner}/github`, CK-encrypted with the user's `CK` the browser wrapped for the device,
   token not real) - what RUN-09 does before answering `done`; `"store": {"kind": "claude_subscription", "email"}`
-  writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10); a login that names a further
+  writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10), `"openai_subscription"` that of
+  the second program's login; a login that names a further
   subscription (`subscription_id` of its request) writes exactly that one (`PUT /v1/device/subscriptions/{id}`) and
   keeps its name, note, use and mailbox, as the runner does; the hub lists it once its measurement has an outcome,
   which the device reports then (`measured`, `scripts/hub_test_metrics.py`). The code of a login is a request of its
@@ -29,7 +30,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -43,14 +44,19 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.crypto.wrap import unwrap_key
+from agent_hub.subscription_kinds import SUBSCRIPTIONS
 from agent_hub.wraps.rules import wraps_for
 
 Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Signed = Callable[[str, str, str, Json | None], httpx.Response]
 """`(device_id, method, path, body)` → the hub's answer to a device-signed request."""
-Measured = Callable[[str, str, str], None]
-"""`(device_id, owner_id, subscription_id)`: the device reports the outcome of the subscription's first measurement."""
+Measured = Callable[[str, str, str, str | None], None]
+"""`(device_id, owner_id, subscription_id, family)`: the device reports the outcome of the subscription's first
+measurement; `family` as in `FAMILIES`."""
+FAMILIES = {entry.kind: None if entry.family == "claude" else entry.family for entry in SUBSCRIPTIONS}
+"""Every kind of subscription of the registry (`contracts/subscriptions/kinds.json`) with the `family` its measurement
+names (`agent_hub.outbox.bodies.QuotaBody`: none for the first program)."""
 ENC_ALG = "HPKE-X25519-A256GCM"
 KEPT = ("name", "note", "use", "mailbox")
 """What a login keeps of the body of the subscription it names (`agent_runner.credentials.subscriptions.KEPT`)."""
@@ -94,6 +100,17 @@ def _body(store: Json) -> tuple[str, Json]:
             "email": store.get("email"),
             "kind": "setup_token",
         }
+    if store.get("kind") == "openai_subscription":
+        return "openai_subscription", {
+            "token": "access-token-not-real",
+            "refresh_token": "refresh-token-not-real",
+            "account_id": f"account-of-{str(store['email']).partition('@')[0]}",
+            "expires_at": format_time(now() + timedelta(days=10)),
+            "kind": "oauth_login",
+            "email": store["email"],
+        }
+    if "kind" in store:
+        raise RuntimeError(f"the double knows no login of the kind {store['kind']}")
     body: Json = {
         "token": "gho_not_a_real_token",
         "login": str(store["login"]),
@@ -154,7 +171,7 @@ def _store_credential(
     epoch = max(keys)
     key = keys[epoch]
     owner: Json = {}
-    if subscription_id is not None and kind == "claude_subscription":
+    if subscription_id is not None and kind in FAMILIES:
         record_id, target = subscription_id, f"/v1/device/subscriptions/{subscription_id}"
         version, kept = _named_subscription(
             pool, signed, identity, keys, device=device, user=user, record_id=subscription_id
@@ -181,7 +198,7 @@ def _store_credential(
         key, header, json.dumps(body, separators=(",", ":")).encode(), identity.sig
     )
     written: Json = {**owner, "record": record, "expected_version": version, "request_id": request_id}
-    if kind == "claude_subscription":  # no subscription is stored without its account's address (ADR-1892 section 6e)
+    if kind in FAMILIES:  # no subscription is stored without its account's address (ADR-1892 section 6e)
         sealed = subaddress.seal_owner_address(
             key, owner_id=user, epoch=epoch, record_id=record_id, email=str(body["email"])
         )
@@ -264,8 +281,8 @@ def answer(
                 store=dict(step["store"]),
                 subscription_id=named,
             )
-            if step["store"].get("kind") == "claude_subscription" and named is not None:
-                measured(device, user, str(named))
+            if step["store"].get("kind") in FAMILIES and named is not None:
+                measured(device, user, str(named), FAMILIES[step["store"]["kind"]])
         seq += 1
         header = {
             "v": 1,

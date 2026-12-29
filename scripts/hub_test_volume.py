@@ -3352,7 +3352,7 @@ class Seeder:
                 if windows is not None:
                     subscription_store.store_reading(
                         connection, subscription=record, owner=UUID(user_id), windows=windows, fetched_at=at,
-                        device=UUID(device.id),
+                        device=UUID(device.id), whole_at=at,
                     )  # fmt: skip
             shared = self.founder_subscriptions(connection, counts["founder_subscriptions"], at)
             for owner in (user_id, org.founder.id):
@@ -3534,7 +3534,7 @@ class Seeder:
             if windows is not None:
                 subscription_store.store_reading(
                     connection, subscription=record_id, owner=owner, windows=windows, fetched_at=at,
-                    device=UUID(device.id),
+                    device=UUID(device.id), whole_at=at,
                 )  # fmt: skip
             found.append(record_id)
         return found
