@@ -56,7 +56,6 @@ import {
   type RecordRow,
 } from '../../core/records/api';
 import {
-  blockersFirst,
   blockerWords,
   type Decision,
   type Finding,
@@ -708,7 +707,7 @@ function Findings({ org, pull, record }: { readonly org: string; readonly pull: 
             <ResponsiveTable<FindingItem>
               label={t('records.findings.label')}
               columns={columns}
-              rows={blockersFirst(findings).map((finding) => ({ finding }))}
+              rows={findings.map((finding) => ({ finding }))}
               getKey={findingKey}
               rowAttributes={findingAttributes}
               testId="records.findings.list"

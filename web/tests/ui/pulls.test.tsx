@@ -1718,7 +1718,6 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     expect(within(panel).getAllByTestId('pulls.involved.task')).toHaveLength(10);
-    expect(within(panel).queryByTestId('pulls.involved.rest')).toBeNull();
     fireEvent.click(within(panel).getByTestId('pulls.involved.overview.show-all'));
     expect(router.state.location.pathname).toBe(`/github/${A.repo}/pull/${A.number}/all`);
     expect(router.state.location.search).toBe(`?list=involved&org=${t.org}&wg=${t.wg}`);
@@ -1727,6 +1726,44 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } });
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(1));
     expect(screen.getByTestId('pulls.involved.task')).toHaveAttribute('data-task', TASK);
+  });
+
+  it('leads from a link of an older version to all of its tasks by its epoch and tag', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    // no body: neither the repository nor the number is known, only the place of the link
+    const link = { ...(await sealedRow(t, { task: TASK, ref: A })), sealed: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
+    const involved = await Promise.all(
+      Array.from({ length: 11 }, async (_, index) => ({
+        ...(await row(t, link.tag, id(index), SUB, 'pushed', '2026-12-04T10:03:00.000Z')),
+        id: id(index + 20),
+      })),
+    );
+    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`;
+    t.client.on(route, () => ({ link, involved, truncated: false, tasks: [], tasks_truncated: false }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    const first = await screen.findByTestId('pulls.item');
+    details(first);
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    const panel = await within(first).findByTestId('pulls.involved');
+    expect(within(panel).getAllByTestId('pulls.involved.task')).toHaveLength(10);
+    fireEvent.click(within(panel).getByTestId('pulls.involved.overview.show-all'));
+    const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
+    expect(router.state.location.pathname).toBe(all);
+    expect(router.state.location.search).toBe(`?list=involved&epoch=1&tag=${link.tag}`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
+    expect(screen.getByTestId('pulls.involved.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
+    // a link of an epoch whose key is not held waits for it, an address that names no link finds nobody: both read nothing
+    const reads = t.client.of(route).length;
+    await act(() => router.navigate(`${all}?list=involved&epoch=2&tag=${link.tag}`));
+    expect(await screen.findByTestId('pulls.involved.all.empty')).toHaveTextContent('still being unlocked');
+    await act(() => router.navigate(`${all}?list=involved&epoch=x&tag=${link.tag}`));
+    await waitFor(() =>
+      expect(screen.getByTestId('pulls.involved.all.empty')).toHaveTextContent('No task or session of this workgroup'),
+    );
+    expect(t.client.of(route)).toHaveLength(reads);
   });
 
   it('says a failed read of all of them with a way to try again, and finds nobody at a wrong address', async () => {

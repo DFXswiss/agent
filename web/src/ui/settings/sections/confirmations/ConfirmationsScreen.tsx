@@ -39,7 +39,7 @@ export function ConfirmationsScreen() {
         </Info>
       }
       back={{ to: '/settings', label: t('shell.page.account-title') }}
-      {...(notice !== null && { intro: <ConfirmationsNotice text={notice} /> })}
+      {...((notice !== null || list.code !== null) && { intro: <ConfirmationsNotice text={notice} list={list} /> })}
       items={items}
       getKey={confirmationKey}
       Row={ConfirmationRow}

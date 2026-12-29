@@ -289,12 +289,11 @@ for (const [list, id] of BILLING_LISTS)
     await openView(volume, info, {
       id: `route:/o/:org/billing/${list}`,
       path: orgPath(volume.data, `/billing/${list}`),
-      // the volume hub books nothing and has no price list: a page without a row says so
+      // the volume hub has no price list (`gaps.ts`, `billing.prices`): that page says so, every other one has rows
       ready: (page) =>
-        page
-          .getByTestId(`billing.list.${list}.empty`)
-          .or(page.getByTestId(`billing.list.${list}.rows`))
-          .or(page.getByTestId('billing.list.failed')),
+        list === 'prices'
+          ? page.getByTestId('billing.list.prices.empty')
+          : page.locator(`[data-testid="billing.list.${list}.rows"]:not([data-shown="0"])`),
       primary: (page) => page.getByTestId(`billing.list.${list}.back`),
       also: [`list:${id}`],
     });

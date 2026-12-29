@@ -912,17 +912,74 @@ def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
 
     assert full("DFX2") < full("dfx10") < full("dfx10a")
     for name in ("é" * 100, "\U0001f600" * 100, '"' * 100, "1 " * 50, "x" * 100):
-        assert len(ordered.cursor((*fleet_pages._name_place(full(name), 99_999), -(2**128)))) <= paging.CURSOR_MAX
+        assert len(ordered.cursor((*fleet_pages._name_place(full(name)), -(2**128)))) <= paging.CURSOR_MAX
     # names that differ only behind what a cursor holds, and at the character where it ends
     names = [
         "é",
         *(f"{'é' * 17}{end}" for end in "az"),
         *(f"{'x' * length}{end}" for length in range(80, 100) for end in ("", "a", "z", "é", "\U0001f600")),
     ]
-    ordered_names = sorted(set(names))
-    places = [fleet_pages._name_place(name, rank) for rank, name in enumerate(ordered_names)]
+    places = [fleet_pages._name_place(name) for name in sorted(set(names))]
     assert places == sorted(places)
-    assert len(set(places)) == len(places)
+    whole = [place for place in places if not place[1]]
+    assert len(set(whole)) == len(whole) < len(places)
+
+
+@pytest.mark.parametrize("direction", fleet_pages.DIRECTIONS)
+def test_a_build_between_two_pages_by_name_moves_no_device(direction: str) -> None:
+    """The places of the names change with every build: a name more in front of the walked ones, or one fewer, neither
+    repeats nor leaves out a device, also where the names differ only behind what a cursor holds. Where the last device
+    itself left or got another name, no other one is left out."""
+    long = {1: "x" * 99 + "a", 2: "x" * 99 + "b", 3: "x" * 99 + "b", 4: "x" * 99 + "c"}
+    named = {**long, 5: "mini", 6: "mini", 7: "zz"}
+
+    def page(names: dict[int, str], before: str | None = None, limit: int = 1) -> tuple[list[int], str | None]:
+        devices: list[dict[str, Any]] = [
+            {
+                **{"device_id": f"0190f000-0000-7000-8000-00000000000{number}", "host_name": name, "kind": "org"},
+                **{"state": "active", "online": True, "pause": None, "capacity_low": False, "latest": None},
+                **{"cpu_share": None, "group_counts": {}, "active": {"sessions": 0, "vms": 0}, "load_use": None},
+                **{"status": {"state": "online", "reasons": []}, "owner_org": None, "org_ids": []},
+            }
+            for number, name in names.items()
+        ]
+        body: dict[str, Any] = {"devices": devices, "vms": [], "orgs": [], "images": []}
+        answer, places = fleet.encoded(body)
+        view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(body, places, [])), {})
+        wanted = fleet_pages.asked(part="devices", before=before, limit=str(limit), sort="name", dir=direction)
+        assert wanted is not None
+        found = json.loads(fleet_pages.cut(view, wanted, set(), {}))
+        assert found["total"] == len(names)
+        return [int(item["device_id"][-1]) for item in found["devices"]], found["next_before"]
+
+    order = {"asc": [6, 5, 1, 3, 2, 4, 7], "desc": [7, 4, 3, 2, 1, 6, 5]}[direction]
+    assert page(named, limit=200) == (order, None)
+    more, fewer = {**named, 8: "a", 9: "xa"}, {number: name for number, name in named.items() if number != 6}
+    walked: list[int] = []
+    before = None
+    for turn in range(len(named)):
+        rows, before = page((more, named)[turn % 2], before)
+        walked += [number for number in rows if number in named]
+        if before is None:
+            break
+    rest, _ = page(more, before, limit=200) if before is not None else ([], None)
+    assert [*walked, *(number for number in rest if number in named)] == order
+    for last in (1, 2, 3, 4):
+        behind = order[order.index(last) + 1 :]
+        _, after = page(named, limit=order.index(last) + 1)
+        assert [number for number in page(more, after, limit=200)[0] if number in named] == behind
+        assert page(fewer, after, limit=200)[0] == [number for number in behind if number != 6]
+        for gone in ({n: name for n, name in named.items() if n != last}, {**named, last: "a"}):
+            again = page(gone, after, limit=200)[0]
+            assert {number for number in behind if number in gone} <= {*again, last}
+            assert set(again) <= {*behind, *long}
+    # the same for a name a cursor holds whole: the devices of one name go on behind the ID of the one that left
+    _, after = page(named, limit=order.index(6) + 1)
+    assert page(fewer, after, limit=200)[0] == order[order.index(6) + 1 :]
+    # an ID that is none, and one of the other direction, are the place in front of the long names
+    for wrong in (2**129, -(2**129)):
+        rows = page(named, ordered.cursor(("x" * 87, 1, wrong)), limit=200)[0]
+        assert rows == [number for number in order if number in long] + ([7] if direction == "asc" else [6, 5])
 
 
 def test_long_names_are_walked_in_their_order(watch: Watch) -> None:

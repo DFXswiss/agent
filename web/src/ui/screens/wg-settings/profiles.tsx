@@ -11,6 +11,7 @@ import {
 } from '../../../core/profiles/profiles';
 import { sendErrorCode } from '../../../core/tasks/send';
 import '../../../core/i18n/lazy/profiles';
+import { ListFailed } from '../../calm/ReadState';
 import { RowMenu } from '../../calm/RowMenu';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -32,9 +33,17 @@ export const profileAttributes = (item: ListedProfile) => ({
 export function useProfiles(org: string, wg: string, limit?: number) {
   const { app } = useAppEnv();
   const [list, setList] = useState<ProfileList | null>(null);
+  // why the last change failed, and why the last read did: only a read is tried again
   const [failed, setFailed] = useState<string | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
   const reload = useCallback(() => {
-    listProfiles(app.tasks, wg, limit).then(setList, (caught: unknown) => setFailed(sendErrorCode(caught)));
+    listProfiles(app.tasks, wg, limit).then(
+      (found) => {
+        setList(found);
+        setUnread(null);
+      },
+      (caught: unknown) => setUnread(sendErrorCode(caught)),
+    );
   }, [app, wg, limit]);
   useEffect(reload, [reload]);
   const run = useCallback(
@@ -57,7 +66,28 @@ export function useProfiles(org: string, wg: string, limit?: number) {
     },
     [app, org, wg, run],
   );
-  return { list, failed, save, remove };
+  return { list, failed, unread, reload, save, remove };
+}
+
+/** What the section and the list page say of a change that failed and of a read that failed, the latter with "Try
+ *  again". */
+export function ProfilesFailed({
+  profiles,
+}: {
+  readonly profiles: Pick<ReturnType<typeof useProfiles>, 'failed' | 'unread' | 'reload'>;
+}) {
+  const { error } = useI18n();
+  const { failed, unread, reload } = profiles;
+  return (
+    <>
+      {failed !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.profiles.error">
+          {error(failed).title}
+        </p>
+      )}
+      <ListFailed code={unread} reload={reload} testId="wg-settings.profiles.failed" />
+    </>
+  );
 }
 
 /** The menu of a profile the reader may delete: one of the workgroup (writers) or of the organization (admins). */

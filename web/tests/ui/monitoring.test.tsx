@@ -872,6 +872,11 @@ describe('monitoring screen', () => {
     });
     expect(await screen.findByTestId('monitoring.error')).toHaveTextContent('could not be loaded (not_found)');
     expect(screen.getByTestId('monitoring.unassigned.title')).toBeInTheDocument();
+    answer = () => overview(t.w, Date.now());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('monitoring.error.retry'));
+    });
+    await waitFor(() => expect(screen.queryByTestId('monitoring.error')).toBeNull());
   });
 
   it('says when the hub cut the sessions of the listed VMs', async () => {
