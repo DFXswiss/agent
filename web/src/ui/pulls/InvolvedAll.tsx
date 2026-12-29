@@ -7,9 +7,10 @@
 //   link that names no pull request here (an older version registered it, or its body does not open): it reads by the
 //   epoch and the tag of the link, as the row does.
 //
-// The same rows, newest first, oldest first or by the title of the task, with a search over the titles the browser holds
-// and the models. The hub names at most 100 tasks and says when it left some out. While the key it needs is not held yet
-// the page says so and reads nothing; an address without a valid organization, workgroup or link finds nobody.
+// The same rows in the hub's order, the task that took part last first, read page by page while the reader scrolls: no
+// other order, for the browser holds only the pages read so far. The search looks through those, over the titles the
+// browser holds and the models. While the key it needs is not held yet the page says so and reads nothing; an address
+// without a valid organization, workgroup or link finds nobody.
 import '../../core/i18n/lazy/pulls';
 import { useCallback, useMemo } from 'react';
 import { rowModel } from '../../core/chat/claude';
@@ -26,7 +27,6 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
-import { useListSorts } from '../screens/task/work/sorts';
 import { useAppEnv } from '../shell/context';
 import { involvedAttributes, type InvolvedItem, involvedKey, InvolvedNotes, InvolvedRow } from './Involved';
 
@@ -66,21 +66,22 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
   const { app } = useAppEnv();
   const { t } = useI18n();
   const on = target !== null && held > 0;
-  const read = useHubPages<{ readonly found: Involvement; readonly next: null }>(
+  const read = useHubPages<Involvement>(
     `involved ${org} ${wg} ${JSON.stringify(target)} ${held}`,
-    target !== null && held > 0
-      ? async () => ({ found: await readInvolvement(app.tasks, org, wg, target), next: null })
-      : null,
+    target !== null && held > 0 ? (before) => readInvolvement(app.tasks, org, wg, target, before) : null,
   );
-  const found = read.pages[0]?.found ?? null;
+  const { pages } = read;
   const items = useMemo(
-    () => (found?.tasks ?? []).map((task): InvolvedItem => ({ org, task, own: false })),
-    [found, org],
+    () => pages.flatMap(({ tasks }) => tasks.map((task): InvolvedItem => ({ org, task, own: false }))),
+    [pages, org],
   );
   const titles = useTitlesOf(items);
   // every row is one of `items`, so the map holds its title
   const title = (item: InvolvedItem): string => titles.get(involvedKey(item))!;
-  const sorts = useListSorts(items, involvedKey, { given: 'newest', back: true, name: title });
+  const notes = {
+    unverified: pages.reduce((sum, page) => sum + page.unverified, 0),
+    truncated: pages.some((page) => page.truncated),
+  };
   return (
     <FullListPage<InvolvedItem>
       title={heading}
@@ -97,9 +98,12 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
       }
       searchLabel={t('pulls.involved.all.search')}
       searchPlaceholder={t('pulls.involved.all.search')}
-      sorts={sorts}
       ready={read.status === 'ready'}
-      {...(found !== null && { intro: <InvolvedNotes found={found} /> })}
+      hasMore={read.hasMore}
+      loading={read.loading}
+      failed={read.failed}
+      onLoadMore={read.loadMore}
+      intro={<InvolvedNotes found={notes} />}
       testId="pulls.involved.all"
       empty={
         <ListState
@@ -111,7 +115,7 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
             none:
               target !== null && held === 0
                 ? 'pulls.deeplink.locked.one'
-                : found?.older === true
+                : pages[0]?.older === true
                   ? 'pulls.involved.older'
                   : 'pulls.involved.none',
           }}

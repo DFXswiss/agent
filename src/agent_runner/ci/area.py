@@ -724,14 +724,16 @@ class Area:
 
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The open starts of checks, the members' and the hub's own, and as `automatic` the hub's own alone
-        (`ci.starts.HubStarts.open`), None from a hub that does not list them apart; `unknown_op` while the device is
-        not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its
-        switch `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`);
-        `fresh` true asks the hub also while the read rests."""
+        (`ci.starts.HubStarts.open`), None from a hub that does not list them apart, and as `reruns` the members'
+        reruns of ended checks and as `session_reruns` the sessions', none from a hub that knows none; `unknown_op`
+        while the device is not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub
+        offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
+        (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
         found = await self.starts.open(fresh=body.get("fresh") is True)
-        return {"starts": found, "automatic": self.starts.automatic, "action": self.starts.on}
+        lists = {"starts": found, "automatic": self.starts.automatic, "reruns": self.starts.reruns}
+        return {**lists, "session_reruns": self.starts.session_reruns, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

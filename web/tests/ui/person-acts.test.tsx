@@ -11,6 +11,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { ACT_FAILURES, nameAccount, PROOF_MS } from '../../src/core/personacts/acts';
 import { ASK_MS, EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
+import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   ACT_ID,
   actRow,
@@ -68,6 +69,9 @@ async function shown(
   mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
   return t;
 }
+/** `shown` for a pull request whose last read by the hub is over: the page asks for a new one at once, answered alike. */
+const shownOutside = (page: unknown) =>
+  shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
 const reads = (t: TaskWorld) => t.client.of(`GET ${actsRoute(t)}`).length;
 const orders = (t: TaskWorld) =>
   t.client.of(`POST ${actsRoute(t)}`).map((call) => call.body as Record<string, unknown>);
@@ -300,6 +304,109 @@ describe('a pull request whose repository the hub does not keep', () => {
     expect(screen.queryByTestId('acts.offered')).toBeNull();
   });
 
+  it('runs a run again by its ID, all jobs or the failed ones, says what came of it, and starts none', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await shownOutside(actsPage({ outside: outside() }));
+    await withExecutor(t);
+    const waits = actRow(t.me.id, { act: 'rerun', head_sha: null, passed_over: ['run_unread'] });
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: waits }));
+    fireEvent.click(await screen.findByTestId('acts.outside.runs.toggle'));
+    const all = await screen.findByTestId('acts.outside.again');
+    const failed = screen.getByTestId('acts.outside.failed');
+    for (const wrong of ['', '0', '7x', '-7', '9'.repeat(16)]) {
+      fireEvent.change(screen.getByTestId('acts.run_id'), { target: { value: wrong } });
+      expect(all).toBeDisabled();
+      expect(failed).toBeDisabled();
+    }
+    fireEvent.change(screen.getByTestId('acts.run_id'), { target: { value: ' 99 ' } });
+    fireEvent.click(all);
+    expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: #99');
+    expect(screen.getByTestId('acts.dialog.conditions')).toHaveTextContent('knows neither the run nor your right');
+    expect(screen.queryByTestId('acts.dialog.base')).toBeNull();
+    expect(orders(t)).toHaveLength(0); // nothing is ordered before the confirmation
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    expect(await screen.findByTestId('acts.outside.made')).toHaveTextContent('Being written');
+    t.client.on(`GET ${actsRoute(t)}/${ACT_ID}`, () => ({
+      act: { ...waits, state: 'failed', outcome: 'act_no_access' },
+    }));
+    await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+    await waitFor(() => expect(screen.getByTestId('acts.outside.made')).toHaveTextContent('has no access to do this'));
+    fireEvent.click(screen.getByTestId('acts.outside.failed'));
+    expect(screen.getByTestId('acts.dialog.confirm')).toHaveTextContent('Run failed jobs again');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(orders(t)).toHaveLength(2));
+    const order = { act: 'rerun', repo: 'dfxswiss/agent', run_id: 99, passed_over: ['run_unread'] };
+    expect(orders(t)[0]).toMatchObject(order);
+    expect(orders(t)[0]).not.toHaveProperty('failed_only');
+    expect(orders(t)[1]).toMatchObject({ ...order, failed_only: true });
+    // no start of a workflow, and no list the hub does not have
+    expect(screen.queryByTestId('acts.dispatch')).toBeNull();
+    expect(t.client.of(runsRoute(t))).toHaveLength(0);
+  });
+
+  it('closes the confirmation with the act the hub answered, once, also after a refusal', async () => {
+    // red on the old state: the click still held an act of null, so the dialog stayed busy after the order was made
+    const t = await shownOutside(actsPage({ outside: outside() }));
+    await withExecutor(t);
+    const made = actRow(t.me.id, { act: 'rerun', head_sha: null, passed_over: ['run_unread'] });
+    const answers: ((answer: () => unknown) => void)[] = [];
+    const later = () => new Promise<() => unknown>((resolve) => void answers.push(resolve));
+    t.client.on(`POST ${actsRoute(t)}`, async () => (await later())());
+    fireEvent.click(await screen.findByTestId('acts.outside.runs.toggle'));
+    fireEvent.change(await screen.findByTestId('acts.run_id'), { target: { value: '99' } });
+    fireEvent.click(screen.getByTestId('acts.outside.again'));
+    const confirm = () => screen.getByTestId('acts.dialog.confirm');
+    const ordered = async (count: number) => {
+      fireEvent.click(confirm());
+      fireEvent.click(confirm()); // while the first click runs
+      await waitFor(() => expect(answers).toHaveLength(count));
+      expect(confirm()).toBeDisabled();
+      expect(orders(t)).toHaveLength(count);
+    };
+    await ordered(1);
+    const refused = () => {
+      throw new HubError('conflict', 409, { reason: 'account_changed' });
+    };
+    await act(async () => answers[0]!(refused));
+    expect(await screen.findByTestId('acts.dialog.error')).toHaveTextContent(en['reason.account_changed']);
+    expect(screen.queryByTestId('acts.outside.made')).toBeNull();
+    expect(confirm()).toBeEnabled();
+    await ordered(2);
+    await act(async () => answers[1]!(() => ({ act: made })));
+    expect(await screen.findByTestId('acts.outside.made')).toHaveTextContent('Being written');
+    expect(screen.queryByTestId('acts.dialog')).toBeNull();
+    expect(orders(t)).toHaveLength(2);
+  });
+
+  it('names a method only a rule excludes as a condition of that method, and orders it', async () => {
+    const merge = { act: 'merge', refusal: null, conditions: ['github_blocked'] };
+    const read = outside({ methods: ['merge', 'squash', 'rebase'], method: 'squash', ruled: ['merge'] });
+    const t = await shownOutside(actsPage({ acts: [merge], outside: read }));
+    await withExecutor(t);
+    const codes = () => screen.getAllByTestId('acts.dialog.conditions.item').map((item) => item.dataset.code);
+    const choose = (value: string) => fireEvent.change(screen.getByTestId('acts.dialog.method'), { target: { value } });
+    fireEvent.click(await screen.findByTestId('acts.do.merge'));
+    expect(codes()).toEqual(['github_blocked']);
+    choose('merge');
+    expect(codes()).toEqual(['github_blocked', 'method_ruled']);
+    expect(screen.getByTestId('acts.dialog.conditions')).toHaveTextContent('excludes this merge method');
+    expect(screen.getByTestId('acts.dialog.confirm')).toHaveTextContent('(2)');
+    // the hub knows by now that the rule changed: the refusal names what holds this method
+    t.client.on(`POST ${actsRoute(t)}`, () => {
+      throw new HubError('conflict', 409, { reason: 'conditions_changed', open_conditions: ['method_ruled'] });
+    });
+    choose('rebase');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(codes()).toEqual(['method_ruled']));
+    choose('squash');
+    expect(screen.queryByTestId('acts.dialog.conditions')).toBeNull();
+    choose('merge');
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id) }));
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('acts.dialog')).toBeNull());
+    expect(orders(t).at(-1)).toMatchObject({ method: 'merge', passed_over: ['method_ruled'] });
+  });
+
   describe('for an account GitHub has not confirmed', () => {
     const unproven = right({ role: null, read_at: null, reason: 'account_unconfirmed' });
     /** The page before and after the proof, which the executor answers with `valid`. */
@@ -324,6 +431,50 @@ describe('a pull request whose repository the hub does not keep', () => {
       await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
       expect(await screen.findByTestId('acts.offered')).toBeVisible();
       expect(taken).toHaveLength(1);
+    });
+
+    it('asks GitHub once for all organizations, and each names the pull request again after it', async () => {
+      // red on the old state: every section sent a check of its own
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let taken: string[] = [];
+      let page = { ...unreadPage({ waiting: false }), right: unproven };
+      const second = `/v1/orgs/${SECOND}/person-`;
+      const before = async (world: TaskWorld) => {
+        world.client.on(`GET ${second}acts`, () => page);
+        for (const route of [pullsRoute(world), `POST ${second}pulls`]) world.client.on(route, () => page);
+        const { device } = await withExecutor(world);
+        taken = withProof(world, device, true);
+      };
+      const t = await shown(() => page, { orgs: 2, before });
+      const named = () => [pullsRoute(t), `POST ${second}pulls`].map((route) => t.client.of(route).length);
+      await waitFor(() => expect(taken).toHaveLength(1));
+      expect(screen.getAllByTestId('acts')).toHaveLength(2);
+      expect(named()).toEqual([1, 1]);
+      page = { ...unreadPage({ waiting: false }), right: right() };
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      await waitFor(() => expect(named()).toEqual([2, 2]));
+      expect(taken).toEqual(['credential.check']);
+    });
+
+    it('keeps no answer of a check that ended: a section that needs one later has GitHub asked anew', async () => {
+      // red on the old state: the page kept what came of the first check, and the later section took it over
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let taken: string[] = [];
+      let later = { ...unreadPage(), right: right() };
+      const second = `/v1/orgs/${SECOND}/person-`;
+      const page = { ...unreadPage(), right: unproven };
+      const before = async (world: TaskWorld) => {
+        world.client.on(`GET ${second}acts`, () => later);
+        const { device } = await withExecutor(world);
+        taken = withProof(world, device, false);
+      };
+      await shown(() => page, { orgs: 2, before });
+      await waitFor(() => expect(taken).toHaveLength(1));
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('acts.connect')).toBeVisible();
+      later = { ...unreadPage(), right: unproven };
+      await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+      await waitFor(() => expect(taken).toEqual(['credential.check', 'credential.check']));
     });
 
     it('says that nothing is shown without it, and leads to the connection', async () => {
@@ -382,6 +533,28 @@ describe('an act', () => {
     const settled = reads(t);
     await act(async () => vi.advanceTimersByTimeAsync(3 * WAITING_MS));
     expect(reads(t)).toBe(settled);
+  });
+
+  it('shows the base the order pins, also after the page read another one', async () => {
+    // red on the old state: the signed order held the base, and the person never saw it
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let base = 'develop';
+    const t = await shown(() => actsPage({ base }));
+    await withExecutor(t);
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: actRow(t.me.id, { act: 'close' }) }));
+    fireEvent.click(await screen.findByTestId('acts.do.close'));
+    expect(screen.getByTestId('acts.dialog.base')).toHaveTextContent('Into develop');
+    base = 'release/2';
+    const before = reads(t);
+    await act(async () => vi.advanceTimersByTimeAsync(EVERY_MS + 1));
+    await waitFor(() => expect(reads(t)).toBeGreaterThan(before));
+    expect(screen.getByTestId('acts.dialog.base')).toHaveTextContent('Into develop');
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    await waitFor(() => expect(orders(t)).toHaveLength(1));
+    expect(orders(t)[0]).toMatchObject({ act: 'close', base: 'develop' });
+    // opened anew, it shows and pins the base the page read since
+    fireEvent.click(await screen.findByTestId('acts.do.close'));
+    expect(screen.getByTestId('acts.dialog.base')).toHaveTextContent('Into release/2');
   });
 
   it('names the account that writes, and is refused when another one took its place', async () => {
@@ -506,9 +679,7 @@ describe('an act', () => {
   it('offers the methods the repository allows, and the ones a refusal names', async () => {
     const merge = { act: 'merge', refusal: null, conditions: [] };
     const read = outside({ methods: ['merge', 'rebase'], method: 'merge' });
-    const page = actsPage({ acts: [merge], outside: read });
-    // the last read of the hub is over, so the page asks for a new one
-    const t = await shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
+    const t = await shownOutside(actsPage({ acts: [merge], outside: read }));
     await withExecutor(t);
     const options = () =>
       within(screen.getByTestId('acts.dialog.method'))
@@ -570,6 +741,52 @@ describe('an act', () => {
     expect(rows[0]).toHaveTextContent('GitHub refused it.');
     expect(rows[1]).toHaveTextContent('Unclear');
     expect(rows[1]).toHaveTextContent('Look at the pull request before you try again');
+  });
+
+  it('shows the first ten conditions an act passed over, and all of them on their list page', async () => {
+    const over = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const t = await shown(actsPage({ newest: [actRow(SECOND, { passed_over: over })] }));
+    fireEvent.click(await screen.findByTestId('acts.row.passed.toggle'));
+    expect(screen.getByTestId('acts.row.conditions')).toHaveAttribute('data-count', '12');
+    expect(screen.getAllByTestId('acts.row.conditions.item')).toHaveLength(10);
+    expect(screen.queryByTestId('acts.row.conditions.next')).toBeNull();
+    const all = screen.getByTestId('acts.row.conditions.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    const to = `/github/${PULL.repo}/pull/${PULL.number}/all?list=passed&org=${t.org}&act=${ACT_ID}`;
+    expect(all).toHaveAttribute('href', to);
+    cleanup();
+    const routes = [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }];
+    mount(t, routes, to);
+    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'job-11' } });
+    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(1));
+    expect(screen.getByTestId('acts.condition')).toHaveAttribute('data-code', over[11]);
+    cleanup();
+    // an act that is no longer among the newest, and an address that names none, which reads nothing
+    mount(t, routes, to.replace(ACT_ID, SECOND));
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.passed.all.empty')).toHaveTextContent('no longer among the newest ten'),
+    );
+    cleanup();
+    const before = reads(t);
+    mount(t, routes, to.replace(ACT_ID, 'none'));
+    expect(await screen.findByTestId('acts.passed.all.empty')).toHaveAttribute('data-status', 'ready');
+    expect(reads(t)).toBe(before);
+  });
+
+  it('says that the conditions of an act could not be read, and reads them again', async () => {
+    let fails = true;
+    const t = await taskWorld();
+    t.client.on(`GET ${actsRoute(t)}`, () => {
+      if (fails) throw new HubError('unavailable', 503);
+      return actsPage({ newest: [actRow(t.me.id, { passed_over: ['draft'] })] });
+    });
+    const at = `/github/${PULL.repo}/pull/${PULL.number}/all?list=passed&org=${t.org}&act=${ACT_ID}`;
+    mount(t, [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }], at);
+    expect(await screen.findByTestId('acts.passed.all.failed')).toHaveAttribute('data-code', 'unavailable');
+    fails = false;
+    fireEvent.click(screen.getByTestId('acts.passed.all.retry'));
+    expect(await screen.findByTestId('acts.condition')).toHaveAttribute('data-code', 'draft');
   });
 
   it('speaks German', async () => {

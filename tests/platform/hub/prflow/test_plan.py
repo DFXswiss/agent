@@ -86,10 +86,19 @@ def test_a_head_without_a_change_gets_no_review_1_until_it_has_one(review1: Any)
     for current, found in ((view(), changed), pushed):
         assert kinds(current, found, done=done) == ["review_1", "status"]
         assert plan(current, found, FULL, done, now=NOW, budget=10).explanation == f"review1_{review1}"
-    # what comes before the reviews still does, and a review that is there counts whatever the count says
+    # what comes before the reviews still does
     assert kinds(view(conflict=True), empty) == ["conflict", "status"]
-    assert kinds(view(), assessment(review1="defects", unchanged=True)) == ["fix_review", "status"]
-    assert kinds(view(), assessment(light="missing", unchanged=True)) == ["ci_dispatch", "status"]
+
+
+@pytest.mark.parametrize("draft", [True, False])
+@pytest.mark.parametrize(
+    "found", [{}, {"review1": "defects"}, {"light": "missing"}, {"light": "failed"}, {"review2": "missing"}]
+)
+def test_a_review_of_a_head_without_a_change_leads_to_no_further_step(found: dict[str, Any], draft: bool) -> None:
+    """Red before: a clean Review 1 of an empty commit started the light checks, then Ready and the merge."""
+    empty = assessment(**found, unchanged=True)
+    result = plan(view(draft=draft), empty, FULL, Done(), now=NOW, budget=10)
+    assert ([intent.kind for intent in result.intents], result.explanation) == (["status"], planner.NO_CHANGE)
 
 
 def test_review_1_defects_are_fixed_before_anything_else() -> None:

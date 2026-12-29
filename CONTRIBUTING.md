@@ -514,7 +514,7 @@ The review does not change files.
   That holds also for one that changes `.github/`, the guard or the auto-merge code ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-28).
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
-  The reviews the setting asks for, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
+  The reviews the setting asks for, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Where the organization's setting names Review 1, as for `develop` of this repository, the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
@@ -761,9 +761,8 @@ It runs only in a measuring run of the response times, which `python scripts/mea
 A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
 The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
 No job of the workflow files of GitHub is there for these tests alone.
-The checks `legacy` and `platform` of `.agent/ci.json` (`scripts/agent_ci_check.py`) and the step `pytest -m timing` of the job `pytest` in `.github/a38.json` still select them, and skip them.
-So does the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json`, which the workflow `due-tests` starts as well.
-The job `enter` of `heavy-results.yml` also selects and skips them, and reports their skips for the rows of its run.
+The runs of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json`, which the workflow `due-tests` starts as well, and the check `platform` of `.agent/ci.json` (`scripts/agent_ci_check.py`) select them among the others and skip them.
+The jobs of the heavy suites leave them out, so the job `enter` of `heavy-results.yml` selects and skips them, and reports their skips for the rows of its run.
 `scripts/last_test_results.py` counts such a skip neither as missing nor as a pass, and a run in which no test ran is no result.
 The rest of this paragraph says how these tests measure where they run.
 Coverage tracing slows the measured code, so they run without it.

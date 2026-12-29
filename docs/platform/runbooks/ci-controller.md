@@ -444,11 +444,13 @@ Who may read the task reads the page; nobody else.
   This stays: heavy suites start only by a person's hand (ADR-863, ADR-902), the controller cannot tell an agent's
   `User` account from a person's, and a red check's tail is enough to diagnose it; a light check runs again with the
   next head.
+  A member runs ended checks of a head again with `agent-platform task ci-rerun` ([ADR-889](../adr/889-one-ci-start-rule.md), amendment of 2026-12-29).
 - **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
   and only into a run it wrote first.
   A pull request of a release rule is attributed to the repository's fixed task:
-  its main session must run on this device, also when the hub moved its work away since (ADR-691, amendment of 2026-12-29), or have registered a link, or its page stays empty.
+  its main session must run on this device or have registered a link, or its page stays empty.
+  A session the hub moved off this device since still counts as running here ([ADR-691](../adr/691-ci-check-page.md), amendment of 2026-12-29).
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
   head by this device, and the address of an older run says it was replaced and links to the newest.
   The restart also
@@ -760,7 +762,7 @@ comments are ignored.
 The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
+by this command (a member's rerun does that on the same head, `agent-platform task ci-rerun`) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
 number=<n> check=<name>`).
 A light check that ended `failure` or `success` is never run again by a command, also after
@@ -799,6 +801,11 @@ current definition, the only one it can restore; when the pull request has a new
 A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
 definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now with
 `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
+Where the pull request is followed again and already reports one of these statuses under the new definition, for example
+because the check runs again, that status stays and gets no such `error`.
+Where another pull request has the same commit, the statuses it reports get no such `error` either: it posts its own
+again, but no `success` older than a `failure` GitHub took on that check, and nothing older while the `failure` of a
+heavy check still waits for GitHub after a changed definition.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

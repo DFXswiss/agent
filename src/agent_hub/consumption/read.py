@@ -129,7 +129,7 @@ _ENTITIES = (
 )
 """The sessions and the work VMs of the task; the work VMs are read once per answer (`_of_task`), because every
 statement over them would read the task's raw samples again."""
-_SINCE = "coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor), '-infinity')"
+SINCE = "coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor), '-infinity')"
 """The fold cursor: the rollups from here on are the live part (not folded yet)."""
 
 
@@ -138,7 +138,7 @@ def _figures_of(entities: str, where: str = "") -> str:
     `where` and the live rollups after the fold cursor in one statement: one snapshot, so a rollup pass that commits
     meanwhile is either wholly in the totals or wholly in the live part (never in neither)."""
     return (
-        f"{entities}, cursor AS (SELECT {_SINCE} AS since)"
+        f"{entities}, cursor AS (SELECT {SINCE} AS since)"
         f" SELECT entity_kind, entity_id, session_id, {', '.join(FIGURE_NAMES)} FROM hub.metric_total"
         f" WHERE task_id = %(task)s{where}"
         f" UNION ALL SELECT ents.entity_kind, ents.entity_id, ents.session_id, {FIGURES_SQL} FROM ents"
@@ -153,7 +153,7 @@ _SUM_OF = {**dict.fromkeys(FIGURE_NAMES, "max"), **dict.fromkeys((*_SUMMED, *_IN
 _FIGURES_OF_SESSIONS = (
     f"SELECT {', '.join(f'{_SUM_OF[name]}({name})' for name in FIGURE_NAMES)} FROM hub.metric_total"
     " WHERE task_id = %(task)s AND entity_kind = 'session' HAVING count(*) > 0"
-    f" UNION ALL SELECT {FIGURES_SQL} FROM hub.metric_rollup r WHERE r.entity_kind = 'session' AND r.ts >= {_SINCE}"
+    f" UNION ALL SELECT {FIGURES_SQL} FROM hub.metric_rollup r WHERE r.entity_kind = 'session' AND r.ts >= {SINCE}"
     " AND r.entity_id IN (SELECT id::text FROM hub.session WHERE task_id = %(task)s) HAVING count(*) > 0"
 )
 """The figures of all sessions of the task as one, by the rules of `combine`: the folded part and the live part. The
@@ -166,12 +166,12 @@ _NEWEST = (
 """The newest sample of the task's entities that counts (`ran`: a stopped work VM's sample is no measurement)."""
 
 
-def live_egress(owners: str, owner: str, where: str) -> str:
+def live_egress(owners: str, owner: str, where: str, rollups: str = "hub.metric_rollup") -> str:
     """The live egress (ADR-477 section 7): per owner (`owner`, a column of the relation `owners` with its
     `entity_kind` and `entity_id`), entity and egress price the bytes of the rollups after the fold cursor that match
     `where` (over the rollup row `r`) - `owner, resource, price_id, quantity`, the rows the fold will add to
     `reservation_counter`."""
-    deltas = egress_deltas(f"r.ts >= {_SINCE} AND {where}")
+    deltas = egress_deltas(f"r.ts >= {SINCE} AND {where}", rollups)
     return (
         f"SELECT o.{owner}, 'egress'::text AS resource, x.price_id, sum(x.bytes) AS quantity"
         f" FROM (SELECT d.*, {egress_price('d.ts')} AS price_id FROM ({deltas}) d WHERE d.bytes > 0) x"
@@ -180,11 +180,11 @@ def live_egress(owners: str, owner: str, where: str) -> str:
     )
 
 
-_OF_TASK = "(r.entity_kind, r.entity_id) IN (SELECT entity_kind, entity_id FROM ents)"
+OF_TASK = "(r.entity_kind, r.entity_id) IN (SELECT entity_kind, entity_id FROM ents)"
 _RESERVED = (
     f"{_ENTITIES}, parts AS (SELECT r.session_id, r.resource, r.price_id, r.quantity FROM hub.reservation_counter r"
     " JOIN hub.session s ON s.id = r.session_id WHERE s.task_id = %(task)s"
-    f" UNION ALL {live_egress('ents', 'session_id', _OF_TASK)})"
+    f" UNION ALL {live_egress('ents', 'session_id', OF_TASK)})"
     f" SELECT r.session_id, r.resource, r.quantity, {prices.AMOUNT_SQL} FROM parts r"
     " LEFT JOIN hub.market_price p ON p.id = r.price_id"
 )
@@ -206,13 +206,13 @@ _FIGURES_OF = (
     f"SELECT session_id, {', '.join(FIGURE_NAMES)} FROM hub.metric_total"
     " WHERE entity_kind = 'session' AND entity_id = ANY(%(names)s)"
     f" UNION ALL SELECT r.entity_id::uuid, {FIGURES_SQL} FROM hub.metric_rollup r"
-    f" WHERE r.entity_kind = 'session' AND r.entity_id = ANY(%(names)s) AND r.ts >= {_SINCE} GROUP BY r.entity_id"
+    f" WHERE r.entity_kind = 'session' AND r.entity_id = ANY(%(names)s) AND r.ts >= {SINCE} GROUP BY r.entity_id"
 )
 """The figures of the sessions themselves, as `_FIGURES_OF_TASK` reads them."""
 _RESERVED_OF = (
     f"{_OWNED}, parts AS (SELECT r.session_id, r.resource, r.price_id, r.quantity FROM hub.reservation_counter r"
     " WHERE r.session_id = ANY(%(only)s)"
-    f" UNION ALL {live_egress('ents', 'session_id', _OF_TASK)})"
+    f" UNION ALL {live_egress('ents', 'session_id', OF_TASK)})"
     f" SELECT r.session_id, r.resource, r.quantity, {prices.AMOUNT_SQL} FROM parts r"
     " LEFT JOIN hub.market_price p ON p.id = r.price_id"
 )
@@ -222,65 +222,6 @@ _RESERVED_SUM = (
     " quantity, amount) GROUP BY x.resource, x.amount IS NULL"
 )
 """`_RESERVED` added up over the sessions: per resource the priced part and the part without a price."""
-
-ORDERS = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent")
-"""The figures a task list can be ordered by (ADR-477 sections 4 and 7; `agent_hub.tasks.read.list_tasks`), each an
-integer: tokens, the comparison value in micro-USD, the CPU core time in core milliseconds, the memory peak in bytes,
-the runtime of the sessions in milliseconds and the USD equivalent in micro-USD; the CPU and the memory are null when
-never measured (`MEASURED`: never 0, ordered last)."""
-MEASURED = ("core_time", "memory_peak")
-_TASK_ENTITIES = (
-    "(SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.task_id FROM hub.session s"
-    " UNION SELECT DISTINCT 'workvm', m.entity_id, s.task_id FROM hub.metric_sample m"
-    " JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm')"
-)
-"""Every session and work VM with its task (a work VM through the sessions its raw samples name)."""
-LIVE = (
-    "live AS (SELECT x.task_id,"
-    f" sum(r.cpu_ratio_avg::float8 * least(r.samples * {SAMPLE_SECONDS}, {BUCKET_SECONDS})) AS cpu,"
-    f" max(r.mem_used_bytes_max)::bigint AS mem FROM hub.metric_rollup r JOIN {_TASK_ENTITIES} x"
-    " ON x.entity_kind = r.entity_kind AND x.entity_id = r.entity_id"
-    f" WHERE r.ts >= {_SINCE} GROUP BY x.task_id),"
-    f" live_egress AS (SELECT r.task_id, sum({prices.AMOUNT_SQL}) AS amount"
-    f" FROM ({live_egress(_TASK_ENTITIES, 'task_id', "r.entity_kind IN ('session', 'workvm')")}) r"
-    " JOIN hub.market_price p ON p.id = r.price_id GROUP BY r.task_id)"
-)
-"""Per task the CPU core seconds and the memory peak of the rollups after the fold cursor (`live`) and the micro-USD of
-their egress (`live_egress`, each row rounded as `task_consumption` rounds it), computed once per statement (`WITH`): a
-task list ordered by a figure reads them with one pass over the live rollups, not one per task."""
-ORDER_FROM = "hub.task t LEFT JOIN live lv ON lv.task_id = t.id LEFT JOIN live_egress le ON le.task_id = t.id"
-"""The rows `order_figures` reads: the task `t` with its live rollups `lv` and their egress `le` (`LIVE`)."""
-
-
-def order_figures(now: datetime) -> dict[str, str]:
-    """The SQL of each figure of `ORDERS` over the task row `t` and its live rollups `lv` (`ORDER_FROM`; the same sums
-    as `task_consumption`); `now` (the hub clock, a formatted time, never input) ends the runtime of a running
-    session."""
-    usage = "FROM hub.session s JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = t.id"
-    stored = "FROM hub.metric_total k WHERE k.task_id = t.id"
-    return {
-        "tokens": f"(SELECT coalesce(sum({' + '.join(f'u.{name}' for name in TOKENS)}), 0) {usage})::bigint",
-        "value": f"(SELECT coalesce(sum(u.cost_micro_usd), 0) {usage})::bigint",
-        # null when never measured (the sum and the maximum of nothing), never 0
-        "core_time": (
-            f"round(1000 * (SELECT sum(part) FROM (SELECT k.cpu_core_seconds AS part {stored}"
-            " UNION ALL SELECT lv.cpu) parts))::bigint"
-        ),
-        "memory_peak": (
-            f"(SELECT max(part) FROM (SELECT k.mem_peak_bytes AS part {stored} UNION ALL SELECT lv.mem) parts)"
-        ),
-        "runtime": (
-            "(SELECT coalesce(sum(floor(greatest(extract(epoch FROM coalesce(s.ended_at,"
-            f" '{format_time(now)}'::timestamptz) - s.created_at), 0) * 1000)), 0)"
-            " FROM hub.session s WHERE s.task_id = t.id)::bigint"
-        ),
-        "equivalent": (
-            f"((SELECT coalesce(sum(u.cost_micro_usd), 0) {usage})"
-            f" + (SELECT coalesce(sum({prices.AMOUNT_SQL}), 0) FROM hub.reservation_counter r"
-            " JOIN hub.session s ON s.id = r.session_id JOIN hub.market_price p ON p.id = r.price_id"
-            " WHERE s.task_id = t.id) + coalesce(le.amount, 0))::bigint"
-        ),
-    }
 
 
 def combine(a: Mapping[str, Any] | None, b: Mapping[str, Any]) -> dict[str, Any]:

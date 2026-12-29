@@ -405,6 +405,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
+        # the org's release branches, overwritten by an admin's change (ADR-3800)
+        "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
         "pull_person_wait": (Kept(ORG, ("pull_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
@@ -1281,6 +1283,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
             " triggers and the job analysis.session_figures (20261226123000_session_figures)",
+        ),
+        "task_figure": (
+            "3c",
+            "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
+            " reservation_counter rows, computed by the job consumption.task_figures (20261229023000_task_figures)",
         ),
         "session_figure_delta": (
             "3c",

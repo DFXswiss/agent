@@ -2256,7 +2256,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    is not started twice, except one whose run ended `error` (a fault of the platform): a new command that names it
    replaces that run (`controller.Controller._order_again`; within one run of the controller never after `failure` or
    `success`, after its restart a new command runs a heavy check again whatever its end, `Controller._new_run`, the
-   escape hatch of ADR-889), and the hub's retry
+   escape hatch of ADR-889; a member's rerun runs a check it names again whatever its end, always under a new key,
+   ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
    the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
@@ -2338,9 +2339,27 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    a followed head posts a new status on the same commit and context, when GitHub refuses it for good - `not_found`,
    `unprocessable`, `gone` -, after 1 h, the oldest beyond 200 waiting, and all of them when the controller restarts,
    which keeps them in memory only), so it does not stay `pending`.
-   Where another followed head already reports that context on the same commit (a new turn after a restart with a changed
-   definition, or another pull request), no last word is posted: that head posts its own current status again.
-   Its link is the head's page, as for
+   Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
+   that context itself, its earlier turn posts no last word there: the newer status stays.
+   Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
+   status is posted again.
+   Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
+   request by that result while the check is heavy.
+   Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
+   replaces it, or a `failure` GitHub had refused, and every other last word is held.
+   Once GitHub took a `failure` of a check, no older `success` is posted there once more or as a last word, also when a
+   `pending` or an `error` followed it; only a followed pull request whose `success` GitHub had refused still posts it.
+   Where such a `success` would be a last word and a `pending` or an `error` followed that `failure`, an `error` with the
+   reason why the head was superseded is posted instead.
+   The `failure` that still waits gives way to a newer `success` of another pull request on that context.
+   It also goes once its pull request left the commit to another open one that reports the context there or has a last
+   word held behind it.
+   When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
+   words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
+   when it is the oldest beyond 200).
+   An `error` of a followed pull request that the wait stopped is posted once GitHub took the `failure`, but
+   not after a newer `success` of the check.
+   The link of a last word is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
    The
@@ -2477,6 +2496,7 @@ The status of a definition that does not fit links to the task (the head has no 
 The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080, addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still shown; there is no live log.
 The final event of a red check also carries `tail`, its masked failure tail of step 5 (ADR-080, clarification of 2026-12-16), which the page shows under the check.
 The event carries names, states, closed reasons, times and counts and, of the output, only that tail - never the command or its environment - and the hub takes it only from a device assigned to the workgroup, for a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that device wrote first; devices never pull it.
+A session the hub moved off the device since still counts as running there for this kind ([ADR-691](../adr/691-ci-check-page.md), amendment of 2026-12-29).
 A device of the task's workgroup reads the task's events for a session's `get_task` with `ci` (`GET /v1/device/tasks/{task}/ci`), and `agent-platform task ci` reads them as the page does.
 The readers are the task's readers.
 A report that fails changes no check and no status.
@@ -3033,7 +3053,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5: the loop, the executor's steps and the device's build job are built (#1419, [central-executor.md section 10](../runbooks/central-executor.md#10-image-builds-the-loop-at-the-hub-p4-q3-part-b)).
    Their seams read the records of point 1 (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`): the hub reads the branch heads only of the rules the root signed, and orders a step only of an executor that announces `central.builds` and reported its channel.
    The CI area's build without a repository is built (#1461), and the archive channel's transport of the image builds (D-538-6, #1632, `agent_runner.central.archive`): an executor announces `central.builds` only with its channel provisioned (`ARCHIVE_URL`, `ARCHIVE_LISTEN`, `ARCHIVE_TLS`).
-   The hub orders a build only while its feature switch `central_builds` is on (`src/agent_hub/features.json`, ADR-538 section 4c point 12).
+   The hub orders a new build only while its feature switch `central_builds` is on (`src/agent_hub/features.json`, ADR-538 section 4c point 12); a build that runs when it goes off is finished.
    So nothing is built before the operator's steps of [central-executor.md](../runbooks/central-executor.md) sections 9 and 10.
 4. **External image rules** (ADR-538 section 4c, amendment of #1632): a rule with `kind` `external` builds a third party's source from a recipe directory (`path`) of the rule's repository, pinned and immutable, for a consumer that pins the image by digest.
    - The recipe holds `Dockerfile` and `build.conf` (`REPO`, `TAG`, `COMMIT` of 40 hex, `REVISION`, `IMAGE`; read as text, never sourced); the rule names the allowed `sources`, the scan's `fail_on` (default `critical`), its `credentials` and no `tag`.

@@ -1,4 +1,4 @@
-"""The two marks on an open pull request that hold the hub's Ready and its merge (ADR-695, addendum of 2026-12-25).
+"""What holds the hub's Ready and its merge of an open pull request (ADR-695, addenda of 2026-12-25 and 2026-12-29).
 
 - `waits_for`: the pull request waits for a person, a row of the hub (`agent_hub.personwaits`); no label is read.
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is
@@ -9,8 +9,12 @@
   a pull request of another repository hold nothing, an answer that starts with `none` names no order, and a comment is
   never read, nor is inline code inside an answer (`rules.text.visible`); an answer that is inline code as a whole is
   read without its backticks (`rules.text`).
+- `no_change_yet`: the head adds nothing to its base, so there is nothing to review and nothing to merge, whatever the
+  reviews and the checks of the head say. It holds while the reader counted no changed file of exactly the head
+  (`agent_hub.pulls.unchanged`), or the build of the facts found none (`agent_hub.automerge.hubfacts.build`); a new head
+  or a count of a change ends it.
 
-**Until when.** Both are read from the hub's own rows in the statement that decides (`FACTS`,
+**Until when.** The first two are read from the hub's own rows in the statement that decides (`FACTS`,
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: once a person ended the wait, and once the
 named pull request is no longer open. A named pull request that was closed without a merge holds nothing either, since
 it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull
@@ -30,14 +34,16 @@ from typing import Any, LiteralString
 from agent_hub import personwaits
 from agent_hub.automerge import admins, mergerules, owners
 from agent_hub.automerge.rules import text
+from agent_hub.pulls import unchanged
 
 MERGE_ORDER = "Merge order"
 """The line of the section `Depends on` that names earlier pull requests (.github/PULL_REQUEST_TEMPLATE.md)."""
 AFTER_PULLS = "after_pulls"
 """The kept fact with the numbers of the earlier pull requests the text names (`after_pulls`)."""
 WAITS_FOR, EARLIER_OPEN = "waits_for", "earlier_open"
-NAMES = (WAITS_FOR, EARLIER_OPEN)
-"""The two facts, conditions and reasons (`agent_hub.automerge.conditions`)."""
+NO_CHANGE_YET = unchanged.NO_CHANGE_YET
+NAMES = (WAITS_FOR, EARLIER_OPEN, NO_CHANGE_YET)
+"""The three facts, conditions and reasons (`agent_hub.automerge.conditions`)."""
 NUMBERS_MAX = 20
 """The most numbers one line holds (`after_pulls`): each is one probe of the deciding statement."""
 ANSWER_MAX = 2000
@@ -97,6 +103,9 @@ FACTS: LiteralString = (
     + personwaits.WAITS
     + ", 'earlier_open', "
     + _EARLIER
+    + ", 'no_change_yet', ("
+    + unchanged.unchanged("p")
+    + " OR coalesce(f.facts ->> 'no_change_yet' = 'true', false))"
     + ", 'from_admin', "
     + admins.CORE
     + ", 'from_owner', "
@@ -105,12 +114,12 @@ FACTS: LiteralString = (
     + mergerules.FACT
     + ") AS facts"
 )
-"""The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the two holds, whether it
-comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests the hub merges at once
+"""The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the three holds, whether
+it comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests the hub merges at once
 (`agent_hub.automerge.owners`) and the setting of the merge (`mergerules.KEY`, no hold) as they are now, for every
 statement that decides Ready or a merge; null without kept facts. The wait is one probe of a primary key, each number
-one probe of the unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the owner's fact the probes of `owners.CORE`,
-and the setting two probes of primary keys."""
+one probe of the unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the count of changed files two columns of `p`,
+the owner's fact the probes of `owners.CORE`, and the setting two probes of primary keys."""
 OUTSIDE: LiteralString = (
     "(CASE WHEN jsonb_typeof(p.facts -> 'after_pulls') = 'array' THEN EXISTS (SELECT 1 FROM"
     " jsonb_array_elements_text(p.facts -> 'after_pulls') n JOIN hub.pull_record_pull e ON e.org_id = p.org_id"
@@ -120,6 +129,6 @@ OUTSIDE: LiteralString = (
 one probe of `pull_record_pull_key`: there the hub knows only the pull requests with a row of their own."""
 
 
-def held(facts: Mapping[str, Any]) -> tuple[bool, bool]:
-    """The two holds of kept facts read with `FACTS`, for what remembers a decision (`store._mark`)."""
-    return facts.get(WAITS_FOR) is True, facts.get(EARLIER_OPEN) is True
+def held(facts: Mapping[str, Any]) -> tuple[bool, bool, bool]:
+    """The three holds of kept facts read with `FACTS`, for what remembers a decision (`store._mark`)."""
+    return facts.get(WAITS_FOR) is True, facts.get(EARLIER_OPEN) is True, facts.get(NO_CHANGE_YET) is True

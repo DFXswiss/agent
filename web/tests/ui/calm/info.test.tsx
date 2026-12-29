@@ -111,6 +111,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
   ['src/ui/screens/merge-rules/MergeRulesScreen.tsx', 'merge-rules.info', 'repos.rules.intro'],
+  ['src/ui/screens/merge-rules/ReleaseBranches.tsx', 'release-branches.info', 'repos.releases.intro'],
   ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
   ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.info', 'value.subscriptions.intro'],
   ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.intro'],

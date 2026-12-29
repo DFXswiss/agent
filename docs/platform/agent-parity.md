@@ -1091,7 +1091,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: ci-start
   - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
-  - Command: `pr ci-start --head --check --wg`
+  - Command: `pr ci-start --head --check --wg --rerun`
+  - State: done
+- Action: ci-rerun
+  - Screen: – (agent only: the failed or aborted checks of a platform CI run again on the same head, ADR-889, amendment of 2026-12-29; `--rerun` of `pr ci-start` asks the same by name)
+  - Command: `task ci-rerun --task --run --check --all`
   - State: done
 - Action: ci-start-view
   - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
@@ -1528,6 +1532,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls --repair-ignores`
+  - State: done
+- Action: release-branches
+  - Screen: screens/merge-rules (the card of the organization's release branches, whose runs a session never re-runs outside its own pull requests; an admin saves the list, a member reads it; ADR-3800, amendment of 2026-12-29)
+  - Command: `repo release-branches show --org`, `repo release-branches set --org --branch --none`
   - State: done
 - Action: merge-owners
   - Screen: none yet (whose finished pull requests the hub merges at once, ADR-695, addendum of 2026-12-28: the order that brought the setting named no web page; the routes `GET` and `PUT /v1/orgs/{org}/merge-owners` and the tool carry it, and a page follows as its own order)
@@ -2096,6 +2104,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: merge-rules
 - Route: `PUT /v1/orgs/{org}/merge-rules`
   - Actions: merge-rules
+- Route: `GET /v1/orgs/{org}/release-branches`
+  - Actions: release-branches
+- Route: `PUT /v1/orgs/{org}/release-branches`
+  - Actions: release-branches
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`

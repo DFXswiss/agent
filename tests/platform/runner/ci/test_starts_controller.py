@@ -14,23 +14,26 @@ end again by the same device answered with the same state, every other end refus
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_runner.ci import controller as controller_module
+from agent_runner.ci.attribution import RELEASE_BASIS
 from agent_runner.ci.controller import ALL_HEAVY, ALL_LIGHT, LEDGER, Controller, StartIntent, start_intent_of
 from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
-from .kit import REPO, SHA
+from .kit import REPO, SHA, WG
 from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _tick
 
 START = "01930000-0000-7000-8000-000000000001"
 OTHER = "01930000-0000-7000-8000-000000000002"
+THIRD = "01930000-0000-7000-8000-000000000003"
+FOURTH = "01930000-0000-7000-8000-000000000004"
 OWN = "own"
 """The mark of a start the hub ordered itself in this file's `Hub` (`own_start`)."""
 
@@ -77,10 +80,20 @@ class StartsLink(FakeLink):
         """How many of the next answers do not say whose start it is (an older hub or runner)."""
         self.mixed: tuple[str, ...] | None = None
         """The names a hub from before the list `automatic` gives its own starts, which it lists among the members'."""
+        self.by_session: set[str] = set()
+        """The reruns a session asked for, which the hub lists apart (`session_reruns`)."""
+        self.keys: dict[str, str] = {}
+        """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "check" and body["key"] in self.keys and not self.fail.get(op):
+            self.calls.append((op, body))
+            return {"check_id": self.keys[body["key"]], "cpus": self.cores(body["check"])}
         if op not in ("starts", "start_end"):
-            return await super().call(op, **body)
+            answer = await super().call(op, **body)
+            if op == "check":
+                self.keys[body["key"]] = answer["check_id"]
+            return answer
         self.calls.append((op, body))
         failing = self.fail.get(op)
         if failing:
@@ -92,7 +105,11 @@ class StartsLink(FakeLink):
             if self.mixed is not None:
                 return {"starts": [{**item, "checks": list(self.mixed)} for item in listed], "automatic": None}
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
-            return {"starts": [item for item in listed if "checks" in item], "automatic": automatic}
+            reruns = [item for item in listed if "wg_id" in item]
+            starts = [item for item in listed if "checks" in item and item not in reruns]
+            by_session = [item for item in reruns if item["id"] in self.by_session]
+            reruns = [item for item in reruns if item not in by_session]
+            return {"starts": starts, "automatic": automatic, "reruns": reruns, "session_reruns": by_session}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
@@ -209,6 +226,25 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     assert (REPO.lower(), 7) not in control.pending
     assert "ci.start_ended number=7 reason=unknown_check" in logs
     assert control.start_intents == {}
+
+
+def test_a_start_runs_under_a_changed_definition_while_a_failure_waits(tmp_path: Path) -> None:
+    """Reviews of #4148: GitHub refuses the `failure` of the old definition's heavy check. That holds no start up: one
+    that names a check only the new definition has is taken and runs."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("unit",))
+    _ticks(control, clock, 3)
+    assert _started(link) == [(7, SHA, "unit")]
+    link.finish("ck-000000000001", "failed")
+    github.fail["status"] = ["server_error"] * 100
+    _tick(control, poll=False)
+    github.files["develop"] = HEAVY_DEFINITION.replace(b'"lint"', b'"lint-new"')
+    _ticks(control, clock, 1)
+    link.hub.starts[OTHER] = start(OTHER, checks=("lint-new",))
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [TAKEN, {**TAKEN, "start_id": OTHER}]
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint-new")]
+    assert [item.state for item in control.leftovers if item.context == "agent/unit"] == ["failure"]
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["in both lists", "in automatic alone"])
@@ -781,3 +817,217 @@ def test_without_starts_the_controller_works_as_before(tmp_path: Path) -> None:
     assert _started(link) == []
     assert link.ops("start_end") == []
     assert "starts" not in _ledger(tmp_path)
+
+
+def rerun(ident: str = OTHER, *, checks: tuple[str, ...] = ("lint",), wg: str = WG) -> dict[str, Any]:
+    """A member's rerun of ended checks, as the runner relays it (ADR-889, addendum of 2026-12-29)."""
+    return {**start(ident, checks=checks), "wg_id": wg}
+
+
+def _ended(tmp_path: Path, state: str, definition: bytes) -> tuple[Controller, StartsLink, Any, list[float], list[str]]:
+    """A controller whose check `lint` ran once and ended `state`."""
+    control, link, github, clock, logs = _setup(tmp_path, definition=definition)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    begun = [body["check"]["name"] for body in link.ops("check")]
+    link.finish(f"ck-{begun.index('lint') + 1:012x}", state)
+    _ticks(control, clock, 2)
+    return control, link, github, clock, logs
+
+
+def _lints(link: FakeLink) -> int:
+    return sum(name == "lint" for _number, _sha, name in _started(link))
+
+
+@pytest.mark.parametrize("definition", [HEAVY_DEFINITION, DEFINITION])
+@pytest.mark.parametrize("state", ["failed", "timed_out", "passed"])
+def test_a_rerun_runs_an_ended_check_again_whatever_its_end(tmp_path: Path, state: str, definition: bytes) -> None:
+    """A start of the same name runs no check that failed or passed again; a rerun does, once and under a new key."""
+    control, link, _github, clock, logs = _ended(tmp_path, state, definition)
+    assert _lints(link) == 1
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 3)
+    assert _lints(link) == 1
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 4)
+    assert _lints(link) == 2
+    assert link.hub.ended[OTHER][0] == "taken"
+    keys = [body["key"] for body in link.ops("check") if body["check"]["name"] == "lint"]
+    assert len(set(keys)) == 2
+    assert "ci.rerun number=7 checks=1" in logs
+    _ticks(control, clock, 3)
+    assert _lints(link) == 2
+
+
+def test_a_rerun_leaves_an_open_check_alone(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 3)
+    assert (_lints(link), link.hub.ended[OTHER][0], link.ops("cancel")) == (1, "taken", [])
+
+
+def test_a_rerun_after_a_restart_runs_a_light_check_that_failed_again(tmp_path: Path) -> None:
+    """The restarted controller restores the red end; the rerun it reads runs the check, a plain start would not."""
+    _control, link, github, _before, _logs = _ended(tmp_path, "failed", DEFINITION)
+    link.hub.starts[OTHER] = rerun()
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    before = _lints(link)
+    _ticks(again, clock, 4)
+    assert _lints(link) == before + 1
+
+
+def _first_end(tmp_path: Path) -> tuple[StartsLink, Any]:
+    """The light check `lint` ran by itself under its first key and failed: the ledger keeps no end of it."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    _ticks(control, clock, 3)
+    begun = [body["check"]["name"] for body in link.ops("check")]
+    link.finish(f"ck-{begun.index('lint') + 1:012x}", "failed")
+    _ticks(control, clock, 2)
+    assert not any(ended["name"] == "lint" for ended in _ledger(tmp_path).get("ended", []))
+    return link, github
+
+
+def _lint_keys(link: FakeLink) -> list[str]:
+    return [body["key"] for body in link.ops("check") if body["check"]["name"] == "lint"]
+
+
+def test_a_rerun_after_a_restart_never_takes_the_first_key_again(tmp_path: Path) -> None:
+    """The runner joins an ended check of a known key, so a rerun under the first key would run nothing."""
+    link, github = _first_end(tmp_path)
+    link.hub.starts[OTHER] = rerun()
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    first = set(_lint_keys(link))
+    _ticks(again, clock, 4)
+    assert len(set(_lint_keys(link)) - first) == 1
+    _ticks(again, clock, 3)
+    assert len(set(_lint_keys(link)) - first) == 1
+
+
+def test_a_rerun_waits_for_a_runner_that_does_not_answer(tmp_path: Path) -> None:
+    """The check ended, but the runner answers no `result` while the rerun is taken: it runs once the answer comes."""
+    link, github = _first_end(tmp_path)
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    first = set(_lint_keys(link))
+    link.fail["result"] = [LinkDown("x")] * 50
+    _ticks(again, clock, 2)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(again, clock, 3)
+    assert (link.hub.ended[OTHER][0], set(_lint_keys(link))) == ("taken", first)
+    del link.fail["result"]
+    _ticks(again, clock, 4)
+    assert len(set(_lint_keys(link)) - first) == 1
+
+
+def test_a_rerun_of_a_check_that_waits_after_a_restart_takes_the_next_key(tmp_path: Path) -> None:
+    link, github = _first_end(tmp_path)
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    first = set(_lint_keys(link))
+    link.fits = dict.fromkeys(range(1, 65), False)  # no room: the check waits under its first key
+    _ticks(again, clock, 1)
+    head = again.heads[(REPO.lower(), 7)]
+    (run,) = [run for run in head.runs if run.check.name == "lint"]
+    assert (run.state, run.check_id, run.attempt) == ("queued", None, 0)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(again, clock, 2)
+    link.fits = {}
+    _ticks(again, clock, 2)
+    assert set(_lint_keys(link)) - first
+    assert first.isdisjoint(_lint_keys(link)[len(first) :])
+
+
+def test_a_rerun_of_a_check_whose_start_got_no_answer_keeps_its_key(tmp_path: Path) -> None:
+    """The runner may run the check already: the start is repeated under its key, so no second VM runs it."""
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    link.fail["check"] = [LinkDown("x")] * 20
+    _ticks(control, clock, 3)
+    (run,) = [run for run in control.heads[(REPO.lower(), 7)].runs if run.check.name == "lint"]
+    assert (run.state, run.unsure) == ("queued", True)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 3)
+    del link.fail["check"]
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[OTHER][0], run.state, run.attempt) == ("taken", "running", 0)
+    assert len(set(_lint_keys(link))) == 1
+
+
+def test_a_rerun_never_starts_a_heavy_check_for_the_first_time(tmp_path: Path) -> None:
+    """Whatever a status of the head says: the controller knows no run of the check, so nothing starts; a member's plain
+    start still starts it."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[OTHER][:2], _lints(link)) == (("refused", "unknown_check"), 0)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[START][0], _lints(link)) == ("taken", 1)
+
+
+def test_a_taken_rerun_starts_no_heavy_check_a_changed_definition_has_no_run_of(tmp_path: Path) -> None:
+    """The definition changed between the end of the start and its command: the check has no run under the new one."""
+    control, _link, _github, clock, _logs = _setup(tmp_path)
+    _ticks(control, clock, 1)
+    head = control.heads[(REPO.lower(), 7)]
+    (check,) = [check for check in head.checks if check.name == "lint"]
+    head.orders.add("!lint")
+    assert not control._starts_by_order(head, check)
+    assert control._starts_by_order(head, replace(check, kind="light"))
+    head.orders.add("lint")
+    assert control._starts_by_order(head, check)
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_rerun_after_a_restart_knows_the_run_of_a_heavy_check(tmp_path: Path, ended: bool) -> None:
+    """The ledger names the run, whether it ended (it runs again) or is still open (it goes on)."""
+    if ended:
+        _control, link, github, _before, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    else:
+        control, link, github, before, _logs = _setup(tmp_path)
+        link.hub.starts[START] = start(checks=("lint",))
+        _ticks(control, before, 3)
+    assert _lints(link) == 1
+    link.hub.starts[OTHER] = rerun()
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    _ticks(again, clock, 4)
+    assert link.hub.ended[OTHER][0] == "taken"
+    assert len(set(_lint_keys(link))) == (2 if ended else 1)
+
+
+def test_a_session_s_rerun_takes_the_way_of_a_member_s(tmp_path: Path) -> None:
+    """The runner relays it in the list `session_reruns`, which a controller from before `_known_run` does not read."""
+    control, link, _github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    link.by_session.add(OTHER)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 4)
+    assert (_lints(link), link.hub.ended[OTHER][0]) == (2, "taken")
+
+
+@pytest.mark.parametrize("release", [True, False])
+def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path, release: bool) -> None:
+    """The hub cannot tell whose a release is that no task it knows leads, the controller can: another workgroup's
+    rerun starts nothing, whether a release rule or the task that opened the pull request bears the run."""
+    control, link, _github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    head = control.heads[(REPO.lower(), 7)]
+    assert head.attribution is not None
+    assert not head.attribution.release
+    if release:
+        head.attribution = replace(head.attribution, basis=RELEASE_BASIS)
+    link.hub.starts[OTHER] = rerun(wg=THIRD)
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[OTHER][:2], _lints(link)) == (("refused", "unknown_check"), 1)
+    link.hub.starts[FOURTH] = rerun(FOURTH, wg=head.attribution.owner.wg_id)
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 2)
+
+
+def test_the_ledger_keeps_a_rerun_and_drops_one_that_does_not_fit() -> None:
+    kept = StartIntent(REPO.lower(), 7, SHA, ("!lint",), member=True, wg=WG)
+    assert start_intent_of(kept.entry(OTHER)) == (OTHER, kept)
+    for broken in ({"wg": None}, {"wg": "x"}, {"names": ["lint"]}, {"names": ["!"]}, {"names": ["!!lint"]}):
+        assert start_intent_of({**kept.entry(OTHER), **broken}) is None

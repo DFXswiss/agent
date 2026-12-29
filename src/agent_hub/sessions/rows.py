@@ -492,10 +492,23 @@ def tasks_json(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[U
     return {cast(UUID, row[0]): _task(tuple(row[1:])) for row in found}
 
 
-def task_rows(connection: Connection, where: str, params: list[Any], column: str) -> list[tuple[Any, ...]]:
-    """Raw task rows (`TASK_COLUMNS`) of a filtered list, newest first by `column` (a fixed column name), then ID."""
+def task_rows(
+    connection: Connection, where: str, params: list[Any], order: Sequence[tuple[str, bool]]
+) -> list[tuple[Any, ...]]:
+    """Raw task rows (`TASK_COLUMNS`, then the value of each key of `order`) of a filtered list: `order` holds fixed
+    expressions over `hub.task t`, each with whether it descends, and the task ID, descending, ends it. The last of
+    `params` is the most rows. The page is found first, as IDs with their keys, and only its tasks get their columns
+    and the figures of their links (`pr_links_join`): so the page can come from an index alone (ADR-1191)."""
+    picked = ", ".join(f"{sql} AS k{index}" for index, (sql, _descending) in enumerate(order))
+    ways = ["DESC" if descending else "ASC" for _sql, descending in order]
+    first = ", ".join(f"{sql} {way}" for (sql, _descending), way in zip(order, ways, strict=True))
+    again = ", ".join(f"page.k{index} {way}" for index, way in enumerate(ways))
+    keys = ", ".join(f"page.k{index}" for index in range(len(order)))
     return connection.execute(
-        f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE {where} ORDER BY {column} DESC, t.id DESC LIMIT %s", params
+        f"WITH page AS MATERIALIZED (SELECT t.id, {picked} FROM hub.task t WHERE {where}"
+        f" ORDER BY {first}, t.id DESC LIMIT %s) SELECT {task_columns('pl')}, {keys} FROM page"
+        f" JOIN hub.task t ON t.id = page.id {pr_links_join('page', 'pl')} ORDER BY {again}, page.id DESC",
+        params,
     ).fetchall()
 
 

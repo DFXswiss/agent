@@ -667,6 +667,9 @@ ADR2813_AUDIT = "org.unique_name"
 MERGE_RULES_AUDIT = "org.merge_rule"
 """ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
 the pull requests of a repository into a base."""
+RELEASE_BRANCHES_AUDIT = "org.release_branches"
+"""ADR-3800, amendment of 2026-12-29 (contracts/changes/ADR-3800.md): an admin changed the organization's release
+branches."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -980,9 +983,10 @@ def test_enum_files_are_described() -> None:
 
 SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
-    " not_eligible closed waits_for earlier_open draft fork release_base base_not_allowed draft_hold guard review1"
-    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
-    " approvals named_checks quiet_time executor_unavailable out_of_scope constraints_unjudged refused outdated stopped"
+    " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
+    " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
+    " protected_path merge_method approvals named_checks quiet_time executor_unavailable out_of_scope"
+    " constraints_unjudged refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
 order the hub checks them, then the reasons a hand-over to the merge executor fails (WP-29a), then the outcomes."""

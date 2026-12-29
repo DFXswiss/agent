@@ -70,6 +70,7 @@ export const outside = (change: Record<string, unknown> = {}) => ({
   read_at: AT,
   methods: ['merge', 'squash'] as string[] | null,
   method: 'squash' as string | null,
+  ruled: [] as string[],
   ...change,
 });
 

@@ -15,7 +15,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.personacts import offers, rights, store
@@ -405,7 +405,8 @@ def test_who_left_the_organization_writes_nothing(checkpoints: Checkpoints) -> N
     assert acts.may(request) == (404, {"error": "not_found"})
     switches = runs.Switches(records=False, mirror=False)
     with acts.hub.pool.connection() as connection:
-        answer = store.ask(connection, UUID(request), ACCOUNT, switches, acts.hub.clock())
+        record = b64u_decode(acts.record["sig"])
+        answer = store.ask(connection, UUID(request), ACCOUNT, record, switches=switches, now=acts.hub.clock())
     assert answer["reason"] == "rights_lost"
     assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
 
@@ -420,20 +421,45 @@ def test_without_a_known_right_nothing_is_offered(checkpoints: Checkpoints) -> N
     assert reason(acts.ask("close")) == (409, "conflict", "right_unread")
 
 
-def test_the_executor_judges_the_account_it_opened(checkpoints: Checkpoints) -> None:
-    """The client named an administrator's account; the record holds another one, which GitHub gives no right."""
+def test_an_executor_from_before_judges_the_account_it_opened(checkpoints: Checkpoints) -> None:
+    """The client named an administrator's account; the record holds another one, which GitHub gives no right. Such an
+    executor names no record, so in a kept repository the number it found counts, as it did."""
     acts = Acts(checkpoints, role="admin")
     request = acts.ordered("merge")
     right(checkpoints, "read", 303)
-    assert acts.may(request, account=303)[1]["reason"] == "account_changed"
+    assert acts.may(request, account=303, older=True)[1]["reason"] == "account_changed"
     assert acts.page()[1]["right"]["account_id"] == 303
     assert reason(acts.ask("merge")) == (409, "conflict", "right_missing")
     right(checkpoints, "write", 303)
     # the act stays bound to the account the person confirmed it for, also now that the other one has the right
-    assert acts.may(request, account=303)[1]["reason"] == "account_changed"
-    assert acts.may(acts.ordered("merge"), account=303)[1]["state"] == "write"
+    assert acts.may(request, account=303, older=True)[1]["reason"] == "account_changed"
+    assert acts.may(acts.ordered("merge"), account=303, older=True)[1]["state"] == "write"
     written = "SELECT account_id, role FROM hub.person_act WHERE written_at IS NOT NULL"
     assert acts.desk.rows(written) == [(303, "write")]
+
+
+def test_a_record_github_named_no_account_for_writes_nothing(checkpoints: Checkpoints) -> None:
+    """Red before: the number of the record was enough, though the person writes it and the token may be another
+    account's."""
+    acts = Acts(checkpoints)
+    named(checkpoints, acts.writer.id)  # named by the client alone
+    request = acts.ordered("merge")
+    ended = {"state": "ended", "reason": "account_unconfirmed", "act": None, "node_id": None}
+    assert acts.may(request)[1] == ended
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+    # the same request proves the record, and the executor asks again
+    assert acts.prove(request) == (200, {})
+    assert acts.may(request)[1]["state"] == "write"
+
+
+def test_an_account_github_named_for_the_token_ends_the_act_of_another_one(checkpoints: Checkpoints) -> None:
+    """The act was ordered for the number the client named; GitHub names another account for the token."""
+    acts = Acts(checkpoints)
+    named(checkpoints, acts.writer.id)
+    request = acts.ordered("merge")
+    assert acts.prove(request, 303) == (200, {})
+    assert [acts.may(request, account)[1]["reason"] for account in (ACCOUNT, 303)] == ["account_changed"] * 2
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
 
 
 def test_ready_names_the_missing_reviews_and_the_draft(checkpoints: Checkpoints) -> None:

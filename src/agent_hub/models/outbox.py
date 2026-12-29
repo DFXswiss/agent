@@ -206,8 +206,11 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     primary record (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its
     sessions are ordered under the record's ID (`access._program_reads`), so the reading is applied to the record's
     key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
-    that works again")."""
-    if binding.family_ignored(body.family) or body.failure is not None or body.unopened is not None:
+    that works again").
+
+    A report the usage area dropped (`ItemContext.dropped`), such as a late one about the login before the stored one,
+    ends no limit of the stored one and leaves no decision."""
+    if item.dropped or binding.family_ignored(body.family) or body.failure is not None or body.unopened is not None:
         # a failed measurement or a record the device could not open read nothing: no limit ends and no decision follows
         return
     keys: list[str]

@@ -58,7 +58,7 @@ cause of a missing order. What a running fix or re-run holds beside its own kind
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -123,7 +123,8 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     # only a finished head rests for a person, whose next order comes all the same (ADR-3398); a row of another step is
     # from before that, when a pull request that waited for a person got no new job
     machine.PERSON_WAIT: (EVERY, {machine.DONE: FREE}),
-    machine.NO_CHANGE_YET: (EVERY, {}),  # `_head`: before the conflict, the reviews and the checks
+    # `_head`: before the conflict, the reviews and the checks; of a finished head it only names what holds the merge
+    machine.NO_CHANGE_YET: (EVERY, {machine.DONE: FREE}),
     machine.CHANGE_UNREAD: (EVERY, {}),
     machine.OTHER_JOB: (EVERY, {}),  # one job of the task at a time, until ADR-3486 for every kind
     machine.AUTO_FIX: (EVERY, {}),  # `_conflict`: the conflict comes before every other step, and its wait stands
@@ -569,6 +570,8 @@ class _Whose:
     """The time of the row before."""
     links: list[datetime] = field(default_factory=list)
     """When the task was linked to each, in this order."""
+    again: list[tuple[datetime, int]] = field(default_factory=list)
+    """When each that was reopened was so last, in this order."""
     near: list[int] = field(default_factory=list)
     """Those a row can be of by its time (`_near`)."""
     work: int = 0
@@ -584,6 +587,7 @@ class _Whose:
         own = named[0] if named else min(its, key=lambda place: place.linked)
         self.mine = self.places.index(own)
         self.links = sorted(place.linked for place in self.places)
+        self.again = sorted((at, i) for i, place in enumerate(self.places) if (at := place.reopened) is not None)
 
     def says(self, row: Row) -> bool | None:
         """The `row` is of this pull request; None where nobody knows it."""
@@ -592,6 +596,7 @@ class _Whose:
             return False
         if bisect_right(self.links, row.at) > bisect_right(self.links, self.seen):
             self.states = {state._replace(unlisted=False) for state in self.states}
+        self._reopen(row.at)
         self.seen = row.at
         may = self._may(row, near)
         owners = self._follow(row, near, may) if self.states else None
@@ -600,6 +605,16 @@ class _Whose:
         if self.mine not in owners or (row.head is not None and row.head not in self.own):
             return False
         return True if len(owners) == 1 else None
+
+    def _reopen(self, at: datetime) -> None:
+        """The close a row told of one that was reopened for the last time since the row before and before `at` may be
+        over: where a pass saw it open, its next close is told as well. No row says that one did, and with many tasks
+        the coordinator looks at each only now and then, so the told close stays possible beside it."""
+        start, stop = (bisect_left(self.again, (time, -1)) for time in (self.seen, at))
+        for _, index in self.again[start:stop]:
+            self.states = self.states | {state._replace(closed=state.closed - {index}) for state in self.states}
+            if len(self.states) > STATES:
+                self.states = set()
 
     def _near(self, at: datetime) -> list[int]:
         """Those a row of `at` can be of: it has the time its pass began, so also one that was linked while the pass
@@ -747,9 +762,9 @@ class _Whose:
     def _ended(self, row: Row, near: list[int]) -> Iterator[_Told]:
         """What the `row` of a close leaves of the states that names no number: the newest one was closed. That ends a
         hand-back as well, so it can be one of those handed back. It is one that was closed by then as far as the hub
-        keeps it, and none of whose close a row told before, unless it was reopened: then a second close may be told.
-        Where no state has such a one, what was told says nothing, and where none was closed by then, neither does
-        that."""
+        keeps it, and none of whose close a row told before, unless it was reopened after that: then a second close can
+        be told (`_reopen`), and while its last reopening is still to come there may have been one before it. Where no
+        state has such a one, what was told says nothing, and where none was closed by then, neither does that."""
         for new, shown in ((True, True), (False, True), (True, False), (False, False)):
             found = False
             for state in self.states:
@@ -757,7 +772,8 @@ class _Whose:
                     continue
                 free, held, _ = self._walk(row.at, near, state)
                 for index in (*free, *held):
-                    told = index in state.closed and self.places[index].reopened is None
+                    again = self.places[index].reopened
+                    told = index in state.closed and (again is None or again < row.at)
                     if not (new and told) and (not shown or self._closed(index, row.at)):
                         found = True
                         yield index, _of_it(state, index, row)

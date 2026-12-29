@@ -7,8 +7,8 @@ import '../../../core/i18n/lazy/identities';
 import { useCallback, useState } from 'react';
 import {
   type CompanyIdentity,
+  forgetIdentities,
   type ListedIdentity,
-  loadIdentities,
   readIdentityPage,
   removeIdentity,
   setEnablement,
@@ -230,8 +230,8 @@ export function useCompanyAccounts(org: string, limit: number): CompanyView {
       await action();
       setOpen(null);
       list.reload();
-      // the choices and the names of the tasks come from the whole list
-      loadIdentities(app.tasks).catch(() => undefined);
+      // the choices and the names of the tasks need every account: their own views load them
+      forgetIdentities(app.tasks);
     } catch (caught) {
       setFailed(caught);
     } finally {

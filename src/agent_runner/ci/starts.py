@@ -13,7 +13,10 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   controller does only for a new comment command (`Controller.comments_fresh`). The starts the hub ordered itself
   (ADR-3419) come in a list of their own (`automatic`) without check names: they order the light checks of the base's
   definition. The hub lists them among the others as well, by the same ID and with names, for a controller that does not
-  know the list `automatic`.
+  know the list `automatic`. A member's reruns (`reruns`, ADR-889, amendment of 2026-12-29) come in a third list, with
+  their workgroup: each runs its named checks again whatever their end was. Those a session asked for come in a fourth
+  one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
+  check for the first time does not read (`Controller._known_run`).
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -44,13 +47,14 @@ OUTCOMES = frozenset({"taken", "refused"})
 REASONS = frozenset({"unknown_check"})
 """The one reason the controller refuses a start with; the head and the open pull request the hub judges itself."""
 STARTS_MAX = 20
-"""The most starts one answer of `starts` relays in both lists (the hub's `agent_hub.cistart.store.DEVICE_SHOWN`). The
-answer is one
-line of the runner's socket, at most `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
+"""The most starts one answer of `starts` relays in its three lists (the hub's
+`agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
+`agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
-quotes and the comma) = 1110 bytes of values plus about 90 bytes of keys and punctuation, so 20 starts are at most
-24000 bytes and the envelope (`{"starts":[...],"id":...,"ok":true}`) adds less than 100 - well within the line. A
-start that does not fit these bounds is dropped (`_start`), and starts beyond `STARTS_MAX` wait for a later read."""
+quotes and the comma) = 1110 bytes of values, of a rerun 36 more for its workgroup, plus about 100 bytes of keys and
+punctuation, so 20 starts are at most 25000 bytes and the envelope (`{"starts":[...],"id":...,"ok":true}`) adds
+less than 100 - well within the line. A start that does not fit these bounds is dropped (`_start`), and starts
+beyond `STARTS_MAX` wait for a later read."""
 REPO_MAX = 140
 """`owner/name`: an owner of at most 39 and a name of at most 100 characters (the hub's `ci_start.repo` `CHECK`)."""
 NAMES_MAX = 20
@@ -94,6 +98,21 @@ def _start(item: object, *, automatic: bool = False) -> dict[str, Any] | None:
     return start if automatic else {**start, "checks": list(checks or [])}
 
 
+def _rerun(item: object) -> dict[str, Any] | None:
+    """One rerun of the hub's answer: a start that names its checks and its workgroup, None when it does not fit."""
+    start = _start(item)
+    wg = item.get("wg_id") if isinstance(item, Mapping) else None
+    if start is None or not start["checks"] or not isinstance(wg, str) or START_ID.fullmatch(wg) is None:
+        return None
+    return {**start, "wg_id": wg}
+
+
+def _reruns(found: object) -> list[dict[str, Any]]:
+    """The reruns of one list of the hub's answer that fit (`_rerun`); none for an answer without the list."""
+    items = found if isinstance(found, list) else []
+    return [start for start in (_rerun(item) for item in items) if start is not None]
+
+
 def _starts(found: object, *, automatic: bool = False) -> list[dict[str, Any]]:
     """The starts of one list of the hub's answer that fit (`_start`); none for an answer without the list."""
     items = found if isinstance(found, list) else []
@@ -114,13 +133,18 @@ class HubStarts:
     automatic: list[dict[str, Any]] | None = field(default_factory=list)
     """The hub's own open starts of the last `open` (module docstring), which the area relays as `automatic`; None from
     a hub from before that list, whose own starts stand among the members' (`Controller._intend`)."""
+    reruns: list[dict[str, Any]] = field(default_factory=list)
+    """The members' open reruns of the last `open` (module docstring), which the area relays as `reruns`."""
+    session_reruns: list[dict[str, Any]] = field(default_factory=list)
+    """The sessions' open reruns of the last `open` (module docstring), which the area relays as `session_reruns`."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
-        """The open starts, the members' and the hub's own, and in `automatic` the hub's own alone (module docstring);
+        """The open starts, the members' and the hub's own, in `automatic` the hub's own alone and in `reruns` the
+        members' reruns (module docstring);
         none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
         once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
         starts checks beside the action."""
-        self.automatic = []
+        self.automatic, self.reruns, self.session_reruns = [], [], []
         if not fresh and self.clock() < self.off_until:
             return []
         try:
@@ -140,6 +164,9 @@ class HubStarts:
         starts = _starts(answer.get("starts"))[:STARTS_MAX]
         own = answer.get("automatic")
         self.automatic = _starts(own, automatic=True)[: STARTS_MAX - len(starts)] if isinstance(own, list) else None
+        left = STARTS_MAX - len(starts) - len(self.automatic or [])
+        self.reruns = _reruns(answer.get("reruns"))[:left]
+        self.session_reruns = _reruns(answer.get("session_reruns"))[: left - len(self.reruns)]
         return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:

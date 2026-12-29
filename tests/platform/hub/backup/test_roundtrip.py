@@ -69,6 +69,9 @@ current address per subscription record and organization, kept from the restored
 (migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds
 the source's rows."""
+COMPUTED_EXCLUDED = "task_figure"
+"""The table no export carries whose row the trigger of `hub.task` gives every restored task, still without a figure:
+the job `consumption.task_figures` computes them (migration `20261229023000_task_figures`)."""
 BUILDING_EXCLUDED = "cost_day_org"
 """The table no export carries that a restore marks: every organization with a restored hour row stands as
 `building`, so the job `costs.days` sums its rows (migration `20261226115850_cost_day`); until then the sums themselves
@@ -148,6 +151,11 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
         assert open_numbers(target) == expected, table
     elif table in REFILLED_EXCLUDED:
         assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table == COMPUTED_EXCLUDED:
+        with target.admin() as connection:
+            tasks = connection.execute("SELECT id, wg_id FROM hub.task ORDER BY 1").fetchall()
+            kept = connection.execute("SELECT task_id, wg_id FROM hub.task_figure ORDER BY 1").fetchall()
+        assert kept == tasks != [], table
     elif table == BUILDING_EXCLUDED:
         with target.admin() as connection:
             marked = connection.execute("SELECT org_id, state, cursor_day FROM hub.cost_day_org ORDER BY 1").fetchall()

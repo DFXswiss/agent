@@ -98,10 +98,15 @@ function hubRuns(t: TaskWorld, target: string) {
   };
 }
 
-function show(t: TaskWorld, search = '?tab=ci', runs: () => unknown = () => null) {
+function show(
+  t: TaskWorld,
+  search = '?tab=ci',
+  runs: () => unknown = () => null,
+  events: () => unknown = () => ({ events: [], next_before: null, head: 0 }),
+) {
   putTasks(t.store, [taskRow(t)]);
   t.client.on(RUNS, (_body, target) => runs() ?? hubRuns(t, target));
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, events);
   return mount(t, PATHS, `/o/${t.org}/t/${TASK}${search}`);
 }
 
@@ -189,7 +194,7 @@ describe('task tab CI', () => {
     await waitFor(() => expect(router.state.location.search).toBe(`?tab=ci&run=${RUN}`));
     expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([RUN]);
     expect(screen.queryByTestId('ci.run.open')).toBeNull();
-    expect(screen.getByTestId('ci.run.state')).toHaveTextContent('All checks passed');
+    await waitFor(() => expect(screen.getByTestId('ci.run.state')).toHaveTextContent('All checks passed'));
     const pulls = t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => call.target);
     expect(pulls.some((target) => target.includes(`ref=${RUN}`) && target.includes('kinds=ci.check'))).toBe(true);
     fireEvent.click(screen.getByTestId('ci.all'));
@@ -301,6 +306,97 @@ describe('task tab CI', () => {
     ]);
     expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([RUN]);
     expect(screen.getByTestId('ci.run.replaced')).toBeInTheDocument();
+  });
+
+  it('never shows a run as passed before every event of it was read: a failed check may be missing here', async () => {
+    const { t } = await logWorld();
+    putEvents(t.store, t.wg, [entry(t, body({ state: 'passed' }))]);
+    const failed = entry(t, body({ check: 'lint', state: 'failed', exit_code: 1 }));
+    t.context.ingest.mockImplementation(async (_org, _scope, _items, each) => each?.(failed));
+    let answer!: (value: unknown) => void;
+    let refuse!: (error: unknown) => void;
+    const events = () =>
+      new Promise((resolve, reject) => {
+        answer = resolve;
+        refuse = reject;
+      });
+    show(t, `?tab=ci&run=${RUN}`, undefined, events);
+    const state = () => [
+      screen.getByTestId('ci.run').dataset.state,
+      screen.getByTestId('ci.run.state').textContent!.trim(),
+    ];
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(state()).toEqual(['reading', 'Being read…']);
+    // the read fails: still no state, and it can be tried again
+    await act(async () => refuse(new HubError('unavailable', 503)));
+    await waitFor(() => expect(state()).toEqual(['unread', 'Could not be read in full']));
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    await waitFor(() => expect(state()[0]).toBe('reading'));
+    // the failed check comes with the whole read, though the store never kept it
+    const item = { scope_seq: failed.scopeSeq, received_at: null, event: failed.event };
+    await act(async () => answer({ events: [item], next_before: null, head: 9 }));
+    await waitFor(() => expect(state()).toEqual(['failed', 'Not passed']));
+    expect(rows().map(([check]) => check)).toEqual(['unit', 'lint']);
+  });
+
+  it('names no state of a run with an event it cannot verify, in the list, alone and on the page of its checks', async () => {
+    const { t } = await logWorld();
+    const { router } = show(t);
+    const unverified = { ...entry(t, body({ check: 'lint', state: 'failed' })), status: 'unverifiable', body: null };
+    await arrive(t, [entry(t, body({ state: 'passed' })), unverified as EventEntry]);
+    const state = () => screen.getByTestId('ci.run').dataset.state;
+    expect(state()).toBe('unread');
+    // one that just came in and is still being checked says so, and the state stands once it is read
+    const later = entry(t, body({ check: 'types', state: 'passed' }), NEXT);
+    act(() => putEvents(t.store, t.wg, [entry(t, body({ state: 'passed' }), NEXT)]));
+    const next = () => screen.getAllByTestId('ci.run').find((run) => run.dataset.run === NEXT)?.dataset.state;
+    await waitFor(() => expect(next()).toBe('passed'));
+    act(() => putEvents(t.store, t.wg, [{ ...later, status: 'pending', header: null, body: null } as EventEntry]));
+    expect(next()).toBe('reading');
+    act(() => putEvents(t.store, t.wg, [later]));
+    expect(next()).toBe('passed');
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`));
+    await waitFor(() => expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'ready'));
+    expect(state()).toBe('unread');
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}/ci/checks?run=${RUN}`));
+    await waitFor(() => expect(screen.getByTestId('ci.checks.reading')).toHaveAttribute('data-state', 'unread'));
+    expect(screen.getByTestId('ci.checks.reading')).toHaveTextContent('Could not be read in full');
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+  });
+
+  it('says on the page of the checks that their read failed, beside those it has', async () => {
+    const { t } = await logWorld();
+    putEvents(t.store, t.wg, [entry(t, body({ state: 'passed' }))]);
+    show(t, `/ci/checks?run=${RUN}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await screen.findByTestId('ci.failed')).toBeInTheDocument();
+    expect(screen.getByTestId('ci.checks.reading')).toHaveAttribute('data-state', 'unread');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('keeps the counted link to every run when none of the newest can be opened here', async () => {
+    const { t } = await logWorld();
+    const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    show(t, '?tab=ci', () => ({
+      runs: Array.from({ length: 10 }, (_, n) => ({
+        run: run(11 - n),
+        device_id: t.devices[0]!.id,
+        first_at: '2026-12-06T12:00:00.000Z',
+        last_at: '2026-12-06T12:00:00.000Z',
+        events: [],
+        events_total: 1,
+        events_next_before: null,
+      })),
+      next_before: run(2),
+      total: 12,
+    }));
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('These runs of the CI checks cannot be opened here'),
+    );
+    const all = screen.getByTestId('ci.runs.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/ci`);
   });
 
   it('names a run it does not know and loads nothing else', async () => {

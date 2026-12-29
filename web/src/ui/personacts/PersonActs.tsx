@@ -4,8 +4,9 @@
 // - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; for one
 //   that does not keep the repository the page names the pull request (`askPull`), the hub reads it in the background
 //   and the page reads the stored state (`outside`): quiet words while it waits, when GitHub did not answer, and when
-//   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible. The runs of the branch
-//   are there for a kept repository only.
+//   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible, and at once after GitHub
+//   confirmed the account. The runs of the branch and the start of a workflow are there for a kept repository only; for
+//   any other one the person names the run to run again (`OutsideRun`), and GitHub judges it.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
 //   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
 //   person connected since takes the place of the old one, whose right is then offered no more. For a pull request
@@ -17,16 +18,19 @@
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
 // - The newest acts with their state, read again every `EVERY_MS` while the page is visible, faster while one is being
-//   written. What GitHub made of an act shows the page of the pull request itself.
+//   written. What GitHub made of an act shows the page of the pull request itself. Of what an act passed over a row
+//   shows the first ten, with the link to all of them (`PassedAll.tsx`).
 // - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
 //   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
+import { ACT_KEY, deepLinkPath, LIST_KEY, PASSED_LIST } from '../../core/pulls/deeplink';
 import {
   askPull,
   type Facts,
+  loadAct,
   loadActs,
   loadRuns,
   nameAccountId,
@@ -35,6 +39,7 @@ import {
   type PersonAct,
   type PersonActs as Answer,
   type Run,
+  RUN_UNREAD,
   WORKFLOW,
 } from '../../core/personacts/acts';
 import { CARD_SECTION, CARD_TITLE, FORM_LABEL } from '../calm/Card';
@@ -53,10 +58,9 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
-import { usePlacePages } from '../lists/PlacePages';
 import { useOwnAccount } from './useOwnAccount';
 import { useProof } from './useProof';
-import { Conditions, reasonText, refusalText } from './words';
+import { FirstConditions, reasonText, refusalText } from './words';
 import '../../core/i18n/lazy/acts';
 
 /** How often the page reads again while it is visible, and while an act is being written. */
@@ -149,9 +153,14 @@ function useActs(org: string, pull: PullRef) {
   const other = id !== null && !own;
   const connected = account?.connected ?? null;
   // GitHub is asked whose the account is once the hub knows the person's own one
-  const place = useMemo(() => ({ org }), [org]);
   const asks = connected === true && !other && answer?.right.reason === 'account_unconfirmed';
-  const unproven = useProof(asks, place, reload);
+  // nothing was read for the account before: the page names the pull request again at once
+  const onProven = useCallback(() => {
+    asked.current = null;
+    reload();
+  }, [reload]);
+  // by any executor of the person: one organization's own may be offline while another's is there
+  const unproven = useProof(asks, null, onProven);
   return { read, reload, connected, own, other, unproven };
 }
 
@@ -230,12 +239,11 @@ function Held({ offer }: { readonly offer: Offer }) {
 
 const RING = { waiting: 'work', done: 'ok', failed: 'bad' } as const;
 
-type ActItem = PersonAct & { readonly org: string };
+type ActItem = PersonAct & { readonly org: string; readonly pull: PullRef };
 const actKey = (item: ActItem): string => item.id;
 
 function ActRow({ item }: RowProps<ActItem>) {
   const { t } = useI18n();
-  const shown = usePlacePages(item.passed_over);
   const unclear = item.outcome === 'act_unclear' || item.outcome === 'act_unanswered';
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.row" data-act={item.act}>
@@ -256,7 +264,12 @@ function ActRow({ item }: RowProps<ActItem>) {
       )}
       {item.passed_over.length > 0 && (
         <Disclosure summary={t('acts.passed', { count: String(item.passed_over.length) })} testId="acts.row.passed">
-          <Conditions shown={shown} testId="acts.row.conditions" />
+          <FirstConditions
+            codes={item.passed_over}
+            allTo={`${deepLinkPath(item.pull)}/all`}
+            filters={{ [LIST_KEY]: PASSED_LIST, org: item.org, [ACT_KEY]: item.id }}
+            testId="acts.row.conditions"
+          />
         </Disclosure>
       )}
     </div>
@@ -410,6 +423,101 @@ function Runs({
   );
 }
 
+const RUN_ID = /^[1-9][0-9]{0,15}$/;
+
+/** A re-run where the hub keeps no run: the person names it by its ID, for all jobs or the failed ones, and GitHub judges
+ *  run and right. No page lists such an act, so what came of the last one (`made`) is read here. */
+function OutsideRun({
+  org,
+  repo,
+  made,
+  onAsk,
+}: {
+  readonly org: string;
+  readonly repo: string;
+  readonly made: PersonAct | null;
+  readonly onAsk: (order: Order, target: string) => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [typed, setTyped] = useState('');
+  const [read, setRead] = useState<PersonAct | null>(null);
+  const shown = read !== null && read.id === made?.id ? read : made;
+  const waiting = shown?.state === 'waiting' ? shown.id : null;
+  useEffect(() => {
+    if (waiting === null) return undefined;
+    let live = true;
+    const timer = setInterval(() => {
+      loadAct(app.tasks, org, waiting).then(
+        (act) => live && setRead(act),
+        () => undefined,
+      );
+    }, WAITING_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [app, org, waiting]);
+  const named = typed.trim();
+  const run = Number(named);
+  const wrong = !RUN_ID.test(named) || !Number.isSafeInteger(run);
+  const ask = (failedOnly: boolean) =>
+    onAsk({ act: 'rerun', repo, run_id: run, ...(failedOnly && { failed_only: true as const }) }, `#${run}`);
+  return (
+    <form
+      className="flex min-w-0 flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        ask(false);
+      }}
+      data-testid="acts.outside.run"
+    >
+      <InfoField
+        info={
+          <Info topic={t('acts.run_id')} testId="acts.run_id.info">
+            {t('acts.run_id.explain')}
+          </Info>
+        }
+      >
+        <label className={FORM_LABEL}>
+          {t('acts.run_id')}
+          <input
+            className={FIELD}
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            inputMode="numeric"
+            autoComplete="off"
+            data-testid="acts.run_id"
+          />
+        </label>
+      </InfoField>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <button type="submit" className={BUTTON} disabled={wrong} data-testid="acts.outside.again">
+          {t('acts.do.rerun')}
+        </button>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={wrong}
+          onClick={() => ask(true)}
+          data-testid="acts.outside.failed"
+        >
+          {t('acts.do.rerun_failed')}
+        </button>
+      </div>
+      {shown !== null && (
+        <OverviewList
+          items={[{ ...shown, org }]}
+          getKey={actKey}
+          Row={ActRow}
+          label={t('acts.do.rerun')}
+          testId="acts.outside.made"
+        />
+      )}
+    </form>
+  );
+}
+
 /** The acts of one organization that keeps the pull request, or whose GitHub connection reaches it. */
 function OrgActs({
   org,
@@ -428,6 +536,7 @@ function OrgActs({
   const directory = useDirectory(org, true);
   const { read, reload, connected, own, other, unproven } = useActs(org, pull);
   const [asked, setAsked] = useState<Asked | null>(null);
+  const [rerun, setRerun] = useState<PersonAct | null>(null);
   const answer = read.kind === 'ready' ? read.answer : null;
   const place = answer === null ? undefined : answer.release_wg;
   useEffect(() => {
@@ -458,7 +567,7 @@ function OrgActs({
       </section>
     );
   const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
-  const { methods, method } = answer.outside ?? { methods: null, method: null };
+  const { methods, method, ruled } = answer.outside ?? { methods: null, method: null, ruled: [] };
   const writes = answer.right.account_id;
   // an act is written with the person's own account alone
   const acts = connected === true && !other ? answer.acts : [];
@@ -490,7 +599,7 @@ function OrgActs({
               aria-haspopup="dialog"
               onClick={() => {
                 const order = { act, repo, number, base, head_sha: head };
-                setAsked({ order, conditions, target, node, account: writes, methods, method });
+                setAsked({ order, conditions, target, node, account: writes, methods, method, ruled });
               }}
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
@@ -507,7 +616,7 @@ function OrgActs({
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-xs font-medium text-gray-600">{t('acts.newest')}</span>
           <OverviewList
-            items={newest.map((item): ActItem => ({ ...item, org }))}
+            items={newest.map((item): ActItem => ({ ...item, org, pull }))}
             getKey={actKey}
             Row={ActRow}
             label={t('acts.newest')}
@@ -525,11 +634,24 @@ function OrgActs({
           />
         </Disclosure>
       )}
+      {answer.outside !== null && connected === true && !other && (
+        <Disclosure summary={t('acts.runs.outside')} testId="acts.outside.runs">
+          <OutsideRun
+            org={org}
+            repo={repo}
+            made={rerun}
+            onAsk={(order, about) =>
+              setAsked({ order, conditions: [RUN_UNREAD], target: `${repo}: ${about}`, account: writes })
+            }
+          />
+        </Disclosure>
+      )}
       {asked !== null && (
         <ActDialog
           org={org}
           asked={asked}
-          onDone={() => {
+          onDone={(made) => {
+            if (made.act === 'rerun') setRerun(made);
             setAsked(null);
             reload();
           }}

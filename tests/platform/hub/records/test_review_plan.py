@@ -273,9 +273,8 @@ def decide(
 
 
 def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it() -> None:
-    connection = Connection(
-        {review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, RESPONSIBLE)}
-    )
+    row = (HEAD, True, RESPONSIBLE, False)
+    connection = Connection({review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_RESPONSIBLE_HELD: row})
     decided = decide(connection, facts(REOPEN, TODO, BLOCKER), todos=True)
     assert decided.reason is None
     assert decided.todo_task == RESPONSIBLE
@@ -292,12 +291,12 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
 @pytest.mark.parametrize(
     ("answers", "held", "reason"),
     [
-        ({review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, None)}, None, "finding"),  # no responsible task
+        ({review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, None, False)}, None, "finding"),  # no responsible task
         (
             {
                 review.OPEN_TODOS: (0,),
                 review.DONE: (0,),
-                review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, RESPONSIBLE),
+                review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, RESPONSIBLE, False),
             },
             RESPONSIBLE,
             "finding",
@@ -306,7 +305,7 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
             {
                 review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,),
                 review.DONE: (1,),
-                review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, RESPONSIBLE),
+                review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, RESPONSIBLE, False),
             },
             RESPONSIBLE,
             "open_todos_limit",
@@ -317,10 +316,19 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
             {
                 review.OPEN_TODOS: (0,),
                 review.DONE: (0,),
-                review_records.PULL_RESPONSIBLE_HELD: ("b" * 40, True, RESPONSIBLE),
+                review_records.PULL_RESPONSIBLE_HELD: ("b" * 40, True, RESPONSIBLE, False),
             },
             RESPONSIBLE,
             "stale_head",
+        ),
+        (
+            {
+                review.OPEN_TODOS: (0,),
+                review.DONE: (1,),
+                review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, RESPONSIBLE, True),
+            },
+            RESPONSIBLE,
+            "no_change_yet",
         ),
     ],
 )
@@ -335,7 +343,8 @@ def test_the_decision_refuses_what_the_storage_would_refuse(
 def test_a_responsible_task_that_moved_after_it_was_read_writes_nothing_and_is_sent_again(named: UUID | None) -> None:
     """The held row of the pull request names another responsible task than the one read and held (a link that
     changed in between): `503 unavailable` with `Retry-After` (`errors.busy`), before any reason or write."""
-    answers = {review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, named)}
+    row = (HEAD, True, named, False)
+    answers = {review.OPEN_TODOS: (0,), review.DONE: (1,), review_records.PULL_RESPONSIBLE_HELD: row}
     connection = Connection(answers)
     with pytest.raises(HubError) as raised:
         decide(connection, facts(REOPEN, TODO), todos=True)
@@ -344,7 +353,7 @@ def test_a_responsible_task_that_moved_after_it_was_read_writes_nothing_and_is_s
 
 
 def test_a_record_whose_findings_open_no_todo_holds_the_row_as_every_other_path() -> None:
-    connection = Connection({review_records.PULL_HELD: (HEAD, True)})
+    connection = Connection({review_records.PULL_HELD: (HEAD, True, False)})
     decided = decide(connection, facts(HINT), todos=True)
     assert decided.reason is None
     assert decided.todo_task is None
@@ -353,7 +362,7 @@ def test_a_record_whose_findings_open_no_todo_holds_the_row_as_every_other_path(
 
 
 def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
-    connection = Connection({review_records.PULL_HELD: (HEAD, True)})
+    connection = Connection({review_records.PULL_HELD: (HEAD, True, False)})
     decided = decide(connection, facts(REOPEN, TODO), todos=False)
     assert decided.reason is None
     assert decided.todo_task is None
@@ -363,9 +372,8 @@ def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
 
 
 def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> None:
-    decided = decide(
-        Connection({review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, None)}), facts(TODO, HINT), todos=True, held=None
-    )
+    connection = Connection({review_records.PULL_RESPONSIBLE_HELD: (HEAD, True, None, False)})
+    decided = decide(connection, facts(TODO, HINT), todos=True, held=None)
     assert (decided.reason, decided.todo_task) == (None, None)
     assert decided.record is not None
     assert decided.record.findings == (Finding("task_todo"), Finding("hint"))
@@ -384,7 +392,7 @@ def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_fin
     todos: bool, reason: str | None
 ) -> None:
     """The row's task holds no done to-do the finding names (its count of open to-dos is read, `DONE` finds none)."""
-    connection = Connection({outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
+    connection = Connection({outside.HELD: (OUTSIDE_PULL, HEAD, TASK, False)})
     decided = decide_outside(connection, facts(REOPEN), todos=todos)
     assert decided.reason == reason
     assert (decided.record is None) is todos
@@ -395,7 +403,8 @@ def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_fin
 def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() -> None:
     """#2434, D5: the path of a core repository - the row's task held (`held`), its facts read before the row, the row
     held after them - and the record names it as the task of its to-dos."""
-    connection = Connection({review.OPEN_TODOS: (0,), review.DONE: (1,), outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
+    row = (OUTSIDE_PULL, HEAD, TASK, False)
+    connection = Connection({review.OPEN_TODOS: (0,), review.DONE: (1,), outside.HELD: row})
     decided = decide_outside(connection, facts(REOPEN, TODO, BLOCKER), todos=True)
     assert (decided.reason, decided.todo_task) == (None, TASK)
     assert decided.record is not None
@@ -405,7 +414,8 @@ def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() ->
 
 
 def test_outside_the_core_repositories_the_full_list_of_the_row_s_task_refuses_the_record() -> None:
-    connection = Connection({review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,), outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
+    row = (OUTSIDE_PULL, HEAD, TASK, False)
+    connection = Connection({review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,), outside.HELD: row})
     decided = decide_outside(connection, facts(TODO), todos=True)
     assert (decided.reason, decided.record) == ("open_todos_limit", None)
 
@@ -414,7 +424,7 @@ def test_outside_the_core_repositories_the_full_list_of_the_row_s_task_refuses_t
 def test_outside_a_row_whose_task_moved_after_it_was_read_writes_nothing_and_is_sent_again(named: UUID | None) -> None:
     """The held row names another task than the one read and held (a push of another task in between, or no row any
     more): `errors.busy`, before any reason or write, as on a core repository."""
-    answers = {review.OPEN_TODOS: (0,), outside.HELD: None if named is None else (OUTSIDE_PULL, HEAD, named)}
+    answers = {review.OPEN_TODOS: (0,), outside.HELD: None if named is None else (OUTSIDE_PULL, HEAD, named, False)}
     connection = Connection(answers)
     with pytest.raises(HubError) as raised:
         decide_outside(connection, facts(TODO), todos=True)
@@ -426,13 +436,16 @@ def test_outside_a_row_whose_task_moved_after_it_was_read_writes_nothing_and_is_
     ("row", "reason"),
     [
         (None, "not_core"),  # D1: no row of the pull request
-        ((OUTSIDE_PULL, HEAD, RESPONSIBLE), "not_core"),  # D2: a session of another task than the row's
-        ((OUTSIDE_PULL, "b" * 40, TASK), "stale_head"),  # D3: another head than the row's
+        ((OUTSIDE_PULL, HEAD, RESPONSIBLE, False), "not_core"),  # D2: a session of another task than the row's
+        ((OUTSIDE_PULL, "b" * 40, TASK, False), "stale_head"),  # D3: another head than the row's
+        ((OUTSIDE_PULL, "b" * 40, TASK, True), "stale_head"),
+        ((OUTSIDE_PULL, HEAD, TASK, True), "no_change_yet"),  # the head changes no file: nothing to review
     ],
 )
 def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
     """#2434: without a row and for a session of another task the verdict is accepted without a record (`not_core`,
-    `ACCEPTING`), another head stays refused (`stale_head`); none of them probes a review record."""
+    `ACCEPTING`), another head stays refused (`stale_head`), as does a head without a change
+    (`no_change_yet`); none of them probes a review record."""
     connection = Connection({outside.HELD: row})
     decided = decide_outside(connection, facts(HINT), todos=True, held=None)
     assert (decided.reason, decided.record) == (reason, None)
@@ -490,8 +503,9 @@ SWAPPED = {OF: review.RESPONSIBLE_LISTED, CORE: review_records.REPO_LISTED}
 @pytest.mark.parametrize(
     ("coordinated", "pull", "given", "develop"),
     [
-        (True, (HEAD, True, None), TODO, [OF, CORE, TODOS_HELD, RECORDED]),  # a core pull request, no responsible task
-        (True, (HEAD, True, None), HINT, [CORE, HELD, RECORDED]),
+        # a core pull request, no responsible task
+        (True, (HEAD, True, None, False), TODO, [OF, CORE, TODOS_HELD, RECORDED]),
+        (True, (HEAD, True, None, False), HINT, [CORE, HELD, RECORDED]),
         (True, None, TODO, [OF, CORE, TODOS_HELD]),  # a core pull request without a row of `hub.core_pull`
         (True, None, HINT, [CORE, HELD]),
         (False, None, TODO, [OF, CORE]),  # a repository listed only for the overview, not coordinated

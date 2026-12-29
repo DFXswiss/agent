@@ -822,6 +822,31 @@
           ],
           "additionalProperties": false
         },
+        "ci_rerun": {
+          "type": "object",
+          "description": "for ci.rerun (ADR-889, addendum of 2026-12-29), exactly then: the pull request, its head and the names of the ended checks that run again, from which the hub stores the start; the start's ID is the operation's ID",
+          "properties": {
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            },
+            "checks": {
+              "$ref": "../ops/objects.json#/$defs/ci_rerun_checks"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "checks"
+          ],
+          "additionalProperties": false
+        },
         "mirror_target": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",

@@ -185,6 +185,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
+  // ADR-3800 (amendment of 2026-12-29): the release branches of the organization, on the landing page of that page only
+  ReleaseBranchesCard: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -671,6 +673,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/notifications/useOpen.ts',
     // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
     'src/ui/shell/AccountMenu.tsx',
+    // a task that asks for a subscription of the organization (`accessPage`), on the start page and in its chat
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/task-tabs/chat/ModelAccessCard.tsx',
   ],
   // the one list of the single subscriptions (ADR-796 section 13). The links of the overview and of a notification
   // with a subscription build their query inside the address, which this check does not read
@@ -735,6 +740,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
     // the way back of the list of the GitHub accounts
     'src/ui/settings/sections/github/AccountsScreen.tsx',
+    // the way back of the list of the workgroups whose release did not follow the primary mark
+    'src/ui/settings/sections/github/NotMovedAll.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
@@ -1010,6 +1017,8 @@ const SUB_PAGES: Readonly<
   '/settings/connections/github': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/github/AccountsScreen.tsx',
+    // with `?list=release-again` the workgroups whose release did not follow the primary mark
+    view: 'src/ui/settings/sections/github/NotMovedAll.tsx',
   },
   '/settings/connections/mailboxes': {
     landing: '/settings/connections',
@@ -1447,11 +1456,17 @@ const SUB_PAGES: Readonly<
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
   // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module,
   // with `?list=reviews` every organization that keeps the release, each with its reviews, and of one organization every
-  // record of its earlier heads, every finding of one review and every task that worked on it
+  // record of its earlier heads, every finding of one review, every blocker of its stored decision, every task that
+  // worked on it and everything one act of a person passed over
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
-    view: ['src/ui/release/ReleaseReviewsAll.tsx', 'src/ui/records/RecordLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
+    view: [
+      'src/ui/release/ReleaseReviewsAll.tsx',
+      'src/ui/records/RecordLists.tsx',
+      'src/ui/pulls/InvolvedAll.tsx',
+      'src/ui/personacts/PassedAll.tsx',
+    ],
   },
   // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md, "The comments
   // end"): its section "Heavy checks" on the overview shows the newest five
@@ -1575,6 +1590,7 @@ const code = (text: string): string =>
 /** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names, and
  *  to every path of a helper its body calls in turn. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
+  accessPage: 'src/core/tasks/combination.ts',
   loginPath: 'src/core/subscriptions/subscriptions.ts',
   startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
@@ -1587,9 +1603,12 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
  *  5): they name every place, so the link check skips them. */
 const NAVIGATION = /(\/screens\/[^/]+\/routes\.tsx|\/nav\.ts|\/settings\/pages\.ts)$/;
 
-/** The body of the exported function `name` in the module at `path` (to the first line that closes it). */
+/** The body of the exported function `name` in the module at `path` (to the first line that closes it, of an arrow
+ *  function to the end of its statement). */
 const helperBody = (name: string, path: string): string =>
-  new RegExp(`export function ${name}\\([\\s\\S]*?\\n\\}`).exec(code(readFileSync(join(WEB_DIR, path), 'utf8')))![0];
+  new RegExp(`export (?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;\\n)`).exec(
+    code(readFileSync(join(WEB_DIR, path), 'utf8')),
+  )![0];
 
 /** The settings page a `pagePath(<page>, …)` call names: a page literal (`'connections'`), or the `page` of the section
  *  module imported under that name (`import { section as telegram } from '../telegram'`, `telegram.page`). A call the

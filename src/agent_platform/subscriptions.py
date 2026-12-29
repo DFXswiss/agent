@@ -1693,10 +1693,11 @@ def _released(
 
 
 def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> dict[str, Any]:
-    """`address` and `addresses` of a write that changes the login of the user's own primary record of the second
+    """`address` and `addresses` of a write that names the account of a user's own record: one that gives an address to
+    a record that named none (`change`), and one that changes the login of the user's own primary record of the second
     provider - a logout: the hub takes it for a new login (`sublist.store`), which it stores only with its account's
-    address (ADR-1892 section 6e). `email` is the one the record named before the change, else the stored one is read; a
-    record whose account nobody names is refused (`address_unknown`)."""
+    address (ADR-1892 section 6e). `email` is the one the record named before the change or names since, else the stored
+    one is read; a record whose account nobody names is refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
@@ -1728,7 +1729,8 @@ def change(
     primary one of either provider is written by its ID with that use, and the hub ends its mark. Every write names the
     signature of the record it opened, so one deleted and created again meanwhile is `version_conflict` like a newer
     version. `only`: the change is made to the record in this state alone, in every attempt; `compared`: and only while
-    that other record is in its state (`sublist.Compared`)."""
+    that other record is in its state (`sublist.Compared`). An edit that gives an address to a record of the user that
+    named none brings it sealed in the same write (`_new_login`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1754,8 +1756,9 @@ def change(
         version = int(str(header["version"]))
         try:
             named = _released(account, header, body, before, org)
-            if primary and org is None and not same:
-                named = _new_login(account, header, email, keys)
+            given = subaddresses.body_address(kind, body) if email is None else None
+            if org is None and (given is not None or (primary and not same)):
+                named = _new_login(account, header, email or given, keys)
             named = {**named, "expected_sig": answer["record"]["sig"]}
             if compared is not None:
                 named["compared"] = {"id": compared[0], "version": compared[1][0], "sig": compared[1][1]}

@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 93 | 24 | 93 | 210 |
 | total | 425 | 69 | 111 | 605 |
 
-605 items in 1062 modules; 543 modules decide nothing (their line in the module table names why).
+605 items in 1063 modules; 544 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -116,6 +116,7 @@ On 2026-12-27 #3327 counted the module table again and added no item: the device
 On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act.py`, which names no item, and counted the module table again, with module lines no count above included: 603 items, 1059 module lines, of which 545 name no item.
 On 2026-12-28 the item CR-60 (the account check of an automatic login, which #3379, 32aeedb0e, added and the inventory had missed) was added with the verdict "moves" to WP-25, and the module lines of `program_records.py` and `program_account.py` name it now.
 The figures were counted again with it, MQ-56 of #3714 and the module lines no count above included: 605 items, 1062 module lines, of which 543 name no item.
+On 2026-12-29 the module line of `src/agent_runner/operations/ci_rerun.py`, which names no item, was added (ADR-889): 605 items, 1063 module lines, of which 544 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3757,7 +3758,7 @@ covers that.
   - Verdict: stays
   - Kind: measure-decide
   - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve`; `central/archive.py`, `central/external.py`, `central/credsocket.py`
-  - Decides: the image builds' steps run only in a central executor whose archive channel is set up, and only while the hub orders them (its feature switch `central_builds`, ADR-538 section 4c points 9 and 12); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
+  - Decides: the image builds' steps run only in a central executor whose archive channel is set up, and only while the hub orders them (its feature switch `central_builds`, ADR-538 section 4c points 9 and 12); it carries out each step the hub orders once per state, placement and attempt and reports it - what, when and which head come from the hub.
     The archive channel of the builds (`src/agent_runner/central/archive.py`, `TIMEOUT_S`, settings `ARCHIVE_LISTEN`, `ARCHIVE_TLS`) serves only the placements of the executor's own orders, and the checks of an external rule (`src/agent_runner/central/external.py`, `GIT_TIMEOUT_S`) are fixed format checks of the signed rule.
     An external rule's credentials come only from the secrets socket of the executor's own device (`src/agent_runner/central/credsocket.py`, `TIMEOUT_S`, setting `BUILD_CREDENTIALS_SOCKET`); a socket that is unset or fails refuses the step, nothing is chosen.
     The time limits bound one request or one git call, never a choice of the device.
@@ -6201,6 +6202,8 @@ covers that.
   - Items: none - format: the form of a session's `notice` and the clear facts of its notice record for the hub (check H3h); the hub checks and stores it
 - Module: `src/agent_runner/operations/pipeline.py`
   - Items: EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51
+- Module: `src/agent_runner/operations/ci_rerun.py`
+  - Items: none - format: the clear facts of a rerun of ended CI checks for the registration and the sentences of the hub's refusals; the hub decides (ADR-889)
 - Module: `src/agent_runner/operations/pull_note.py`
   - Items: none - format: the clear facts of a note about a pull request and of a plain comment on one, for the registration; the hub decides whether it keeps the note or refuses the comment (ADR-2925)
 - Module: `src/agent_runner/operations/record_fields.py`
