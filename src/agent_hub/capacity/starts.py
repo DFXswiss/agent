@@ -2138,17 +2138,22 @@ def source_capacity(db: room.Connection, device: UUID) -> Capacity:
     return Capacity.of(None if row is None else row[0])
 
 
+def _gib(mib: int) -> str:
+    """A disk figure for a refusal: exact in GiB, else in MiB, so a figure is never named smaller than it is."""
+    return f"{mib} MiB" if mib % 1024 else f"{mib // 1024} GiB"
+
+
 def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
     """The answer `impossible` with the reason `disk` (module docstring): the disk the size needs and the most the
     session's device gives one VM, and a message that says what the requester can do; it says VM, since the start may be
     that of a work VM or of a test VM."""
-    most = "" if max_mib is None else f"; its device gives one VM at most {max_mib // 1024} GiB"
+    most = "" if max_mib is None else f"; its device gives one VM at most {_gib(max_mib)}"
     return {
         "state": IMPOSSIBLE,
         "reason": DISK,
         "need_mib": need,
         "max_mib": max_mib,
-        "message": f"A VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
+        "message": f"A VM of {cpus} cores needs {_gib(need)} of disk, which no device this session may use"
         f" can ever hold{most}. Ask for fewer cores.",
     }
 
@@ -2186,13 +2191,13 @@ def waited(
         if reason == MOVING
         else "a device that may take a placed test run (an updated platform device or own device of the organization)"
         if reason == INELIGIBLE
-        else f"{weighed // 1024} GiB of disk"
+        else f"{_gib(weighed)} of disk"
     )
     outcome = " and no device this session may use came free."
     if bound is not None and reason == DISK:
         why = "had no room for it"
         if source is not None and disk.never(source, need):
-            why = f"gives one VM at most {source.optional[disk.MAX] // 1024} GiB"
+            why = f"gives one VM at most {_gib(source.optional[disk.MAX])}"
         outcome = f" on {bound}, the only device it may start on, and that device {why}."
         if elsewhere:
             outcome += ELSEWHERE

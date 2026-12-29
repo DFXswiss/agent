@@ -357,7 +357,7 @@ WAITING_TEXTS = {
 """The platform's sentence of `waiting.message` in a `pending` answer (HOT-52); `{time}` is `HH:MM:SS`."""
 VM_ROOM_TEXT = (
     "{said} The platform asks again by itself and ends the wait at {time} UTC at the latest when no room came free;"
-    " only an update of the platform meanwhile moves that time. Do not request the operation again; read its"
+    " an update of the platform meanwhile moves that time. Do not request the operation again; read its"
     " result with get_operation or wait for the notice that it finished."
 )
 """`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures,
