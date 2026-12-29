@@ -80,9 +80,10 @@ describe('the page of the whiteboard of a task', () => {
     putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
     meta(t, 10, TASK, { title: 'Own task' });
     const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK, ref: 'ref-0', author: t.ada.id };
+    const id = '0190f000-0000-7000-8000-0000000000b0';
     putEvents(t.store, t.wg, [
-      entry(t, t.wg, 20, { ...at, kind: 'whiteboard.entry' }, { level: 'task', text: 'Alpha plan' }),
-      entry(t, t.wg, 21, { ...at, kind: 'whiteboard.edit' }, { text: 'Beta plan', base_event_id: `${t.wg}-20` }),
+      entry(t, t.wg, 20, { ...at, id, kind: 'whiteboard.entry' }, { level: 'task', text: 'Alpha plan' }),
+      entry(t, t.wg, 21, { ...at, kind: 'whiteboard.edit' }, { text: 'Beta plan', base_event_id: id }),
       entry(t, t.wg, 22, { ...at, kind: 'whiteboard.entry', ref: 'ref-1' }, { level: 'task', text: 'Other' }),
     ]);
     const history = 'GET /v1/whiteboards/ref-0/history';

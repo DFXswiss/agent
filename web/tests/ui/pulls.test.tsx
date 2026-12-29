@@ -2311,9 +2311,28 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fail = false;
     fireEvent.click(within(failed).getByTestId('pulls.reload'));
     await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
-    await waitFor(() => expect(shown()).toHaveLength(6));
-    await waitFor(() => readOn('task.pulls.page.rows'));
-    await waitFor(() => expect(shown()).toHaveLength(12));
+    // the end counts once the list is read again
+    await waitFor(() => {
+      if (shown().length < 12) readOn('task.pulls.page.rows');
+      expect(shown()).toHaveLength(12);
+    });
+  });
+
+  it("finds a link on the task's list page by its address, never one without details", async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const own = await sealedRow(t, { task: TASK, ref: A });
+    // a link of an older runner: the hub holds no body of it
+    const bare = { ...(await sealedRow(t, { task: TASK, ref: B })), tag: 'legacy-tag', sealed: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, bare], next_cursor: null, total: 2 }));
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+      `/o/${t.org}/t/${TASK}/pulls/linked`,
+    );
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
+    await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
   });
 
   it('reads every page for "Oldest first"', async () => {

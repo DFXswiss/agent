@@ -152,6 +152,38 @@ describe('the full list of the links of a task', () => {
     expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
   });
 
+  it('says no failure of a search that ended before its answer in the next one, which reads the task itself', async () => {
+    const t = await world();
+    let refusals: (() => void)[] = [];
+    t.client.on(
+      `GET /v1/tasks/${other(1)}`,
+      () => new Promise((_, reject) => refusals.push(() => reject(new HubError('unavailable', 503)))),
+    );
+    /** The hub refuses every read that waits. */
+    const refuse = () =>
+      act(async () => {
+        const waiting = refusals;
+        refusals = [];
+        for (const one of waiting) one();
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+    const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+    t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    search('payroll');
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([other(1)]));
+    search('');
+    await waitFor(() => expect(items()).toHaveLength(2));
+    await refuse();
+    search('payroll');
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([other(1)]));
+    expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull();
+    await waitFor(() => expect(refusals.length).toBeGreaterThan(0));
+    await refuse();
+    expect(await screen.findByTestId('task.links.page.titles-failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+
   it('keeps a link in the search while only the title of its task cannot be read, says so and reads it again', async () => {
     const t = await world();
     // the task itself is known; its title is not

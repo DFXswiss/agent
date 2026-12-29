@@ -127,7 +127,7 @@ describe('the list page of the people', () => {
       next_before: null,
       total: 2,
     }));
-    const header = { id: 'bob', kind: 'member.profile', ref: BOB, author: t.me.id, ts: '2026-11-21T12:00:00.000Z' };
+    const header = { id: 'bob', kind: 'member.profile', ref: BOB, author: BOB, ts: '2026-11-21T12:00:00.000Z' };
     const profile = { ...verified(t, 'member.profile', { display_name: 'Bob' }), scopeId: t.org, header };
     putEvents(t.store, t.org, [profile]);
     mount(t, [{ path: '/o/:org/t/:task/people', element: <PeopleScreen /> }], `/o/${t.org}/t/${TASK}/people?sort=name`);
