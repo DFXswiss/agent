@@ -141,3 +141,21 @@ Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
    The view of the merge conditions now carries what `fresh` reads of the facts (the state of the rows, the mark and the notice); without them it never held kept facts fresh.
 4. **A new version.**
    The judgement accepts less than before, so the version is new (`login-form-formed-files` after `unidentified-creator-moved-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
+
+## Third amendment of 2026-12-29: the states of a changed file, and the view of the conditions
+
+On the findings of Review 2 of #4245.
+Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
+
+1. **A file proves itself only in a form GitHub sends (amends point 2).**
+   GitHub's diff entry names one of seven states (`added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`) and an old name (`previous_filename`) for a renamed or copied file only.
+   An entry proves its file only as such: a name that is a text and not empty, a documented state, and an old name as such a text exactly where the state is `renamed` or `copied` (`hubfacts._formed`, `MOVED_STATES`, `PLACED_STATES`).
+   A renamed or copied file without its old name (absent, null, empty or of another kind) may hide a migration renamed away, since the notice reads the old name too; before, a missing key read as an old name and both sides of the comparison proved the files.
+   An old name on another state, and an unknown state, say what GitHub does not and prove nothing either; the hub keeps a key of a file only where GitHub sent it, so a form GitHub sends is never held.
+   A list that names a path twice proves no file, since GitHub lists each path once (`_formed_files`); a new file at the old path of a renamed one is two paths and proves its files.
+   A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
+2. **The view reads the facts as the enforcement does (amends point 3).**
+   The view of the merge conditions takes each key of the kept facts it reads (`merging.conditions.VIEWED`) exactly as the facts have it: absent where they lack it, a JSON null as null.
+   The enforcement reads a key with null as present, so dropped nulls showed constraints as held that the enforcement refuses.
+3. **A new version (amends point 4).**
+   The judgement accepts less than before, so the version is new (`login-form-file-states` after `login-form-formed-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
