@@ -25,6 +25,7 @@ import {
   readingOf,
   removeSubscription,
   labelSubscription,
+  setSubscriptionMailbox,
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
@@ -492,6 +493,43 @@ describe('changes', () => {
     expect(hub.puts).toEqual([]);
     expect(hub.rows.get(A)).toBe(fresh);
     expect((await hub.opened(A)).use).toEqual(orgs(...theirs));
+  });
+
+  it.each(KINDS)('of a $kind reach no login that replaced the one they read', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    const pool = { pool: true, orgs: [] };
+    const changes = [
+      () => labelSubscription(t.context, A, { name: 'New' }),
+      () => labelSubscription(t.context, A, { note: 'New' }),
+      () => setSubscriptionUse(t.context, A, NOBODY, pool),
+      () => setSubscriptionMailbox(t.context, A, null),
+      () => logoutSubscription(t.context, A),
+    ];
+    /** Creates the record anew and writes it until it has `version`. */
+    const create = async (version: number, extra: Record<string, unknown>) => {
+      hub.rows.delete(A);
+      for (let write = 0; write < version; write += 1) await hub.add(A, login(extra), { kind });
+    };
+    for (const change of changes)
+      for (const [version, email] of [
+        [2, 'team@example.com'],
+        [1, 'team@example.com'],
+        [3, 'other@example.com'],
+      ] as const) {
+        await create(2, {});
+        const sent = hub.puts.length;
+        hub.meanwhile = () => create(version, { email, name: 'Newer' });
+        hub.failPut = [new HubError('version_conflict', 409)];
+        await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+        expect(hub.puts).toHaveLength(sent + 1);
+        expect(await hub.opened(A)).toEqual(login({ email, name: 'Newer' }));
+      }
+    // a later version of the same account is the same login, renewed or renamed meanwhile
+    await create(2, {});
+    hub.meanwhile = () => create(3, { email: 'Team@example.com', name: 'Newer' });
+    hub.failPut = [new HubError('version_conflict', 409)];
+    await labelSubscription(t.context, A, { note: 'New' });
+    expect(await hub.opened(A)).toEqual(login({ email: 'Team@example.com', name: 'Newer', note: 'New' }));
   });
 
   it.each(KINDS)('of a $kind are sealed again under its kind with the mirror of its use', async (one) => {
