@@ -376,7 +376,12 @@ def test_a_refusal_is_recorded_only_on_a_read_of_the_pull_request_newer_than_the
     outside: dict[int, str] = {}
     for number, offset in ((94, -1), (95, 1), (96, None)):
         ident, answered = waiting(checkpoints, number, engine)
-        desk.execute("UPDATE hub.merge_request SET origin = %s WHERE id = %s", requests.OUTSIDE, ident)
+        desk.execute(  # the hub's own request, as `records.outside_merge` asks for it
+            "UPDATE hub.merge_request SET origin = %s, actor_kind = 'hub', actor_id = NULL, grant_id = NULL"
+            " WHERE id = %s",
+            requests.OUTSIDE,
+            ident,
+        )
         outside[number] = ident
         if offset is None:
             continue
